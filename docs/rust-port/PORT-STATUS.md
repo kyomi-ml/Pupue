@@ -1,0 +1,72 @@
+# Состояние переноса Pupue 3.1.11 → Rust 4.0.0
+
+## Итог
+
+Хостовая часть перенесена на Rust и собирается как один нативный exe. Прошивка `firmware/` (C++/PlatformIO, ATmega32U4) оставлена без изменений: это отдельный микроконтроллерный проект с бинарным контрактом protocol v5/firmware v7; её переписывание на Rust не входило в безопасный объём работы и не проверялось бы на железе. Старый Python-хост и его тесты лежат в `legacy/python-3.1.11.zip` и не используются сборкой.
+
+Проверенные числа на финале: **206 модульных + 5 CLI-интеграционных тестов = 211**, 0 failed; `cargo check` без предупреждений; release-сборка и `--selftest` проходят (firmware-бандл в source/dist отсутствует, поэтому проверка комплекта честно пишет `unavailable`).
+
+## Матрица переноса
+
+| Python | Rust | Состояние |
+|---|---|---|
+| `core/codec.py` | `src/codec.rs` | Полный v5: все команды, MAC/nonce/seq, парсеры PONG/STATS/DIAG/SELFTEST, golden-векторы |
+| `core/config.py`, `integrity.py`, `profile_secrets.py` | `config.rs`, `integrity.rs`, `profile_secrets.rs` | Полный: defaults/validate/save/атомарная запись/печати v2-v4/DPAPI/ConfigWatch; + исправление F-01 |
+| `paths.py` | `paths.rs` | Полный для native source/release; без PyInstaller `_MEIPASS` |
+| `profile_history.py`, `profiles/` | `profile_history.rs`, `profiles.rs`, `profiles_transfer.rs` | Presets, история 20 ревизий, snapshot/conflicts, portable export/import (библиотека; UI-меню не подключено) |
+| `detect.py` | `detect.rs` | Полный; строгие границы, тесты |
+| `screen.py` | `screen.rs` | GDI BitBlt вместо mss; мониторы, зона, CaptureEnvironment; DPI awareness v2 первым (F-06) |
+| `hidlink.py`, `winusb.py`, `image_info.py` | `hidlink.rs`, `win_hid.rs`, `winusb.rs`, `image_info.rs` | Полный протокол/перечисление/открытие/диагностика/метаданные; Win32 HID без native-зависимости |
+| `hotkeys.py`, `wintimer.py`, `runtime/priority.py` | `hotkeys.rs`, `wintimer.rs`, `priority.rs` | Полный; тесты |
+| `simple.py` | `simple.rs` + `runner.rs` | Чистая политика перенесена 1:1; I/O-цикл написан заново и компактнее: armed/pause/gate/STOP/reconnect/TTL/отчёты/настройки. Не все тонкие ветки оригинала (CaptureMonitor/FramePacer/watchdog/полный auto-resume) подключены |
+| `runtime/capture.py`, `pacing.py`, `trend.py` | `capture.rs`, `pacing.rs`, `trend.rs` | Модули портированы и покрыты тестами (16-read relief, retry/backoff, histogram/rollup), но `runner.rs` использует упрощённый start-based интервал и не подключает их целиком |
+| `runtime/journal.py`, `health.py`, `performance.py` | `journal.rs`, `health.rs`, `performance.rs` | Упрощённые: агрегатный журнал сессий + show/replay, health-счётчики, process sampler (Windows API). Нет полного 90-секундного ring/rollup и ресурсных графиков |
+| `diagnostics.py` | `diagnostics.rs` | Портируемое ядро + comparison/trends/conditions/rows/save/read; CLI `--compare-reports`, `--report-trends`; сохранение из TUI использует компактный snapshot |
+| `power_diagnostics.py` | `power_diagnostics.rs` | CSV-валидация, покрытие/периоды, compare, record_health — портированы, тесты |
+| `mouse_bench.py`, `mouse_check.py`, `hardware_lab.py` | одноимённые модули | Портируемые алгоритмы Raw Input/агрегации/состояний/Lab; тесты; реальные аппаратные прогоны не выполнялись |
+| `firmware_update.py` | `firmware_update.rs` | Manifest SHA/asset SHA, Intel HEX, backups, board-id, wizard и register_board; форматные тесты есть, железо/AVRDUDE — нет |
+| `release.py`, `recovery.py`, `restore_point.py`, `doctor.py` | одноимённые модули | Release hashes + archive restore; repair/remember у protection; inventory; restore points с DPAPI-индексом; doctor. Проверка подписи через PowerShell/сертификат не переносилась |
+| `logger.py` | `logger.rs` | Ротация файла (1 МиБ, 2 копии), plain/JSON; подключён к логу рантайма |
+| `terminal_panel.py`, `ui/*` | `terminal_panel.rs`, `ui/mod.rs` (+`ru_data.rs`), `runner.rs` | **Упрощено**: компактная панель вместо анимированного dashboard. Нет shimmer/палитр-страниц, полного редактора/профилей, графиков/ресурсов, mouse-view. Основные действия и настройки доступны |
+| `console_input.py`, `gate_settings.py` | `console_input.rs`, `gate_settings.rs` | Минимальные helper'ы; ввод клавиш идёт через crossterm, гейт циклически меняется по G/в настройках, а не отдельным редактором |
+| `pupue.py` | `main.rs`, `cli.rs` | Все флаги argparse представлены; dispatch проверен smoke-тестами; часть команд упрощена (см. ниже) |
+| `tests/`, `tools/` | `legacy/python-3.1.11.zip`, `tests/cli.rs` + inline-тесты | Python-набор и build/release-скрипты не портированы; заменены 211 Rust-тестами. `tools/soak_test.py`, `manage_releases.py`, `build_exe.py`, `check_firmware.py` остались только в архиве |
+| `firmware/` | без изменений | C++/PlatformIO; `leonardo_variant.py` — часть сборочного toolchain PlatformIO |
+
+## Проверено фактически
+
+- `cargo test --all-targets` (default parallel): 206 unit + 5 integration — pass.
+- `cargo check`, `cargo fmt --check` — без ошибок/предупреждений (clippy-отчёт — см. ниже, если запускался).
+- `pupue.exe --version`, `--help`: ок; `--selftest`: OK на корневом sealed-профиле и на временном sealed-профиле; tampered seal → exit 1, файл не меняется (интеграционный тест).
+- `--dry-run --seconds 1` (из корня): `PUPUE_CAPTURE` 121 кадр, 0 ошибок, `ok:true`, GDI; `--dry-run --seconds 2` — 215 кадров.
+- Обычный запуск `--seconds 2` на подключённой в этой сессии плате: exit 0, 215 кадров, плата получила политику и STOP при завершении.
+- `--doctor`, `--profile-history`, `--profile-diff REV`, `--history`, `--replay latest`, `--recovery`, `--list-points`, `--check-update`, `--usb-info`, `--licenses` — smoke-проверены.
+- `--compare-reports` на отсутствующих файлах — exit 1 с сообщением; нормальные отчёты покрыты модульными тестами diagnostics.
+- `--inspect-point` старого restore point 3.1.11 падает так же, как оригинал (модели AI и допустимые имена файлов изменились); новые точки создаются только при наличии проверенного release-манифеста и DPAPI-профиля.
+
+## Осознанные отличия/ограничения
+
+1. **Компактный TUI.** Нет анимаций, палитр, полноценных страниц dashboard/editor/commands/instruments/monitor/resources и mouse-наблюдения. Их функции частично закрыты CLI (`--mouse-check`, `--mouse-test`, `--hardware-lab`, `--profile-history` и т.д.) и настройками `S`.
+2. **Capture/pacing.** `runner` использует простой start-based интервал и sleep(poll_ms), а не `FramePacer`/`CaptureMonitor`; при 144 FPS фактически ~107–120. Модули с точной логикой есть и протестированы — остаётся подключить.
+3. **Журнал/health/trend** не дают полного набора 90-секундной истории и автоматических сводок оригинала; `--history` показывает новые агрегаты и умеет читать старые session-файлы (краткая строка для старых может быть пустой).
+4. **Подписанный релиз/обновления.** `release::verify_release` проверяет manifest и SHA-256, но не подпись Authenticode (в Python это делал PowerShell + локальный сертификат). `--check-update`, `--rollback-app` работают по хешам/архивам, но production-подпись не воспроизведена. `restore_point::create` требует release-манифест и firmware bundle.
+5. **Firmware bundle** отсутствует в исходном дереве и в новом `dist/` (старые `build/firmware_update` gitignored/отсутствуют). Поэтому `--flash` в source/dist без комплекта недоступен; `--usb-info`/`--licenses` дают source-fallback без проверки комплекта, `--selftest` пишет `Firmware bundle: unavailable`, не считая это ошибкой комплектации профиля.
+6. **Железо:** реальные `--hardware-lab`, mouse-bench/check/test, `--flash`, `--rollback-firmware`, `--register-board` в этой сессии не прогонялись (кроме PING/STATS/armed на 2 с). Прошивка и C++ safety harness — вне проверки; сборщик C++ на PATH отсутствовал.
+7. **Python-tooling** (`tools/*.py`, `tests/`, `firmware/leonardo_variant.py`) не переписан; `tests/` и `tools/` — в zip-архиве. `firmware/flash.ps1`/PowerShell-скрипты оставлены как инструменты прошивки.
+
+## Что уже исправлено по аудиту (F-01..F-08/A-01..A-07)
+
+- **F-01** — да: `Config.protected` хранит режим DPAPI независимо от предыдущего файла; регрессионный тест `protected_mode_survives_corrupt_primary_fallback`.
+- **F-02** — да: после `grab()` PC-гейт перечитывается до `trigger_state(True)`.
+- **F-06** — да: `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)` первым, старые API только fallback.
+- **A-02** — да: fallback лога идёт в `%LOCALAPPDATA%\Pupue`, не в bundle.
+- **F-07** — частично: Rust-тесты герметичны; source `--usb-info`/`--licenses` работают; bundle-фикстура для `--flash`/`selftest` не добавлена.
+- **F-03, F-04, F-05, F-08, A-01, A-03, A-05, A-06, A-07** — не исправлялись (прошивка/тонкие тайминги/подпись); вынесены в приоритетный план `IMPROVEMENTS.md`.
+
+## Что стоит сделать следующими шагами
+
+1. Подключить `FramePacer`/`CaptureMonitor`/`retry/backoff` в `runner` и достичь 240 FPS; добавить тест виртуального времени для `runner`.
+2. Вернуть важные экраны TUI: mouse-view, профили/историю, редактор цвета/бинд-гейта, ресурсы/графики (data-слои уже есть).
+3. Исправить F-03 (refresh <= TTL/3), F-04 (нижняя граница hold-интервала), F-08 (unpin), A-01 (nonce только после PONG), F-05/EEPROM v3 — в прошивке + клиенте + golden-векторах.
+4. Завершить восстановление подписи релизов/Authenticode и собрать firmware bundle; сделать `--flash` и restore-point create проверяемыми на чистой машине.
+5. Перенести `tools/`/`tests`-обвязку (или заменить xtask) и добавить CI с MSVC, clippy, mixed-DPI и hardware smoke.

@@ -1,0 +1,50 @@
+#![recursion_limit = "256"]
+//! Pupue — native Rust rewrite of the Pupue 3.1.11 Windows host application.
+//!
+//! The library is split by responsibility: pure protocol/config logic first, then
+//! Windows platform adapters, then the runtime and terminal UI. The binary entry
+//! point is intentionally thin so every behavior can be tested from the library.
+
+pub mod capture;
+pub mod cli;
+pub mod codec;
+pub mod config;
+pub mod console_input;
+pub mod detect;
+pub mod diagnostics;
+pub mod doctor;
+pub mod firmware_update;
+pub mod gate_settings;
+pub mod hardware_lab;
+pub mod health;
+pub mod hidlink;
+pub mod hotkeys;
+pub mod image_info;
+pub mod integrity;
+pub mod journal;
+pub mod logger;
+pub mod mouse_bench;
+pub mod mouse_check;
+pub mod pacing;
+pub mod paths;
+pub mod performance;
+pub mod power_diagnostics;
+pub mod priority;
+pub mod profile_history;
+pub mod profile_secrets;
+pub mod profiles;
+pub mod profiles_transfer;
+pub mod recovery;
+pub mod release;
+pub mod restore_point;
+pub mod runner;
+pub mod screen;
+pub mod simple;
+pub mod terminal_panel;
+pub mod trend;
+pub mod ui;
+pub mod win_hid;
+pub mod wintimer;
+pub mod winusb;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -1,0 +1,1726 @@
+//! Config: load / save / validate / hot-reload of config.json.
+//!
+//! The Rust port keeps the data as a serde_json::Map (with preserve_order)
+//! instead of a strict struct: old profiles contain unknown and retired keys,
+//! and the Python implementation deliberately preserves them. validate() is
+//! the single decision point for legal values and never panics on fuzzed input.
+
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::time::{Duration, SystemTime};
+
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+use crate::codec::{self, GateKind};
+use crate::integrity;
+use crate::profile_secrets;
+
+pub const CONFIG_SCHEMA_VERSION: i64 = 1;
+pub const CAPTURE_RATES: [i64; 7] = [30, 60, 75, 90, 120, 144, 240];
+pub const DEFAULT_CAPTURE_FPS: i64 = 60;
+pub const SIMPLE_CAPTURE_SIZE: (u32, u32) = (5, 10);
+pub const DEFAULT_VID: u16 = 0x1038;
+pub const DEFAULT_PID: u16 = 0x1820;
+pub const DEFAULT_AUTH_KEY: u32 = 0xE21D_217E;
+pub const STOCK_AUTH_KEY: u32 = 0x5EED_1234;
+pub const LOG_LEVELS: [&str; 5] = ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"];
+
+pub const RETIRED_KEYS: [&str; 33] = [
+    "target_process",
+    "show_zone_marker",
+    "overlay_enabled",
+    "overlay_opacity",
+    "tray_enabled",
+    "ai_enabled",
+    "ai_key",
+    "ai_model",
+    "ai_model_sha256",
+    "ai_input_size",
+    "ai_region",
+    "ai_confidence",
+    "ai_iou",
+    "ai_max_detections",
+    "ai_classes",
+    "ai_yolo",
+    "ai_fov",
+    "ai_head_priority",
+    "ai_aim_point",
+    "ai_sensitivity",
+    "ai_speed",
+    "ai_smoothing",
+    "ai_max_step_px",
+    "ai_deadzone_px",
+    "ai_prediction_ms",
+    "ai_max_fps",
+    "ai_max_frame_age_ms",
+    "ai_cpu_affinity",
+    "ai_show_preview",
+    "ai_gpu",
+    "ai_backend",
+    "ai_fp16",
+    "ai_benchmark_cache",
+];
+
+pub const INTERNAL_KEYS: [&str; 2] = ["config_seal", "schema_version"];
+
+pub const BOOL_KEYS: [&str; 15] = [
+    "always_enabled",
+    "noise_enabled",
+    "dry_run",
+    "board_trigger",
+    "log_to_file",
+    "log_json",
+    "ui_shimmer",
+    "watchdog_enabled",
+    "ui_compact",
+    "ui_mini",
+    "ui_eco",
+    "ui_resources",
+    "ui_intro",
+    "disarm_on_focus_loss",
+    "disarm_on_resolution_change",
+];
+
+pub const STR_KEYS: [&str; 3] = ["log_file", "gate_button", "app_name"];
+pub const OPTIONAL_STR_KEYS: [&str; 4] =
+    ["toggle_key", "expected_build", "profile_name", "hid_serial"];
+pub const TIMING_PAIRS: [(&str, &str); 2] = [
+    ("delay_min_ms", "delay_max_ms"),
+    ("hold_min_ms", "hold_max_ms"),
+];
+
+const ENUMS: [(&str, &[&str]); 8] = [
+    (
+        "ui_theme",
+        &["aqua", "ice", "mint", "violet", "mono", "silver"],
+    ),
+    ("ui_speed", &["slow", "normal", "fast"]),
+    ("ui_order", &["status", "capture", "controller"]),
+    ("ui_density", &["normal", "air", "tight"]),
+    ("ui_glow", &["off", "soft", "bright"]),
+    ("ui_stripe_width", &["narrow", "normal", "wide"]),
+    ("ui_motion", &["off", "soft", "strong"]),
+    ("trigger_mode", &["edge", "hold"]),
+];
+
+// (key, low, high)
+const RANGES: [(&str, i64, i64); 21] = [
+    ("color_tolerance", 0, 255),
+    ("zone", 1, 4096),
+    ("zone_width", 0, 4096),
+    ("zone_height", 0, 4096),
+    ("monitor", 1, 16),
+    ("zone_offset_x", -10000, 10000),
+    ("zone_offset_y", -10000, 10000),
+    ("hold_click_interval_ms", 0, 60000),
+    ("interval_jitter_ms", 0, 60000),
+    ("click_pause_extra_ms", 0, 60000),
+    ("mouse_report_len", 0, 15),
+    ("trigger_ttl_ms", 50, 5000),
+    ("max_clicks_per_sec", 0, 40),
+    ("noise_min_gap_ms", 1, 600000),
+    ("noise_max_gap_ms", 1, 600000),
+    ("delay_min_ms", 1, 254),
+    ("delay_max_ms", 1, 254),
+    ("hold_min_ms", 1, 254),
+    ("hold_max_ms", 1, 254),
+    ("max_frame_age_ms", 0, 1000),
+    ("poll_ms", 1, 1000),
+];
+const WATCHDOG_RANGE: (&str, i64, i64) = ("watchdog_timeout_ms", 500, 60000);
+const FLOAT_RANGE: (&str, f64, f64) = ("click_pause_chance", 0.0, 1.0);
+
+pub static DEFAULTS: LazyLock<Map<String, Value>> = LazyLock::new(|| {
+    let value = json!({
+        "schema_version": CONFIG_SCHEMA_VERSION,
+        "ui_compact": false,
+        "ui_mini": false,
+        "ui_eco": false,
+        "ui_resources": false,
+        "ui_theme": "silver",
+        "ui_speed": "normal",
+        "ui_order": "status",
+        "ui_intro": true,
+        "ui_color": "",
+        "ui_density": "normal",
+        "ui_glow": "soft",
+        "ui_stripe_width": "normal",
+        "ui_motion": "soft",
+        "capture_fps": DEFAULT_CAPTURE_FPS,
+        "profile_name": "",
+        "watchdog_enabled": true,
+        "watchdog_timeout_ms": 5000,
+        "log_json": false,
+        "ui_shimmer": true,
+        "color": [250, 100, 250],
+        "color_tolerance": 60,
+        "zone": 5,
+        "zone_width": 0,
+        "zone_height": 0,
+        "monitor": 1,
+        "zone_offset_x": 0,
+        "zone_offset_y": 0,
+        "trigger_mode": "edge",
+        "hold_click_interval_ms": 150,
+        "always_enabled": false,
+        "toggle_key": "",
+        "max_clicks_per_sec": 12,
+        "interval_jitter_ms": 20,
+        "click_pause_chance": 0.06,
+        "click_pause_extra_ms": 90,
+        "mouse_report_len": 0,
+        "board_trigger": false,
+        "gate_button": "xbutton2",
+        "trigger_ttl_ms": 400,
+        "log_to_file": false,
+        "disarm_on_focus_loss": false,
+        "disarm_on_resolution_change": true,
+        "app_name": "Pupue",
+        "expected_build": "",
+        "noise_enabled": true,
+        "noise_min_gap_ms": 120,
+        "noise_max_gap_ms": 600,
+        "hid_vid": "0x1038",
+        "hid_pid": "0x1820",
+        "hid_serial": "",
+        "auth_key": "0xE21D217E",
+        "delay_min_ms": 1,
+        "delay_max_ms": 3,
+        "hold_min_ms": 16,
+        "hold_max_ms": 25,
+        "capture_backend": "mss",
+        "poll_ms": 2,
+        "max_frame_age_ms": 0,
+        "dry_run": false,
+        "log_file": "pupue.log",
+        "log_level": "INFO"
+    });
+    match value {
+        Value::Object(map) => map,
+        _ => unreachable!("DEFAULTS is an object"),
+    }
+});
+
+/// A fresh, deep copy of the defaults map in the original key order.
+pub fn defaults() -> Map<String, Value> {
+    DEFAULTS.clone()
+}
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("I/O error: {0}")]
+    Io(#[from] io::Error),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("{0}")]
+    Permission(String),
+    #[error("{0}")]
+    Lock(String),
+    #[error("{0}")]
+    Secret(#[from] profile_secrets::SecretError),
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub path: PathBuf,
+    pub data: Map<String, Value>,
+    pub source_ok: bool,
+    pub profile_restricted: bool,
+    /// Preserve DPAPI protection across saves, even if the primary file was
+    /// corrupt at load time (fix for the Python F-01 fallback downgrade).
+    pub protected: bool,
+}
+
+impl Config {
+    pub fn new(path: impl Into<PathBuf>, data: Map<String, Value>) -> Self {
+        Self {
+            path: path.into(),
+            data,
+            source_ok: true,
+            profile_restricted: false,
+            protected: false,
+        }
+    }
+
+    pub fn from_defaults(path: impl Into<PathBuf>) -> Self {
+        Self::new(path, defaults())
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.data.get(key)
+    }
+
+    pub fn get_str(&self, key: &str) -> Option<&str> {
+        self.data.get(key).and_then(Value::as_str)
+    }
+
+    pub fn get_bool(&self, key: &str) -> Option<bool> {
+        self.data.get(key).and_then(Value::as_bool)
+    }
+
+    pub fn get_i64(&self, key: &str) -> Option<i64> {
+        self.data.get(key).and_then(Value::as_i64)
+    }
+
+    pub fn get_f64(&self, key: &str) -> Option<f64> {
+        self.data.get(key).and_then(Value::as_f64)
+    }
+
+    pub fn set(&mut self, key: &str, value: Value) {
+        self.data.insert(key.to_string(), value);
+    }
+
+    pub fn vid(&self) -> u16 {
+        hexint(self.data.get("hid_vid"), DEFAULT_VID as i64).clamp(0, 0xFFFF) as u16
+    }
+
+    pub fn pid(&self) -> u16 {
+        hexint(self.data.get("hid_pid"), DEFAULT_PID as i64).clamp(0, 0xFFFF) as u16
+    }
+
+    pub fn auth_key(&self) -> u32 {
+        let v = hexint(self.data.get("auth_key"), DEFAULT_AUTH_KEY as i64);
+        if (0..=u32::MAX as i64).contains(&v) {
+            v as u32
+        } else {
+            DEFAULT_AUTH_KEY
+        }
+    }
+
+    pub fn auth_key_is_default(&self) -> bool {
+        self.auth_key() == DEFAULT_AUTH_KEY
+    }
+
+    pub fn max_clicks_per_sec(&self) -> i64 {
+        as_i64_py(self.data.get("max_clicks_per_sec")).unwrap_or(12)
+    }
+
+    pub fn zone(&self) -> i64 {
+        as_i64_py(self.data.get("zone")).unwrap_or(5).max(1)
+    }
+
+    /// (width, height) of the scan box in pixels.
+    pub fn zone_px(&self, simple: bool) -> (u32, u32) {
+        let w = as_i64_py(self.data.get("zone_width"))
+            .unwrap_or(0)
+            .clamp(0, 4096);
+        let h = as_i64_py(self.data.get("zone_height"))
+            .unwrap_or(0)
+            .clamp(0, 4096);
+        if simple {
+            (
+                if w > 0 {
+                    w as u32
+                } else {
+                    SIMPLE_CAPTURE_SIZE.0
+                },
+                if h > 0 {
+                    h as u32
+                } else {
+                    SIMPLE_CAPTURE_SIZE.1
+                },
+            )
+        } else {
+            let side = 2 * self.zone();
+            (
+                w.max(if w > 0 { w } else { side }).clamp(1, 4096) as u32,
+                h.max(if h > 0 { h } else { side }).clamp(1, 4096) as u32,
+            )
+        }
+    }
+
+    pub fn monitor(&self) -> u32 {
+        as_i64_py(self.data.get("monitor")).unwrap_or(1).max(1) as u32
+    }
+
+    pub fn zone_offset(&self) -> (i32, i32) {
+        (
+            as_i64_py(self.data.get("zone_offset_x"))
+                .unwrap_or(0)
+                .clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+            as_i64_py(self.data.get("zone_offset_y"))
+                .unwrap_or(0)
+                .clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        )
+    }
+
+    pub fn interval_s(&self) -> f64 {
+        as_i64_py(self.data.get("hold_click_interval_ms"))
+            .unwrap_or(150)
+            .max(0) as f64
+            / 1000.0
+    }
+
+    /// Human-like interval: base + gauss(0, jitter), optionally a pause.
+    pub fn natural_interval_s(&self) -> f64 {
+        use rand::Rng;
+        let base = as_f64_py(self.data.get("hold_click_interval_ms")).unwrap_or(150.0);
+        let jitter = as_f64_py(self.data.get("interval_jitter_ms"))
+            .unwrap_or(0.0)
+            .max(0.0);
+        let mut rng = rand::thread_rng();
+        let mut val = base + gaussian(&mut rng, jitter);
+        let chance = as_f64_py(self.data.get("click_pause_chance"))
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0);
+        if chance > 0.0 && rng.gen::<f64>() < chance {
+            val += as_f64_py(self.data.get("click_pause_extra_ms"))
+                .unwrap_or(0.0)
+                .max(0.0);
+        }
+        (val.max(0.0)) / 1000.0
+    }
+
+    pub fn mouse_report_len(&self) -> u8 {
+        let value = as_i64_py(self.data.get("mouse_report_len")).unwrap_or(0);
+        if (3..=15).contains(&value) {
+            value as u8
+        } else {
+            0
+        }
+    }
+
+    /// Button or key that gates the trigger, in canonical form.
+    pub fn gate_button(&self) -> String {
+        let raw = self.data.get("gate_button");
+        let name = match raw {
+            Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_lowercase(),
+            Some(Value::String(_)) | Some(Value::Null) | None => "xbutton2".to_string(),
+            Some(other) => py_str_value(other).trim().to_lowercase(),
+        };
+        let name = if name.is_empty() {
+            "xbutton2".to_string()
+        } else {
+            name
+        };
+        match codec::gate_kind(&name, GateKind::Mouse(4)) {
+            GateKind::Key(key) => key.to_string(),
+            GateKind::None => "none".to_string(),
+            GateKind::Mouse(bit) => {
+                if is_gate_alias(&name) {
+                    name
+                } else if name.chars().all(|c| c.is_ascii_digit()) || name.starts_with("0x") {
+                    gate_vk(bit).unwrap_or("xbutton2").to_string()
+                } else {
+                    "xbutton2".to_string()
+                }
+            }
+        }
+    }
+
+    pub fn trigger_ttl_ms(&self) -> i64 {
+        as_i64_py(self.data.get("trigger_ttl_ms"))
+            .unwrap_or(400)
+            .clamp(50, 5000)
+    }
+
+    pub fn app_name(&self) -> String {
+        let name = py_scalar_str(self.data.get("app_name")).unwrap_or_else(|| "Pupue".to_string());
+        let trimmed = name.trim();
+        let cut: String = trimmed.chars().take(40).collect();
+        if cut.is_empty() {
+            "Pupue".to_string()
+        } else {
+            cut
+        }
+    }
+
+    pub fn expected_build(&self) -> u16 {
+        (hexint(self.data.get("expected_build"), 0) & 0xFFFF) as u16
+    }
+
+    pub fn noise_gap_s(&self) -> f64 {
+        use rand::Rng;
+        let mut lo = as_i64_py(self.data.get("noise_min_gap_ms")).unwrap_or(120);
+        let mut hi = as_i64_py(self.data.get("noise_max_gap_ms")).unwrap_or(600);
+        if hi < lo {
+            std::mem::swap(&mut lo, &mut hi);
+        }
+        if hi == lo {
+            return lo as f64 / 1000.0;
+        }
+        rand::thread_rng().gen_range(lo..=hi) as f64 / 1000.0
+    }
+
+    pub fn timing(&self) -> (i64, i64, i64, i64) {
+        (
+            as_i64_py(self.data.get("delay_min_ms")).unwrap_or(1),
+            as_i64_py(self.data.get("delay_max_ms")).unwrap_or(3),
+            as_i64_py(self.data.get("hold_min_ms")).unwrap_or(16),
+            as_i64_py(self.data.get("hold_max_ms")).unwrap_or(25),
+        )
+    }
+
+    pub fn normalize(&mut self) -> Vec<String> {
+        validate(&mut self.data)
+    }
+
+    pub fn backup_path(&self) -> PathBuf {
+        with_suffix(&self.path, ".bak")
+    }
+
+    /// Save while preserving the integrity seal and DPAPI protection.
+    pub fn save(&mut self) -> Result<Option<PathBuf>, ConfigError> {
+        self.data
+            .insert("schema_version".to_string(), json!(CONFIG_SCHEMA_VERSION));
+        for key in RETIRED_KEYS {
+            self.data.remove(key);
+        }
+        if self.data.contains_key(integrity::SEAL_FIELD) {
+            self.data = integrity::seal(&self.data);
+        }
+        let _lock = ProfileLock::acquire(&self.path)?;
+        let previous = read_file(&self.path)
+            .ok()
+            .filter(|bytes| decode_config(bytes, false).is_ok());
+        let protected = self.protected || previous.as_deref().is_some_and(is_protected);
+        let content = encode_config(&self.data, protected)?;
+        write_profile(&self.path, &content, previous.as_deref())?;
+        self.protected = protected;
+        Ok(previous.map(|_| self.backup_path()))
+    }
+}
+
+fn gaussian<R: rand::Rng + ?Sized>(rng: &mut R, sigma: f64) -> f64 {
+    if sigma <= 0.0 {
+        return 0.0;
+    }
+    // Box-Muller; random.gauss uses the polar method, the distribution matches.
+    let u1: f64 = rng.gen_range(f64::MIN_POSITIVE..1.0);
+    let u2: f64 = rng.gen::<f64>();
+    sigma * (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+}
+
+fn is_gate_alias(name: &str) -> bool {
+    matches!(
+        name,
+        "left"
+            | "lmb"
+            | "0x01"
+            | "right"
+            | "rmb"
+            | "0x02"
+            | "middle"
+            | "mmb"
+            | "wheel"
+            | "0x04"
+            | "xbutton1"
+            | "m4"
+            | "back"
+            | "0x05"
+            | "xbutton2"
+            | "m5"
+            | "forward"
+            | "0x06"
+    )
+}
+
+fn gate_vk(bit: u8) -> Option<&'static str> {
+    match bit {
+        0 => Some("0x01"),
+        1 => Some("0x02"),
+        2 => Some("0x04"),
+        3 => Some("0x05"),
+        4 => Some("0x06"),
+        _ => None,
+    }
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn py_scalar_str(value: Option<&Value>) -> Option<String> {
+    match value {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        Some(Value::Bool(b)) => Some(if *b { "True".into() } else { "False".into() }),
+        Some(Value::Null) | None => None,
+        Some(other) => Some(other.to_string()),
+    }
+}
+
+/// str(value) for enum checks and warning text.
+fn py_str_value(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Null => "None".to_string(),
+        Value::Bool(true) => "True".to_string(),
+        Value::Bool(false) => "False".to_string(),
+        Value::Number(n) => n.to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn as_i64_py(value: Option<&Value>) -> Option<i64> {
+    match value? {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(i)
+            } else if let Some(u) = n.as_u64() {
+                Some(u.min(i64::MAX as u64) as i64)
+            } else {
+                n.as_f64()
+                    .filter(|f| f.is_finite())
+                    .map(|f| f.trunc() as i64)
+            }
+        }
+        Value::Bool(b) => Some(i64::from(*b)),
+        Value::String(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+fn as_f64_py(value: Option<&Value>) -> Option<f64> {
+    let v = value?;
+    let parsed = match v {
+        Value::Number(n) => n.as_f64(),
+        Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }?;
+    if parsed.is_finite() {
+        Some(parsed)
+    } else {
+        None
+    }
+}
+
+fn as_bool_py(value: &Value) -> Option<bool> {
+    match value {
+        Value::Bool(b) => Some(*b),
+        Value::Number(n) => n.as_f64().filter(|f| f.is_finite()).map(|f| f != 0.0),
+        Value::String(s) => match s.trim().to_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" | "y" => Some(true),
+            "0" | "false" | "no" | "off" | "n" | "" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn numeric_string(value: &Value) -> Option<String> {
+    match value {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(i.to_string())
+            } else if let Some(u) = n.as_u64() {
+                Some(u.to_string())
+            } else {
+                let f = n.as_f64()?;
+                if !f.is_finite() {
+                    return None;
+                }
+                if f.fract() == 0.0 {
+                    Some(format!("{f:.0}"))
+                } else {
+                    Some(f.to_string())
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Accept 0x1038, "0x1038", 4152, "4152"; anything else -> default.
+fn hexint(value: Option<&Value>, default: i64) -> i64 {
+    let parsed: Option<i128> = match value {
+        Some(Value::String(s)) => {
+            let t = s.trim().to_lowercase();
+            if let Some(hex) = t.strip_prefix("0x") {
+                i128::from_str_radix(hex, 16).ok()
+            } else {
+                t.parse::<i128>().ok()
+            }
+        }
+        Some(Value::Number(n)) => {
+            if let Some(i) = n.as_i64() {
+                Some(i as i128)
+            } else if let Some(u) = n.as_u64() {
+                Some(u as i128)
+            } else {
+                n.as_f64()
+                    .filter(|f| f.is_finite())
+                    .map(|f| f.trunc() as i128)
+            }
+        }
+        Some(Value::Bool(b)) => Some(i128::from(*b)),
+        _ => None,
+    };
+    match parsed {
+        Some(v) if v < i64::MIN as i128 => i64::MIN,
+        Some(v) if v > i64::MAX as i128 => i64::MAX,
+        Some(v) => v as i64,
+        None => default,
+    }
+}
+
+fn parse_component(value: &Value) -> Option<i64> {
+    let f = match value {
+        Value::Number(n) => n.as_f64()?,
+        Value::String(s) => s.trim().parse::<f64>().ok()?,
+        Value::Bool(b) => {
+            if *b {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        _ => return None,
+    };
+    if f.is_finite() {
+        Some(f.trunc() as i64)
+    } else {
+        None
+    }
+}
+
+/// [r,g,b] | "r,g,b" | "#rrggbb" -> [r,g,b] ints 0..255.
+pub fn parse_color(value: Option<&Value>, default: [i64; 3]) -> [i64; 3] {
+    let mut parsed: Option<[i64; 3]> = None;
+    match value {
+        Some(Value::Array(items)) if items.len() >= 3 => {
+            if let (Some(r), Some(g), Some(b)) = (
+                parse_component(&items[0]),
+                parse_component(&items[1]),
+                parse_component(&items[2]),
+            ) {
+                parsed = Some([r, g, b]);
+            }
+        }
+        Some(Value::String(s)) => {
+            let text = s.trim();
+            if let Some(hex) = text.strip_prefix('#') {
+                let expanded = if hex.len() == 3 {
+                    Some(hex.chars().flat_map(|c| [c, c]).collect::<String>())
+                } else if hex.len() == 6 {
+                    Some(hex.to_string())
+                } else {
+                    None
+                };
+                if let Some(hex) = expanded {
+                    if let Ok(r) = u8::from_str_radix(&hex[0..2], 16) {
+                        if let Ok(g) = u8::from_str_radix(&hex[2..4], 16) {
+                            if let Ok(b) = u8::from_str_radix(&hex[4..6], 16) {
+                                parsed = Some([r as i64, g as i64, b as i64]);
+                            }
+                        }
+                    }
+                }
+            } else if text.contains(',') {
+                let parts: Vec<&str> = text.split(',').take(3).collect();
+                if parts.len() == 3 {
+                    let nums: Option<Vec<i64>> = parts
+                        .iter()
+                        .map(|p| {
+                            p.trim()
+                                .parse::<f64>()
+                                .ok()
+                                .filter(|f| f.is_finite())
+                                .map(|f| f.trunc() as i64)
+                        })
+                        .collect();
+                    if let Some(nums) = nums {
+                        parsed = Some([nums[0], nums[1], nums[2]]);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    match parsed {
+        Some([r, g, b]) => [r.clamp(0, 255), g.clamp(0, 255), b.clamp(0, 255)],
+        None => default,
+    }
+}
+
+fn default_str(key: &str) -> String {
+    DEFAULTS
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+fn default_bool(key: &str) -> bool {
+    DEFAULTS.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Normalize data in place. Returns human-readable warnings; never panics.
+pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
+    let mut warn: Vec<String> = Vec::new();
+    for key in ["kill_key", "panic_key", "exit_key"] {
+        data.remove(key);
+    }
+
+    let version = as_i64_py(data.get("schema_version")).unwrap_or(CONFIG_SCHEMA_VERSION);
+    if version > CONFIG_SCHEMA_VERSION {
+        warn.push(format!(
+            "config schema_version={version} is newer than this build ({CONFIG_SCHEMA_VERSION}); unknown keys are preserved"
+        ));
+    }
+    data.insert(
+        "schema_version".into(),
+        json!(version.clamp(1, CONFIG_SCHEMA_VERSION)),
+    );
+    data.insert("capture_backend".into(), json!("mss"));
+
+    for (key, allowed) in ENUMS {
+        let raw_value = data
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| DEFAULTS.get(key).cloned().unwrap_or(Value::Null));
+        let raw = py_str_value(&raw_value).trim().to_lowercase();
+        if !allowed.contains(&raw.as_str()) {
+            warn.push(format!(
+                "{key}={raw_value:?} is not one of {allowed:?} -> using {:?}",
+                default_str(key)
+            ));
+            data.insert(key.to_string(), Value::String(default_str(key)));
+        } else {
+            data.insert(key.to_string(), Value::String(raw));
+        }
+    }
+
+    let color_default = [250i64, 100, 250];
+    let color = parse_color(data.get("color"), color_default);
+    data.insert("color".into(), json!(color));
+
+    let ui_ok = match data.get("ui_color") {
+        Some(Value::String(s)) => {
+            s.is_empty() || {
+                let bytes = s.as_bytes();
+                bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit)
+            }
+        }
+        _ => false,
+    };
+    if !ui_ok {
+        warn.push("ui_color should be #RRGGBB or empty. Using theme color.".into());
+        data.insert("ui_color".into(), json!(""));
+    }
+
+    let rate_value = data
+        .get("capture_fps")
+        .cloned()
+        .unwrap_or(json!(DEFAULT_CAPTURE_FPS));
+    let rate_ok = match &rate_value {
+        Value::Number(n) => n.as_i64().filter(|i| CAPTURE_RATES.contains(i)).is_some(),
+        _ => false,
+    };
+    if !rate_ok {
+        warn.push(format!(
+            "capture_fps must be one of {}. Using {DEFAULT_CAPTURE_FPS}.",
+            CAPTURE_RATES
+                .iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        data.insert("capture_fps".into(), json!(DEFAULT_CAPTURE_FPS));
+    }
+
+    for (key, lo, hi) in RANGES
+        .iter()
+        .copied()
+        .chain(std::iter::once(WATCHDOG_RANGE))
+    {
+        let default = DEFAULTS.get(key).and_then(Value::as_i64).unwrap_or(lo);
+        let raw = as_i64_py(data.get(key)).unwrap_or(default);
+        let fixed = raw.clamp(lo, hi);
+        if fixed != raw {
+            warn.push(format!("{key}={raw} out of range {lo}..{hi} -> {fixed}"));
+        }
+        data.insert(key.to_string(), json!(fixed));
+    }
+    {
+        let (key, lo, hi) = FLOAT_RANGE;
+        let default = DEFAULTS.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+        let raw = as_f64_py(data.get(key)).unwrap_or(default);
+        let fixed = raw.clamp(lo, hi);
+        if (fixed - raw).abs() > f64::EPSILON {
+            warn.push(format!("{key}={raw} out of range {lo}..{hi} -> {fixed}"));
+        }
+        data.insert(key.to_string(), Value::from(fixed));
+    }
+
+    if matches!(
+        data.get("mouse_report_len").and_then(Value::as_i64),
+        Some(1) | Some(2)
+    ) {
+        warn.push("mouse_report_len expects 0 or 3..15. Automatic detection selected.".into());
+        data.insert("mouse_report_len".into(), json!(0));
+    }
+
+    for key in BOOL_KEYS {
+        let present = data.contains_key(key);
+        let value = data.get(key).and_then(as_bool_py);
+        let bool_value = match value {
+            Some(v) => v,
+            None => {
+                if key == "dry_run" && present {
+                    warn.push("invalid dry_run value; controller output is disabled".into());
+                    true
+                } else {
+                    default_bool(key)
+                }
+            }
+        };
+        data.insert(key.to_string(), Value::Bool(bool_value));
+    }
+
+    for key in STR_KEYS {
+        let raw = data
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| DEFAULTS.get(key).cloned().unwrap_or(Value::Null));
+        let val = numeric_string(&raw).or_else(|| raw.as_str().map(str::to_string));
+        let good = val.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        match good {
+            Some(text) => {
+                data.insert(key.to_string(), Value::String(text.to_string()));
+            }
+            None => {
+                warn.push(format!(
+                    "{key}={raw:?} is not a usable string -> using {:?}",
+                    default_str(key)
+                ));
+                data.insert(key.to_string(), Value::String(default_str(key)));
+            }
+        }
+    }
+
+    for key in OPTIONAL_STR_KEYS {
+        let raw = data
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| DEFAULTS.get(key).cloned().unwrap_or(Value::Null));
+        let val = numeric_string(&raw).or_else(|| raw.as_str().map(str::to_string));
+        let out = val
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|| default_str(key));
+        data.insert(key.to_string(), Value::String(out));
+    }
+
+    let mut vid = hexint(data.get("hid_vid"), DEFAULT_VID as i64);
+    let mut pid = hexint(data.get("hid_pid"), DEFAULT_PID as i64);
+    if !(0..=0xFFFF).contains(&vid) {
+        warn.push(format!(
+            "hid_vid={:?} out of range -> 0x{DEFAULT_VID:04X}",
+            data.get("hid_vid")
+        ));
+        vid = DEFAULT_VID as i64;
+    }
+    if !(0..=0xFFFF).contains(&pid) {
+        warn.push(format!(
+            "hid_pid={:?} out of range -> 0x{DEFAULT_PID:04X}",
+            data.get("hid_pid")
+        ));
+        pid = DEFAULT_PID as i64;
+    }
+    data.insert("hid_vid".into(), json!(format!("0x{vid:04X}")));
+    data.insert("hid_pid".into(), json!(format!("0x{pid:04X}")));
+
+    let auth_missing = match data.get("auth_key") {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) => s.is_empty(),
+        _ => false,
+    };
+    if auth_missing {
+        warn.push("auth_key missing -> using the default; it must match AUTH_KEY in firmware/platformio.ini (reflash if you change it)".into());
+        data.insert(
+            "auth_key".into(),
+            json!(format!("0x{DEFAULT_AUTH_KEY:08X}")),
+        );
+    } else {
+        let mut key = hexint(data.get("auth_key"), DEFAULT_AUTH_KEY as i64);
+        if !(0..=0xFFFF_FFFF).contains(&key) {
+            warn.push("auth_key out of range -> default".into());
+            key = DEFAULT_AUTH_KEY as i64;
+        }
+        data.insert("auth_key".into(), json!(format!("0x{key:08X}")));
+    }
+    if data.contains_key("xor_key") {
+        warn.push("xor_key is obsolete (protocol v2 uses auth_key) - the board must be reflashed with the v2 firmware".into());
+        data.remove("xor_key");
+    }
+
+    let min_gap = data
+        .get("noise_min_gap_ms")
+        .and_then(Value::as_i64)
+        .unwrap_or(120);
+    let max_gap = data
+        .get("noise_max_gap_ms")
+        .and_then(Value::as_i64)
+        .unwrap_or(600);
+    if max_gap < min_gap {
+        warn.push("noise_max_gap_ms < noise_min_gap_ms -> swapped".into());
+        data.insert("noise_min_gap_ms".into(), json!(max_gap));
+        data.insert("noise_max_gap_ms".into(), json!(min_gap));
+    }
+
+    for (lo_key, hi_key) in TIMING_PAIRS {
+        let lo = data.get(lo_key).and_then(Value::as_i64).unwrap_or(1);
+        let hi = data.get(hi_key).and_then(Value::as_i64).unwrap_or(1);
+        if hi <= lo {
+            warn.push(format!("{hi_key}={hi} <= {lo_key}={lo} -> {}", lo + 1));
+            data.insert(hi_key.to_string(), json!(lo + 1));
+        }
+    }
+
+    let level = py_str_value(
+        data.get("log_level")
+            .unwrap_or(&json!(DEFAULTS["log_level"])),
+    )
+    .trim()
+    .to_uppercase();
+    let level = if LOG_LEVELS.contains(&level.as_str()) {
+        level
+    } else {
+        warn.push(format!("log_level={:?} -> INFO", data.get("log_level")));
+        "INFO".to_string()
+    };
+    data.insert("log_level".into(), Value::String(level));
+
+    let keys: Vec<String> = data.keys().cloned().collect();
+    for key in keys {
+        if !DEFAULTS.contains_key(&key)
+            && !INTERNAL_KEYS.contains(&key.as_str())
+            && !RETIRED_KEYS.contains(&key.as_str())
+        {
+            warn.push(format!("unknown config key {key:?} (ignored)"));
+        }
+    }
+    warn
+}
+
+/// Read bytes with the original short retry window for Windows sharing conflicts.
+pub fn read_file(path: &Path) -> io::Result<Vec<u8>> {
+    let delays = [10u64, 20, 30, 40, 50];
+    for (i, delay) in delays.iter().enumerate() {
+        match fs::read(path) {
+            Ok(bytes) => return Ok(bytes),
+            Err(error)
+                if error.kind() == io::ErrorKind::PermissionDenied && i + 1 < delays.len() =>
+            {
+                std::thread::sleep(Duration::from_millis(*delay));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    fs::read(path)
+}
+
+/// Decode config bytes, optionally leaving auth_key_protected untouched.
+pub fn decode_config(content: &[u8], encrypted: bool) -> Result<Map<String, Value>, ConfigError> {
+    let text = std::str::from_utf8(content)
+        .map_err(|e| ConfigError::Invalid(format!("invalid UTF-8: {e}")))?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let value: Value = serde_json::from_str(text)
+        .map_err(|e| ConfigError::Invalid(format!("invalid JSON: {e}")))?;
+    let mut map = match value {
+        Value::Object(map) => map,
+        _ => return Err(ConfigError::Invalid("top level is not an object".into())),
+    };
+    if !encrypted && map.contains_key(profile_secrets::FIELD) {
+        if map.contains_key("auth_key") {
+            return Err(ConfigError::Invalid("Conflicting controller keys.".into()));
+        }
+        let token_value = map.remove(profile_secrets::FIELD).unwrap();
+        let token = token_value
+            .as_str()
+            .ok_or_else(|| ConfigError::Invalid("Invalid protected profile.".into()))?;
+        let key = profile_secrets::unprotect(token)?;
+        map.insert("auth_key".into(), Value::String(key));
+    }
+    Ok(map)
+}
+
+/// True when a JSON document has an auth_key_protected field (without unprotecting it).
+pub fn is_protected(content: &[u8]) -> bool {
+    decode_config(content, true)
+        .map(|m| m.contains_key(profile_secrets::FIELD))
+        .unwrap_or(false)
+}
+
+/// Encode config as Python json.dumps(indent=4, ensure_ascii=False) + newline.
+pub fn encode_config(data: &Map<String, Value>, protected: bool) -> Result<Vec<u8>, ConfigError> {
+    let mut out = data.clone();
+    if protected {
+        let key_value = out
+            .remove("auth_key")
+            .ok_or_else(|| ConfigError::Invalid("Missing controller key for protection.".into()))?;
+        let key = key_value
+            .as_str()
+            .ok_or_else(|| ConfigError::Invalid("Invalid controller key.".into()))?;
+        out.insert(
+            profile_secrets::FIELD.into(),
+            Value::String(profile_secrets::protect(key)?),
+        );
+    }
+    let mut buffer = Vec::new();
+    {
+        let formatter = serde_json::ser::PrettyFormatter::with_indent(b"    ");
+        let mut serializer = serde_json::Serializer::with_formatter(&mut buffer, formatter);
+        out.serialize(&mut serializer)
+            .map_err(|e| ConfigError::Invalid(format!("cannot encode profile: {e}")))?;
+    }
+    buffer.push(b'\n');
+    Ok(buffer)
+}
+
+fn normalized_profile_path(path: &Path) -> String {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    let resolved = match fs::canonicalize(&absolute) {
+        Ok(p) => p,
+        Err(_) => match (absolute.parent(), absolute.file_name()) {
+            (Some(parent), Some(name)) => fs::canonicalize(parent)
+                .unwrap_or_else(|_| parent.to_path_buf())
+                .join(name),
+            _ => absolute,
+        },
+    };
+    let text = resolved.to_string_lossy();
+    let text = text.strip_prefix("\\\\?\\").unwrap_or(&text);
+    text.replace('/', "\\").to_lowercase()
+}
+
+/// One writer per profile path, cross-process on Windows (same name pattern as
+/// the Python implementation so an old instance and the new one cooperate).
+pub struct ProfileLock {
+    #[cfg(windows)]
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    #[cfg(not(windows))]
+    _marker: (),
+}
+
+#[cfg(not(windows))]
+use std::sync::Mutex;
+#[cfg(not(windows))]
+static FALLBACK_LOCK: Mutex<()> = Mutex::new(());
+
+impl ProfileLock {
+    pub fn acquire(path: &Path) -> Result<Self, ConfigError> {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Foundation::CloseHandle;
+            use windows_sys::Win32::System::Threading::{
+                CreateMutexW, ReleaseMutex, WaitForSingleObject,
+            };
+            let key = normalized_profile_path(path);
+            let digest = hex::encode(Sha256::digest(key.as_bytes()));
+            let name: Vec<u16> = format!("Global\\pupue-config-{digest}")
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+            if handle.is_null() {
+                return Err(ConfigError::Lock(format!(
+                    "cannot create profile lock for {}",
+                    path.display()
+                )));
+            }
+            let result = unsafe { WaitForSingleObject(handle, 10_000) };
+            if result == 0x102 {
+                unsafe {
+                    ReleaseMutex(handle);
+                    CloseHandle(handle);
+                }
+                return Err(ConfigError::Lock(format!(
+                    "another writer still holds {}",
+                    path.display()
+                )));
+            }
+            if result != 0 && result != 0x80 {
+                unsafe {
+                    CloseHandle(handle);
+                }
+                return Err(ConfigError::Lock(format!(
+                    "cannot wait for profile lock for {}",
+                    path.display()
+                )));
+            }
+            Ok(Self { handle })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = path;
+            Ok(Self { _marker: () })
+        }
+    }
+}
+
+impl Drop for ProfileLock {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::Foundation::CloseHandle;
+            use windows_sys::Win32::System::Threading::ReleaseMutex;
+            ReleaseMutex(self.handle);
+            CloseHandle(self.handle);
+        }
+    }
+}
+
+/// Atomically replace a file after fsyncing a same-directory temporary file.
+pub fn replace_file(path: &Path, content: &[u8]) -> Result<(), ConfigError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !parent.exists() {
+        fs::create_dir_all(parent)?;
+    }
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "profile".into());
+    let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp = parent.join(format!(".{file_name}.{}.{unique}.tmp", std::process::id()));
+    let result = (|| -> Result<(), ConfigError> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        drop(file);
+        for attempt in 0..6u64 {
+            match fs::rename(&temp, path) {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    let transient = error.kind() == io::ErrorKind::PermissionDenied
+                        || matches!(error.raw_os_error(), Some(5 | 32 | 33));
+                    if attempt == 5 || !transient {
+                        return Err(ConfigError::Io(error));
+                    }
+                    std::thread::sleep(Duration::from_millis(10 * (attempt + 1)));
+                }
+            }
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+pub fn write_profile(
+    path: &Path,
+    content: &[u8],
+    previous: Option<&[u8]>,
+) -> Result<(), ConfigError> {
+    if let Some(previous) = previous {
+        replace_file(&with_suffix(path, ".bak"), previous)?;
+        if previous != content {
+            let _ = crate::profile_history::archive(path, previous);
+        }
+    }
+    replace_file(path, content)
+}
+
+/// Merge a partial edit with the current revision under one writer lock.
+pub fn update_profile_fields(path: &Path, fields: &Map<String, Value>) -> Result<(), ConfigError> {
+    if fields
+        .keys()
+        .any(|k| k == "schema_version" || !DEFAULTS.contains_key(k))
+    {
+        return Err(ConfigError::Invalid("Unsupported profile setting.".into()));
+    }
+    let _lock = ProfileLock::acquire(path)?;
+    let previous = read_file(path)?;
+    let stored = decode_config(&previous, false)?;
+    let mut updated = stored.clone();
+    for (key, value) in fields {
+        updated.insert(key.clone(), value.clone());
+    }
+    if stored.contains_key(integrity::SEAL_FIELD) {
+        let mut normalized = defaults();
+        normalized.extend(stored.clone());
+        let _ = validate(&mut normalized);
+        if !integrity::check(&normalized).0 {
+            return Err(ConfigError::Invalid("profile seal did not match".into()));
+        }
+        let mut next = normalized;
+        for (k, v) in fields {
+            next.insert(k.clone(), v.clone());
+        }
+        let _ = validate(&mut next);
+        if let Some(Value::String(seal)) = integrity::seal(&next).get(integrity::SEAL_FIELD) {
+            updated.insert(integrity::SEAL_FIELD.into(), Value::String(seal.clone()));
+        }
+    }
+    if fields.iter().all(|(k, v)| stored.get(k) == Some(v)) {
+        return Ok(());
+    }
+    let protected = is_protected(&previous);
+    let content = encode_config(&updated, protected)?;
+    write_profile(path, &content, Some(&previous))
+}
+
+pub fn update_profile_field(path: &Path, key: &str, value: Value) -> Result<(), ConfigError> {
+    let mut fields = Map::new();
+    fields.insert(key.to_string(), value);
+    update_profile_fields(path, &fields)
+}
+
+/// Validate and migrate a profile to an integrity seal plus DPAPI protection.
+pub fn protect_profile(path: &Path) -> Result<(), ConfigError> {
+    let _lock = ProfileLock::acquire(path)?;
+    let previous = read_file(path)?;
+    let raw = decode_config(&previous, false)?;
+    let mut data = defaults();
+    data.extend(raw.clone());
+    let warnings = validate(&mut data);
+    if !warnings.is_empty()
+        || (raw.contains_key(integrity::SEAL_FIELD) && !integrity::check(&data).0)
+    {
+        return Err(ConfigError::Invalid(
+            "Review and validate the primary profile before migration.".into(),
+        ));
+    }
+    let sealed = integrity::seal(&data);
+    let content = encode_config(&sealed, true)?;
+    if decode_config(&content, false)? != sealed {
+        return Err(ConfigError::Invalid(
+            "Profile encryption round trip failed.".into(),
+        ));
+    }
+    let mut prior_data = raw;
+    prior_data.insert(
+        "auth_key".into(),
+        data.get("auth_key").cloned().unwrap_or(Value::Null),
+    );
+    let prior = encode_config(&prior_data, true)?;
+    write_profile(path, &content, Some(&prior))
+}
+
+/// Read + validate config; never raises: defaults on a broken file.
+pub fn load(path: &Path, warn_cb: &mut dyn FnMut(&str)) -> Config {
+    let mut data = defaults();
+    let mut source_ok = false;
+    let mut protected = false;
+    let primary = read_file(path);
+    match &primary {
+        Ok(content) => {
+            protected = is_protected(content);
+            match decode_config(content, false) {
+                Ok(obj) => {
+                    data.extend(obj);
+                    source_ok = true;
+                }
+                Err(error) => {
+                    load_backup(
+                        path,
+                        &mut data,
+                        &mut source_ok,
+                        &mut protected,
+                        &error.to_string(),
+                        warn_cb,
+                        true,
+                    );
+                }
+            }
+        }
+        Err(error) => {
+            load_backup(
+                path,
+                &mut data,
+                &mut source_ok,
+                &mut protected,
+                &error.to_string(),
+                warn_cb,
+                error.kind() != io::ErrorKind::NotFound,
+            );
+        }
+    }
+    let mut cfg = Config {
+        path: path.to_path_buf(),
+        data,
+        source_ok,
+        profile_restricted: false,
+        protected,
+    };
+    for warning in cfg.normalize() {
+        warn_cb(&warning);
+    }
+    cfg
+}
+
+fn load_backup(
+    path: &Path,
+    data: &mut Map<String, Value>,
+    source_ok: &mut bool,
+    protected: &mut bool,
+    main_error: &str,
+    warn_cb: &mut dyn FnMut(&str),
+    main_was_serious: bool,
+) {
+    let backup = with_suffix(path, ".bak");
+    match read_file(&backup) {
+        Ok(bytes) => {
+            let prot = is_protected(&bytes);
+            match decode_config(&bytes, false) {
+                Ok(obj) => {
+                    *protected |= prot;
+                    data.extend(obj);
+                    warn_cb(&format!(
+                        "{}: {} -> loaded last-good backup",
+                        path.display(),
+                        main_error
+                    ));
+                }
+                Err(error) => {
+                    warn_cb(&format!(
+                        "{}: {}; backup also failed: {} -> defaults used",
+                        path.display(),
+                        main_error,
+                        error
+                    ));
+                }
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if main_was_serious {
+                warn_cb(&format!(
+                    "{}: {} -> defaults used",
+                    path.display(),
+                    main_error
+                ));
+            }
+        }
+        Err(error) => {
+            warn_cb(&format!(
+                "{}: {}; backup also failed: {} -> defaults used",
+                path.display(),
+                main_error,
+                error
+            ));
+        }
+    }
+    *source_ok = false;
+}
+
+/// Detect external modifications (mtime + size) for live profile reload.
+pub struct ConfigWatch {
+    path: PathBuf,
+    stamp: (Option<SystemTime>, u64),
+}
+
+impl ConfigWatch {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
+        let stamp = Self::read_stamp(&path);
+        Self { path, stamp }
+    }
+
+    fn read_stamp(path: &Path) -> (Option<SystemTime>, u64) {
+        match fs::metadata(path) {
+            Ok(meta) => (meta.modified().ok(), meta.len()),
+            Err(_) => (None, 0),
+        }
+    }
+
+    pub fn changed(&self) -> bool {
+        Self::read_stamp(&self.path) != self.stamp
+    }
+
+    pub fn ack(&mut self) {
+        self.stamp = Self::read_stamp(&self.path);
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// One-click stealth settings (board owns the gate and timing).
+pub fn apply_profile(
+    data: &Map<String, Value>,
+    name: &str,
+) -> Result<(Map<String, Value>, Vec<(String, Value, Value)>), ConfigError> {
+    if name != "stealth" {
+        return Err(ConfigError::Invalid(format!("unknown profile {name:?}")));
+    }
+    let mut out = data.clone();
+    let mut changed = Vec::new();
+    for (key, value) in [
+        ("board_trigger", json!(true)),
+        ("trigger_ttl_ms", json!(300)),
+        ("always_enabled", json!(false)),
+        ("dry_run", json!(false)),
+        ("max_clicks_per_sec", json!(20)),
+        ("log_to_file", json!(false)),
+        ("noise_enabled", json!(false)),
+        ("disarm_on_resolution_change", json!(true)),
+    ] {
+        let old = out.get(key).cloned().unwrap_or(Value::Null);
+        if old != value {
+            changed.push((key.to_string(), old, value.clone()));
+        }
+        out.insert(key.to_string(), value);
+    }
+    Ok((out, changed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    fn tmp_config(data: Option<Value>, raw: Option<&str>) -> (tempfile::TempDir, PathBuf) {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        if let Some(raw) = raw {
+            fs::write(&path, raw).unwrap();
+        } else if let Some(data) = data {
+            fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+        }
+        (dir, path)
+    }
+
+    #[test]
+    fn defaults_are_stable_and_clean() {
+        let mut data = defaults();
+        assert_eq!(data.get("trigger_mode").unwrap(), "edge");
+        assert_eq!(data.get("color").unwrap(), &json!([250, 100, 250]));
+        let warnings = validate(&mut data);
+        assert!(warnings.is_empty(), "defaults warn: {warnings:?}");
+        let d1 = data.clone();
+        data.get_mut("color").unwrap();
+        assert_eq!(defaults()["color"], d1["color"]);
+    }
+
+    #[test]
+    fn validate_clamps_and_normalizes() {
+        let mut data = defaults();
+        data.extend(json!({
+            "trigger_mode": "HOLD", "capture_backend": "DXGI", "zone": 0, "poll_ms": 0,
+            "auth_key": "0xDEADBEEF", "xor_key": 300, "max_clicks_per_sec": 9999,
+            "click_pause_chance": 2.0, "color_tolerance": -5, "log_level": "nope",
+            "hid_vid": 4152, "hid_pid": "bogus", "delay_min_ms": 30, "delay_max_ms": 10,
+            "hold_min_ms": 0, "hold_max_ms": 0, "noise_min_gap_ms": 900, "noise_max_gap_ms": 100,
+            "toggle_key": "   ", "always_enabled": "yes", "noise_enabled": "no", "dry_run": 1,
+            "color": "250, 100, 250"
+        }).as_object().unwrap().clone());
+        let warnings = validate(&mut data);
+        assert_eq!(data["trigger_mode"], "hold");
+        assert_eq!(data["capture_backend"], "mss");
+        assert_eq!(data["zone"], 1);
+        assert_eq!(data["max_clicks_per_sec"], 40);
+        assert_eq!(data["auth_key"], "0xDEADBEEF");
+        assert!(!data.contains_key("xor_key"));
+        assert_eq!(data["poll_ms"], 1);
+        assert_eq!(data["click_pause_chance"], 1.0);
+        assert_eq!(data["color_tolerance"], 0);
+        assert_eq!(data["log_level"], "INFO");
+        assert_eq!(data["hid_vid"], "0x1038");
+        assert_eq!(data["hid_pid"], "0x1820");
+        assert_eq!(data["delay_max_ms"], 31);
+        assert_eq!(data["hold_min_ms"], 1);
+        assert_eq!(data["hold_max_ms"], 2);
+        assert_eq!(data["noise_min_gap_ms"], 100);
+        assert_eq!(data["noise_max_gap_ms"], 900);
+        assert_eq!(data["toggle_key"], "");
+        assert_eq!(data["always_enabled"], true);
+        assert_eq!(data["noise_enabled"], false);
+        assert_eq!(data["dry_run"], true);
+        assert_eq!(data["color"], json!([250, 100, 250]));
+        assert!(warnings.len() >= 10, "{warnings:?}");
+    }
+
+    #[test]
+    fn nonfinite_and_invalid_values_use_defaults() {
+        let mut data = json!({"color": "inf,0,0", "click_pause_chance": "nan", "zone": 1e300, "log_to_file": null}).as_object().unwrap().clone();
+        let _ = validate(&mut data);
+        assert_eq!(data["color"], json!([250, 100, 250]));
+        assert_eq!(data["click_pause_chance"], 0.06);
+        assert_eq!(data["zone"], 4096);
+        assert_eq!(data["log_to_file"], false);
+    }
+
+    #[test]
+    fn parse_color_cases() {
+        let d = [9, 9, 9];
+        assert_eq!(parse_color(Some(&json!("#ff0080")), d), [255, 0, 128]);
+        assert_eq!(parse_color(Some(&json!("#f0a")), d), [255, 0, 170]);
+        assert_eq!(parse_color(Some(&json!([1, 2, 3])), d), [1, 2, 3]);
+        assert_eq!(
+            parse_color(Some(&json!(["4.9", "5.1", "6.0"])), d),
+            [4, 5, 6]
+        );
+        assert_eq!(parse_color(Some(&json!([-5, 300, 7])), d), [0, 255, 7]);
+        assert_eq!(parse_color(Some(&json!("nope")), d), d);
+        assert_eq!(parse_color(Some(&json!([1, 2])), d), d);
+    }
+
+    #[test]
+    fn gate_and_scalar_accessors() {
+        let mk = |data: Value| Config::new("x", data.as_object().unwrap().clone());
+        assert_eq!(mk(json!({"gate_button":"1"})).gate_button(), "0x01");
+        assert_eq!(mk(json!({"gate_button":"6"})).gate_button(), "0x06");
+        assert_eq!(mk(json!({"gate_button":"off"})).gate_button(), "none");
+        assert_eq!(mk(json!({"gate_button":"disabled"})).gate_button(), "none");
+        assert_eq!(mk(json!({"gate_button":"0x06"})).gate_button(), "0x06");
+        assert_eq!(mk(json!({"gate_button":"lalt"})).gate_button(), "lalt");
+        assert_eq!(mk(json!({"gate_button":"??"})).gate_button(), "xbutton2");
+        assert_eq!(
+            mk(json!({"expected_build":"0x1234"})).expected_build(),
+            0x1234
+        );
+        assert_eq!(mk(json!({"expected_build":""})).expected_build(), 0);
+        assert_eq!(mk(json!({})).monitor(), 1);
+        assert_eq!(mk(json!({"monitor":"2"})).monitor(), 2);
+        assert_eq!(
+            mk(json!({"zone_offset_x":"12","zone_offset_y":"-4"})).zone_offset(),
+            (12, -4)
+        );
+        assert_eq!(mk(json!({"auth_key":"nope"})).auth_key(), DEFAULT_AUTH_KEY);
+        assert_eq!(mk(json!({})).max_clicks_per_sec(), 12);
+        assert_eq!(
+            mk(json!({"zone_width":5,"zone_height":8})).zone_px(true),
+            (5, 8)
+        );
+        assert_eq!(mk(json!({})).zone_px(true), (5, 10));
+        assert_eq!(mk(json!({"zone":5})).zone_px(false), (10, 10));
+    }
+
+    #[test]
+    fn save_reload_and_backup_recovery() {
+        let (_d, path) = tmp_config(Some(json!({"zone": 7})), None);
+        let mut cfg = load(&path, &mut |_| {});
+        cfg.data.insert("zone".into(), json!(11));
+        cfg.data.insert("click_pause_chance".into(), json!(0.75));
+        assert!(cfg.save().unwrap().is_some());
+        assert!(!path.with_file_name("config.json.tmp").exists());
+        let again = load(&path, &mut |_| {});
+        assert_eq!(again.get_i64("zone"), Some(11));
+        assert_eq!(again.get_f64("click_pause_chance"), Some(0.75));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("    \"zone\": 11"));
+
+        let (_d2, p2) = tmp_config(None, Some("{ not json"));
+        let mut warns = Vec::new();
+        let mut cfg = load(&p2, &mut |w| warns.push(w.to_string()));
+        assert_eq!(cfg.get_i64("zone"), Some(5));
+        assert!(!warns.is_empty());
+        assert!(!cfg.source_ok);
+
+        // Primary missing, backup available.
+        let dir = tempdir().unwrap();
+        let p3 = dir.path().join("config.json");
+        fs::write(
+            dir.path().join("config.json.bak"),
+            r#"{"zone":23,"dry_run":true}"#,
+        )
+        .unwrap();
+        let cfg = load(&p3, &mut |_| {});
+        assert_eq!(cfg.get_i64("zone"), Some(23));
+        assert!(!cfg.source_ok);
+    }
+
+    #[test]
+    fn sealed_config_round_trip() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let mut data = defaults();
+        data.insert("zone".into(), json!(9));
+        data = integrity::seal(&data);
+        fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+        let mut cfg = load(&path, &mut |_| {});
+        assert!(cfg.source_ok);
+        assert!(integrity::check(&cfg.data).0);
+        cfg.data.insert("zone".into(), json!(7));
+        cfg.save().unwrap();
+        let on_disk = decode_config(&fs::read(&path).unwrap(), false).unwrap();
+        assert!(integrity::check(&on_disk).0);
+        assert_eq!(on_disk["zone"], 7);
+        // External edit breaks the seal.
+        let mut on_disk = on_disk;
+        on_disk.insert("color".into(), json!([10, 20, 30]));
+        fs::write(&path, serde_json::to_vec(&on_disk).unwrap()).unwrap();
+        let reloaded = decode_config(&fs::read(&path).unwrap(), false).unwrap();
+        assert!(!integrity::check(&reloaded).0);
+    }
+
+    #[test]
+    fn update_profile_field_preserves_seal() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let mut data = defaults();
+        data = integrity::seal(&data);
+        fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+        update_profile_field(&path, "zone", json!(12)).unwrap();
+        let on_disk = decode_config(&fs::read(&path).unwrap(), false).unwrap();
+        assert_eq!(on_disk["zone"], 12);
+        assert!(integrity::check(&on_disk).0);
+        assert!(update_profile_field(&path, "not_a_setting", json!(1)).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn protect_profile_round_trip() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let data = defaults();
+        fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+        protect_profile(&path).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert!(is_protected(&bytes));
+        let raw_text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(!raw_text.contains("\"auth_key\":"));
+        let loaded = load(&path, &mut |_| {});
+        assert!(loaded.source_ok);
+        assert!(loaded.protected);
+        assert_eq!(loaded.auth_key(), DEFAULT_AUTH_KEY);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn protected_mode_survives_corrupt_primary_fallback() {
+        // F-01 regression: a protected .bak selected after a corrupt primary
+        // must never cause the next save to write auth_key in clear text.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        fs::write(&path, serde_json::to_vec(&defaults()).unwrap()).unwrap();
+        protect_profile(&path).unwrap();
+        let protected_backup = fs::read(&path).unwrap();
+        let bak = PathBuf::from(format!("{}.bak", path.display()));
+        fs::write(&bak, &protected_backup).unwrap();
+        fs::write(&path, b"{broken").unwrap();
+
+        let mut cfg = load(&path, &mut |_| {});
+        assert!(!cfg.source_ok, "the corrupt primary is a restricted source");
+        assert!(cfg.protected, "DPAPI mode comes from the loaded backup");
+        assert_eq!(cfg.auth_key(), DEFAULT_AUTH_KEY);
+        cfg.set("zone", json!(7));
+        cfg.save().unwrap();
+
+        let bytes = fs::read(&path).unwrap();
+        assert!(
+            is_protected(&bytes),
+            "protection must not downgrade to clear text"
+        );
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            !text.contains("\"auth_key\":"),
+            "plaintext key leaked: {text}"
+        );
+        let again = decode_config(&bytes, false).unwrap();
+        assert_eq!(again["zone"], 7);
+    }
+}

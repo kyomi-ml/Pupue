@@ -1,0 +1,301 @@
+//! Command-line surface of Pupue, kept compatible with the Python 3.1.11 launcher.
+//!
+//! The original launcher used argparse with one mutually-exclusive group for
+//! every action-like flag. Clap expresses the same shape with an ArgGroup;
+//! the order in which the dispatcher evaluates actions follows the original.
+
+use std::path::PathBuf;
+
+use clap::{ArgGroup, Parser, ValueEnum};
+
+pub const ACTION_ARGS: &[&str] = &[
+    "selftest",
+    "hardware_lab",
+    "history",
+    "replay",
+    "usb_info",
+    "doctor",
+    "create_point",
+    "list_points",
+    "inspect_point",
+    "restore_point",
+    "recovery",
+    "rollback_app",
+    "repair_profile",
+    "check_update",
+    "flash",
+    "rollback_firmware",
+    "register_board",
+    "mouse_check",
+    "mouse_test",
+    "mouse_buttons_direct",
+    "mouse_bench",
+    "list_mice",
+    "compare_mouse_bench",
+    "record_board_health",
+    "power_compare",
+    "compare_reports",
+    "report_trends",
+    "profile_history",
+    "profile_diff",
+    "restore_profile",
+    "licenses",
+    "seal_config",
+    "protect_profile",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum MouseBenchMode {
+    Direct,
+    Board,
+}
+
+/// Pupue Simple terminal panel.
+#[derive(Debug, Parser, Default)]
+#[command(
+    name = "Pupue",
+    version,
+    about = "Pupue Simple terminal panel",
+    allow_external_subcommands = false,
+    disable_help_subcommand = true,
+    group = ArgGroup::new("action").multiple(false).args(ACTION_ARGS),
+)]
+pub struct Cli {
+    /// Use a specific configuration file.
+    #[arg(long, value_name = "CONFIG")]
+    pub config: Option<PathBuf>,
+
+    /// Observe the screen without opening a controller.
+    #[arg(long = "dry-run", visible_alias = "safe-mode")]
+    pub dry_run: bool,
+
+    /// Stop after the specified duration (seconds).
+    #[arg(long, value_parser = parse_seconds, value_name = "SECONDS")]
+    pub seconds: Option<f64>,
+
+    /// Connect to a board still running the legacy stock Leonardo image.
+    #[arg(long)]
+    pub stock: bool,
+
+    /// Run an offline self-test.
+    #[arg(long)]
+    pub selftest: bool,
+
+    /// Inspect idle controller and physical mouse for 30 s.
+    #[arg(long)]
+    pub hardware_lab: bool,
+
+    /// External seconds,volts CSV for Hardware Lab.
+    #[arg(long, value_name = "VOLTAGE")]
+    pub voltage: Option<PathBuf>,
+
+    /// List recorded sessions.
+    #[arg(long)]
+    pub history: bool,
+
+    /// Reconstruct a recorded session offline (default: latest).
+    #[arg(long, num_args = 0..=1, default_missing_value = "latest", value_name = "REPLAY")]
+    pub replay: Option<String>,
+
+    /// Show the bundled USB identity without opening a device.
+    #[arg(long)]
+    pub usb_info: bool,
+
+    /// Explain the last session and verify local files offline.
+    #[arg(long)]
+    pub doctor: bool,
+
+    /// Save a verified release, profile and firmware set.
+    #[arg(long)]
+    pub create_point: bool,
+
+    /// List saved local restore points.
+    #[arg(long)]
+    pub list_points: bool,
+
+    /// Verify the point and compare profile field names.
+    #[arg(long, value_name = "ID")]
+    pub inspect_point: Option<String>,
+
+    /// Recover to an unused directory.
+    #[arg(long, num_args = 2, value_names = ["ID", "NEW_FOLDER"])]
+    pub restore_point: Option<Vec<String>>,
+
+    /// Verify local recovery options.
+    #[arg(long)]
+    pub recovery: bool,
+
+    /// Restore a signed local application in a new folder.
+    #[arg(long, num_args = 2, value_names = ["VERSION", "NEW_FOLDER"])]
+    pub rollback_app: Option<Vec<String>>,
+
+    /// Restore a broken profile from a sealed protected backup.
+    #[arg(long)]
+    pub repair_profile: bool,
+
+    /// Check the local updates folder or one release directory.
+    #[arg(long, num_args = 0..=1, default_missing_value = "", value_name = "CHECK_UPDATE")]
+    pub check_update: Option<String>,
+
+    /// Open the built-in Leonardo flasher.
+    #[arg(long)]
+    pub flash: bool,
+
+    /// Restore an application backup on its original Leonardo.
+    #[arg(long, value_name = "BACKUP")]
+    pub rollback_firmware: Option<PathBuf>,
+
+    /// Register a standard Pupue Leonardo for recovery.
+    #[arg(long)]
+    pub register_board: bool,
+
+    /// Observe the board's physical mouse reports with output disabled.
+    #[arg(long)]
+    pub mouse_check: bool,
+
+    /// Check physical buttons and both wheel directions.
+    #[arg(long)]
+    pub mouse_test: bool,
+
+    /// Measure physical button holds and quick pairs on a direct USB mouse.
+    #[arg(long)]
+    pub mouse_buttons_direct: bool,
+
+    /// Record aggregate mouse report rates.
+    #[arg(long, value_enum, value_name = "MODE")]
+    pub mouse_bench: Option<MouseBenchMode>,
+
+    /// List direct Windows mouse inputs for a bench run.
+    #[arg(long)]
+    pub list_mice: bool,
+
+    /// Compare passive direct and USB Host Shield measurement reports.
+    #[arg(long, num_args = 2, value_names = ["DIRECT", "BOARD"])]
+    pub compare_mouse_bench: Option<Vec<PathBuf>>,
+
+    /// Record idle board counters (stock or explicit verified --config).
+    #[arg(long, value_name = "CSV")]
+    pub record_board_health: Option<PathBuf>,
+
+    /// Compare external voltage measurements with board disconnects.
+    #[arg(long, num_args = 2, value_names = ["VOLTAGE_CSV", "HEALTH_CSV"])]
+    pub power_compare: Option<Vec<PathBuf>>,
+
+    /// Compare latency in two local Pupue diagnostics reports.
+    #[arg(long, num_args = 2, value_names = ["BEFORE", "AFTER"])]
+    pub compare_reports: Option<Vec<PathBuf>>,
+
+    /// List latency trends in named reports or the last 20 saved runs.
+    #[arg(long, num_args = 0.., value_name = "REPORT")]
+    pub report_trends: Option<Vec<PathBuf>>,
+
+    /// List previous revisions of the selected profile.
+    #[arg(long)]
+    pub profile_history: bool,
+
+    /// Preview changes from restoring a profile revision.
+    #[arg(long, value_name = "REVISION")]
+    pub profile_diff: Option<String>,
+
+    /// Restore a verified revision of the selected profile.
+    #[arg(long, value_name = "REVISION")]
+    pub restore_profile: Option<String>,
+
+    /// Show bundled firmware tool notices.
+    #[arg(long)]
+    pub licenses: bool,
+
+    /// Seal the current profile against accidental changes.
+    #[arg(long)]
+    pub seal_config: bool,
+
+    /// Seal and protect the controller key for this Windows account using DPAPI.
+    #[arg(long)]
+    pub protect_profile: bool,
+
+    /// Direct input number from --list-mice.
+    #[arg(long, value_name = "DEVICE")]
+    pub mouse_device: Option<i32>,
+
+    /// Record the configured mouse polling rate with --mouse-bench.
+    #[arg(long, value_name = "HZ")]
+    pub configured_polling_hz: Option<u32>,
+
+    /// Internal compatibility flag.
+    #[arg(long, hide = true)]
+    pub simple: bool,
+}
+
+fn parse_seconds(value: &str) -> Result<f64, String> {
+    let duration: f64 = value
+        .parse()
+        .map_err(|_| "use a finite nonnegative duration".to_string())?;
+    if !duration.is_finite() || duration < 0.0 {
+        return Err("use a finite nonnegative duration".to_string());
+    }
+    Ok(duration)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn accepts_the_documented_examples() {
+        for argv in [
+            vec!["Pupue"],
+            vec!["Pupue", "--dry-run"],
+            vec!["Pupue", "--selftest"],
+            vec!["Pupue", "--flash"],
+            vec!["Pupue", "--mouse-check", "--seconds", "10"],
+            vec!["Pupue", "--mouse-test"],
+            vec!["Pupue", "--mouse-buttons-direct", "--mouse-device", "1"],
+            vec!["Pupue", "--compare-reports", "before.txt", "after.txt"],
+            vec!["Pupue", "--report-trends"],
+            vec![
+                "Pupue",
+                "--rollback-firmware",
+                r"C:\path\to\backup.pupue-fw.json",
+            ],
+            vec!["Pupue", "--licenses"],
+            vec!["Pupue", "--config", r"C:\path\to\config.json"],
+        ] {
+            Cli::try_parse_from(argv).expect("documented arguments must parse");
+        }
+    }
+
+    #[test]
+    fn action_flags_are_mutually_exclusive() {
+        assert!(Cli::try_parse_from(["Pupue", "--selftest", "--doctor"]).is_err());
+        assert!(Cli::try_parse_from(["Pupue", "--flash", "--history"]).is_err());
+        assert!(
+            Cli::try_parse_from(["Pupue", "--replay", "--mouse-check", "--seconds", "3"]).is_err()
+        );
+    }
+
+    #[test]
+    fn replay_and_optional_values_work() {
+        let cli = Cli::try_parse_from(["Pupue", "--replay"]).unwrap();
+        assert_eq!(cli.replay.as_deref(), Some("latest"));
+        let cli = Cli::try_parse_from(["Pupue", "--replay", "abc"]).unwrap();
+        assert_eq!(cli.replay.as_deref(), Some("abc"));
+        let cli = Cli::try_parse_from(["Pupue", "--report-trends"]).unwrap();
+        assert_eq!(cli.report_trends, Some(vec![]));
+        let cli = Cli::try_parse_from(["Pupue", "--check-update"]).unwrap();
+        assert_eq!(cli.check_update.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn rejects_negative_or_nonfinite_seconds() {
+        assert!(Cli::try_parse_from(["Pupue", "--seconds", "-1"]).is_err());
+        assert!(Cli::try_parse_from(["Pupue", "--seconds", "nan"]).is_err());
+        assert!(Cli::try_parse_from(["Pupue", "--seconds", "inf"]).is_err());
+        assert_eq!(
+            Cli::try_parse_from(["Pupue", "--seconds", "0"])
+                .unwrap()
+                .seconds,
+            Some(0.0)
+        );
+    }
+}

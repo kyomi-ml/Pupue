@@ -1,0 +1,107 @@
+//! Windows timer resolution helper (port of `core/wintimer.py`).
+//!
+//! Windows only guarantees a ~15.6 ms timer tick by default, so a 1 ms sleep
+//! in the capture loop really sleeps ~15 ms and a `poll_ms` of 2 cannot be
+//! honoured. `timeBeginPeriod(1)` asks the scheduler for 1 ms granularity for
+//! the lifetime of the process; [`end`] releases the request so the machine is
+//! left as it was found.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod, timeGetDevCaps, TIMECAPS};
+
+/// Whether this module currently owns a granted timer-period request.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The period passed to the matching `timeBeginPeriod` call.
+static ACTIVE_PERIOD_MS: AtomicU32 = AtomicU32::new(1);
+
+/// Ask Windows for `period_ms` timer granularity. Returns `true` when the
+/// request was granted.
+///
+/// Calling this while a request is already active is idempotent; asking for a
+/// different period retunes the outstanding request so [`end`] remains balanced.
+pub fn begin(period_ms: u32) -> bool {
+    let period = period_ms.max(1);
+    if ACTIVE.load(Ordering::SeqCst) {
+        if ACTIVE_PERIOD_MS.load(Ordering::SeqCst) == period {
+            return true;
+        }
+        end();
+    }
+    let rc = unsafe { timeBeginPeriod(period) };
+    if rc == 0 {
+        ACTIVE_PERIOD_MS.store(period, Ordering::SeqCst);
+        ACTIVE.store(true, Ordering::SeqCst);
+        true
+    } else {
+        false
+    }
+}
+
+/// Release the request made by [`begin`]. Safe to call when `begin` failed or
+/// was never called; a second `end` is a no-op.
+pub fn end() {
+    if ACTIVE.swap(false, Ordering::SeqCst) {
+        let period = ACTIVE_PERIOD_MS.swap(1, Ordering::SeqCst);
+        // The request is released even if the system reports an error; there
+        // is nothing else useful to do with a failed timeEndPeriod here.
+        unsafe {
+            let _ = timeEndPeriod(period);
+        }
+    }
+}
+
+/// True while a timer-period request is held by this module.
+pub fn active() -> bool {
+    ACTIVE.load(Ordering::SeqCst)
+}
+
+/// Smallest timer period the system can provide, in milliseconds (`None` when
+/// the query is unavailable).
+pub fn min_resolution_ms() -> Option<f64> {
+    unsafe {
+        let mut caps = TIMECAPS {
+            wPeriodMin: 0,
+            wPeriodMax: 0,
+        };
+        let rc = timeGetDevCaps(&mut caps, std::mem::size_of::<TIMECAPS>() as u32);
+        if rc == 0 {
+            Some(caps.wPeriodMin as f64)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn min_resolution_is_reported_on_windows() {
+        // A normal Windows install reports 1 ms; assert only the contract.
+        if let Some(min) = min_resolution_ms() {
+            assert!(min >= 1.0, "min resolution {min} ms is not plausible");
+        }
+    }
+
+    #[test]
+    fn begin_and_end_are_balanced_and_idempotent() {
+        // Keep any pre-existing request intact even if a parallel test owns one.
+        let was_active = active();
+        end();
+        assert!(!active(), "end() must leave the module inactive");
+        assert!(begin(1), "timeBeginPeriod(1) should succeed on Windows");
+        assert!(active());
+        assert!(begin(1), "begin(1) is idempotent while active");
+        assert!(begin(2), "retuning to another period should succeed");
+        assert_eq!(ACTIVE_PERIOD_MS.load(Ordering::SeqCst), 2);
+        end();
+        assert!(!active());
+        end(); // second end is a no-op
+        assert!(!active());
+        if was_active {
+            let _ = begin(1);
+        }
+    }
+}

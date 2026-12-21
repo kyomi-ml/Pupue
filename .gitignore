@@ -32,3 +32,12 @@ dist/
 # OS
 Thumbs.db
 .DS_Store
+# Rust rewrite / local build caches
+/target/
+/.cargo-home/
+/.build-probe/
+/.rewrite-work/
+
+# Old PyInstaller distribution kept locally (archive only)
+/legacy/dist-3.1.11/
+

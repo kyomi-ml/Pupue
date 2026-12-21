@@ -1,0 +1,80 @@
+﻿# Rust migration plan: Pupue (Python)
+
+1 package, 59 source files (13158 lines), 61 test files, 0 UI files, grouped into 5 units.
+
+| Ready | Caution | Blocked | Keep in source language |
+| ---: | ---: | ---: | ---: |
+| 3 | 2 | 0 | 0 |
+
+## Start here
+
+All candidate units are deferred. Resolve parse errors, export name collisions or blocked runtime boundaries before choosing a first port.
+
+## Why these picks, and what is left to decide
+
+- `core/`: Defer this unit until the checks below are resolved. Runtime wave 0. The import cycle includes `core/profiles/`, `core/runtime/`, `core/ui/`, `pupue.py`.
+  - `main` is defined twice. Rename one export. If they are in separate files, you can bridge a file alone.
+  - Trace one entry through the cycle and test that boundary before splitting it.
+  - Check for shared state on this path. Compare repeated calls and a fresh run.
+  - Check for time or randomness on this path. Pin those inputs before recording.
+  - Check concurrent access and verify ordering under repeated runs.
+  - Compare arguments after each call as well as the return value.
+  - Capture and compare stdout. Check constructor output separately from class replay.
+  - Imports it could not follow (aliases or virtual modules), so its dependencies may be incomplete: `.runtime` in `core/diagnostics.py`, `.runtime` in `core/doctor.py`, `.` in `core/runtime/journal.py`.
+  - No Rust crate is known for `hid`, `mss`: find one, or port them first.
+  - 81 of 203 exports cannot cross the bridge as declared: `bridge` keeps them in the original and says why.
+  - Look at `core/power_diagnostics.py:218`, `pupue.py:112`, `core/config.py:526`, `core/codec.py:445`, `core/hotkeys.py:127`.
+- `tools/`: Defer this unit until the checks below are resolved. Runtime wave 1. Check `core/` first.
+  - `main` is defined twice. Rename one export. If they are in separate files, you can bridge a file alone.
+  - Runtime dependency `core/`. Resolve the missing imports and check the dependency order again.
+  - Runtime dependency `core/`. Trace one entry through the cycle and test that boundary before splitting it.
+  - Check for shared state on this path. Compare repeated calls and a fresh run.
+  - Check for time or randomness on this path. Pin those inputs before recording.
+  - Runtime dependency `core/`. Check concurrent access and verify ordering under repeated runs.
+  - Runtime dependency `core/`. Compare arguments after each call as well as the return value.
+  - Runtime dependency `core/`. Capture and compare stdout. Check constructor output separately from class replay.
+  - No Rust crate is known for `pyinstaller`: find one, or port it first.
+  - 8 of 13 exports cannot cross the bridge as declared: `bridge` keeps them in the original and says why.
+  - Look at `tools/build_exe.py:72`, `tools/check_firmware.py:60`, `core/diagnostics.py`, `tools/build_exe.py:49`, `tools/build_exe.py:98`.
+
+## Order by package
+
+The full import wave includes type-only dependencies. Use the runtime plan under Start here for port order.
+
+### 1. root (`.`, portable, 61 test files)
+
+| Full import wave | Unit | Status | Lines | Readiness | Bridge | Main risks |
+| ---: | --- | --- | ---: | ---: | --- | --- |
+| 0 | `firmware/` | ready | 5 | 100 | PyO3 | - |
+| 0 | `_functest.py` | ready | 13 | 96 | PyO3 | String offsets and slicing (1); State outside the arguments (globals, environment) (2) |
+| 0 | `core/` | caution | 12421 | 0 | PyO3 | String offsets and slicing (162); Hash iteration order (43) |
+| 1 | `simple_trigger.py` | ready | 5 | 100 | PyO3 | - |
+| 1 | `tools/` | caution | 714 | 17 | PyO3 | String offsets and slicing (12); Hash iteration order (5) |
+
+## PyPI dependencies
+
+| Package | Units | Rust | Fit | Note |
+| --- | ---: | --- | --- | --- |
+| `hid` | 1 | ? | unknown |  |
+| `mss` | 1 | ? | unknown |  |
+| `pyinstaller` | 1 | ? | unknown |  |
+| `numpy` | 1 | ndarray | partial | Broadcasting and dtype rules differ; check numerics. |
+
+Fit is a judgement; no row here was tested. An input in a note shows one known difference, not every one.
+
+## Risk guide
+
+- **String offsets and slicing** (High): Rust slices strings at UTF-8 byte offsets that fall on character boundaries. Convert offsets from the source's indexing units as needed and test with non-ASCII text.
+- **Regex features the `regex` crate lacks** (High): Lookaround, backreferences and the `y` flag are not in the `regex` crate. Use `fancy-regex` for those patterns, or rewrite them, and test them on non-ASCII text: `\w`, `\b` and case-insensitive matching differ between engines even where a pattern compiles. JS `/i` without `u` never matches a non-ASCII letter to an ASCII one, Rust `(?i)` does (`ſ` matches `s`, the Kelvin sign `K` matches `k`): write `(?i-u)` or compare with `eq_ignore_ascii_case`.
+- **Regexes built at runtime** (High): Patterns come from data or config, in the original language's regex syntax. Rust regex syntax differs, so user-visible behavior can change. Pin it with tests on real patterns.
+- **Dynamic typing** (Medium): Values whose shape is checked at runtime need an explicit Rust enum or `serde_json::Value`.
+- **Exceptions** (Low): Represent source exceptions with `Result`. Preserve the original exception type and message when errors cross the bridge.
+- **Generators** (Medium): Lazy generators become iterators, or return a collected Vec across the bridge.
+- **Class inheritance** (Medium): Class hierarchies become traits plus composition; `instanceof` checks become enums.
+- **Number semantics** (Low): Python ints have no width: `&`, `|`, `^` and `>>` work on any size and read a negative number as two's complement with endless sign bits (`(1 << 70) | 1` is exact). A Rust integer has a fixed width: pick `i64`, `i128` or a bignum crate deliberately, and test negative values and values past 64 bits.
+- **Integer width and overflow** (Medium): Python ints never overflow; C, Go and Java ints wrap or are undefined on overflow. Pick i64, i128 or a bignum crate deliberately, and use wrapping_* where the source wraps.
+- **Division and modulo** (Medium): Python integer `//` and `%` floor toward negative infinity and the remainder takes the sign of the divisor. Rust `/` and `%` truncate. `div_euclid` and `rem_euclid` equal the floor forms only for a positive divisor (`7.div_euclid(-2)` is -3, Python's `7 // -2` is -4): write `q = a / b; if a % b != 0 && (a < 0) != (b < 0) { q - 1 }` and `r = a % b; if r != 0 && (r < 0) != (b < 0) { r + b }`, and record negative divisors. Floats floor too, but the formulas are for ints: `1.0 // 0.1` is 9.0 where `(1.0 / 0.1).floor()` is 10. A zero divisor raises ZeroDivisionError for ints and floats, where Rust panics for ints and gives an infinity or NaN for floats. Ints never overflow in Python, but `i64::MIN / -1` and `i64::MIN % -1` panic in Rust: use `checked_div` for the first and `wrapping_rem` for the second, whose answer is 0.
+- **Hash iteration order** (High): Set and map iteration order comes from the source language's hash function. A port cannot reproduce it: sort before output, or make the order part of the contract.
+- **Concurrency** (Medium): Threads, goroutines and locks need a design in Rust (channels, Send/Sync), not a line-by-line translation; keep concurrency in the caller where possible.
+- **Clock and random numbers** (Low): Results that depend on the time or on random numbers differ on every run, so a plain recording cannot pin them down. Record with `record --pin-clock` (TS/JS with the napi bridge, Python): `Date.now()`, `new Date()` and `Math.random` (`time.time`, `datetime.now` and `random`) then return fixed values during record, diff and gate, and the port reads the same ones from `src/port/pinned.rs` (`now_ms()`, `random()`, a documented mulberry32). Or pass the time and the seed in as parameters.
+- **State outside the arguments (globals, environment)** (Medium): A function that reads or changes a module, package or global variable, or reads the environment, does not depend on its arguments alone: a port owns a second copy of the variable (other code of the source module no longer sees its changes) and a recording holds this machine's value. `bridge` keeps such an export in the source language; port it together with the state, or pass the state in as a parameter.

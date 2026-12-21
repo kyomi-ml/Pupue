@@ -1,0 +1,285 @@
+//! Recovery of sealed profiles and verified local application archives.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use chrono::Local;
+use serde_json::{json, Value};
+
+use crate::config;
+use crate::integrity;
+use crate::profile_history;
+use crate::release;
+
+fn is_protected_valid(content: &[u8]) -> bool {
+    if !config::is_protected(content) {
+        return false;
+    }
+    let Ok(map) = config::decode_config(content, false) else {
+        return false;
+    };
+    let mut data = config::defaults();
+    data.extend(map);
+    let warnings = config::validate(&mut data);
+    if !warnings.is_empty() {
+        return false;
+    }
+    match data.get(integrity::SEAL_FIELD).and_then(Value::as_str) {
+        Some(seal) if seal.starts_with("v3:") || seal.starts_with("v4:") => {
+            integrity::check(&data).0
+        }
+        _ => false,
+    }
+}
+
+fn candidate_content(path: &Path) -> Option<Vec<u8>> {
+    let suffix_last_good =
+        path.with_file_name(format!("{}.last-good", path.file_name()?.to_string_lossy()));
+    let suffix_bak = path.with_file_name(format!("{}.bak", path.file_name()?.to_string_lossy()));
+    for file in [suffix_last_good, suffix_bak] {
+        if let Ok(meta) = fs::symlink_metadata(&file) {
+            if !meta.file_type().is_symlink() && meta.len() <= 1024 * 1024 {
+                if let Ok(bytes) = config::read_file(&file) {
+                    if is_protected_valid(&bytes) {
+                        return Some(bytes);
+                    }
+                }
+            }
+        }
+    }
+    for revision in profile_history::revisions(path)
+        .into_iter()
+        .take(profile_history::HISTORY_LIMIT)
+    {
+        if let Ok((bytes, _)) = profile_history::selected(path, &revision.id) {
+            if is_protected_valid(&bytes) {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
+fn last_good(path: &Path) -> Option<Vec<u8>> {
+    candidate_content(path)
+}
+
+/// Keep the original encrypted bytes, including when .bak predates v3.
+pub fn remember(profile: &Path) -> bool {
+    let path = profile.to_path_buf();
+    let Ok(meta) = fs::symlink_metadata(&path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return false;
+    }
+    let Ok(_lock) = config::ProfileLock::acquire(&path) else {
+        return false;
+    };
+    let Ok(content) = config::read_file(&path) else {
+        return false;
+    };
+    if !is_protected_valid(&content) {
+        return false;
+    }
+    let backup = path.with_file_name(format!(
+        "{}.last-good",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    if let Ok(meta) = fs::symlink_metadata(&backup) {
+        if meta.file_type().is_symlink() {
+            return false;
+        }
+    }
+    let already = fs::read(&backup).ok().as_deref() == Some(content.as_slice());
+    if !already {
+        if config::replace_file(&backup, &content).is_err() {
+            return false;
+        }
+        if fs::read(&backup).ok().as_deref() != Some(content.as_slice()) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Repair only a missing/unreadable profile, or an explicitly requested invalid
+/// seal, using a verified protected local copy. Never downgrades DPAPI.
+pub fn repair(profile: &Path, explicit: bool) -> Option<String> {
+    let path = profile.to_path_buf();
+    let Ok(meta) = fs::symlink_metadata(&path) else {
+        // A missing file may still be repaired from protected history.
+        let backup = last_good(&path)?;
+        config::replace_file(&path, &backup).ok()?;
+        return Some("Restored protected profile from a verified local copy.".to_string());
+    };
+    if meta.file_type().is_symlink() {
+        return None;
+    }
+    let Ok(_lock) = config::ProfileLock::acquire(&path) else {
+        return None;
+    };
+    let old = config::read_file(&path).ok();
+    if let Some(old) = &old {
+        let decodable = config::decode_config(old, true).is_ok();
+        if decodable {
+            let protected = config::is_protected(old);
+            if protected && config::decode_config(old, false).is_err() {
+                // Protected for a different Windows account: not a corrupt file.
+                return None;
+            }
+            if !explicit {
+                if !config::is_protected(old) || old.is_empty() {
+                    // Nothing to prove as damaged; explicit repair is required.
+                } else {
+                    return None;
+                }
+            } else if config::decode_config(old, false).is_ok() {
+                let mut data = config::defaults();
+                data.extend(config::decode_config(old, false).ok()?);
+                let _ = config::validate(&mut data);
+                let seal = data.get(integrity::SEAL_FIELD);
+                if seal.is_none() || integrity::check(&data).0 {
+                    return None;
+                }
+            }
+        }
+    }
+    let backup = last_good(&path)?;
+    if let Some(old) = old {
+        let bad_name = format!(
+            "{}.damaged-{}",
+            path.file_name()?.to_string_lossy(),
+            Local::now().format("%Y%m%d-%H%M%S-%6f")
+        );
+        let _ = fs::write(path.with_file_name(bad_name), old);
+    }
+    config::replace_file(&path, &backup).ok()?;
+    Some("Restored protected profile from a verified local copy.".to_string())
+}
+
+fn parse_version(value: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = value.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+fn updates(source: &str) -> Result<(&'static str, Option<String>), String> {
+    let folder = if source.is_empty() {
+        crate::paths::app_dir().join("updates")
+    } else {
+        PathBuf::from(source)
+    };
+    if source.is_empty() && !folder.exists() {
+        return Ok(("empty", None));
+    }
+    let info = release::verify_release(&folder, None, None)?;
+    let version = info
+        .get("version")
+        .and_then(Value::as_str)
+        .ok_or("Unexpected release metadata")?
+        .to_string();
+    let now = parse_version(crate::VERSION).unwrap_or((0, 0, 0));
+    let candidate = parse_version(&version).ok_or("Unexpected release metadata")?;
+    let state = if candidate > now { "new" } else { "current" };
+    Ok((state, Some(version)))
+}
+
+/// --check-update [SOURCE]. A JSON line is printed, mirroring core/recovery.py.
+pub fn check_update(source: &str) -> i32 {
+    match updates(source) {
+        Ok((state, version)) => {
+            println!(
+                "{}",
+                json!({"installed": crate::VERSION, "status": state, "verified_version": version})
+            );
+            0
+        }
+        Err(error) => {
+            eprintln!("Release verification failed: {error}. Nothing was installed.");
+            1
+        }
+    }
+}
+
+/// --recovery / --rollback-app. Recovering an archive never starts it or
+/// changes the running folder.
+pub fn inventory(profile: &Path, rollback: Option<&[String]>) -> i32 {
+    if let Some(args) = rollback {
+        if args.len() != 2 {
+            eprintln!("--rollback-app needs VERSION and NEW_FOLDER.");
+            return 1;
+        }
+        match release::restore_app(&args[0], Path::new(&args[1])) {
+            Ok(()) => {
+                println!("Verified application restored to a new folder. Profile unchanged.");
+                return 0;
+            }
+            Err(error) => {
+                eprintln!("Recovery verification failed. No active files changed. {error}");
+                return 1;
+            }
+        }
+    }
+    let cfg = config::load(profile, &mut |_| {});
+    let profile_verified = cfg.source_ok && integrity::check(&cfg.data).0;
+    let protected_copy = last_good(Path::new(profile)).is_some() || remember(profile);
+    let bundle = crate::firmware_update::bundle_manifest().ok();
+    let image = crate::image_info::bundled().ok();
+    let mut backups = Vec::new();
+    let folder = crate::firmware_update::backup_folder();
+    if let Ok(entries) = fs::read_dir(&folder) {
+        let mut files: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with(".pupue-fw.json"))
+            })
+            .collect();
+        files.sort();
+        files.reverse();
+        for candidate in files.into_iter().take(50) {
+            if let Ok(record) = crate::firmware_update::load_backup(&candidate) {
+                let digest = crate::firmware_update::sha256_hex(&record.image);
+                backups.push(json!({
+                    "file": candidate.display().to_string(),
+                    "board_bound": record.board_id.is_some(),
+                    "application_sha256": digest,
+                    "short_id": &digest[..digest.len().min(12)],
+                    "matches_bundle": image.as_ref().is_some_and(|img| img.application_sha256 == digest),
+                }));
+            }
+        }
+    }
+    let result = json!({
+        "version": crate::VERSION,
+        "profile_verified": profile_verified,
+        "protected_copy": protected_copy,
+        "bundled_image": image.as_ref().map(|img| json!({
+            "application_sha256": img.application_sha256,
+            "short_id": img.short_id,
+            "hex_sha256": img.hex_sha256,
+            "firmware": img.firmware,
+            "protocol": img.protocol,
+        })),
+        "firmware_bundle": bundle.as_ref().and_then(|(_, _, app)| app.firmware),
+        "stock_profile": (cfg.vid(), cfg.pid()) == crate::firmware_update::BUNDLED_USB
+            && cfg.auth_key_is_default() && cfg.expected_build() == 0 && cfg.get_str("hid_serial").unwrap_or("").is_empty(),
+        "firmware_backups": backups,
+        "app_archives": release::archived_versions(),
+        "commands": ["--repair-profile", "--profile-history", "--restore-profile REVISION", "--rollback-app VERSION NEW_FOLDER", "--rollback-firmware BACKUP"],
+        "restore_points": crate::restore_point::available().unwrap_or_default(),
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into())
+    );
+    0
+}

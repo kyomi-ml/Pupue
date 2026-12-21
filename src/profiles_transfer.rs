@@ -1,0 +1,207 @@
+//! Versioned portable settings exchange (port of core/profiles/transfer.py).
+//! No paths, hardware identity or runtime flags are shared.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+
+use crate::{codec, config, hotkeys, profiles};
+
+pub const FILENAME: &str = "Pupue.settings.json";
+pub const LIMIT: usize = 16 * 1024;
+pub const FORMAT: &str = "pupue.settings";
+pub const VERSION: i64 = 2;
+
+pub const KEYS: [&str; 23] = [
+    "ui_compact",
+    "ui_mini",
+    "ui_shimmer",
+    "ui_resources",
+    "ui_eco",
+    "ui_theme",
+    "ui_speed",
+    "ui_order",
+    "ui_color",
+    "ui_stripe_width",
+    "ui_glow",
+    "ui_motion",
+    "ui_density",
+    "ui_intro",
+    "monitor",
+    "capture_fps",
+    "zone",
+    "zone_width",
+    "zone_height",
+    "zone_offset_x",
+    "zone_offset_y",
+    "gate_button",
+    "toggle_key",
+];
+
+fn validate(fields: &Map<String, Value>) -> Result<(), String> {
+    if fields.len() != KEYS.len() || !KEYS.iter().all(|k| fields.contains_key(*k)) {
+        return Err("Unexpected portable settings".to_string());
+    }
+    profiles::check_fields(fields).map_err(|e| e.to_string())?;
+    if fields.get("ui_mini").and_then(Value::as_bool) == Some(true)
+        && fields.get("ui_compact").and_then(Value::as_bool) == Some(true)
+    {
+        return Err("Ambiguous display mode".to_string());
+    }
+    let binding = regex::Regex::new(r"^[a-zA-Z0-9_]*$").expect("static regex");
+    for key in ["gate_button", "toggle_key"] {
+        let text = fields
+            .get(key)
+            .and_then(Value::as_str)
+            .ok_or("Invalid binding")?;
+        if !binding.is_match(text) {
+            return Err("Invalid binding".to_string());
+        }
+        if key == "toggle_key" && !text.is_empty() && hotkeys::vk_code(text).is_none() {
+            return Err("Unsupported virtual key".to_string());
+        }
+    }
+    if matches!(
+        codec::gate_kind(
+            fields
+                .get("gate_button")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+            codec::GateKind::Mouse(4)
+        ),
+        codec::GateKind::None
+    ) {
+        return Err("Disabled gate cannot be shared".to_string());
+    }
+    Ok(())
+}
+
+fn digest(fields: &Map<String, Value>) -> String {
+    // json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    let sorted: BTreeMap<&String, &Value> = fields.iter().collect();
+    let text = serde_json::to_string(&sorted).unwrap_or_else(|_| "{}".into());
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+/// Extract the portable subset and validate it.
+pub fn portable(data: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+    let mut fields = Map::new();
+    for key in KEYS {
+        fields.insert(
+            key.to_string(),
+            data.get(key)
+                .cloned()
+                .unwrap_or_else(|| config::DEFAULTS.get(key).cloned().unwrap_or(Value::Null)),
+        );
+    }
+    validate(&fields)?;
+    Ok(fields)
+}
+
+fn exchange_file(path: &Path) -> Result<PathBuf, String> {
+    let primary = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let file = primary
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(FILENAME);
+    if primary == file {
+        return Err("Settings exchange file conflicts with the active profile".to_string());
+    }
+    Ok(file)
+}
+
+/// Read a portable settings document next to the active profile.
+pub fn read(path: &Path) -> Result<Map<String, Value>, String> {
+    let file = exchange_file(path)?;
+    let meta = fs::symlink_metadata(&file).map_err(|e| e.to_string())?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("Expected a regular local settings file".to_string());
+    }
+    if meta.len() > LIMIT as u64 {
+        return Err("Oversize settings file".to_string());
+    }
+    let raw = fs::read(&file).map_err(|e| e.to_string())?;
+    let text = String::from_utf8(raw).map_err(|_| "Unexpected settings format".to_string())?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let value: Value =
+        serde_json::from_str(text).map_err(|_| "Unexpected settings format".to_string())?;
+    let doc = value.as_object().ok_or("Unexpected settings format")?;
+    let expected: std::collections::BTreeSet<&str> = ["format", "version", "settings", "sha256"]
+        .into_iter()
+        .collect();
+    if doc.len() != 4
+        || !doc.keys().all(|k| expected.contains(k.as_str()))
+        || doc.get("format").and_then(Value::as_str) != Some(FORMAT)
+    {
+        return Err("Unexpected settings format".to_string());
+    }
+    let version = doc
+        .get("version")
+        .and_then(Value::as_i64)
+        .ok_or("Unexpected settings format")?;
+    if version != 1 && version != VERSION {
+        return Err("Unexpected settings format".to_string());
+    }
+    let mut fields = doc
+        .get("settings")
+        .and_then(Value::as_object)
+        .cloned()
+        .ok_or("Unexpected settings format")?;
+    if version == 1 {
+        if fields.len() != KEYS.len() + 1 || !fields.contains_key("ai_key") {
+            return Err("Unexpected settings format".to_string());
+        }
+        fields.retain(|k, _| KEYS.contains(&k.as_str()));
+    }
+    let stored = doc
+        .get("sha256")
+        .and_then(Value::as_str)
+        .ok_or("Settings checksum mismatch")?;
+    if digest(&fields) != stored {
+        return Err("Settings checksum mismatch".to_string());
+    }
+    validate(&fields)?;
+    Ok(fields)
+}
+
+/// Like read, but a missing file returns None.
+pub fn existing(path: &Path) -> Result<Option<Map<String, Value>>, String> {
+    match read(path) {
+        Ok(fields) => Ok(Some(fields)),
+        Err(error)
+            if error.to_lowercase().contains("no such file")
+                || error.to_lowercase().contains("cannot find") =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Commit only the payload and destination version shown in the preview.
+pub fn write(
+    path: &Path,
+    fields: &Map<String, Value>,
+    previous: Option<&Map<String, Value>>,
+) -> Result<(), String> {
+    validate(fields)?;
+    let file = exchange_file(path)?;
+    let doc = json!({
+        "format": FORMAT,
+        "version": VERSION,
+        "settings": Value::Object(fields.clone()),
+        "sha256": digest(fields),
+    });
+    let raw = (serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())? + "\n").into_bytes();
+    let _lock = config::ProfileLock::acquire(&file).map_err(|e| e.to_string())?;
+    let now = existing(&file)?;
+    if now.as_ref() != previous {
+        return Err("Export destination changed".to_string());
+    }
+    config::replace_file(&file, &raw).map_err(|e| e.to_string())
+}

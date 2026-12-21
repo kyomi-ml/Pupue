@@ -1,0 +1,74 @@
+# Архитектура Rust-порта Pupue 4.0.0
+
+## Поток данных
+
+```text
+CLI (cli.rs + main.rs)
+  ├─ offline: diagnostics / power / profiles / reports / recovery / doctor
+  └─ runtime (runner.rs)
+       ├─ Config (config.rs) ── seal (integrity.rs) ── DPAPI (profile_secrets.rs)
+       ├─ ScreenCapture GDI (screen.rs) → Frame BGRA → Detector (detect.rs)
+       ├─ policy: SessionState / GatePolicy / ColorTracker (simple.rs)
+       ├─ RawHidLink (hidlink.rs) → win_hid.rs → Win32 HID
+       │     protocol v5 Codec (codec.rs), sequence/nonce/MAC
+       ├─ hotkeys.rs + CaptureEnvironment + wintimer.rs + priority.rs
+       ├─ logger.rs (опциональный файл) + journal.rs (сессии)
+       └─ terminal_panel.rs (crossterm TUI) / diagnostics.rs (отчёты)
+```
+
+Владелец HID, захвата, состояния сессии и TUI — один поток `runner::Runner`. Это исключает гонки `nonce/seq/armed` между потоками; `RawHidLink` дополнительно сериализует доступ к handle своим mutex. `screen::CaptureEnvironment` отслеживает сон/смену раскладки; `wintimer` просит 1 мс разрешение таймера; `priority` повышает класс только на время armed и всегда восстанавливает.
+
+## Модули
+
+| Слой | Файлы | Назначение |
+|---|---|---|
+| Протокол | `codec.rs` | v5: frame/MAC/nonce, PING/PONG, все команды, парсеры PONG/STATS/DIAG/SELFTEST |
+| Конфиг | `config.rs`, `integrity.rs`, `profile_secrets.rs`, `profiles.rs`, `profile_history.rs`, `profiles_transfer.rs`, `paths.rs` | загрузка/валидация/атомарная запись, v2/v3/v4 печати, DPAPI, presets, ревизии, portable settings, пути |
+| Детектор/захват | `detect.rs`, `screen.rs` | строгая RGB-семантика; GDI BitBlt, EnumDisplayMonitors, DPI aware v2, CaptureEnvironment |
+| HID | `win_hid.rs`, `hidlink.rs` | SetupAPI/HID enumeration, overlapped read/write с таймаутами, handshake, stats, gate, STOP, selftest, diag, reconnect |
+| Ввод/таймеры | `hotkeys.rs`, `console_input.rs`, `wintimer.rs`, `priority.rs` | GetAsyncKeyState, фокус консоли, 1 мс таймер, HIGH_PRIORITY_CLASS только для armed |
+| Политика | `simple.rs`, `runner.rs` | чистые переходы armed/pause/gate/TTL + I/O-цикл, настройки, справка, диагностика, отчёты |
+| TUI | `terminal_panel.rs`, `ui/mod.rs`, `ui/ru_data.rs` | компактная VT-панель на crossterm; статический русский словарь |
+| Диагностика | `diagnostics.rs`, `power_diagnostics.rs`, `journal.rs`, `doctor.rs`, `health.rs`, `performance.rs`, `trend.rs`, `capture.rs`, `pacing.rs`, `logger.rs` | статистика/отчёты/сравнение/тренды, CSV power, журнал сессий, health/performance, room for graphs |
+| Бенчмарки | `mouse_bench.rs`, `mouse_check.rs`, `hardware_lab.rs` | Raw Input direct, board counters, пассивные проверки кнопок/колеса, Hardware Lab |
+| Прошивка/возврат | `winusb.rs`, `image_info.rs`, `firmware_update.rs`, `release.rs`, `restore_point.rs`, `recovery.rs` | USB identity/INF, manifest/HEX/backups, AVRDUDE/Caterina wizard, release hashes, restore points, repair |
+
+## Инварианты безопасности в рантайме
+
+1. **Никакого положительного состояния без права его отправить.** `report_decision(dry_run, armed, present, resume_pending, …)` возвращает `None` для dry-run/не armed/ожидания resume; PC-гейт проверяется и до захвата, и после него перед отправкой `True`, поэтому отпущенная во время `grab()` клавиша не даёт ложный `True` (исправление F-02 оригинального аудита).
+2. **STOP и disarm.** `confirm_stop` отправляет `CMD_TRIGGER_STOP` и ждёт свежий idle STATS дважды. Пауза, смена раскладки, выход подтверждают STOP. После потери связи авто-возврат разрешён только для `board disconnected`/`board state write failed`; после ручной паузы/смены экрана он не включается. После переподключения без auto-resume плата остаётся разоружённой.
+3. **TTL/refresh.** `trigger_ttl_ms` ограничен 50..5000 мс; положительное состояние переотправляется не реже `max(50ms, ttl/3000)`; false отправляется один раз на смену и при выключенном триггере/гейте. (Остаётся известное ограничение TTL<150мс — см. F-03 в IMPROVEMENTS.)
+4. **STOP перед сменой политики.** Политика отправляется только после handshake и подтверждённого STOP; при ошибке записи ссылка закрывается, а сессия переводится в безопасное состояние.
+5. **DPAPI-режим принадлежит загруженному профилю.** `Config.protected` восстанавливается из primary/backup и сохраняется даже если primary повреждён (F-01); регрессионный тест `protected_mode_survives_corrupt_primary_fallback` это проверяет.
+6. **Один владелец состояния.** Счётчик seq, nonce, armed, гейт и tracker меняются в одном потоке/под одним lock; фоновые потоки не трогают HID.
+
+## Совместимость форматов
+
+- **Protocol v5 / firmware v7:** golden-векторы в `codec::tests` (mix32, key fingerprint, tag24, mac40, click seq0/seq7) получены из Python 3.1.11 и совпадают байт-в-байт. Это контракт с `firmware/src/main.cpp`; менять его без прошивки нельзя.
+- **Печать профиля:** `integrity.rs` реализует Python `json.dumps(sort_keys=True)` (пробелы после `:` и `,`, `ensure_ascii=True`, `null` для отсутствующих), legacy-repr-дайджест и HMAC-SHA256; `config::tests` проверяет golden: `digest=931784…72c8`, `v4:cd36ca8d…2a65`. `target_process` и `max_frame_age_ms` сохранены в списках, иначе старые печати ломаются.
+- **Конфиг:** `validate` повторяет приведения/диапазоны/предупреждения, включая `dry_run` invalid→True, до 40 кликов/с, своп шумовых интервалов и `delay_max > delay_min` после clamp. Запись — тот же mutex `Global\pupue-config-<sha256>` и atomic replace с `.bak`/историей.
+- **Отчёты/CSV/бэкапы:** JSON-схемы сохраняются; бэкап прошивки — Python-совместимый `json.dumps(sort_keys=True)` с SHA-256; Intel HEX валидируется и дополняется 0xFF до 0x7000.
+- **Пути:** debug/`cargo run` — sidecar в корне репозитория; release — sidecar рядом с exe → `%LOCALAPPDATA%\Pupue` → шаблон. Логи не пишутся в эфемерный каталог (A-02).
+
+## Гонки/потоки и цена
+
+Rust-порт сознательно проще оригинала: один основной цикл вместо набора фоновых writer/health/watchdog-потоков. Захват 5×10 px и HID-запросы занимают миллисекунды; при `poll_ms=2` обычный dry-run показал ~120 FPS (144-лимит) и 0 ошибок. Это ниже теоретического 144 FPS старой панели из-за сна цикла и рендера; для точного 240 FPS нужен адаптивный `FramePacer::sleep_delay`/выделенный capture-поток — см. улучшения.
+
+## Использование rust-anything
+
+Собран `rust-anything 6.3.0` (ветка/релиз из задания), выполнены `doctor` и `analyze .` на исходном Python-проекте. Анализатор честно пометил все юниты как `deferred`: циклические импорты `core/`↔`ui`↔`runtime`, два `main`, неподдерживаемые им `hid`/`mss`/`pyinstaller`, 81 из 203 экспортов нельзя провести через bridge. Поэтому автоматический bridge не применялся: выполнен нативный перенос с ручной сверкой golden-векторов/контрактов. Отчёт анализа: `rust-anything analyze`: 59 Python-файлов, 13 158 строк, 5 юнитов; результат сохранён в [rust-anything-analyze.txt](rust-anything-analyze.txt) (ниже), а `doctor` отметил отсутствие `cc`/Ruby/PHP и предложил установить Claude/Codex MCP — эти опции не нужны для сборки Rust-части.
+
+## Как проверялось
+
+```powershell
+cargo fmt --check
+cargo check
+cargo test --all-targets
+.\target\release\pupue.exe --selftest
+.\dist\pupue.exe --usb-info
+.\dist\pupue.exe --licenses
+.\dist\pupue.exe --dry-run --seconds 1
+.\dist\pupue.exe --doctor
+```
+
+Проверка на реальном железе ограничена: в этой сессии плата отвечала на PING/STATS и двухсекундный armed-сеанс завершился подтверждённым STOP; прошивка, AVRDUDE-процедура и аппаратные бенчмарки требуют отдельного стенда. См. PORT-STATUS.

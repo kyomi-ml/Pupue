@@ -1,0 +1,491 @@
+//! Pupue 4.0.0 — native Rust launcher.
+//! Usage and dispatch mirror the Python 3.1.11 launcher; offline commands load
+//! only the modules they need.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::Parser;
+use serde_json::{json, Value};
+
+use pupue::cli::{Cli, MouseBenchMode};
+use pupue::{
+    codec, config, detect, diagnostics, doctor, firmware_update, hardware_lab, image_info,
+    integrity, journal, mouse_bench, mouse_check, paths, power_diagnostics, profile_history,
+    profiles, recovery, restore_point, runner,
+};
+
+fn usage_error(message: &str) -> i32 {
+    eprintln!("Pupue: error: {message}");
+    2
+}
+
+fn profile_path(cli: &Cli) -> PathBuf {
+    cli.config
+        .clone()
+        .unwrap_or_else(|| paths::config_path(paths::CONFIG_NAME))
+}
+
+fn load_quiet(path: &Path) -> config::Config {
+    config::load(path, &mut |_| {})
+}
+
+#[cfg(windows)]
+struct InstanceLock {
+    handle: windows_sys::Win32::Foundation::HANDLE,
+}
+
+#[cfg(windows)]
+impl Drop for InstanceLock {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.handle);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn acquire_single_instance() -> Result<Option<InstanceLock>, String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let name: Vec<u16> = "Global\\pupue-trigger"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    if handle.is_null() {
+        return Err(format!(
+            "cannot reserve the controller session: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let error = unsafe { GetLastError() };
+    if error == 183 {
+        unsafe {
+            CloseHandle(handle);
+        }
+        return Ok(None);
+    }
+    Ok(Some(InstanceLock { handle }))
+}
+
+#[cfg(not(windows))]
+struct InstanceLock;
+#[cfg(not(windows))]
+fn acquire_single_instance() -> Result<Option<InstanceLock>, String> {
+    Ok(Some(InstanceLock))
+}
+
+/// Offline self-check: config, seal, codec, detector and (for a packaged build)
+/// the firmware bundle. Mirrors the Python launcher output.
+fn selftest(cfg: &config::Config, warnings: &[String]) -> i32 {
+    let protocol = codec::Codec::new(config::DEFAULT_AUTH_KEY);
+    let (dmin, dmax, hmin, hmax) = cfg.timing();
+    let report = protocol.build_with(
+        codec::CMD_SET_TIMING,
+        0,
+        &[dmin as u8, dmax as u8, hmin as u8, hmax as u8],
+        0,
+        None,
+    );
+    let valid_report = report.len() == codec::PACKET_SIZE
+        && codec::verify(&report, config::DEFAULT_AUTH_KEY, None, &[0; 4]).ok;
+    let detector = detect::Detector::from_config(cfg);
+    let r = detector.color[0].clamp(0, 255) as u8;
+    let g = detector.color[1].clamp(0, 255) as u8;
+    let b = detector.color[2].clamp(0, 255) as u8;
+    let frame = [b, g, r, 255u8];
+    let valid_pixel = detector.ratio_present(&frame) == (true, 1.0);
+    let (width, height) = cfg.zone_px(true);
+    println!("Config: {}", cfg.path.display());
+    println!(
+        "Capture zone: {width}x{height} | Protocol: v{}",
+        codec::PROTO_VERSION
+    );
+    let valid_source = cfg.source_ok && warnings.is_empty();
+    let has_seal = cfg.data.contains_key(integrity::SEAL_FIELD);
+    let valid_seal = !has_seal || integrity::check(&cfg.data).0;
+    println!(
+        "Primary profile: {}",
+        if valid_source {
+            "OK"
+        } else {
+            "FAILED (missing, fallback or invalid values)"
+        }
+    );
+    println!(
+        "Seal: {}",
+        if has_seal {
+            if valid_seal {
+                "OK"
+            } else {
+                "FAILED"
+            }
+        } else {
+            "unsealed"
+        }
+    );
+    println!("Codec: {}", if valid_report { "OK" } else { "FAILED" });
+    println!("Detector: {}", if valid_pixel { "OK" } else { "FAILED" });
+    let mut valid_bundle = true;
+    if cfg!(debug_assertions) {
+        println!("Firmware bundle: not checked in a source build");
+    } else {
+        match firmware_update::bundle_manifest() {
+            Ok(_) => match firmware_update::verify_bundle() {
+                Ok(_) => println!("Firmware bundle: OK"),
+                Err(_) => {
+                    valid_bundle = false;
+                    println!("Package integrity: FAILED");
+                }
+            },
+            Err(_) => {
+                // A release can be built from source without the ignored
+                // firmware assembly bundle. Do not pretend it was verified,
+                // but do not fail the config/codec/detector self-test either.
+                println!("Firmware bundle: unavailable (release assets not bundled)");
+            }
+        }
+    }
+    let ok = valid_report && valid_pixel && valid_source && valid_seal && valid_bundle;
+    println!("selftest: {}", if ok { "OK" } else { "FAILED" });
+    if ok {
+        0
+    } else {
+        1
+    }
+}
+
+fn print_history(profile: &Path) -> i32 {
+    let revisions = profile_history::revisions(profile);
+    if revisions.is_empty() {
+        diagnostics::print_rows(&[(
+            "История".into(),
+            "Предыдущих ревизий профиля нет".into(),
+            None,
+        )]);
+        return 0;
+    }
+    let rows: Vec<diagnostics::Row> = revisions
+        .iter()
+        .map(|revision| {
+            let stamp = revision
+                .saved_at
+                .with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string();
+            (revision.id.clone(), stamp, None)
+        })
+        .collect();
+    diagnostics::print_rows(&rows);
+    0
+}
+
+fn run() -> i32 {
+    let cli = Cli::parse();
+
+    // Argument constraints mirror the argparse launcher.
+    if cli.voltage.is_some() && !cli.hardware_lab {
+        return usage_error("--voltage requires --hardware-lab");
+    }
+    let recovery = cli.flash || cli.rollback_firmware.is_some();
+    let board_read = cli.hardware_lab
+        || cli.mouse_check
+        || cli.mouse_test
+        || matches!(cli.mouse_bench, Some(MouseBenchMode::Board));
+    if cli.dry_run
+        && (recovery || cli.register_board || board_read || cli.record_board_health.is_some())
+    {
+        return usage_error("commands that use the controller cannot be combined with --dry-run");
+    }
+    if cli.mouse_device.is_some()
+        && cli.mouse_bench != Some(MouseBenchMode::Direct)
+        && !cli.mouse_buttons_direct
+    {
+        return usage_error(
+            "--mouse-device requires --mouse-bench direct or --mouse-buttons-direct",
+        );
+    }
+    if let Some(hz) = cli.configured_polling_hz {
+        if cli.mouse_bench.is_none() || !(1..=10_000).contains(&hz) {
+            return usage_error(
+                "--configured-polling-hz requires --mouse-bench and a value between 1 and 10000",
+            );
+        }
+    }
+
+    // --- Offline, board-free commands -------------------------------------
+    if cli.licenses {
+        return firmware_update::show_notices();
+    }
+    if let Some(compare) = &cli.power_compare {
+        return power_diagnostics::run_power_compare(&compare[0], &compare[1]);
+    }
+    if let Some(compare) = &cli.compare_reports {
+        return diagnostics::run_compare_reports(&compare[0], &compare[1]);
+    }
+    if let Some(reports) = &cli.report_trends {
+        return diagnostics::run_report_trends(reports);
+    }
+    if let Some(source) = &cli.check_update {
+        return recovery::check_update(source);
+    }
+    if cli.history {
+        return journal::show(None);
+    }
+    if let Some(replay) = &cli.replay {
+        return journal::show(Some(replay));
+    }
+
+    let profile = profile_path(&cli);
+
+    // Direct mouse commands: they need a profile for exclusion rules only.
+    if cli.list_mice
+        || cli.compare_mouse_bench.is_some()
+        || cli.mouse_bench == Some(MouseBenchMode::Direct)
+        || cli.mouse_buttons_direct
+    {
+        if let Some(compare) = &cli.compare_mouse_bench {
+            return mouse_bench::run_mouse_bench_comparison(&compare[0], &compare[1]);
+        }
+        let cfg = load_quiet(&profile);
+        if cli.list_mice {
+            return mouse_bench::list_direct_mice(&cfg);
+        }
+        if cli.mouse_buttons_direct {
+            return mouse_check::run_direct_button_test(&cfg, cli.seconds, cli.mouse_device);
+        }
+        return mouse_bench::run_mouse_bench(
+            &cfg,
+            "direct",
+            cli.seconds.unwrap_or(300.0),
+            cli.mouse_device,
+            cli.configured_polling_hz,
+        );
+    }
+
+    if cli.usb_info {
+        match image_info::bundled() {
+            Ok(image) => {
+                println!(
+                    "Встроенный образ · {} · SHA-256 {}",
+                    image.short_id, image.application_sha256
+                );
+            }
+            Err(error) => {
+                println!("Встроенный образ не проверен: {error}");
+            }
+        }
+        return firmware_update::show_usb();
+    }
+    if cli.doctor {
+        return doctor::run(&profile);
+    }
+    if cli.create_point
+        || cli.list_points
+        || cli.inspect_point.is_some()
+        || cli.restore_point.is_some()
+    {
+        return restore_point::command(&cli, &profile);
+    }
+    if cli.recovery || cli.rollback_app.is_some() {
+        return recovery::inventory(&profile, cli.rollback_app.as_deref());
+    }
+    if cli.profile_history {
+        return print_history(&profile);
+    }
+    if let Some(revision) = &cli.profile_diff {
+        match profile_history::changed_settings(&profile, revision) {
+            Ok(changes) if changes.is_empty() => {
+                diagnostics::print_rows(&[(
+                    "Профиль".into(),
+                    "Настройки совпадают с этой ревизией".into(),
+                    None,
+                )]);
+            }
+            Ok(changes) => {
+                let rows: Vec<diagnostics::Row> = changes
+                    .into_iter()
+                    .map(|(key, value, _)| (key, value, None))
+                    .collect();
+                diagnostics::print_rows(&rows);
+            }
+            Err(error) => {
+                eprintln!("Cannot access profile history: {error}");
+                return 1;
+            }
+        }
+        return 0;
+    }
+    if let Some(revision) = &cli.restore_profile {
+        return match profile_history::restore(&profile, revision) {
+            Ok(()) => {
+                println!("Profile restored. It will be loaded on the next launch.");
+                0
+            }
+            Err(error) => {
+                eprintln!("Cannot access profile history: {error}");
+                1
+            }
+        };
+    }
+
+    // --- Load and verify the profile --------------------------------------
+    let mut warnings: Vec<String> = Vec::new();
+    let mut cfg = config::load(&profile, &mut |warning| warnings.push(warning.to_string()));
+
+    if !recovery {
+        if cli.selftest {
+            return selftest(&cfg, &warnings);
+        }
+        if cli.protect_profile {
+            return match config::protect_profile(&profile) {
+                Ok(()) => {
+                    println!("Profile sealed. Windows user protection enabled.");
+                    0
+                }
+                Err(error) => {
+                    eprintln!("Cannot protect profile: {error}");
+                    1
+                }
+            };
+        }
+        if cli.seal_config {
+            if !cfg.source_ok {
+                eprintln!("Restore a readable primary profile before sealing it.");
+                return 1;
+            }
+            cfg.data = integrity::seal(&cfg.data);
+            return match cfg.save() {
+                Ok(_) => {
+                    println!("Profile sealed: {}", cfg.path.display());
+                    0
+                }
+                Err(error) => {
+                    eprintln!("Cannot seal profile: {error}");
+                    1
+                }
+            };
+        }
+    }
+
+    // Integrity gate: invalid sealed profiles run capture-only.
+    let (seal_ok, reason) = integrity::check(&cfg.data);
+    let blocked_profile =
+        !cfg.source_ok || (cfg.data.contains_key(integrity::SEAL_FIELD) && !seal_ok);
+    cfg.profile_restricted = blocked_profile;
+    if !seal_ok && (blocked_profile || !cfg.get_bool("dry_run").unwrap_or(false)) {
+        warnings.push(reason);
+    }
+    if blocked_profile {
+        warnings.push("Profile could not be verified. Capture-only mode is active.".into());
+        cfg.set("log_to_file", Value::Bool(false));
+    }
+    if cli.dry_run || blocked_profile {
+        cfg.set("dry_run", Value::Bool(true));
+    }
+    if cli.stock {
+        cfg.set("hid_vid", json!("0x2341"));
+        cfg.set("hid_pid", json!("0x8036"));
+        cfg.set(
+            "auth_key",
+            json!(format!("0x{:08X}", config::STOCK_AUTH_KEY)),
+        );
+        cfg.set("board_trigger", Value::Bool(true));
+        cfg.set("hid_serial", json!(""));
+        cfg.set("expected_build", json!(""));
+    }
+
+    // --- Commands that need exclusive access to the controller ------------
+    let _instance = match acquire_single_instance() {
+        Ok(Some(lock)) => lock,
+        Ok(None) => {
+            eprintln!("Another Pupue instance is already running.");
+            return 3;
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
+
+    if recovery {
+        return firmware_update::run_wizard(Some(&cfg), cli.rollback_firmware.as_deref());
+    }
+    if cli.register_board {
+        return firmware_update::register_board();
+    }
+    if let Some(output) = &cli.record_board_health {
+        if cli.config.is_some() && blocked_profile && !cli.stock {
+            eprintln!("A valid sealed profile is required for a custom board.");
+            return 1;
+        }
+        let link = pupue::hidlink::RawHidLink::new(&cfg);
+        let mut health_link = hardware_lab::BenchHealthLink::new(&link);
+        let duration = cli.seconds.unwrap_or(360.0);
+        return match power_diagnostics::record_health(output, duration, &mut health_link, None) {
+            Ok(count) => {
+                println!(
+                    "Recorded {count} board health samples to {}",
+                    output.display()
+                );
+                0
+            }
+            Err(error) => {
+                eprintln!("Cannot record board health: {error}");
+                1
+            }
+        };
+    }
+    if board_read {
+        if blocked_profile && !cli.stock {
+            eprintln!("A verified controller profile is needed for observation.");
+            return 1;
+        }
+        if cli.hardware_lab {
+            return hardware_lab::run(&cfg, cli.seconds.unwrap_or(30.0), cli.voltage.as_deref());
+        }
+        if cli.mouse_bench == Some(MouseBenchMode::Board) {
+            return mouse_bench::run_mouse_bench(
+                &cfg,
+                "board",
+                cli.seconds.unwrap_or(300.0),
+                None,
+                cli.configured_polling_hz,
+            );
+        }
+        if cli.mouse_test {
+            return mouse_check::run_mouse_check(&cfg, cli.seconds, true);
+        }
+        return mouse_check::run_mouse_check(&cfg, cli.seconds, false);
+    }
+
+    if cli.repair_profile
+        || (blocked_profile && !cfg.get_bool("dry_run").unwrap_or(false) && !cli.stock)
+    {
+        match recovery::repair(&profile, cli.repair_profile) {
+            Some(message) => {
+                if cli.repair_profile {
+                    println!("{message}");
+                    return 0;
+                }
+                warnings.push(format!("{message} Restart to load the restored settings."));
+            }
+            None => {
+                if cli.repair_profile {
+                    println!("No eligible recovery source. Original profile preserved.");
+                    return 1;
+                }
+            }
+        }
+    }
+
+    warnings.extend(profiles::binding_conflicts(&cfg.data));
+    let allow_flash = !(cfg.get_bool("dry_run").unwrap_or(false) || blocked_profile);
+    runner::run_simple(&mut cfg, cli.seconds, &warnings, allow_flash)
+}
+
+fn main() -> ExitCode {
+    let code = run();
+    ExitCode::from(code.clamp(0, 255) as u8)
+}
