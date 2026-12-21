@@ -36,7 +36,7 @@
 ## Проверено фактически
 
 - `cargo test --all-targets` (default parallel): 206 unit + 5 integration — pass.
-- `cargo check`, `cargo fmt --check` — без ошибок/предупреждений (clippy-отчёт — см. ниже, если запускался).
+- `cargo check`, `cargo fmt --check` — без ошибок/предупреждений; `cargo clippy --all-targets` — 36 style-предупреждений, 0 ошибок (не блокируют).
 - `pupue.exe --version`, `--help`: ок; `--selftest`: OK на корневом sealed-профиле и на временном sealed-профиле; tampered seal → exit 1, файл не меняется (интеграционный тест).
 - `--dry-run --seconds 1` (из корня): `PUPUE_CAPTURE` 121 кадр, 0 ошибок, `ok:true`, GDI; `--dry-run --seconds 2` — 215 кадров.
 - Обычный запуск `--seconds 2` на подключённой в этой сессии плате: exit 0, 215 кадров, плата получила политику и STOP при завершении.

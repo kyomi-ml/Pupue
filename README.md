@@ -112,7 +112,7 @@ Rust-порт уже закрыл часть находок аудита: F-01 (
 ```powershell
 cargo test --all-targets                 # 211 тестов: модульные + CLI
 cargo fmt --check
-cargo clippy --all-targets
+cargo clippy --all-targets                # 36 style warnings, ошибок нет
 .\dist\pupue.exe --selftest
 .\dist\pupue.exe --dry-run --seconds 1  # PUPUE_CAPTURE JSON
 ```
