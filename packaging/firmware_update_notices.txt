@@ -1,0 +1,41 @@
+Pupue — SteelSeries Rival 3 firmware update resources
+
+AVRDUDE 8.1, from the pinned PlatformIO tool-avrdude 1.80100.0 package.
+License: GNU GPL version 2 or later. See LICENSE.avrdude.txt.
+Upstream release and source: https://github.com/avrdudes/avrdude/releases/tag/v8.1
+PlatformIO package: https://registry.platformio.org/tools/platformio/tool-avrdude
+
+The bundled application is built from Pupue's firmware/src using
+packaging/firmware_update.ini, the Arduino AVR framework and the two
+libraries pinned there. This image uses a public test key and the SteelSeries
+Rival 3 USB identity (1038:1820) with CDC disabled, so Windows sees one
+composite HID device. The separate Caterina bootloader is unchanged.
+
+Arduino AVR Core, LGPL-2.1-or-later: https://github.com/arduino/ArduinoCore-avr
+HID-Project 2.8.4, MIT: https://github.com/NicoHood/HID/tree/2.8.4
+USB Host Shield 2.0, GNU GPL version 2: https://github.com/felis/USB_Host_Shield_2.0/tree/e5bc9950ba5389b67ad99175c312154af53df71d
+
+For distribution, provide access to the complete corresponding sources for
+the shipped AVRDUDE and firmware builds in accordance with their licenses.
+
+HID-Project MIT license
+
+Copyright (c) 2014-2021 NicoHood
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+OR OTHER DEALINGS IN THE SOFTWARE.

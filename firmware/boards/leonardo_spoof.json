@@ -1,0 +1,48 @@
+{
+  "_comment": "VID/PID spoof. PID 0x1820 (NOT 0x1824) is deliberate: the Steelseries INF installs its 'sshid' lower filter on USB\\VID_1038&PID_1824&MI_00, which is exactly where the HID-Project RawHID command interface lives; the filter cannot start on an emulated device, Windows reports Code 10 for that interface and hidapi never sees the command channel. Run 'python pupue.py --check-identity' before changing these values.",
+  "build": {
+    "core": "arduino",
+    "extra_flags": "-DARDUINO_AVR_LEONARDO",
+    "f_cpu": "16000000L",
+    "hwids": [
+      [
+        "0x1038",
+        "0x1820"
+      ],
+      [
+        "0x2341",
+        "0x8036"
+      ]
+    ],
+    "mcu": "atmega32u4",
+    "usb_product": "Rival 3",
+    "variant": "leonardo"
+  },
+  "bootloader": {
+    "efuse": "0xCB",
+    "file": "caterina/Caterina-Leonardo.hex",
+    "hfuse": "0xD8",
+    "lock_bits": "0x2F",
+    "lfuse": "0xFF",
+    "unlock_bits": "0x3F"
+  },
+  "debug": {
+    "simavr_target": "atmega32u4"
+  },
+  "frameworks": [
+    "arduino"
+  ],
+  "name": "Leonardo (SteelSeries Rival 3 spoof)",
+  "upload": {
+    "disable_flushing": true,
+    "maximum_ram_size": 2560,
+    "maximum_size": 28672,
+    "protocol": "avr109",
+    "require_upload_port": true,
+    "speed": 57600,
+    "use_1200bps_touch": true,
+    "wait_for_upload_port": true
+  },
+  "url": "https://steelseries.com",
+  "vendor": "SteelSeries"
+}

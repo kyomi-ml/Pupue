@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "app_name": "Pupue",
+  "hid_vid": "0x1038",
+  "hid_pid": "0x1820",
+  "zone": 5,
+  "board_trigger": true,
+  "gate_button": "xbutton2",
+  "dry_run": true,
+  "noise_enabled": false,
+  "ui_theme": "silver",
+  "ui_shimmer": true,
+  "ui_speed": "slow",
+  "ui_stripe_width": "wide"
+}
