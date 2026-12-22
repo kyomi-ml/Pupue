@@ -47,7 +47,22 @@ const files = {
   'pupue.exe.sha256': sha(path.join(dist, 'pupue.exe.sha256')),
   'pupue-tray.exe': sha(path.join(dist, 'pupue-tray.exe')),
 };
-const buildInputs = { 'firmware_update_notices.txt': sha(path.join(dist, 'firmware_update_notices.txt')) };
+// Minimal CycloneDX SBOM from the locked crate graph (no external tools).
+const lock = fs.readFileSync(path.join(root, 'Cargo.lock'), 'utf8');
+const components = [];
+for (const block of lock.split('[[package]]').slice(1)) {
+  const name = block.match(/^name = "([^"]+)"/m)?.[1];
+  const version = block.match(/^version = "([^"]+)"/m)?.[1];
+  if (!name || !version || name === 'pupue') continue;
+  const checksum = block.match(/^checksum = "([0-9a-f]{64})"/m)?.[1];
+  const c = { type: 'library', name, version };
+  if (checksum) c.hashes = [{ alg: 'SHA-256', content: checksum }];
+  components.push(c);
+}
+components.sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+const sbom = { bomFormat: 'CycloneDX', specVersion: '1.5', version: 1, metadata: { component: { type: 'application', name: 'Pupue', version: '4.0.0' } }, components };
+fs.writeFileSync(path.join(dist, 'pupue.sbom.json'), JSON.stringify(sbom, null, 2) + '\n');
+const buildInputs = { 'firmware_update_notices.txt': sha(path.join(dist, 'firmware_update_notices.txt')), 'pupue.sbom.json': sha(path.join(dist, 'pupue.sbom.json')) };
 const manifest = { schema_version: 1, product: 'Pupue', platform: 'windows-x64', version: '4.0.0', variant: 'pupue', files, build_inputs: buildInputs };
 const signature = crypto.sign(null, Buffer.from(canonical(manifest)), privateKey).toString('hex');
 manifest.signature = { scheme: 'ed25519', key_id: keyId, value: signature };

@@ -17,7 +17,7 @@ node scripts/package_release.mjs
 .\dist\pupue.exe --selftest --deep
 ```
 
-`scripts/package_release.mjs` копирует оба exe, `config.json` и уведомления в `dist/`, пересчитывает sidecar и хеши, проверяет, что seed соответствует зашитому публичному ключу, и записывает подписанный манифест.
+`scripts/package_release.mjs` копирует оба exe, `config.json` и уведомления в `dist/`, генерирует CycloneDX SBOM (`dist/pupue.sbom.json` из `Cargo.lock`, 151 компонент), пересчитывает sidecar/хеши, проверяет, что seed соответствует зашитому публичному ключу, и записывает подписанный манифест. Хеш SBOM входит в `build_inputs` и покрыт подписью.
 
 ## Что именно защищено
 

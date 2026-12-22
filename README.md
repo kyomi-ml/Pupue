@@ -60,7 +60,7 @@ cargo build --release
 - Watchdog цикла: если главный цикл не отмечается 2 с, отдельный поток шлёт CMD_TRIGGER_STOP; после возврата контроля цикл штатно выходит с ошибкой. Время открытого трей-меню не считается зависанием. Обработаны Ctrl+C/Break, закрытие консоли, logoff/shutdown.
 - Авто-возврат после переподключения ждёт наблюдаемого отпускания гейта и повторяет попытки с шагом 0.25 с, а не армирует плату сразу.
 - Приватность: отчёты и логи редактируют пути/ключи, DPAPI-буферы затираются, `config.json`, `.bak`, логи, restore-point index и support-bundle получают DACL только текущего пользователя.
-- Подписанный релиз: Ed25519-подпись манифеста с зашитым публичным ключом (см. [RELEASE-SECURITY.md](docs/rust-port/RELEASE-SECURITY.md)), проверка подписи до хешей; безопасное чтение манифестов/бэкапов/restore points с лимитами размера, проверкой reparse/hardlink и simple-name.
+- Подписанный релиз: Ed25519-подпись манифеста с зашитым публичным ключом (см. [RELEASE-SECURITY.md](docs/rust-port/RELEASE-SECURITY.md)), CycloneDX SBOM из `Cargo.lock` (`dist/pupue.sbom.json`), проверка подписи до хешей; безопасное чтение манифестов/бэкапов/restore points с лимитами размера, проверкой reparse/hardlink и simple-name.
 - `--selftest --deep` (DPAPI round-trip, подпись релиза, статус bundle), `--doctor --json`, `--support-bundle` (санитизированная папка без ключей и абсолютных путей), честный `BundleStatus` (verified/missing/invalid) и preflight-блокировка `--flash`.
 - Отдельный блок «Улучшения» ниже в этом файле.
 
