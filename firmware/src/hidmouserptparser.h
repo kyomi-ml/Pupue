@@ -72,7 +72,12 @@ public:
 	uint32_t lenLastSeen[RPT_MAX_TRACKED_LEN];
 	uint8_t  lenFirst[RPT_MAX_TRACKED_LEN][RPT_SAMPLE_BYTES];
 	uint8_t  lenLast[RPT_MAX_TRACKED_LEN][RPT_SAMPLE_BYTES];
+	// trustedMask = learnedMask | the active pin bit. learnedMask is the
+	// evidence: lengths that qualified on their own with two frames within
+	// RPT_TRUST_GAP_MS. setPinnedLen() adds only the pin bit; unpinning removes
+	// it again unless the learner has independently qualified that length.
 	uint16_t trustedMask;
+	uint16_t learnedMask;
 	uint16_t totalReports;         // v6 counters wrap for host rate calculations
 	uint16_t droppedReports;
 	uint16_t malformedReports;     // saturates, survives unplug/replug
@@ -89,6 +94,11 @@ public:
 		return len == 0 || (len >= 3 && len < RPT_MAX_TRACKED_LEN);
 	}
 	void setPinnedLen(uint8_t len);
+	// True when a length is trusted only because it is the active pin (no
+	// learner evidence). Used by the read-only DIAG flags.
+	bool pinOnlyTrusted(uint8_t len) const {
+		return len == pinnedLen && len != 0 && !((learnedMask >> len) & 1);
+	}
 	uint8_t trustedLength();       // trusted length with the most frames (0 if none)
 	uint8_t activeLength();        // pinned length, else the trusted one
 

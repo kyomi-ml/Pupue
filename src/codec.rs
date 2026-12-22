@@ -182,21 +182,25 @@ pub fn mac40(key: u32, nonce: &[u8], cmd: u8, param: u8, seq: u16, payload: &[u8
     let n32 = u32::from_le_bytes(n);
     let mut a = key ^ n32 ^ 0x9E37_79B9;
     let mut b = rotl32(key, 7) ^ (!n32) ^ 0x85EB_CA6B;
-    let mut body = Vec::with_capacity(5 + payload.len());
-    body.push(cmd);
-    body.push(param);
-    body.push((seq >> 8) as u8);
-    body.push(seq as u8);
-    body.push(payload.len() as u8);
-    body.extend_from_slice(payload);
-    for (i, x) in body.iter().copied().enumerate() {
-        a = mix32(
-            a.wrapping_add(x as u32).wrapping_add(i as u32) as u8,
-            b as u8,
+    // Hot path: hash the five-byte header and payload in place. No temporary
+    // Vec is allocated for every trigger state refresh.
+    let mut index = 0u32;
+    let feed = |x: u8, index: &mut u32, a: &mut u32, b: &mut u32| {
+        *a = mix32(
+            a.wrapping_add(x as u32).wrapping_add(*index) as u8,
+            *b as u8,
             0x5A,
             key,
         );
-        b = mix32((b ^ x as u32) as u8, a as u8, 0xC3, key);
+        *b = mix32((*b ^ x as u32) as u8, *a as u8, 0xC3, key);
+        *index += 1;
+    };
+    let header = [cmd, param, (seq >> 8) as u8, seq as u8, payload.len() as u8];
+    for x in header {
+        feed(x, &mut index, &mut a, &mut b);
+    }
+    for &x in payload {
+        feed(x, &mut index, &mut a, &mut b);
     }
     ((a & 0x00FF_FFFF) as u64) | (((b & 0xFFFF) as u64) << 24)
 }
@@ -210,14 +214,12 @@ fn key_bytes(key: u32) -> [u8; 4] {
     key.to_le_bytes()
 }
 
-fn pad(seq: u16, key: u32, start: usize, count: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(count);
+fn pad_into(seq: u16, key: u32, start: usize, out: &mut [u8]) {
     let mut state = mix32(0x44, start as u8, seq, key);
-    for _ in 0..count {
+    for slot in out.iter_mut() {
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        out.push((state >> 16) as u8);
+        *slot = (state >> 16) as u8;
     }
-    out
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -273,7 +275,8 @@ impl Codec {
         buf[1] = param ^ kb[1];
         buf[2] = ((seq >> 8) as u8) ^ kb[2];
         buf[3] = (seq as u8) ^ kb[3];
-        let ks = pad(seq, self.key, 4, 5);
+        let mut ks = [0u8; 5];
+        pad_into(seq, self.key, 4, &mut ks);
         for i in 0..5 {
             buf[4 + i] = ((mac >> (8 * i)) as u8) ^ ks[i];
         }
@@ -282,11 +285,11 @@ impl Codec {
             buf[10 + i] = b ^ kb[i % 4];
         }
         let pad_start = 10 + payload.len();
-        for (i, b) in pad(seq, self.key, pad_start, PACKET_SIZE - pad_start)
-            .into_iter()
-            .enumerate()
-        {
-            buf[pad_start + i] = b ^ kb[i % 4];
+        let pad_count = PACKET_SIZE - pad_start;
+        let mut pad_buf = [0u8; PACKET_SIZE];
+        pad_into(seq, self.key, pad_start, &mut pad_buf[..pad_count]);
+        for i in 0..pad_count {
+            buf[pad_start + i] = pad_buf[i] ^ kb[i % 4];
         }
         buf
     }
@@ -420,13 +423,9 @@ impl Codec {
 
     /// Plaintext PING with a fresh or supplied nonce. Updates the session
     /// nonce used by later MACs.
-    pub fn ping(&mut self, nonce: Option<[u8; 4]>) -> ([u8; PACKET_SIZE], [u8; 4]) {
-        let nonce = nonce.unwrap_or_else(|| {
-            let mut out = [0u8; 4];
-            rand::thread_rng().fill_bytes(&mut out);
-            out
-        });
-        self.nonce = nonce;
+    /// Build a plaintext PING packet without committing the nonce to the
+    /// codec. The caller must install it only after a matching PONG verifies.
+    pub fn ping_packet(nonce: [u8; 4]) -> [u8; PACKET_SIZE] {
         let mut buf = [0u8; PACKET_SIZE];
         buf[0] = CMD_PING;
         buf[1] = PROTO_VERSION;
@@ -435,7 +434,23 @@ impl Codec {
         buf[6] = (PUBLIC_TAG >> 16) as u8;
         buf[7] = 4;
         buf[8..12].copy_from_slice(&nonce);
-        (buf, nonce)
+        buf
+    }
+
+    /// Generate a fresh nonce for a handshake attempt.
+    pub fn fresh_nonce() -> [u8; 4] {
+        let mut out = [0u8; 4];
+        rand::thread_rng().fill_bytes(&mut out);
+        out
+    }
+
+    /// Plaintext PING with a fresh or supplied nonce. Updates the session
+    /// nonce used by later MACs. Handshake callers that must not commit before
+    /// a verified PONG use ping_packet + an explicit assignment instead.
+    pub fn ping(&mut self, nonce: Option<[u8; 4]>) -> ([u8; PACKET_SIZE], [u8; 4]) {
+        let nonce = nonce.unwrap_or_else(Self::fresh_nonce);
+        self.nonce = nonce;
+        (Self::ping_packet(nonce), nonce)
     }
 }
 
@@ -454,7 +469,8 @@ pub fn wire_mac(pkt: &[u8], key: u32) -> Option<u64> {
     }
     let kb = key_bytes(key);
     let seq = (((pkt[2] ^ kb[2]) as u16) << 8) | (pkt[3] ^ kb[3]) as u16;
-    let ks = pad(seq, key, 4, 5);
+    let mut ks = [0u8; 5];
+    pad_into(seq, key, 4, &mut ks);
     let mut mac = 0u64;
     for i in 0..5 {
         mac |= ((pkt[4 + i] ^ ks[i]) as u64) << (8 * i);
@@ -803,6 +819,8 @@ pub struct StatsFrame {
     pub trigger_cap: u8,
     pub cmd_locked: u16,
     pub nonce_xor: Option<u8>,
+    /// Board-side hold-repeat pause percentage (stats byte 35).
+    pub pause_pct: Option<u8>,
     pub reset_flags: Option<u8>,
     pub usb_host_ready: Option<bool>,
     pub usb_host_running: Option<bool>,
@@ -862,6 +880,7 @@ pub fn parse_stats_frame(pkt: &[u8]) -> Option<StatsFrame> {
         trigger_cap: if pkt.len() > 31 { pkt[31] } else { 0 },
         cmd_locked: if pkt.len() > 33 { word(pkt, 32) } else { 0 },
         nonce_xor: if pkt.len() > 34 { Some(pkt[34]) } else { None },
+        pause_pct: if pkt.len() > 35 { Some(pkt[35]) } else { None },
         ..StatsFrame::default()
     };
     if pkt.len() >= 54 && pkt[37] == 1 {

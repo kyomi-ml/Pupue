@@ -683,7 +683,9 @@ impl ScreenCapture {
 
     /// Capture one frame. On a `BitBlt` failure `errors` is incremented and the
     /// error is returned; the handle stays open for the next attempt.
-    pub fn grab(&mut self) -> Result<Frame, String> {
+    /// Capture into a caller-owned buffer, reusing its allocation across
+    /// frames. The returned tuple is (width, height); pixels are BGRA.
+    pub fn grab_into(&mut self, pixels: &mut Vec<u8>) -> Result<(u32, u32), String> {
         let started = Instant::now();
         if self.closed || self.mem_dc.is_null() || self.bits.is_null() {
             self.errors += 1;
@@ -712,14 +714,25 @@ impl ScreenCapture {
         }
         let len = bw as usize * bh as usize * 4;
         let source = unsafe { std::slice::from_raw_parts(self.bits as *const u8, len) };
-        let pixels = source.to_vec();
+        pixels.clear();
+        if pixels.capacity() < len {
+            pixels.reserve(len - pixels.capacity());
+        }
+        pixels.extend_from_slice(source);
         let finished = Instant::now();
         self.frames += 1;
         self.last_grab_ms = finished.duration_since(started).as_secs_f64() * 1000.0;
         self.last_frame_ts = Some(finished);
+        Ok((bw as u32, bh as u32))
+    }
+
+    /// Owned-frame convenience wrapper. The runtime hot path uses grab_into.
+    pub fn grab(&mut self) -> Result<Frame, String> {
+        let mut pixels = Vec::new();
+        let (width, height) = self.grab_into(&mut pixels)?;
         Ok(Frame {
-            width: bw as u32,
-            height: bh as u32,
+            width,
+            height,
             pixels,
         })
     }

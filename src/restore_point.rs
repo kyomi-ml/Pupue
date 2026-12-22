@@ -64,8 +64,12 @@ fn sha256(data: &[u8]) -> String {
 
 fn copy_tree_files(source: &Path, target: &Path, names: &[String]) -> Result<(), String> {
     for name in names {
+        if !crate::safeio::simple_name(name) {
+            return Err(format!("Unsafe restore entry name: {name}"));
+        }
         let from = source.join(name);
         let to = target.join(name);
+        crate::safeio::regular_file(&from, false)?;
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -87,7 +91,8 @@ fn release_files(root: &Path) -> Result<(Value, Vec<String>), String> {
 }
 
 fn read_protected_profile(path: &Path) -> Result<Vec<u8>, String> {
-    let content = fs::read(path).map_err(|e| format!("Cannot read profile: {e}"))?;
+    let content = crate::safeio::read_limited(path, 8 * 1024 * 1024, false)
+        .map_err(|e| format!("Cannot read profile: {e}"))?;
     if !config::is_protected(&content) {
         return Err("Use a verified DPAPI profile before making a restore point.".to_string());
     }
@@ -104,10 +109,8 @@ fn firmware_parts() -> Result<(Vec<u8>, Vec<u8>), String> {
     let (source, files, _app) = firmware_update::bundle_manifest().map_err(|e| e.to_string())?;
     let image =
         firmware_update::asset_bytes(&source, &files, "leonardo.hex").map_err(|e| e.to_string())?;
-    let manifest = fs::read(source.join("manifest.json")).map_err(|e| e.to_string())?;
-    if manifest.len() > 65536 {
-        return Err("Invalid firmware manifest size.".to_string());
-    }
+    let manifest = crate::safeio::read_limited(&source.join("manifest.json"), 65536, false)
+        .map_err(|e| e.to_string())?;
     firmware_update::decode_application_hex(&image).map_err(|e| e.to_string())?;
     Ok((image, manifest))
 }
@@ -202,8 +205,11 @@ fn check_set(
     if !id_re().is_match(token) {
         return Err("Choose an ID from --list-points.".to_string());
     }
-    let index_token =
-        fs::read_to_string(root.join("index.dpapi")).map_err(|_| "Invalid restore point.")?;
+    let index_token = String::from_utf8(
+        crate::safeio::read_limited(&root.join("index.dpapi"), 131_072, false)
+            .map_err(|_| "Invalid restore point.")?,
+    )
+    .map_err(|_| "Invalid restore point.")?;
     let raw = profile_secrets::unprotect_bytes(index_token.trim())
         .map_err(|_| "Invalid restore point.")?;
     let index: Map<String, Value> = serde_json::from_slice::<Value>(&raw)
@@ -227,12 +233,10 @@ fn check_set(
     if !config::is_protected(&profile) {
         return Err("Restore point profile is not protected.".to_string());
     }
-    let image = fs::read(root.join("leonardo.hex")).map_err(|_| "Restore point image missing.")?;
-    let manifest =
-        fs::read(root.join("manifest.json")).map_err(|_| "Restore point manifest missing.")?;
-    if manifest.len() > 65536 {
-        return Err("Invalid restore point content.".to_string());
-    }
+    let image = crate::safeio::read_limited(&root.join("leonardo.hex"), 32 * 1024 * 1024, false)
+        .map_err(|_| "Restore point image missing.")?;
+    let manifest = crate::safeio::read_limited(&root.join("manifest.json"), 65536, false)
+        .map_err(|_| "Restore point manifest missing.")?;
     let mut names: Vec<String> = info
         .get("files")
         .and_then(Value::as_object)
@@ -271,12 +275,16 @@ pub fn create(profile: &Path) -> Result<String, String> {
         fs::write(app.join("config.json"), &content).map_err(|e| e.to_string())?;
         fs::write(stage.join("manifest.json"), &manifest).map_err(|e| e.to_string())?;
         fs::write(stage.join("leonardo.hex"), &image).map_err(|e| e.to_string())?;
+        let _ = crate::privacy::restrict_acl(&app.join("config.json"));
+        let _ = crate::privacy::restrict_acl(&stage.join("manifest.json"));
+        let _ = crate::privacy::restrict_acl(&stage.join("leonardo.hex"));
         let index = build_index(&token, &app, &info, &files, &content, &manifest, &image)?;
         let encoded = profile_secrets::protect_bytes(
             integrity::canonical_json(&Value::Object(index)).as_bytes(),
         )
         .map_err(|e| e.to_string())?;
         fs::write(stage.join("index.dpapi"), encoded.as_bytes()).map_err(|e| e.to_string())?;
+        let _ = crate::privacy::restrict_acl(&stage.join("index.dpapi"));
         check_set(&stage, &token)?;
         Ok(())
     })();

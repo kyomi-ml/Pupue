@@ -66,14 +66,17 @@ fn transform(source: &[u8], protect: bool) -> Result<Vec<u8>, SecretError> {
         }
     };
     // Wipe the plaintext input buffer before returning on any path.
-    input_buffer.fill(0);
+    crate::privacy::wipe_bytes(&mut input_buffer);
     if ok == 0 || output.pbData.is_null() {
         return Err(SecretError::Dpapi);
     }
     let result =
         unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
     unsafe {
-        ptr::write_bytes(output.pbData, 0, output.cbData as usize);
+        crate::privacy::wipe_bytes(std::slice::from_raw_parts_mut(
+            output.pbData,
+            output.cbData as usize,
+        ));
         LocalFree(output.pbData as *mut core::ffi::c_void);
     }
     Ok(result)

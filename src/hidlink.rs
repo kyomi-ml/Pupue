@@ -270,6 +270,7 @@ fn stats_to_json(stats: &Stats) -> Value {
         "trigger_cap": f.trigger_cap,
         "cmd_locked": f.cmd_locked,
         "nonce_xor": f.nonce_xor,
+        "pause_pct": f.pause_pct,
         "late": stats.late,
         "roundtrip_ms": stats.roundtrip_ms,
         "poll_delay_ms": stats.poll_delay_ms,
@@ -876,7 +877,8 @@ impl RawHidLink {
             return out;
         }
         for _ in 0..tries.max(1) {
-            let (packet, nonce) = st.codec.ping(None);
+            let nonce = Codec::fresh_nonce();
+            let packet = Codec::ping_packet(nonce);
             if let Err(e) = Self::write_locked(&mut st, &packet) {
                 out.error = e.to_string();
                 return out;
@@ -922,6 +924,10 @@ impl RawHidLink {
                 }
                 out.board_id = info.board_id;
                 out.ok = true;
+                // Commit the nonce only after the PONG bound to it passed all
+                // checks. A failed/foreign reply must not move the session MAC
+                // state (A-01).
+                st.codec.nonce = nonce;
                 st.firmware = Some(out.clone());
                 return out;
             }
@@ -2633,6 +2639,18 @@ mod tests {
         let link = built(backend.clone());
         assert!(link.connect());
         assert_eq!(link.handshake().board_id, None);
+    }
+
+    #[test]
+    fn failed_handshake_does_not_commit_nonce() {
+        let backend = FakeBackend::new();
+        backend.state.lock().unwrap().answer_ping = false;
+        let link = built(backend.clone());
+        assert!(link.connect());
+        let before = link.state.lock().unwrap().codec.nonce;
+        let info = link.handshake_timeout(20, 1);
+        assert!(!info.ok);
+        assert_eq!(link.state.lock().unwrap().codec.nonce, before);
     }
 
     #[test]

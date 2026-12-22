@@ -8,6 +8,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, IsTerminal, Write};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use crossterm::cursor::{Hide, MoveTo, Show};
@@ -96,18 +97,19 @@ pub struct TerminalPanel {
     active: bool,
     pub logs: VecDeque<(String, String)>,
     last_draw: Option<std::time::Instant>,
+    tray: Option<crate::tray::Tray>,
+    tray_config_path: PathBuf,
+    tray_reports_path: PathBuf,
+    tray_status: String,
+    tray_tooltip: String,
 }
 
 impl TerminalPanel {
+    /// Legacy full-screen terminal panel (kept for library tests only; the
+    /// runner never calls it).
     pub fn open() -> io::Result<Self> {
         let interactive = interactive_available();
-        let mut panel = Self {
-            interactive,
-            stdout: io::stdout(),
-            active: false,
-            logs: VecDeque::new(),
-            last_draw: None,
-        };
+        let mut panel = Self::empty(interactive);
         if interactive {
             enable_raw_mode()?;
             execute!(panel.stdout, EnterAlternateScreen, Hide)?;
@@ -116,12 +118,61 @@ impl TerminalPanel {
         Ok(panel)
     }
 
+    fn empty(interactive: bool) -> Self {
+        Self {
+            interactive,
+            stdout: io::stdout(),
+            active: false,
+            logs: VecDeque::new(),
+            last_draw: None,
+            tray: None,
+            tray_config_path: PathBuf::new(),
+            tray_reports_path: PathBuf::new(),
+            tray_status: String::new(),
+            tray_tooltip: String::new(),
+        }
+    }
+
+    /// Headless mode for finite runs: no TUI and no tray.
+    pub fn open_headless() -> Self {
+        Self::empty(false)
+    }
+
+    /// Default interactive mode: only a notification-area icon and its menu.
+    /// No console window, no TUI, no application window.
+    pub fn open_tray(config_path: PathBuf, reports_path: PathBuf) -> Result<Self, String> {
+        crate::tray::hide_console_window();
+        let tray = crate::tray::Tray::new()?;
+        let mut panel = Self::empty(true);
+        panel.tray = Some(tray);
+        panel.tray_config_path = config_path;
+        panel.tray_reports_path = reports_path;
+        Ok(panel)
+    }
+
+    pub fn is_tray(&self) -> bool {
+        self.tray.is_some()
+    }
+
     pub fn is_interactive(&self) -> bool {
         self.interactive
     }
 
     pub fn push_log(&mut self, message: impl Into<String>, level: &str) {
-        self.logs.push_back((level.to_string(), message.into()));
+        let message = message.into();
+        if let Some(tray) = self.tray.as_mut() {
+            if level == "WARN" || level == "ERROR" {
+                let title = if level == "ERROR" {
+                    "Pupue — ошибка"
+                } else {
+                    "Pupue — внимание"
+                };
+                tray.notify_level(level, title, &message);
+            } else if message.contains("Отчёт сохранён") {
+                tray.notify("Pupue — отчёт", &message);
+            }
+        }
+        self.logs.push_back((level.to_string(), message));
         while self.logs.len() > 30 {
             self.logs.pop_front();
         }
@@ -135,6 +186,33 @@ impl TerminalPanel {
         shortcuts: &str,
         heading: &str,
     ) -> io::Result<()> {
+        if self.tray.is_some() {
+            let now = std::time::Instant::now();
+            if let Some(last) = self.last_draw {
+                if now.duration_since(last) < Duration::from_millis(250) {
+                    return Ok(());
+                }
+            }
+            self.last_draw = Some(now);
+            let status = rows
+                .first()
+                .map(|row| format!("{}: {}", row.label, row.value))
+                .unwrap_or_else(|| title.to_string());
+            let mut tip = format!(
+                "Pupue {} · {}",
+                crate::VERSION,
+                rows.first().map(|r| r.value.as_str()).unwrap_or(title)
+            );
+            for row in rows.iter().take(5) {
+                tip.push_str(&format!("\n{}: {}", row.label, row.value));
+            }
+            self.tray_status = status;
+            self.tray_tooltip = tip.clone();
+            if let Some(tray) = self.tray.as_mut() {
+                tray.update_tooltip(&tip);
+            }
+            return Ok(());
+        }
         if !self.interactive {
             return Ok(());
         }
@@ -226,6 +304,46 @@ impl TerminalPanel {
 
     /// Non-blocking key read. Returns None when no key is pending.
     pub fn poll_key(&mut self) -> io::Result<Option<KeyEvent>> {
+        if self.tray.is_some() {
+            loop {
+                let Some(command) = self.tray.as_mut().and_then(|tray| tray.poll()) else {
+                    return Ok(None);
+                };
+                let key_char = match command {
+                    crate::tray::TrayCommand::Pause => Some('p'),
+                    crate::tray::TrayCommand::Trigger => Some('t'),
+                    crate::tray::TrayCommand::NextGate => Some('g'),
+                    crate::tray::TrayCommand::Report => Some('r'),
+                    crate::tray::TrayCommand::Flash => Some('f'),
+                    crate::tray::TrayCommand::Exit => Some('q'),
+                    crate::tray::TrayCommand::OpenConfig => {
+                        crate::tray::shell_open(&self.tray_config_path);
+                        None
+                    }
+                    crate::tray::TrayCommand::OpenReports => {
+                        crate::tray::shell_open(&self.tray_reports_path);
+                        None
+                    }
+                    crate::tray::TrayCommand::ShowStatus => {
+                        let body = self.tray_tooltip.clone();
+                        if let Some(tray) = self.tray.as_mut() {
+                            tray.notify("Pupue — состояние", &body);
+                        }
+                        None
+                    }
+                    crate::tray::TrayCommand::Help => {
+                        let body = "Меню иконки Pupue: пауза, триггер, следующая кнопка-гейт, диагностический отчёт, config.json, папка отчётов, прошивка и выход. Состояние — во всплывающей подсказке и в пункте Показать состояние.";
+                        if let Some(tray) = self.tray.as_mut() {
+                            tray.notify("Pupue — как пользоваться", body);
+                        }
+                        None
+                    }
+                };
+                if let Some(ch) = key_char {
+                    return Ok(Some(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)));
+                }
+            }
+        }
         if !self.interactive {
             return Ok(None);
         }
@@ -240,6 +358,11 @@ impl TerminalPanel {
     }
 
     pub fn close(&mut self) {
+        if let Some(tray) = self.tray.take() {
+            drop(tray);
+            self.active = false;
+            return;
+        }
         if self.active {
             let _ = execute!(self.stdout, Show, LeaveAlternateScreen);
             let _ = disable_raw_mode();

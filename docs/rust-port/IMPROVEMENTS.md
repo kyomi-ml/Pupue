@@ -2,6 +2,23 @@
 
 > Полный текст независимого аудита ниже относится к baseline-коммиту `cdf793e` (Pupue 3.1.11 на Python/C++). Сначала — краткий статус того, что уже изменено в Rust-порте 4.0.0, затем исходные находки с доказательствами и критериями приёмки. Статус переноса — в [PORT-STATUS.md](PORT-STATUS.md), архитектура — в [ARCHITECTURE.md](ARCHITECTURE.md).
 
+## Обновление статуса — 22.12.2026
+
+| ID | Текущий статус | Изменение / подтверждение |
+|---|---|---|
+| F-03 refresh > TTL/3 | **Исправлено** | `simple::ColorTracker::refresh_window`: `min(ttl/3, ttl/2)` с 20 мс floor; тест на TTL 50–5000 мс; firmware сохраняет edge-latch при истечении TTL. Непрерывный цвет не даёт второго клика. |
+| F-04 малые hold-интервалы | **Частично** | Валидатор предупреждает, если `hold_click_interval_ms < delay_max+hold_max+15`. Автоматического clamp и board-side `accepted/refused` счётчиков нет — остаётся. |
+| F-05 EEPROM не хранит pause% | **Исправлено** | Firmware EEPROM v3: pause byte, commit/CRC, миграция v1/v2, generation; STATS[35] парсится клиентом (`StatsFrame.pause_pct`). |
+| F-08 unpin оставляет trusted bit | **Исправлено** | `learnedMask` отделён от pin; `setPinnedLen(0)` снимает pin-only trust и обнуляет голоса старой длины. |
+| A-01 nonce commit до PONG | **Исправлено** | `Codec::ping_packet` не меняет nonce; `handshake_timeout` коммитит его только после всех проверок PONG; регрессионный тест. |
+| A-03 pause в STATS | **Исправлено** | `pause_pct: Option<u8>` из байта 35, сериализуется в JSON статистики. |
+| F-07 clean checkout / source CLI | **Частично** | 223 герметичных Rust-теста; source fallback остаётся; firmware bundle fixture отсутствует, но статус missing/invalid теперь явный. |
+| A-05/A-07 и прочие | **Не исправлено** | Вне выбранного объёма; см. полный аудит ниже. |
+
+Выбранные пункты 1,3,4,5,9–14,16–20 реализованы: TTL-safe refresh; unpin trust; EEPROM v3; nonce-after-PONG; `FramePacer`/`CaptureMonitor` в рантайме; без аллокаций в hot path; waitable timer + QPC + p50/p95/p99; reconnect с ожиданием отпускания гейта; watchdog 2 с с CMD_TRIGGER_STOP; graceful shutdown по Ctrl/Break/close/logoff; redaction + native DACL + wipe; Ed25519-подпись манифеста и безопасный I/O; `--selftest --deep`, `--doctor --json`, `--support-bundle`, честный `BundleStatus` и блокировка `--flash`. Трей-режим заменил TUI.
+
+Подробный отчёт о проверках — в [PORT-STATUS.md](PORT-STATUS.md), ключ/подпись — в [RELEASE-SECURITY.md](RELEASE-SECURITY.md).
+
 ## Что уже учтено в Rust-порте 4.0.0
 
 | ID | Статус | Где/чем подтверждено |
@@ -9,7 +26,7 @@
 | F-01 DPAPI downgrade после fallback | **Исправлено** | `Config.protected` хранится отдельно от предыдущего файла; `protected_mode_survives_corrupt_primary_fallback` |
 | F-02 keyboard gate после release во время `grab()` | **Исправлено** | `runner.rs`: повторная проверка PC-гейта после детекции до `trigger_state(true)` |
 | F-06 DPI awareness | **Исправлено** | `screen::set_dpi_aware`: PMv2 context первым, старые API — fallback |
-| F-07 clean checkout / source CLI | **Частично** | Rust-тесты герметичны (211 pass); source `--usb-info`/`--licenses` fallback; firmware bundle fixture не добавлен |
+| F-07 clean checkout / source CLI | **Частично** | Rust-тесты герметичны (223 pass); source `--usb-info`/`--licenses` fallback; firmware bundle fixture не добавлен |
 | A-02 лог в `_MEIPASS` | **Исправлено** | `paths::log_path` → `%LOCALAPPDATA%\Pupue` fallback |
 | F-03 refresh > TTL/3 | В работе | Рантайм пока сохраняет формулу оригинала; приоритет №1 для прошивочного раунда |
 | F-04 слишком малые hold-интервалы | В работе | Не исправлено; рекомендация ниже |

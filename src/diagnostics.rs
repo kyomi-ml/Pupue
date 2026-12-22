@@ -2164,7 +2164,7 @@ pub fn save_report_to(
             lines.extend(trend_report_lines(history));
         }
     }
-    let document = Value::Object(document);
+    let document = crate::privacy::redact_value(&Value::Object(document));
     if has_nonfinite(&document) {
         return Err("Out of range float values are not JSON compliant".to_string());
     }
@@ -2181,7 +2181,7 @@ pub fn save_report_to(
         );
     }
     atomic_write(&machine_readable, payload.as_bytes())?;
-    let text = format!("{}\n", lines.join("\n"));
+    let text = format!("{}\n", crate::privacy::redact_text(&lines.join("\n")));
     if let Err(error) = atomic_write(&output, text.as_bytes()) {
         let _ = fs::remove_file(&machine_readable);
         return Err(error);

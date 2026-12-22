@@ -53,6 +53,8 @@ pub fn append_from_config(cfg: &Config, level: &str, message: &str) {
     if !cfg.get_bool("log_to_file").unwrap_or(false) {
         return;
     }
+    let message = crate::privacy::redact_text(message);
+    let message = message.as_str();
     let path = log_path(cfg);
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -67,11 +69,14 @@ pub fn append_from_config(cfg: &Config, level: &str, message: &str) {
     };
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
         let _ = file.write_all(line.as_bytes());
+        let _ = crate::privacy::restrict_acl(&path);
     }
 }
 
 /// One-shot low-level write used by tests and diagnostics.
 pub fn append(path: &Path, level: &str, message: &str, json_mode: bool) {
+    let message = crate::privacy::redact_text(message);
+    let message = message.as_str();
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -87,6 +92,7 @@ pub fn append(path: &Path, level: &str, message: &str, json_mode: bool) {
     };
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = file.write_all(line.as_bytes());
+        let _ = crate::privacy::restrict_acl(path);
     }
 }
 

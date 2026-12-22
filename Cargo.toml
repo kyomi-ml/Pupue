@@ -14,6 +14,10 @@ path = "src/lib.rs"
 name = "pupue"
 path = "src/main.rs"
 
+[[bin]]
+name = "pupue-tray"
+path = "src/bin/pupue_tray.rs"
+
 [profile.release]
 opt-level = 3
 lto = "thin"
@@ -30,6 +34,7 @@ base64 = "0.22"
 chrono = { version = "0.4", features = ["serde", "clock"] }
 clap = { version = "4.5", features = ["derive", "wrap_help"] }
 crossterm = "0.29"
+ed25519-dalek = "2.1"
 csv = "1.3"
 hex = "0.4"
 log = "0.4"
@@ -47,6 +52,7 @@ windows-sys = { version = "0.60", features = [
   "Win32_Graphics_Gdi",
   "Win32_Media",
   "Win32_Security",
+  "Win32_Security_Authorization",
   "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
   "Win32_System_Console",

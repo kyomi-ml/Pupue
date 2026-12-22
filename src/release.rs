@@ -8,6 +8,52 @@ use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+/// Ed25519 key pinned in the binary. The private seed lives only outside the
+/// repository (see docs/rust-port/RELEASE-SECURITY.md).
+pub const RELEASE_KEY_ID: &str = "pupue-release-1";
+pub const RELEASE_PUBLIC_KEY_HEX: &str =
+    "a3899d413e6fddccf0a44f6ea44c4667582b9e7786d3385b6fe85b99e03a1e0f";
+
+fn verify_manifest_signature(
+    object: &serde_json::Map<String, Value>,
+    public_key_hex: &str,
+    key_id: &str,
+) -> Result<(), String> {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let signature = object
+        .get("signature")
+        .and_then(Value::as_object)
+        .ok_or("Release signature missing")?;
+    if signature.get("scheme").and_then(Value::as_str) != Some("ed25519")
+        || signature.get("key_id").and_then(Value::as_str) != Some(key_id)
+    {
+        return Err("Unsupported release signature".to_string());
+    }
+    let signature_hex = signature
+        .get("value")
+        .and_then(Value::as_str)
+        .ok_or("Malformed release signature")?;
+    let signature_bytes =
+        hex::decode(signature_hex).map_err(|_| "Malformed release signature".to_string())?;
+    if signature_bytes.len() != 64 {
+        return Err("Malformed release signature".to_string());
+    }
+    let key_bytes: [u8; 32] = hex::decode(public_key_hex)
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or("Invalid pinned release key")?;
+    let verifying_key =
+        VerifyingKey::from_bytes(&key_bytes).map_err(|_| "Invalid pinned release key")?;
+    let mut unsigned = object.clone();
+    unsigned.remove("signature");
+    let payload = crate::integrity::canonical_json(&Value::Object(unsigned));
+    let signature = Signature::from_slice(&signature_bytes)
+        .map_err(|_| "Malformed release signature".to_string())?;
+    verifying_key
+        .verify_strict(payload.as_bytes(), &signature)
+        .map_err(|_| "Release signature verification failed".to_string())
+}
+
 fn sha256_file(path: &Path, limit: u64) -> Result<String, String> {
     let meta = fs::symlink_metadata(path).map_err(|_| "Package entry missing".to_string())?;
     if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > limit {
@@ -34,16 +80,32 @@ pub fn verify_release(
     version: Option<&str>,
     variant: Option<&str>,
 ) -> Result<Value, String> {
+    verify_release_with_key(
+        root,
+        version,
+        variant,
+        RELEASE_PUBLIC_KEY_HEX,
+        RELEASE_KEY_ID,
+    )
+}
+
+/// Verify a release with an explicit pinned key. Used by tests and by tools
+/// that audit a future key rotation before switching the embedded constant.
+pub fn verify_release_with_key(
+    root: &Path,
+    version: Option<&str>,
+    variant: Option<&str>,
+    public_key_hex: &str,
+    key_id: &str,
+) -> Result<Value, String> {
     let root = fs::canonicalize(root).map_err(|_| "Installation folder unavailable".to_string())?;
     let manifest_path = root.join("pupue.release.json");
-    let meta = fs::symlink_metadata(&manifest_path).map_err(|_| "Invalid manifest".to_string())?;
-    if meta.file_type().is_symlink() || meta.len() > 65536 {
+    let raw =
+        crate::safeio::read_small(&manifest_path).map_err(|_| "Invalid manifest".to_string())?;
+    if raw.len() > 65536 {
         return Err("Invalid manifest".to_string());
     }
-    let data: Value = serde_json::from_slice(
-        &fs::read(&manifest_path).map_err(|_| "Invalid manifest".to_string())?,
-    )
-    .map_err(|_| "Invalid manifest".to_string())?;
+    let data: Value = serde_json::from_slice(&raw).map_err(|_| "Invalid manifest".to_string())?;
     let object = data.as_object().ok_or("Unexpected release metadata")?;
     if object.get("schema_version").and_then(Value::as_i64) != Some(1)
         || object.get("product").and_then(Value::as_str) != Some("Pupue")
@@ -51,6 +113,8 @@ pub fn verify_release(
     {
         return Err("Unexpected release metadata".to_string());
     }
+    // The manifest signature is checked before any file hash is trusted.
+    verify_manifest_signature(object, public_key_hex, key_id)?;
     let release_version = object
         .get("version")
         .and_then(Value::as_str)
@@ -95,7 +159,8 @@ pub fn verify_release(
     }
     for (name, expected) in files {
         let expected = expected.as_str().unwrap_or("");
-        let allowed_name = Regex::new(r"^pupue\.exe(?:\.sha256)?$").expect("static regex");
+        let allowed_name =
+            Regex::new(r"^pupue(?:-tray)?\.exe(?:\.sha256)?$").expect("static regex");
         if !allowed_name.is_match(name) {
             return Err("Unexpected package entry".to_string());
         }
@@ -104,11 +169,11 @@ pub fn verify_release(
         if !resolved.starts_with(&root) {
             return Err("External package entry".to_string());
         }
+        crate::safeio::regular_file(&path, false)
+            .map_err(|_| "External package entry".to_string())?;
         if name == "pupue.exe.sha256" {
-            let raw = fs::read(&path).map_err(|_| "External package entry".to_string())?;
-            if raw.len() > 512 {
-                return Err("External package entry".to_string());
-            }
+            let raw = crate::safeio::read_limited(&path, 512, false)
+                .map_err(|_| "External package entry".to_string())?;
             let text = String::from_utf8(raw.clone())
                 .map_err(|_| "Incorrect checksum sidecar".to_string())?;
             let exe_expected = files.get("pupue.exe").and_then(Value::as_str).unwrap_or("");
@@ -239,9 +304,31 @@ pub fn restore_app(version: &str, destination: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
     use serde_json::json;
 
-    fn write_dist(dir: &Path, exe: &[u8], sidecar: Option<&str>) -> (String, String) {
+    const TEST_SEED: [u8; 32] = [7u8; 32];
+    const TEST_KEY_ID: &str = "test-key";
+
+    fn test_public_hex() -> String {
+        let signing = SigningKey::from_bytes(&TEST_SEED);
+        hex::encode(signing.verifying_key().to_bytes())
+    }
+
+    fn sign_manifest(manifest: &mut Value) {
+        let object = manifest.as_object().unwrap();
+        let mut unsigned = object.clone();
+        unsigned.remove("signature");
+        let payload = crate::integrity::canonical_json(&Value::Object(unsigned));
+        let signing = SigningKey::from_bytes(&TEST_SEED);
+        let signature = signing.sign(payload.as_bytes());
+        manifest.as_object_mut().unwrap().insert(
+            "signature".into(),
+            json!({"scheme": "ed25519", "key_id": TEST_KEY_ID, "value": hex::encode(signature.to_bytes())}),
+        );
+    }
+
+    fn write_dist(dir: &Path, exe: &[u8], sidecar: Option<&str>, signed: bool) -> (String, String) {
         let sha = |bytes: &[u8]| hex::encode(sha2::Sha256::digest(bytes));
         fs::write(dir.join("pupue.exe"), exe).unwrap();
         let exe_sha = sha(exe);
@@ -250,11 +337,14 @@ mod tests {
             .unwrap_or_else(|| format!("{exe_sha}  pupue.exe\n"));
         fs::write(dir.join("pupue.exe.sha256"), &sidecar_text).unwrap();
         let sidecar_sha = sha(sidecar_text.as_bytes());
-        let manifest = json!({
+        let mut manifest = json!({
             "schema_version": 1, "product": "Pupue", "platform": "windows-x64",
             "version": "4.0.0", "variant": "pupue",
             "files": {"pupue.exe": exe_sha, "pupue.exe.sha256": sidecar_sha}
         });
+        if signed {
+            sign_manifest(&mut manifest);
+        }
         fs::write(
             dir.join("pupue.release.json"),
             serde_json::to_vec_pretty(&manifest).unwrap(),
@@ -263,23 +353,85 @@ mod tests {
         (exe_sha, sidecar_sha)
     }
 
+    fn verified(dir: &Path) -> Result<Value, String> {
+        verify_release_with_key(
+            dir,
+            Some("4.0.0"),
+            Some("pupue"),
+            &test_public_hex(),
+            TEST_KEY_ID,
+        )
+    }
+
     #[test]
-    fn verifies_checksum_sidecar_against_exe_hash() {
+    fn verifies_signed_manifest_and_checksum_sidecar_against_exe_hash() {
         let dir = tempfile::tempdir().unwrap();
-        write_dist(dir.path(), b"native-exe-bytes", None);
-        let verified = verify_release(dir.path(), Some("4.0.0"), Some("pupue")).unwrap();
-        assert_eq!(verified["version"], "4.0.0");
+        write_dist(dir.path(), b"native-exe-bytes", None, true);
+        let checked = verified(dir.path()).unwrap();
+        assert_eq!(checked["version"], "4.0.0");
+        assert_eq!(checked["signature"]["scheme"], "ed25519");
+
         // A sidecar that is self-consistent but names a different exe hash is
-        // rejected (regression: compare against files["pupue.exe"], not against
-        // the sidecar's own digest).
+        // rejected (compare against files["pupue.exe"], not the sidecar digest).
         write_dist(
             dir.path(),
             b"native-exe-bytes",
             Some(&format!("{}  pupue.exe\n", "0".repeat(64))),
+            true,
         );
-        assert!(verify_release(dir.path(), Some("4.0.0"), Some("pupue")).is_err());
-        write_dist(dir.path(), b"native-exe-bytes", None);
+        assert!(verified(dir.path()).is_err());
+
+        // Tampering with the executable after signing is rejected by SHA-256.
+        write_dist(dir.path(), b"native-exe-bytes", None, true);
         fs::write(dir.path().join("pupue.exe"), b"changed-exe-bytes").unwrap();
-        assert!(verify_release(dir.path(), Some("4.0.0"), Some("pupue")).is_err());
+        assert!(verified(dir.path()).is_err());
+    }
+
+    #[test]
+    fn unsigned_or_tampered_manifests_and_wrong_keys_are_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        write_dist(dir.path(), b"native-exe-bytes", None, false);
+        let error = verified(dir.path()).unwrap_err();
+        assert!(error.contains("signature"), "{error}");
+
+        write_dist(dir.path(), b"native-exe-bytes", None, true);
+        let mut manifest: Value =
+            serde_json::from_slice(&fs::read(dir.path().join("pupue.release.json")).unwrap())
+                .unwrap();
+        manifest
+            .as_object_mut()
+            .unwrap()
+            .insert("build_inputs".into(), json!({"tampered": "yes"}));
+        fs::write(
+            dir.path().join("pupue.release.json"),
+            serde_json::to_vec_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        assert!(verified(dir.path()).unwrap_err().contains("signature"));
+
+        write_dist(dir.path(), b"native-exe-bytes", None, true);
+        let other_public = hex::encode(
+            SigningKey::from_bytes(&[9u8; 32])
+                .verifying_key()
+                .to_bytes(),
+        );
+        assert!(verify_release_with_key(
+            dir.path(),
+            Some("4.0.0"),
+            Some("pupue"),
+            &other_public,
+            TEST_KEY_ID
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn embedded_release_key_is_valid_ed25519() {
+        let bytes: [u8; 32] = hex::decode(RELEASE_PUBLIC_KEY_HEX)
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert!(ed25519_dalek::VerifyingKey::from_bytes(&bytes).is_ok());
+        assert_eq!(RELEASE_KEY_ID, "pupue-release-1");
     }
 }

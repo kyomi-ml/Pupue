@@ -1,6 +1,6 @@
-//! Pupue 4.0.0 — native Rust launcher.
-//! Usage and dispatch mirror the Python 3.1.11 launcher; offline commands load
-//! only the modules they need.
+// Pupue 4.0.0 — native Rust launcher.
+// Usage and dispatch mirror the Python 3.1.11 launcher; offline commands load
+// only the modules they need.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -12,7 +12,7 @@ use pupue::cli::{Cli, MouseBenchMode};
 use pupue::{
     codec, config, detect, diagnostics, doctor, firmware_update, hardware_lab, image_info,
     integrity, journal, mouse_bench, mouse_check, paths, power_diagnostics, profile_history,
-    profiles, recovery, restore_point, runner,
+    profile_secrets, profiles, recovery, release, restore_point, runner,
 };
 
 fn usage_error(message: &str) -> i32 {
@@ -78,7 +78,7 @@ fn acquire_single_instance() -> Result<Option<InstanceLock>, String> {
 
 /// Offline self-check: config, seal, codec, detector and (for a packaged build)
 /// the firmware bundle. Mirrors the Python launcher output.
-fn selftest(cfg: &config::Config, warnings: &[String]) -> i32 {
+fn selftest(cfg: &config::Config, warnings: &[String], deep: bool) -> i32 {
     let protocol = codec::Codec::new(config::DEFAULT_AUTH_KEY);
     let (dmin, dmax, hmin, hmax) = cfg.timing();
     let report = protocol.build_with(
@@ -127,27 +127,63 @@ fn selftest(cfg: &config::Config, warnings: &[String]) -> i32 {
     );
     println!("Codec: {}", if valid_report { "OK" } else { "FAILED" });
     println!("Detector: {}", if valid_pixel { "OK" } else { "FAILED" });
+
+    // Honest firmware-bundle state: never claim "OK" when the bundle is absent.
     let mut valid_bundle = true;
-    if cfg!(debug_assertions) {
-        println!("Firmware bundle: not checked in a source build");
-    } else {
-        match firmware_update::bundle_manifest() {
-            Ok(_) => match firmware_update::verify_bundle() {
-                Ok(_) => println!("Firmware bundle: OK"),
-                Err(_) => {
-                    valid_bundle = false;
-                    println!("Package integrity: FAILED");
-                }
-            },
-            Err(_) => {
-                // A release can be built from source without the ignored
-                // firmware assembly bundle. Do not pretend it was verified,
-                // but do not fail the config/codec/detector self-test either.
-                println!("Firmware bundle: unavailable (release assets not bundled)");
+    let bundle = firmware_update::bundle_status();
+    match &bundle {
+        firmware_update::BundleStatus::Verified { .. } => match firmware_update::verify_bundle() {
+            Ok(_) => println!("Firmware bundle: OK (verified manifest and asset hashes)"),
+            Err(error) => {
+                valid_bundle = false;
+                println!("Firmware bundle: FAILED ({error})");
             }
+        },
+        firmware_update::BundleStatus::Missing { .. } => {
+            println!("Firmware bundle: {}", bundle.summary());
+        }
+        firmware_update::BundleStatus::Invalid { .. } => {
+            valid_bundle = false;
+            println!("Firmware bundle: {}", bundle.summary());
         }
     }
-    let ok = valid_report && valid_pixel && valid_source && valid_seal && valid_bundle;
+    println!(
+        "Flash: {}",
+        if bundle.is_verified() {
+            "available"
+        } else {
+            "disabled (firmware bundle unavailable)"
+        }
+    );
+
+    let mut valid_deep = true;
+    if deep {
+        let dpapi_ok = profile_secrets::protect_bytes(b"pupue-deep-selftest")
+            .ok()
+            .and_then(|token| profile_secrets::unprotect_bytes(&token).ok())
+            .is_some_and(|plain| plain == b"pupue-deep-selftest");
+        println!(
+            "DPAPI round-trip: {}",
+            if dpapi_ok { "OK" } else { "FAILED" }
+        );
+        valid_deep &= dpapi_ok;
+
+        let release_dir = paths::app_dir();
+        if release_dir.join("pupue.release.json").is_file() {
+            match release::verify_release(&release_dir, Some(pupue::VERSION), None) {
+                Ok(_) => println!("Release manifest: OK (Ed25519 signature + SHA-256)"),
+                Err(error) => {
+                    valid_deep = false;
+                    println!("Release manifest: FAILED ({error})");
+                }
+            }
+        } else {
+            println!("Release manifest: not present (source build)");
+        }
+    }
+
+    let ok =
+        valid_report && valid_pixel && valid_source && valid_seal && valid_bundle && valid_deep;
     println!("selftest: {}", if ok { "OK" } else { "FAILED" });
     if ok {
         0
@@ -265,6 +301,16 @@ fn run() -> i32 {
     }
 
     if cli.usb_info {
+        let bundle = firmware_update::bundle_status();
+        println!("Firmware bundle: {}", bundle.summary());
+        println!(
+            "Flash: {}",
+            if bundle.is_verified() {
+                "available"
+            } else {
+                "disabled"
+            }
+        );
         match image_info::bundled() {
             Ok(image) => {
                 println!(
@@ -279,7 +325,23 @@ fn run() -> i32 {
         return firmware_update::show_usb();
     }
     if cli.doctor {
-        return doctor::run(&profile);
+        return if cli.json {
+            doctor::run_json(&profile)
+        } else {
+            doctor::run(&profile)
+        };
+    }
+    if cli.support_bundle {
+        return match doctor::write_support_bundle(&profile) {
+            Ok(path) => {
+                println!("Support bundle saved: {}", path.display());
+                0
+            }
+            Err(error) => {
+                eprintln!("Cannot create support bundle: {error}");
+                1
+            }
+        };
     }
     if cli.create_point
         || cli.list_points
@@ -336,7 +398,7 @@ fn run() -> i32 {
 
     if !recovery {
         if cli.selftest {
-            return selftest(&cfg, &warnings);
+            return selftest(&cfg, &warnings, cli.deep);
         }
         if cli.protect_profile {
             return match config::protect_profile(&profile) {
@@ -409,6 +471,17 @@ fn run() -> i32 {
         }
     };
 
+    if cli.flash {
+        let bundle = firmware_update::bundle_status();
+        if !bundle.is_verified() {
+            eprintln!(
+                "Firmware bundle unavailable for --flash: {}",
+                bundle.summary()
+            );
+            eprintln!("Flash disabled. Install a verified firmware_update bundle or set PUPUE_FIRMWARE_BUNDLE.");
+            return 1;
+        }
+    }
     if recovery {
         return firmware_update::run_wizard(Some(&cfg), cli.rollback_firmware.as_deref());
     }

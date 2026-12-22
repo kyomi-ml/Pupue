@@ -86,6 +86,9 @@ void HIDMouseReportParser::resetLearner(bool disconnected)
         pinnedLen = 0;
     }
     if (disconnected) previousButtonsState = forwardedLength = 0;
+    // A disconnect clears every learned bit but keeps an explicit pin (and the
+    // trust that belongs to it). Without a pin, auto starts from scratch.
+    learnedMask = 0;
     trustedMask = pinnedLen ? (uint16_t)(1u << pinnedLen) : 0;
     lastLen = 0;
     lastFlags = 0;
@@ -95,10 +98,27 @@ void HIDMouseReportParser::resetLearner(bool disconnected)
 void HIDMouseReportParser::setPinnedLen(uint8_t len)
 {
     if (!validPolicy(len)) return; // a bad request cannot silently remove a pin
+    if (len == pinnedLen) return;
+    if (pinnedLen) {
+        // Leaving a pin must not leave its trust behind. A bit that was added
+        // only by the pin is removed; if the learner independently qualified
+        // this length (two frames within RPT_TRUST_GAP_MS), its evidence stays.
+        // Its votes are cleared in every case so the old pinned length cannot
+        // keep winning the "busiest trusted length" selection without a fresh
+        // stream. With no pin it must be re-learned before auto trusts it.
+        const uint16_t oldBit = (uint16_t)(1u << pinnedLen);
+        if (!(learnedMask & oldBit)) trustedMask &= (uint16_t)~oldBit;
+        lenVotes[pinnedLen] = 0;
+        lenLastSeen[pinnedLen] = 0;
+    }
     pinnedLen = len;
     if (pinnedLen) {
         // a pinned length is trusted at once, no learning needed
         trustedMask |= (uint16_t)(1u << pinnedLen);
+    } else {
+        // Automatic mode: only lengths with independent learner evidence are
+        // trusted. This drops any remaining bits that came from a pin.
+        trustedMask &= learnedMask;
     }
 }
 
@@ -132,6 +152,7 @@ bool HIDMouseReportParser::shouldForward(uint8_t len, uint32_t now)
     // Parse has validated len. Vote count, unlike a millis() sentinel, works
     // even when a report lands exactly at timer wrap.
     if (lenVotes[len] != 0 && (now - lenLastSeen[len]) <= RPT_TRUST_GAP_MS) {
+        learnedMask |= (uint16_t)(1u << len);
         trustedMask |= (uint16_t)(1u << len);
     }
     if (lenVotes[len] != UINT16_MAX) lenVotes[len]++;

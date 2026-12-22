@@ -7,6 +7,7 @@
 //! left as it was found.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::OnceLock;
 
 use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod, timeGetDevCaps, TIMECAPS};
 
@@ -73,6 +74,71 @@ pub fn min_resolution_ms() -> Option<f64> {
     }
 }
 
+/// Per-thread high-resolution waitable timer (Windows 10 1803+).
+/// A timer handle is not safe to share between threads: one waiter could
+/// consume another's signal. Each thread creates its own handle lazily.
+#[cfg(windows)]
+fn waitable_timer() -> Option<usize> {
+    use std::cell::Cell;
+    use windows_sys::Win32::System::Threading::{
+        CreateWaitableTimerExW, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS,
+    };
+    thread_local! {
+        static TIMER: Cell<usize> = const { Cell::new(0) };
+    }
+    TIMER.with(|slot| {
+        let current = slot.get();
+        if current != 0 {
+            return Some(current);
+        }
+        let handle = unsafe {
+            CreateWaitableTimerExW(
+                std::ptr::null(),
+                std::ptr::null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            )
+        };
+        if handle.is_null() {
+            return None;
+        }
+        let address = handle as usize;
+        slot.set(address);
+        Some(address)
+    })
+}
+
+/// Sleep for a fractional number of seconds with the best timer Windows
+/// offers. Uses a high-resolution waitable timer when available, then falls
+/// back to a normal thread sleep (still aided by timeBeginPeriod(1)).
+pub fn wait_seconds(seconds: f64) {
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{SetWaitableTimer, WaitForSingleObject};
+        if let Some(address) = waitable_timer() {
+            let due = -((seconds * 10_000_000.0).round().max(1.0) as i64);
+            let handle = address as windows_sys::Win32::Foundation::HANDLE;
+            let set = unsafe { SetWaitableTimer(handle, &due, 0, None, std::ptr::null(), 0) };
+            if set != 0 {
+                // INFINITE: the relative due time above is the only wake source.
+                unsafe { WaitForSingleObject(handle, 0xFFFF_FFFF) };
+                return;
+            }
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+}
+
+/// Monotonic, high-resolution seconds (Instant is backed by QPC on Windows).
+pub fn precision_now() -> f64 {
+    use std::time::Instant;
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +169,17 @@ mod tests {
         if was_active {
             let _ = begin(1);
         }
+    }
+
+    #[test]
+    fn precise_wait_is_short_and_not_early() {
+        let started = std::time::Instant::now();
+        wait_seconds(0.012);
+        let elapsed = started.elapsed().as_secs_f64();
+        assert!(elapsed >= 0.009, "wait returned too early: {elapsed}");
+        assert!(elapsed < 0.5, "wait took implausibly long: {elapsed}");
+        wait_seconds(-1.0);
+        wait_seconds(0.0);
+        let _ = precision_now();
     }
 }

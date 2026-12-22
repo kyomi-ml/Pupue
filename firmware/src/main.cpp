@@ -832,8 +832,13 @@ static void triggerTick() {
     if (!trgEnabled) return;
     uint32_t now = millis();
 
+    // Releasing the gate (or an explicit absent report, handled in
+    // updateTriggerObservation) ends the current appearance. A TTL lapse does
+    // not: it only suspends action. Keeping trgWasPresent latched across an
+    // expiry is what stops a late refresh of the same continuous colour from
+    // being counted as a fresh rising edge in edge mode (F-03).
+    if (!gateHeld() || !trgColor) trgWasPresent = false;
     if (!boardInputAllowed(now)) {
-        trgWasPresent = false;
         // A new acquisition must fire at once, not when the previous burst's
         // interval happens to expire: without this the first shot after
         // re-acquiring a target could be up to one full interval late.
@@ -893,10 +898,24 @@ static void stopTrigger() {
 static void updateTriggerObservation(bool present, uint16_t ttl) {
     if (!trgEnabled) return;
     uint32_t now = millis();
-    // A new observation after a pause cannot revive the old scheduled action.
-    if (!present || !boardInputAllowed(now)) {
+    const bool allowed = boardInputAllowed(now);
+    const bool gate = gateHeld();
+    // An explicit "colour gone" or a released gate ends the appearance, so the
+    // next present is a new rising edge. A present refresh arriving after the
+    // TTL lapsed is NOT an absence: by itself it must not clear trgWasPresent,
+    // or edge mode would click again for one uninterrupted colour (F-03).
+    // STOP/disarm and a new session clear the latch in stopTrigger().
+    if (!present || !gate) {
         if (clickBoardControlled) cancelClick();
         trgWasPresent = false;
+        trgNextAtMs = 0;
+    } else if (!allowed) {
+        // First observation of an appearance, or the old state had lapsed (for
+        // example the TTL expired before this refresh arrived). A new
+        // observation after a pause cannot revive the old scheduled action, but
+        // it must not erase the edge latch either: the next tick decides what
+        // is left to do.
+        if (clickBoardControlled) cancelClick();
         trgNextAtMs = 0;
     }
     trgColor = present;
@@ -934,14 +953,38 @@ static void checkMouseConnection() {
 
 // --- EEPROM persistence -----------------------------------------------------
 #define EE_MAGIC 0x50
-#define EE_VERSION 2
+#define EE_VERSION 3
 static constexpr uint8_t eeLegacyVersion = 1;
 static constexpr uint8_t eeLegacySize = 18;
-static constexpr uint8_t eeRecordSize = 21;
-static constexpr uint8_t eeCommitOffset = 20;
+static constexpr uint8_t eeV2Version = 2;
+static constexpr uint8_t eeV2RecordSize = 21;
+static constexpr uint8_t eeV2GenerationOffset = 16;
+static constexpr uint8_t eeV2CrcOffset = 18;
+static constexpr uint8_t eeV2CommitOffset = 20;
+// Current (v3) record: 22 bytes. Bytes 0..15 repeat the v1/v2 fields.
+//   0 magic 0x50 | 1 version 3 | 2 delay min-1 | 3 delay window
+//   4 hold min-1 | 5 hold window | 6 gate button bit | 7 flags
+//   8..9 hold interval ms LE | 10..11 jitter ms LE | 12 max clicks/s
+//   13..14 colour TTL ms LE | 15 pinned report length (0 = auto)
+//   16 pause chance, percent 0..100  (new in v3)
+//   17..18 generation LE | 19..20 CRC-16/CCITT-FALSE over bytes 0..18
+//   21 commit marker 0xA5
+static constexpr uint8_t eeRecordSize = 22;
+static constexpr uint8_t eePauseOffset = 16;
+static constexpr uint8_t eeGenerationOffset = 17;
+static constexpr uint8_t eeCrcOffset = 19;
+static constexpr uint8_t eeCommitOffset = 21;
 static constexpr uint8_t eeCommitted = 0xA5;
 static constexpr uint8_t eeSlotA = 2;
 static constexpr uint8_t eeSlotB = 3;
+// v1 stays at 0..17 and both v2 slots at 18..59. v3 gets its own two slots
+// after the fault journal (86..125): writing v3 can then never invalidate the
+// last good v2 record before the new v3 commit marker is written. Address 0
+// also stays untouched for an older firmware restored from backup.
+static constexpr uint8_t eeV2SlotBase = eeLegacySize;
+static constexpr uint8_t eeV3SlotAddress = 126;
+static_assert(eeV3SlotAddress >= 86 + 8 * 5, "v3 policy overlaps the fault journal");
+static_assert(eeV3SlotAddress + 2 * eeRecordSize <= 1024, "v3 policy exceeds EEPROM");
 
 static uint16_t readLe16(const uint8_t *p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
@@ -1083,16 +1126,31 @@ static bool policyFieldsValid(const uint8_t *buf) {
            ttl >= 50 && ttl <= 5000 && Mou.validPolicy(buf[15]);
 }
 
+static bool policyFieldsValidV3(const uint8_t *buf) {
+    return buf[1] == EE_VERSION && buf[eePauseOffset] <= 100 && policyFieldsValid(buf);
+}
+
 static uint8_t eeSlotAddress(uint8_t slot) {
-    // Keep address zero untouched for an older firmware restored from backup.
-    return eeLegacySize + (slot - eeSlotA) * eeRecordSize;
+    // v3 lives after the fault journal (86..125), away from v1/v2 slots.
+    return eeV3SlotAddress + (slot - eeSlotA) * eeRecordSize;
+}
+
+static uint8_t eeV2SlotAddress(uint8_t slot) {
+    return eeV2SlotBase + (slot - eeSlotA) * eeV2RecordSize;
 }
 
 static bool readPolicySlot(uint8_t slot, uint8_t (&buf)[eeRecordSize]) {
     EEPROM.get(eeSlotAddress(slot), buf);
     return buf[eeCommitOffset] == eeCommitted && buf[0] == EE_MAGIC &&
-           buf[1] == EE_VERSION && eeCrc16(buf, 18) == readLe16(buf + 18) &&
-           policyFieldsValid(buf);
+           policyFieldsValidV3(buf) &&
+           eeCrc16(buf, eeCrcOffset) == readLe16(buf + eeCrcOffset);
+}
+
+static bool readV2PolicySlot(uint8_t slot, uint8_t (&buf)[eeV2RecordSize]) {
+    EEPROM.get(eeV2SlotAddress(slot), buf);
+    return buf[eeV2CommitOffset] == eeCommitted && buf[0] == EE_MAGIC &&
+           buf[1] == eeV2Version && policyFieldsValid(buf) &&
+           eeCrc16(buf, eeV2CrcOffset) == readLe16(buf + eeV2CrcOffset);
 }
 
 static uint8_t newestPolicySlot(uint8_t (&buf)[eeRecordSize]) {
@@ -1100,7 +1158,8 @@ static uint8_t newestPolicySlot(uint8_t (&buf)[eeRecordSize]) {
     const bool slotAValid = readPolicySlot(eeSlotA, buf);
     const bool slotBValid = readPolicySlot(eeSlotB, alternate);
     if (slotBValid) {
-        const uint16_t difference = (uint16_t)(readLe16(alternate + 16) - readLe16(buf + 16));
+        const uint16_t difference = (uint16_t)(readLe16(alternate + eeGenerationOffset) -
+                                               readLe16(buf + eeGenerationOffset));
         // Unsigned distance keeps two successive generations ordered at wrap.
         if (!slotAValid || (difference != 0 && difference < 0x8000)) {
             memcpy(buf, alternate, sizeof(buf));
@@ -1110,7 +1169,22 @@ static uint8_t newestPolicySlot(uint8_t (&buf)[eeRecordSize]) {
     return slotAValid ? eeSlotA : 0;
 }
 
-static void applyPolicy(const uint8_t *buf) {
+static uint8_t newestV2PolicySlot(uint8_t (&buf)[eeV2RecordSize]) {
+    uint8_t alternate[eeV2RecordSize];
+    const bool slotAValid = readV2PolicySlot(eeSlotA, buf);
+    const bool slotBValid = readV2PolicySlot(eeSlotB, alternate);
+    if (slotBValid) {
+        const uint16_t difference = (uint16_t)(readLe16(alternate + eeV2GenerationOffset) -
+                                               readLe16(buf + eeV2GenerationOffset));
+        if (!slotAValid || (difference != 0 && difference < 0x8000)) {
+            memcpy(buf, alternate, sizeof(buf));
+            return eeSlotB;
+        }
+    }
+    return slotAValid ? eeSlotA : 0;
+}
+
+static void applyPolicyFields(const uint8_t *buf) {
     clkDelayMin = (uint16_t)buf[2] + 1;
     clkDelayMax = clkDelayMin + 1 + buf[3];
     clkHoldMin = (uint16_t)buf[4] + 1;
@@ -1127,23 +1201,49 @@ static void applyPolicy(const uint8_t *buf) {
     Mou.setPinnedLen(buf[15]);
 }
 
+static void applyPolicy(const uint8_t *buf) {
+    applyPolicyFields(buf);
+    trgPausePct = buf[eePauseOffset] > 100 ? 100 : buf[eePauseOffset];
+}
+
 static void loadPolicyFromEeprom() {
     stopTrigger();
     eePolicyValid = false;
     eePolicyGeneration = 0;
-    uint8_t record[eeRecordSize];
+
+    // Preferred: current v3 record with pause chance.
+    uint8_t record[eeRecordSize] = {};
     eePolicySource = newestPolicySlot(record);
     if (eePolicySource) {
-        eePolicyGeneration = readLe16(record + 16);
-    } else {
-        uint8_t legacy[eeLegacySize];
-        EEPROM.get(0, legacy);
-        if (legacy[0] != EE_MAGIC || legacy[1] != eeLegacyVersion ||
-                eeCrc16(legacy, 16) != readLe16(legacy + 16) || !policyFieldsValid(legacy)) return;
-        memcpy(record, legacy, sizeof(legacy));
-        eePolicySource = 1;
+        eePolicyGeneration = readLe16(record + eeGenerationOffset);
+        applyPolicy(record);
+        eePolicyValid = true;
+        return;
     }
-    applyPolicy(record);
+
+    // Migration: read v2 records from their original slots, pause defaults to 0.
+    uint8_t v2[eeV2RecordSize] = {};
+    const uint8_t v2Source = newestV2PolicySlot(v2);
+    if (v2Source) {
+        eePolicySource = v2Source;
+        eePolicyGeneration = readLe16(v2 + eeV2GenerationOffset);
+        applyPolicyFields(v2);
+        trgPausePct = 0;
+        eePolicyValid = true;
+        return;
+    }
+
+    // Oldest v1 record at address 0 (no generation, no pause).
+    uint8_t legacy[eeLegacySize] = {};
+    EEPROM.get(0, legacy);
+    if (legacy[0] != EE_MAGIC || legacy[1] != eeLegacyVersion ||
+            eeCrc16(legacy, 16) != readLe16(legacy + 16) || !policyFieldsValid(legacy)) {
+        return;
+    }
+    applyPolicyFields(legacy);
+    trgPausePct = 0;
+    eePolicySource = 1;
+    eePolicyGeneration = 0;
     eePolicyValid = true;
 }
 
@@ -1165,20 +1265,24 @@ static void savePolicyToEeprom() {
     buf[12] = trgMaxPerSec;
     writeLe16(buf + 13, trgTtlMs);
     buf[15] = Mou.pinnedLen;
-    if (!policyFieldsValid(buf)) return;
+    buf[eePauseOffset] = trgPausePct > 100 ? 100 : trgPausePct;
+    if (!policyFieldsValidV3(buf)) return;
 
     uint8_t saved[eeRecordSize];
     const uint8_t current = newestPolicySlot(saved);
-    if (current && memcmp(saved + 2, buf + 2, 14) == 0) {
+    // bytes 2..16 now include the pause percentage as well.
+    if (current && memcmp(saved + 2, buf + 2, 15) == 0) {
         eePolicySource = current;
-        eePolicyGeneration = readLe16(saved + 16);
+        eePolicyGeneration = readLe16(saved + eeGenerationOffset);
         eePolicyValid = true;
         return;
     }
     const uint8_t target = current == eeSlotA ? eeSlotB : eeSlotA;
-    const uint16_t generation = current ? (uint16_t)(readLe16(saved + 16) + 1) : 1;
-    writeLe16(buf + 16, generation);
-    writeLe16(buf + 18, eeCrc16(buf, 18));
+    const uint16_t generation = current
+        ? (uint16_t)(readLe16(saved + eeGenerationOffset) + 1)
+        : 1;
+    writeLe16(buf + eeGenerationOffset, generation);
+    writeLe16(buf + eeCrcOffset, eeCrc16(buf, eeCrcOffset));
     const uint8_t address = eeSlotAddress(target);
     EEPROM.update(address + eeCommitOffset, 0);
     if (EEPROM.read(address + eeCommitOffset) != 0) { eepromFault = true; return; }

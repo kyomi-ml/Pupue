@@ -1,0 +1,372 @@
+//! System-tray interface for the default runtime (no terminal panel, no app
+//! window). A hidden message-only window owns a notification-area icon and a
+//! context menu; all actions are returned to the runner as compact commands.
+
+#![cfg(windows)]
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Shell::{
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_ERROR,
+    NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, PeekMessageW, PostMessageW,
+    RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage, UnregisterClassW, HMENU,
+    WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+};
+
+/// True while the modal tray context menu is open. The main loop is inside
+/// TrackPopupMenu then, so the watchdog must not treat the user's menu time as
+/// a stalled capture loop.
+static MENU_OPEN: AtomicBool = AtomicBool::new(false);
+
+pub fn menu_is_open() -> bool {
+    MENU_OPEN.load(Ordering::SeqCst)
+}
+
+const TRAY_CALLBACK: u32 = WM_APP + 41;
+const TRAY_ID: u32 = 1;
+const CLASS_NAME: &str = "PupueTrayWindow";
+
+const MF_STRING: u32 = 0x0000;
+const MF_GRAYED: u32 = 0x0001;
+const MF_SEPARATOR: u32 = 0x0800;
+const TPM_RIGHTBUTTON: u32 = 0x0002;
+const TPM_RETURNCMD: u32 = 0x0100;
+const TPM_NONOTIFY: u32 = 0x0080;
+const SW_HIDE: i32 = 0;
+const IDI_APPLICATION: usize = 32512;
+
+const ID_PAUSE: u32 = 101;
+const ID_TRIGGER: u32 = 102;
+const ID_NEXT_GATE: u32 = 103;
+const ID_REPORT: u32 = 104;
+const ID_CONFIG: u32 = 105;
+const ID_REPORTS: u32 = 106;
+const ID_FLASH: u32 = 107;
+const ID_HELP: u32 = 108;
+const ID_EXIT: u32 = 109;
+const ID_STATUS: u32 = 110;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayCommand {
+    Pause,
+    Trigger,
+    NextGate,
+    Report,
+    Flash,
+    Help,
+    Exit,
+    OpenConfig,
+    OpenReports,
+    ShowStatus,
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn copy_wide<const N: usize>(dst: &mut [u16; N], text: &str) {
+    dst.fill(0);
+    for (slot, ch) in dst
+        .iter_mut()
+        .take(N.saturating_sub(1))
+        .zip(text.encode_utf16())
+    {
+        *slot = ch;
+    }
+}
+
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+pub struct Tray {
+    hwnd: HWND,
+    icon: isize,
+    tooltip: String,
+    installed: bool,
+}
+
+impl Tray {
+    pub fn new() -> Result<Self, String> {
+        unsafe {
+            let module = GetModuleHandleW(std::ptr::null());
+            let class = wide(CLASS_NAME);
+            let wc = WNDCLASSW {
+                style: 0,
+                lpfnWndProc: Some(wnd_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: module,
+                hIcon: std::ptr::null_mut(),
+                hCursor: std::ptr::null_mut(),
+                hbrBackground: std::ptr::null_mut(),
+                lpszMenuName: std::ptr::null(),
+                lpszClassName: class.as_ptr(),
+            };
+            RegisterClassW(&wc);
+            let title = wide("Pupue");
+            let hwnd = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                title.as_ptr(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                module,
+                std::ptr::null(),
+            );
+            if hwnd.is_null() {
+                return Err("CreateWindowExW failed".into());
+            }
+            let icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION as *const u16) as isize;
+            let tooltip = format!("Pupue {} · запуск", crate::VERSION);
+            let mut tray = Self {
+                hwnd,
+                icon,
+                tooltip: tooltip.clone(),
+                installed: false,
+            };
+            tray.install(&tooltip)?;
+            Ok(tray)
+        }
+    }
+
+    fn notify_data(&self, flags: u32) -> NOTIFYICONDATAW {
+        let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+        data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        data.hWnd = self.hwnd;
+        data.uID = TRAY_ID;
+        data.uFlags = flags;
+        data.uCallbackMessage = TRAY_CALLBACK;
+        data.hIcon = self.icon as _;
+        if flags & NIF_TIP != 0 {
+            copy_wide(&mut data.szTip, &self.tooltip);
+        }
+        data
+    }
+
+    fn install(&mut self, tooltip: &str) -> Result<(), String> {
+        self.tooltip = tooltip.to_string();
+        let data = self.notify_data(NIF_MESSAGE | NIF_ICON | NIF_TIP);
+        let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &data) };
+        if ok == 0 {
+            return Err("Shell_NotifyIconW(NIM_ADD) failed".into());
+        }
+        self.installed = true;
+        Ok(())
+    }
+
+    pub fn update_tooltip(&mut self, tooltip: &str) {
+        let trimmed: String = tooltip.chars().take(115).collect();
+        if trimmed == self.tooltip {
+            return;
+        }
+        self.tooltip = trimmed;
+        if self.installed {
+            let data = self.notify_data(NIF_TIP);
+            unsafe {
+                Shell_NotifyIconW(NIM_MODIFY, &data);
+            }
+        }
+    }
+
+    pub fn notify(&mut self, title: &str, body: &str) {
+        if !self.installed {
+            return;
+        }
+        let mut data = self.notify_data(NIF_INFO);
+        copy_wide(&mut data.szInfoTitle, title);
+        copy_wide(
+            &mut data.szInfo,
+            &body.chars().take(240).collect::<String>(),
+        );
+        data.dwInfoFlags = NIIF_INFO;
+        unsafe {
+            Shell_NotifyIconW(NIM_MODIFY, &data);
+        }
+    }
+
+    pub fn notify_level(&mut self, level: &str, title: &str, body: &str) {
+        if !self.installed {
+            return;
+        }
+        let mut data = self.notify_data(NIF_INFO);
+        copy_wide(&mut data.szInfoTitle, title);
+        copy_wide(
+            &mut data.szInfo,
+            &body.chars().take(240).collect::<String>(),
+        );
+        data.dwInfoFlags = match level {
+            "ERROR" => NIIF_ERROR,
+            "WARN" => NIIF_WARNING,
+            _ => NIIF_INFO,
+        };
+        unsafe {
+            Shell_NotifyIconW(NIM_MODIFY, &data);
+        }
+    }
+
+    /// Pump tray messages. Returns one command per call; remaining messages are
+    /// left queued for the next loop iteration.
+    pub fn poll(&mut self) -> Option<TrayCommand> {
+        unsafe {
+            let mut msg: windows_sys::Win32::UI::WindowsAndMessaging::MSG = std::mem::zeroed();
+            let mut command: Option<TrayCommand> = None;
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, 1) != 0 {
+                if msg.message == TRAY_CALLBACK {
+                    let event = (msg.lParam & 0xFFFF) as u32;
+                    if event == WM_RBUTTONUP || event == WM_CONTEXTMENU || event == WM_LBUTTONUP {
+                        command = self.show_menu();
+                        if command.is_some() {
+                            break;
+                        }
+                    }
+                } else {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            command
+        }
+    }
+
+    unsafe fn append(menu: HMENU, flags: u32, id: u32, label: &str) {
+        let text = wide(label);
+        AppendMenuW(menu, flags, id as usize, text.as_ptr());
+    }
+
+    unsafe fn show_menu(&mut self) -> Option<TrayCommand> {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return None;
+        }
+        let header = format!(
+            "Pupue {} · {}",
+            crate::VERSION,
+            self.tooltip.lines().next().unwrap_or("")
+        );
+        Self::append(menu, MF_STRING | MF_GRAYED, 0, &header);
+        Self::append(menu, MF_SEPARATOR, 0, "");
+        Self::append(menu, MF_STRING, ID_PAUSE, "Пауза / Продолжить");
+        Self::append(menu, MF_STRING, ID_TRIGGER, "Триггер вкл / выкл");
+        Self::append(menu, MF_STRING, ID_NEXT_GATE, "Следующая кнопка-гейт");
+        Self::append(menu, MF_SEPARATOR, 0, "");
+        Self::append(menu, MF_STRING, ID_REPORT, "Диагностический отчёт");
+        Self::append(menu, MF_STRING, ID_CONFIG, "Открыть config.json");
+        Self::append(menu, MF_STRING, ID_REPORTS, "Открыть папку отчётов");
+        Self::append(menu, MF_STRING, ID_FLASH, "Прошивка Leonardo…");
+        Self::append(menu, MF_SEPARATOR, 0, "");
+        Self::append(menu, MF_STRING, ID_STATUS, "Показать состояние");
+        Self::append(menu, MF_STRING, ID_HELP, "Как пользоваться");
+        Self::append(menu, MF_SEPARATOR, 0, "");
+        Self::append(menu, MF_STRING, ID_EXIT, "Выход");
+
+        // Keep a check mark on pause/trigger for discoverability.
+        let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+        GetCursorPos(&mut point);
+        SetForegroundWindow(self.hwnd);
+        MENU_OPEN.store(true, Ordering::SeqCst);
+        let selected = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+            point.x,
+            point.y,
+            0,
+            self.hwnd,
+            std::ptr::null(),
+        ) as u32;
+        MENU_OPEN.store(false, Ordering::SeqCst);
+        DestroyMenu(menu);
+        PostMessageW(self.hwnd, WM_NULL, 0, 0);
+        match selected {
+            ID_PAUSE => Some(TrayCommand::Pause),
+            ID_TRIGGER => Some(TrayCommand::Trigger),
+            ID_NEXT_GATE => Some(TrayCommand::NextGate),
+            ID_REPORT => Some(TrayCommand::Report),
+            ID_CONFIG => Some(TrayCommand::OpenConfig),
+            ID_REPORTS => Some(TrayCommand::OpenReports),
+            ID_FLASH => Some(TrayCommand::Flash),
+            ID_STATUS => Some(TrayCommand::ShowStatus),
+            ID_HELP => Some(TrayCommand::Help),
+            ID_EXIT => Some(TrayCommand::Exit),
+            _ => None,
+        }
+    }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        unsafe {
+            if self.installed {
+                let data = self.notify_data(0);
+                Shell_NotifyIconW(NIM_DELETE, &data);
+            }
+            DestroyWindow(self.hwnd);
+            let class = wide(CLASS_NAME);
+            UnregisterClassW(class.as_ptr(), GetModuleHandleW(std::ptr::null()));
+        }
+    }
+}
+
+/// Open a local file or folder in the shell's default handler. Used by tray
+/// menu entries only; the app itself never opens a window.
+pub fn shell_open(path: &Path) {
+    let target = wide(&path.to_string_lossy());
+    let verb = wide("open");
+    unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        );
+    }
+}
+
+/// Hide and detach from the console when the default (tray) mode starts from a
+/// console-subsystem executable. CLI commands never call this.
+pub fn hide_console_window() {
+    use windows_sys::Win32::System::Console::{
+        FreeConsole, GetConsoleProcessList, GetConsoleWindow,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow;
+    unsafe {
+        let hwnd = GetConsoleWindow();
+        if !hwnd.is_null() {
+            // Never hide a terminal that belongs to the user's shell: if more
+            // than this process is attached, just detach from it. An
+            // Explorer-created console (process list == 1) is ours to hide.
+            let mut list = [0u32; 4];
+            let count = GetConsoleProcessList(list.as_mut_ptr(), list.len() as u32);
+            let own_console = count <= 1;
+            let _ = FreeConsole();
+            if own_console {
+                ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+    }
+}
+
+// Keep imported constants referenced even when only some menu entries are used.
+#[allow(dead_code)]
+fn _unused_message_helpers() {
+    let _ = (GetMessageW, NIIF_INFO, NIIF_WARNING, NIIF_ERROR);
+}

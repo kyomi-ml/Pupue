@@ -72,3 +72,14 @@ cargo test --all-targets
 ```
 
 Проверка на реальном железе ограничена: в этой сессии плата отвечала на PING/STATS и двухсекундный armed-сеанс завершился подтверждённым STOP; прошивка, AVRDUDE-процедура и аппаратные бенчмарки требуют отдельного стенда. См. PORT-STATUS.
+
+## Обновление 22.12.2026: трей, runtime и защита
+
+- `tray.rs` — Win32-иконка в области уведомлений (`Shell_NotifyIconW`), скрытое окно сообщений, контекстное меню (`TrackPopupMenu`), balloon-уведомления. `terminal_panel.rs` теперь оболочка: `open_tray()` (интерактивный режим по умолчанию), `open_headless()` (для `--seconds`), `open()` — legacy TUI, рантаймом не вызывается.
+- `src/bin/pupue_tray.rs` — `windows_subsystem=windows` обёртка, включающая тот же `main.rs`; даёт запуск без окна консоли. `run_simple` сам выбирает трей/headless.
+- Рантайм: `FramePacer` + `CaptureMonitor` встроены в цикл, `ScreenCapture::grab_into` переиспользует буфер пикселей, `Codec::mac40` и padding — без временных `Vec`. `StallWatchdog` (2 с) разделяет `Arc<RawHidLink>` и при зависании шлёт STOP; открытый трей-меню исключён из таймаута. Обработчик консоли (`console_input`) выставляет атомарный флаг shutdown.
+- `privacy.rs`: рекурсивная редакция JSON/строк (ключи auth/board/serial и пути), volatile wipe временных DPAPI-буферов, нативный DACL «только текущий пользователь» через `SetEntriesInAclW`/`SetNamedSecurityInfoW`.
+- `safeio.rs`: лимиты чтения, проверка обычного файла/reparse/hardlink, canonical-under-root, `simple_name`; подключён к config, release, firmware_update, restore_point.
+- `release.rs`: `verify_release` → `verify_release_with_key` (Ed25519 pinned key `pupue-release-1`), канонический payload `integrity::canonical_json` без поля `signature`; подпись проверяется до SHA-256. `scripts/package_release.mjs` — сборка dist + SHA sidecar + подпись.
+- `firmware_update::BundleStatus` различает verified/missing/invalid; `--selftest --deep`, `--doctor --json`, `--support-bundle` и preflight `--flash` используют его. `bundle_status().summary()` перечисляет проверенные пути.
+- Прошивка: EEPROM v3 (pause byte), разделение `learnedMask`/pin-trust, удержание edge-latch через TTL; сборка PlatformIO с `-flto -mcall-prologues` (27936/28672 flash).

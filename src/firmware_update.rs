@@ -289,6 +289,80 @@ fn default_bundle_roots() -> Vec<PathBuf> {
     candidates
 }
 
+/// Honest outcome of searching for a firmware update bundle. The UI uses this
+/// to distinguish a missing bundle from a corrupt one and to disable flashing
+/// with an actionable reason instead of a generic failure.
+#[derive(Debug, Clone)]
+pub enum BundleStatus {
+    Verified {
+        source: PathBuf,
+    },
+    Missing {
+        searched: Vec<PathBuf>,
+    },
+    Invalid {
+        searched: Vec<PathBuf>,
+        error: String,
+    },
+}
+
+impl BundleStatus {
+    pub fn is_verified(&self) -> bool {
+        matches!(self, BundleStatus::Verified { .. })
+    }
+
+    pub fn summary(&self) -> String {
+        match self {
+            BundleStatus::Verified { source } => format!("verified: {}", source.display()),
+            BundleStatus::Missing { searched } => format!(
+                "unavailable (bundle not found; checked: {}; set PUPUE_FIRMWARE_BUNDLE)",
+                searched
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+            BundleStatus::Invalid { searched, error } => format!(
+                "INVALID ({error}; checked: {})",
+                searched
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+        }
+    }
+}
+
+pub fn bundle_status() -> BundleStatus {
+    let mut searched: Vec<PathBuf> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for root in default_bundle_roots() {
+        let key = root.to_string_lossy().to_ascii_lowercase();
+        if seen.insert(key) {
+            searched.push(root);
+        }
+    }
+    let mut last_error: Option<String> = None;
+    for root in &searched {
+        if !root.join("manifest.json").is_file() {
+            continue;
+        }
+        match bundle_manifest_from(root, MANIFEST_SHA256) {
+            Ok(_) => {
+                return BundleStatus::Verified {
+                    source: root.clone(),
+                }
+            }
+            Err(error) => last_error = Some(error.to_string()),
+        }
+    }
+    match last_error {
+        Some(error) => BundleStatus::Invalid { searched, error },
+        None => BundleStatus::Missing { searched },
+    }
+}
+
 /// Parse and hash-check a bundle manifest in an explicit directory.
 /// The full five-asset rule is enforced for the pinned release hash; a custom
 /// manifest hash (used by tests and staging) must at least name leonardo.hex.
@@ -296,9 +370,12 @@ pub fn bundle_manifest_from(
     source: &Path,
     manifest_sha256: &str,
 ) -> Result<(PathBuf, BTreeMap<String, String>, Application), FirmwareUpdateError> {
-    let manifest_bytes = fs::read(source.join("manifest.json")).map_err(|_| {
-        FirmwareUpdateError::new("The verified Leonardo update manifest could not be read.")
-    })?;
+    let manifest_bytes =
+        crate::safeio::read_limited(&source.join("manifest.json"), 1_048_576, false).map_err(
+            |_| {
+                FirmwareUpdateError::new("The verified Leonardo update manifest could not be read.")
+            },
+        )?;
     if sha256_hex(&manifest_bytes) != manifest_sha256 {
         return Err(FirmwareUpdateError::new(
             "The bundled firmware manifest did not pass verification.",
@@ -330,6 +407,11 @@ pub fn bundle_manifest_from(
     }
     let mut files = BTreeMap::new();
     for (name, digest) in files_obj {
+        if !crate::safeio::simple_name(name) {
+            return Err(FirmwareUpdateError::new(
+                "The bundle does not describe the fixed Leonardo update.",
+            ));
+        }
         let digest = digest.as_str().ok_or_else(|| {
             FirmwareUpdateError::new("The bundle does not describe the fixed Leonardo update.")
         })?;
@@ -374,22 +456,12 @@ pub fn asset_bytes(
     name: &str,
 ) -> Result<Vec<u8>, FirmwareUpdateError> {
     let path = source.join(name);
-    let size = fs::metadata(&path)
-        .map_err(|_| {
-            FirmwareUpdateError::new(format!(
-                "The firmware bundle asset {name} could not be read."
-            ))
-        })?
-        .len();
-    if size > 32 * 1024 * 1024 {
-        return Err(FirmwareUpdateError::new(
-            "A firmware bundle asset exceeds the expected size.",
-        ));
-    }
-    let content = fs::read(&path).map_err(|_| {
-        FirmwareUpdateError::new(format!(
-            "The firmware bundle asset {name} could not be read."
-        ))
+    let content = crate::safeio::read_limited(&path, 32 * 1024 * 1024, false).map_err(|error| {
+        FirmwareUpdateError::new(if error.contains("limit") {
+            "A firmware bundle asset exceeds the expected size.".to_string()
+        } else {
+            format!("The firmware bundle asset {name} could not be read.")
+        })
     })?;
     let expected = files.get(name).ok_or_else(|| {
         FirmwareUpdateError::new(format!("Firmware bundle verification failed for {name}."))
@@ -539,6 +611,7 @@ pub fn save_backup(backup: &Backup) -> Result<PathBuf, FirmwareUpdateError> {
     content.push(b'\n');
     crate::config::replace_file(&file, &content)
         .map_err(|e| FirmwareUpdateError::new(e.to_string()))?;
+    let _ = crate::privacy::restrict_acl(&file);
     Ok(file)
 }
 
@@ -548,6 +621,7 @@ pub fn load_backup(backup: &Path) -> Result<Backup, FirmwareUpdateError> {
             "Restore requires a valid application-only backup from the local Pupue backup folder.",
         )
     };
+    crate::safeio::regular_file(backup, false).map_err(|_| bad())?;
     let file = fs::canonicalize(backup).map_err(|_| bad())?;
     let folder = fs::canonicalize(backup_folder()).map_err(|_| bad())?;
     if file.parent() != Some(folder.as_path())
@@ -559,10 +633,8 @@ pub fn load_backup(backup: &Path) -> Result<Backup, FirmwareUpdateError> {
     {
         return Err(bad());
     }
-    let content = fs::read(&file).map_err(|_| bad())?;
-    if content.len() > BACKUP_LIMIT {
-        return Err(bad());
-    }
+    let content =
+        crate::safeio::read_limited(&file, BACKUP_LIMIT as u64, false).map_err(|_| bad())?;
     let mut package: Map<String, Value> = serde_json::from_slice::<Value>(&content)
         .map_err(|_| bad())?
         .as_object()

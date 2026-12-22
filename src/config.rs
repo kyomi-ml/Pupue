@@ -975,6 +975,37 @@ pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
         }
     }
 
+    // Advisory safety warnings (values stay Python-compatible; the client
+    // makes refresh safe for every legal TTL, but very short TTLs remain a
+    // fragile choice and very small hold intervals can under-deliver).
+    let ttl = data
+        .get("trigger_ttl_ms")
+        .and_then(Value::as_i64)
+        .unwrap_or(400);
+    if ttl < 150 {
+        warn.push(format!(
+            "trigger_ttl_ms={ttl} is short; refresh is capped below TTL/2 for safety, but 150+ ms is recommended"
+        ));
+    }
+    let hold_interval = data
+        .get("hold_click_interval_ms")
+        .and_then(Value::as_i64)
+        .unwrap_or(150);
+    let lifecycle = data
+        .get("delay_max_ms")
+        .and_then(Value::as_i64)
+        .unwrap_or(3)
+        + data
+            .get("hold_max_ms")
+            .and_then(Value::as_i64)
+            .unwrap_or(25)
+        + 15;
+    if hold_interval > 0 && hold_interval < lifecycle {
+        warn.push(format!(
+            "hold_click_interval_ms={hold_interval} is below the click lifecycle (~{lifecycle} ms with guard); repeats may be refused by the board"
+        ));
+    }
+
     let level = py_str_value(
         data.get("log_level")
             .unwrap_or(&json!(DEFAULTS["log_level"])),
@@ -1003,10 +1034,22 @@ pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
 
 /// Read bytes with the original short retry window for Windows sharing conflicts.
 pub fn read_file(path: &Path) -> io::Result<Vec<u8>> {
+    // A profile may contain a protected key: reject symlinks, reparse points
+    // and hard-linked redirects, and never read an unbounded file.
+    crate::safeio::regular_file(path, false)
+        .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
     let delays = [10u64, 20, 30, 40, 50];
     for (i, delay) in delays.iter().enumerate() {
         match fs::read(path) {
-            Ok(bytes) => return Ok(bytes),
+            Ok(bytes) => {
+                if bytes.len() as u64 > crate::safeio::SMALL_READ_LIMIT {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "profile exceeds 4 MiB limit",
+                    ));
+                }
+                return Ok(bytes);
+            }
             Err(error)
                 if error.kind() == io::ErrorKind::PermissionDenied && i + 1 < delays.len() =>
             {
@@ -1230,7 +1273,13 @@ pub fn write_profile(
             let _ = crate::profile_history::archive(path, previous);
         }
     }
-    replace_file(path, content)
+    let result = replace_file(path, content);
+    if result.is_ok() {
+        // Profiles/backups can hold the DPAPI blob and sealed controller key.
+        let _ = crate::privacy::restrict_acl(path);
+        let _ = crate::privacy::restrict_acl(&with_suffix(path, ".bak"));
+    }
+    result
 }
 
 /// Merge a partial edit with the current revision under one writer lock.

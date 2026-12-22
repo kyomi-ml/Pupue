@@ -7,18 +7,24 @@
 //! crate::simple (SessionState, GatePolicy, ColorTracker, report_decision).
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{json, Map, Value};
 
+use crate::capture::{CaptureEvent, CaptureMonitor};
 use crate::codec::{self, FIRMWARE_VERSION};
 use crate::config::Config;
+use crate::console_input;
 use crate::detect::Detector;
 use crate::diagnostics::{self, Measurements};
 use crate::firmware_update;
 use crate::hidlink::{self, RawHidLink};
 use crate::hotkeys;
+use crate::pacing::{capture_rate, FramePacer};
 use crate::priority::ProcessPriority;
 use crate::screen::{CaptureEnvironment, EnvEvent, ScreenCapture};
 use crate::simple::{self, ColorTracker, DisarmReason, GatePolicy, SessionState};
@@ -30,6 +36,8 @@ pub const EXIT_FAIL: i32 = 1;
 pub const EXIT_NO_BOARD: i32 = 2;
 const RECONNECT_S: f64 = 2.0;
 const NOISE_TAIL_MAX: usize = 8;
+/// A silently stalled main loop is stopped after this many seconds.
+const WATCHDOG_STALL_S: f64 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum View {
@@ -234,6 +242,100 @@ fn adjust_field(cfg: &mut Config, field: &FieldDef, dir: i64) {
     }
 }
 
+/// Watches the main loop's heartbeat. When the loop blocks for longer than
+/// timeout, the watcher sends CMD_TRIGGER_STOP through the shared link and
+/// records a trip so the owner exits safely as soon as it regains control.
+struct StallWatchdog {
+    heartbeat: Arc<Mutex<Instant>>,
+    link: Arc<Mutex<Option<Arc<RawHidLink>>>>,
+    stop: Arc<AtomicBool>,
+    tripped: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl StallWatchdog {
+    fn new(timeout: Duration) -> Self {
+        let heartbeat = Arc::new(Mutex::new(Instant::now()));
+        let link: Arc<Mutex<Option<Arc<RawHidLink>>>> = Arc::new(Mutex::new(None));
+        let stop = Arc::new(AtomicBool::new(false));
+        let tripped = Arc::new(AtomicBool::new(false));
+        let heartbeat_thread = Arc::clone(&heartbeat);
+        let link_thread = Arc::clone(&link);
+        let stop_thread = Arc::clone(&stop);
+        let tripped_thread = Arc::clone(&tripped);
+        let poll = (timeout / 4)
+            .max(Duration::from_millis(10))
+            .min(Duration::from_millis(100));
+        let handle = std::thread::Builder::new()
+            .name("pupue-watchdog".into())
+            .spawn(move || {
+                while !stop_thread.load(Ordering::SeqCst) {
+                    wintimer::wait_seconds(poll.as_secs_f64());
+                    if stop_thread.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    if crate::tray::menu_is_open() {
+                        // The user is reading the tray context menu: the loop
+                        // is intentionally blocked inside TrackPopupMenu.
+                        if let Ok(mut at) = heartbeat_thread.lock() {
+                            *at = Instant::now();
+                        }
+                        continue;
+                    }
+                    let elapsed = heartbeat_thread
+                        .lock()
+                        .map(|at| at.elapsed())
+                        .unwrap_or_default();
+                    if elapsed >= timeout && !tripped_thread.swap(true, Ordering::SeqCst) {
+                        if let Ok(guard) = link_thread.lock() {
+                            if let Some(link) = guard.as_ref() {
+                                let _ = link.trigger_stop();
+                            }
+                        }
+                        break;
+                    }
+                }
+            })
+            .ok();
+        Self {
+            heartbeat,
+            link,
+            stop,
+            tripped,
+            handle,
+        }
+    }
+
+    fn beat(&self) {
+        if let Ok(mut at) = self.heartbeat.lock() {
+            *at = Instant::now();
+        }
+    }
+
+    fn set_link(&self, link: Option<Arc<RawHidLink>>) {
+        if let Ok(mut slot) = self.link.lock() {
+            *slot = link;
+        }
+    }
+
+    fn tripped(&self) -> bool {
+        self.tripped.load(Ordering::SeqCst)
+    }
+
+    fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for StallWatchdog {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
 struct Runner<'a> {
     cfg: &'a mut Config,
     panel: TerminalPanel,
@@ -242,8 +344,12 @@ struct Runner<'a> {
     gate: GatePolicy,
     environment: CaptureEnvironment,
     session: SessionState,
-    link: Option<RawHidLink>,
+    link: Option<Arc<RawHidLink>>,
     connected: bool,
+    watchdog: StallWatchdog,
+    capture_monitor: CaptureMonitor,
+    pacer: FramePacer,
+    frame_pixels: Vec<u8>,
     priority: ProcessPriority,
     timer_started: bool,
     started: Instant,
@@ -273,6 +379,7 @@ struct Runner<'a> {
     next_stats: f64,
     next_noise: f64,
     next_reconnect: f64,
+    next_auto_arm: f64,
     last_frame_at: Option<f64>,
     last_capture_ms: f64,
     last_sent_at: f64,
@@ -304,12 +411,7 @@ impl<'a> Runner<'a> {
     }
 
     fn capture_rate(&self) -> u32 {
-        let requested = self.cfg.get_i64("capture_fps").unwrap_or(60);
-        let mut rate = crate::pacing::capture_rate(requested);
-        if self.session.background_monitoring() && !self.session.dry_run {
-            rate = rate.min(30);
-        }
-        rate
+        capture_rate(self.cfg.get_i64("capture_fps").unwrap_or(60))
     }
 
     fn refresh_after_settings(&mut self) {
@@ -319,7 +421,17 @@ impl<'a> Runner<'a> {
             self.cfg.get_bool("always_enabled").unwrap_or(false),
         );
         match ScreenCapture::new(self.cfg) {
-            Ok(capture) => self.capture = capture,
+            Ok(capture) => {
+                self.capture = capture;
+                let rate = self.capture_rate();
+                let poll_ms = self.cfg.get_i64("poll_ms").unwrap_or(2);
+                self.pacer.configure(rate);
+                self.capture_monitor.apply_capture_limit(rate, poll_ms);
+                self.capture_monitor.frame_pacer = Some(self.pacer.clone());
+                self.capture_monitor.capture_retry_at = None;
+                self.capture_monitor.capture_error = false;
+                self.capture_monitor.pipeline_fault.clear();
+            }
             Err(error) => self.log(
                 "WARN",
                 format!("Не удалось применить геометрию захвата: {error}"),
@@ -374,10 +486,12 @@ impl<'a> Runner<'a> {
 
     /// Open, verify and arm the board. Returns an error message and exit code on failure.
     fn open_board(&mut self, arm: bool) -> Result<(), (String, i32)> {
+        self.watchdog.beat();
         if self.link.is_none() {
-            self.link = Some(RawHidLink::new(self.cfg));
+            self.link = Some(Arc::new(RawHidLink::new(self.cfg)));
+            self.watchdog.set_link(self.link.clone());
         }
-        let link = self.link.as_ref().expect("link just created");
+        let link = self.link.as_ref().expect("link just created").clone();
         if !link.connect() {
             let detail = link.last_error().unwrap_or_default();
             let message = if detail.is_empty() {
@@ -387,6 +501,7 @@ impl<'a> Runner<'a> {
             };
             return Err((message, EXIT_NO_BOARD));
         }
+        self.watchdog.beat();
         let info = link.handshake();
         if !info.ok {
             link.close();
@@ -426,7 +541,8 @@ impl<'a> Runner<'a> {
         }
         self.firmware = info.firmware;
         self.protocol = info.proto;
-        if !hidlink::confirm_stop(link) {
+        self.watchdog.beat();
+        if !hidlink::confirm_stop(link.as_ref()) {
             link.close();
             return Err((
                 "controller stop could not be verified before arming".into(),
@@ -434,6 +550,8 @@ impl<'a> Runner<'a> {
             ));
         }
         self.connected = true;
+        self.watchdog.set_link(Some(link.clone()));
+        self.watchdog.beat();
         self.last_stats = None;
         self.last_stats_reply = self.now();
         self.last_stats_timeout_count = link.stats_timeout_count();
@@ -455,17 +573,20 @@ impl<'a> Runner<'a> {
             self.tracker_reset();
             self.next_noise = self.now() + self.cfg.noise_gap_s();
         }
+        self.watchdog.beat();
         Ok(())
     }
 
     fn close_link(&mut self) {
         if let Some(link) = self.link.as_mut() {
             if link.connected() {
-                let _ = hidlink::confirm_stop(link);
+                let _ = hidlink::confirm_stop(&**link);
             }
             link.close();
         }
         self.connected = false;
+        self.watchdog.set_link(None);
+        self.watchdog.beat();
     }
 
     fn tracker_reset(&mut self) {
@@ -507,7 +628,7 @@ impl<'a> Runner<'a> {
                     let confirmed = if was_armed && self.connected {
                         self.link
                             .as_ref()
-                            .is_some_and(|link| hidlink::confirm_stop(link))
+                            .is_some_and(|link| hidlink::confirm_stop(link.as_ref()))
                     } else {
                         true
                     };
@@ -530,11 +651,23 @@ impl<'a> Runner<'a> {
                 }
             }
         }
-        if let Err(error) = self.capture.reopen() {
-            self.errors += 1;
-            self.log("WARN", format!("Screen capture reopen failed: {error}"));
+        match self.capture.reopen() {
+            Ok(()) => {
+                self.capture_monitor.capture_retry_at = None;
+                self.capture_monitor.capture_error = false;
+                self.capture_monitor.pipeline_fault.clear();
+            }
+            Err(error) => {
+                self.capture_monitor.errors += 1;
+                self.errors = self.capture_monitor.errors;
+                let retry_at = self
+                    .capture_monitor
+                    .retry_capture_failed(now.max(self.now()), &format!("display reopen: {error}"));
+                self.pacer.deadline = Some(retry_at);
+                self.drain_capture_events();
+            }
         }
-        self.next_capture = now;
+        self.reset_capture_pacing(now);
     }
 
     fn send_colour(&mut self, present: bool, now: f64) -> bool {
@@ -632,6 +765,37 @@ impl<'a> Runner<'a> {
         }
     }
 
+    fn gate_held_now(&self) -> Option<bool> {
+        if let Some(key) = self.gate.pc_gate {
+            return Some(hotkeys::is_down(key));
+        }
+        if !self.gate.board_gate {
+            return Some(false);
+        }
+        self.last_stats
+            .as_ref()
+            .and_then(|value| value.get("gate_held"))
+            .and_then(Value::as_bool)
+    }
+
+    /// Read a fresh status reply after a reconnect so auto-resume knows whether
+    /// the physical gate is released. Unknown stays None (not "released").
+    fn probe_gate_held(&mut self) -> Option<bool> {
+        if let Some(key) = self.gate.pc_gate {
+            return Some(hotkeys::is_down(key));
+        }
+        if !self.gate.board_gate {
+            return Some(false);
+        }
+        let link = self.link.as_ref()?.clone();
+        let stats = link.read_stats(300)?;
+        let value = stats.to_json();
+        let held = value.get("gate_held").and_then(Value::as_bool);
+        self.last_stats = Some(value);
+        self.last_stats_reply = self.now();
+        held
+    }
+
     fn try_reconnect(&mut self) {
         let now = self.now();
         if self.connected || now < self.next_reconnect {
@@ -639,20 +803,43 @@ impl<'a> Runner<'a> {
         }
         self.next_reconnect = now + RECONNECT_S;
         let should_resume = self.session.auto_resume_after_reconnect && !self.session.paused;
-        let previous_armed = self.session.armed;
-        let _ = previous_armed;
-        let result = self.open_board(should_resume);
+        // Reconnect disarmed first. Pushing the unarmed gate policy makes the
+        // board's gate_held observation meaningful before any auto-arm.
+        let result = self.open_board(false);
         match result {
             Ok(()) => {
-                self.log(
-                    "INFO",
-                    if should_resume {
-                        "Controller reconnected. Session armed."
+                if should_resume {
+                    if self.push_policy(false) {
+                        let gate_held = self.probe_gate_held();
+                        if simple::auto_arm_ready(&self.session, gate_held) {
+                            if self.push_policy(true) {
+                                self.session.mark_armed();
+                                self.priority.raise_for_trigger();
+                                self.tracker_reset();
+                                self.next_noise = self.now() + self.cfg.noise_gap_s();
+                                self.log("INFO", "Controller reconnected and auto-armed.");
+                            } else {
+                                self.log("WARN", "Controller reconnected, but arming failed.");
+                                self.close_link();
+                                self.next_reconnect = self.now() + RECONNECT_S;
+                            }
+                        } else {
+                            // Paced retry: do not storm arming while the gate is
+                            // held or its state is still unknown.
+                            self.next_auto_arm = self.now() + 0.25;
+                            self.log(
+                                "INFO",
+                                "Controller reconnected. Waiting for gate release before auto-arm.",
+                            );
+                        }
                     } else {
-                        "Controller reconnected. Session stays disarmed."
-                    },
-                );
-                if !should_resume {
+                        self.log(
+                            "WARN",
+                            "Controller reconnected, but the gate policy was not applied.",
+                        );
+                    }
+                } else {
+                    self.log("INFO", "Controller reconnected. Session stays disarmed.");
                     // Make sure the board starts disarmed after a reconnect.
                     self.session.disarm(DisarmReason::BoardDisconnected);
                 }
@@ -1071,7 +1258,7 @@ impl<'a> Runner<'a> {
                 let field = &SETTINGS[self.settings_index];
                 adjust_field(self.cfg, field, dir);
                 self.refresh_after_settings();
-                self.next_capture = self.now();
+                self.reset_capture_pacing(self.now());
             }
             KeyCode::Enter => {
                 match self.cfg.save() {
@@ -1089,14 +1276,14 @@ impl<'a> Runner<'a> {
                     }
                 }
                 self.view = View::Main;
-                self.next_capture = self.now();
+                self.reset_capture_pacing(self.now());
             }
             KeyCode::Esc => {
                 if let Some(snapshot) = self.settings_snapshot.take() {
                     self.cfg.data = snapshot;
                 }
                 self.refresh_after_settings();
-                self.next_capture = self.now();
+                self.reset_capture_pacing(self.now());
                 self.view = View::Main;
             }
             _ => {}
@@ -1157,7 +1344,10 @@ impl<'a> Runner<'a> {
                 self.save_report(now)
             }
             KeyCode::Char('f') | KeyCode::Char('F') | KeyCode::Char('а') | KeyCode::Char('А') => {
-                if self.allow_flash {
+                let bundle = firmware_update::bundle_status();
+                if !bundle.is_verified() {
+                    self.log("WARN", format!("Прошивка недоступна: {}", bundle.summary()));
+                } else if self.allow_flash {
                     self.flash_requested = true;
                     self.session.running = false;
                     self.panel
@@ -1223,7 +1413,7 @@ impl<'a> Runner<'a> {
                 self.cfg.set("zone_offset_y", json!(y));
                 self.zone_dirty = true;
                 self.refresh_after_settings();
-                self.next_capture = now;
+                self.reset_capture_pacing(now);
                 self.log("INFO", format!("Зона: x={x}, y={y}"));
             }
             KeyCode::Char('p') | KeyCode::Char('P') | KeyCode::Char('з') | KeyCode::Char('З') => {
@@ -1258,14 +1448,14 @@ impl<'a> Runner<'a> {
             }
         }
         self.tracker_reset();
-        self.next_capture = now;
+        self.reset_capture_pacing(now);
     }
 
     fn toggle_trigger(&mut self, now: f64) {
         let on = self.session.toggle_trigger();
         if on {
             self.tracker_reset();
-            self.next_capture = now;
+            self.reset_capture_pacing(now);
             self.log("INFO", "Цветовой триггер включён.");
         } else {
             if self.session.armed {
@@ -1281,7 +1471,11 @@ impl<'a> Runner<'a> {
             let was_armed = self.session.armed;
             self.session.enter_pause();
             self.stop_confirmed = if self.connected {
-                Some(self.link.as_ref().is_some_and(|l| hidlink::confirm_stop(l)))
+                Some(
+                    self.link
+                        .as_ref()
+                        .is_some_and(|l| hidlink::confirm_stop(l.as_ref())),
+                )
             } else {
                 None
             };
@@ -1315,7 +1509,7 @@ impl<'a> Runner<'a> {
                 );
             }
             self.tracker_reset();
-            self.next_capture = now;
+            self.reset_capture_pacing(now);
         }
     }
 }
@@ -1344,12 +1538,45 @@ impl<'a> Runner<'a> {
             link.close();
         }
         self.connected = false;
+        self.watchdog.set_link(None);
         self.firmware = None;
         self.protocol = None;
         self.last_stats = None;
         self.tracker_reset();
         self.next_reconnect = self.now() + RECONNECT_S;
         self.log("WARN", "Связь с платой потеряна. Переподключение…");
+    }
+
+    fn drain_capture_events(&mut self) {
+        for event in self.capture_monitor.take_events() {
+            match event {
+                CaptureEvent::Record(text) => self.log("INFO", text),
+                CaptureEvent::Warn(text) => self.log("WARN", text),
+            }
+        }
+    }
+
+    fn handle_watchdog_trip(&mut self) {
+        if self.exit_code == EXIT_OK {
+            self.exit_code = EXIT_FAIL;
+        }
+        self.session.disarm(DisarmReason::BoardStatusTimeout);
+        self.session.running = false;
+        self.priority.restore();
+        self.close_link();
+        self.log(
+            "ERROR",
+            "Основной цикл завис — watchdog отправил STOP и остановил сеанс.",
+        );
+    }
+
+    /// Reset the capture schedule after pause, gate block, zone/config change.
+    fn reset_capture_pacing(&mut self, now: f64) {
+        self.next_capture = now;
+        self.pacer.deadline = None;
+        self.capture_monitor.reset_frame_gap();
+        self.capture_monitor.next_background_capture = 0.0;
+        self.last_frame_at = None;
     }
 
     fn run(&mut self) -> i32 {
@@ -1359,9 +1586,51 @@ impl<'a> Runner<'a> {
             if !self.session.running {
                 break;
             }
+            self.watchdog.beat();
+            if console_input::shutdown_requested() {
+                self.log(
+                    "INFO",
+                    "Получен сигнал завершения Windows/консоли — выполняю подтверждённый STOP.",
+                );
+                self.session.running = false;
+                break;
+            }
+            if self.watchdog.tripped() {
+                self.handle_watchdog_trip();
+                break;
+            }
             let now = self.now();
             if self.seconds.is_some_and(|seconds| now >= seconds) {
                 break;
+            }
+
+            // Finish a reconnect auto-resume only after a real gate-release
+            // observation. Unknown/hardware-held gates keep the session disarmed.
+            if self.connected
+                && self.session.auto_resume_after_reconnect
+                && !self.session.armed
+                && !self.session.paused
+                && now >= self.next_auto_arm
+            {
+                let gate_held = self.gate_held_now();
+                if simple::auto_arm_ready(&self.session, gate_held) {
+                    if self.push_policy(true) {
+                        self.session.mark_armed();
+                        self.priority.raise_for_trigger();
+                        self.tracker_reset();
+                        self.next_noise = now + self.cfg.noise_gap_s();
+                        self.log(
+                            "INFO",
+                            "Gate released — session auto-armed after reconnect.",
+                        );
+                    } else {
+                        self.log("WARN", "Auto-arm failed; reconnecting.");
+                        self.close_link();
+                        self.next_reconnect = now + RECONNECT_S;
+                    }
+                } else {
+                    self.next_auto_arm = now + 0.25;
+                }
             }
 
             if self.startup_failed {
@@ -1382,7 +1651,8 @@ impl<'a> Runner<'a> {
                     }
                 }
                 let _ = self.render();
-                std::thread::sleep(Duration::from_millis(25));
+                self.watchdog.beat();
+                wintimer::wait_seconds(0.025);
                 continue;
             }
 
@@ -1404,7 +1674,8 @@ impl<'a> Runner<'a> {
             }
             if self.session.paused {
                 let _ = self.render();
-                std::thread::sleep(Duration::from_millis(20));
+                self.watchdog.beat();
+                wintimer::wait_seconds(0.02);
                 continue;
             }
 
@@ -1424,73 +1695,145 @@ impl<'a> Runner<'a> {
             };
             let trigger_allowed = self.session.trigger_on && pc_gate_ok;
 
+            let background = self.session.background_monitoring();
+            let mut completed_frame = false;
+
             if !trigger_allowed {
                 if self.session.armed && self.connected {
                     let _ = self.send_colour(false, now);
                 }
+                self.capture_monitor.reset_frame_gap();
+                self.pacer.reset_load();
+                self.pacer.deadline = None;
                 self.last_frame_at = None;
                 self.next_capture = now;
-            }
-
-            if trigger_allowed && now >= self.next_capture {
-                let rate = self.capture_rate().max(1);
-                let interval = 1.0 / rate as f64;
-                self.next_capture = now + interval;
-                let grab_started = Instant::now();
-                let grabbed = self.capture.grab();
-                let capture_ms = grab_started.elapsed().as_secs_f64() * 1000.0;
-                match grabbed {
-                    Ok(frame) => {
-                        let detect_started = Instant::now();
-                        let (mut present, ratio) = self.detector.ratio_present(&frame.pixels);
-                        let detect_ms = detect_started.elapsed().as_secs_f64() * 1000.0;
-                        self.last_capture_ms = capture_ms;
-                        self.last_detect_ms = detect_ms;
-                        self.frames += 1;
-                        self.last_ratio = ratio;
-                        self.detected_present = Some(present);
-                        // Re-check the PC keyboard gate after the blocking capture:
-                        // a key released while grabbing must not produce a true frame.
-                        if let Some(key) = self.gate.pc_gate {
-                            if !hotkeys::is_down(key) {
-                                present = false;
+            } else if now >= self.next_capture {
+                // A released capture (after three consecutive faults) is reopened
+                // only when the backoff deadline is due.
+                let mut can_capture = true;
+                if let Some(retry_at) = self.capture_monitor.capture_retry_at {
+                    if now < retry_at {
+                        can_capture = false;
+                    } else {
+                        self.watchdog.beat();
+                        match self.capture.reopen() {
+                            Ok(()) => {
+                                self.capture_monitor.retry_capture_succeeded();
+                                self.capture_monitor.capture_retry_at = None;
+                                self.capture_monitor.capture_error = false;
+                                self.capture_monitor.pipeline_fault.clear();
+                                self.pacer.deadline = None;
+                                self.drain_capture_events();
                             }
-                        }
-                        let gap_ms = self
-                            .last_frame_at
-                            .map(|last| ((now - last) * 1000.0).max(0.0));
-                        self.measurements
-                            .observe_frame(capture_ms, detect_ms, gap_ms);
-                        self.last_gap_ms = gap_ms;
-                        self.last_frame_at = Some(now);
-                        self.fps_window_frames += 1;
-                        let elapsed = now - self.fps_window_start;
-                        if elapsed >= 1.0 {
-                            self.fps = self.fps_window_frames as f64 / elapsed;
-                            while self.fps_history.len() >= 30 {
-                                self.fps_history.pop_front();
+                            Err(error) => {
+                                let retry_at = self.capture_monitor.retry_capture_failed(
+                                    now.max(self.now()),
+                                    &format!("capture reopen failed: {error}"),
+                                );
+                                self.pacer.deadline = Some(retry_at);
+                                self.drain_capture_events();
+                                can_capture = false;
                             }
-                            self.fps_history.push_back(self.fps);
-                            self.fps_window_frames = 0;
-                            self.fps_window_start = now;
-                        }
-                        if self.session.armed && self.connected {
-                            let _ = self.send_colour(present, now);
                         }
                     }
-                    Err(error) => {
-                        self.errors += 1;
-                        self.last_frame_at = None;
-                        self.last_gap_ms = None;
-                        self.detected_present = None;
-                        self.log("WARN", format!("Screen capture failed: {error}"));
-                        if self.session.armed && self.connected {
-                            let _ = self.send_colour(false, now);
+                }
+                let due = !background || self.capture_monitor.background_due(now);
+                if can_capture && due && self.pacer.take(now) {
+                    if background {
+                        self.capture_monitor.advance_background(now);
+                    }
+                    // next_capture remains in the past: FramePacer now owns the
+                    // slot deadline. Resets clear the pacer deadline explicitly.
+                    self.next_capture = now;
+                    let tick_start = now;
+                    let grab_started_at = Instant::now();
+                    let grab_started = self.now();
+                    let grabbed = self.capture.grab_into(&mut self.frame_pixels);
+                    let capture_ms = grab_started_at.elapsed().as_secs_f64() * 1000.0;
+                    self.watchdog.beat();
+                    if self.watchdog.tripped() {
+                        self.handle_watchdog_trip();
+                        break;
+                    }
+                    match grabbed {
+                        Ok((_width, _height)) => {
+                            let detect_started = Instant::now();
+                            let (mut present, ratio) =
+                                self.detector.ratio_present(&self.frame_pixels);
+                            let detect_ms = detect_started.elapsed().as_secs_f64() * 1000.0;
+                            self.last_capture_ms = capture_ms;
+                            self.last_detect_ms = detect_ms;
+                            self.last_ratio = ratio;
+                            self.detected_present = Some(present);
+                            // Re-check the PC keyboard gate after the blocking
+                            // capture: a key released while grabbing must not
+                            // produce a true frame.
+                            if let Some(key) = self.gate.pc_gate {
+                                if !hotkeys::is_down(key) {
+                                    present = false;
+                                }
+                            }
+                            let gap_ms = self
+                                .last_frame_at
+                                .map(|last| ((tick_start - last) * 1000.0).max(0.0));
+                            let now_after = self.now();
+                            self.capture_monitor.frame_pacer = Some(self.pacer.clone());
+                            self.capture_monitor.frame_processed(
+                                now_after,
+                                tick_start,
+                                capture_ms,
+                                detect_ms,
+                                background,
+                                Some(grab_started),
+                                &mut self.measurements,
+                            );
+                            self.pacer.observe_read(capture_ms);
+                            self.capture_monitor.frame_pacer = Some(self.pacer.clone());
+                            self.capture_monitor.capture_error = false;
+                            self.capture_monitor.pipeline_fault.clear();
+                            self.capture_monitor.capture_retry_at = None;
+                            self.capture_monitor.frames += 1;
+                            self.frames = self.capture_monitor.frames;
+                            self.errors = self.capture_monitor.errors;
+                            self.drain_capture_events();
+                            self.last_gap_ms = gap_ms;
+                            self.last_frame_at = Some(now_after);
+                            completed_frame = true;
+                            self.fps_window_frames += 1;
+                            let elapsed = now_after - self.fps_window_start;
+                            if elapsed >= 1.0 {
+                                self.fps = self.fps_window_frames as f64 / elapsed;
+                                while self.fps_history.len() >= 30 {
+                                    self.fps_history.pop_front();
+                                }
+                                self.fps_history.push_back(self.fps);
+                                self.fps_window_frames = 0;
+                                self.fps_window_start = now_after;
+                            }
+                            if self.session.armed && self.connected {
+                                let _ = self.send_colour(present, now_after);
+                            }
                         }
-                        self.next_capture = now + 0.25;
-                        if let Err(reopen) = self.capture.reopen() {
-                            self.log("WARN", format!("Не удалось переоткрыть захват: {reopen}"));
-                            self.next_capture = now + 1.0;
+                        Err(error) => {
+                            let detail = format!("Screen capture failed: {error}");
+                            let fault = self
+                                .capture_monitor
+                                .capture_fault(now.max(self.now()), &detail);
+                            self.errors = self.capture_monitor.errors;
+                            self.last_frame_at = None;
+                            self.last_gap_ms = None;
+                            self.detected_present = None;
+                            self.drain_capture_events();
+                            if self.session.armed && self.connected {
+                                let _ = self.send_colour(false, now);
+                            }
+                            if fault.release_capture {
+                                self.capture.close();
+                                self.pacer.deadline = None;
+                            } else {
+                                self.pacer.deadline = Some(now + 0.25);
+                            }
+                            self.next_capture = now;
                         }
                     }
                 }
@@ -1503,13 +1846,17 @@ impl<'a> Runner<'a> {
             }
 
             let _ = self.render();
-            let poll_ms = self.cfg.get_i64("poll_ms").unwrap_or(2).clamp(1, 10) as u64;
-            std::thread::sleep(Duration::from_millis(poll_ms));
+            let poll_s = self.cfg.get_i64("poll_ms").unwrap_or(2).clamp(1, 10) as f64 / 1000.0;
+            let now_after = self.now();
+            let delay = self.pacer.sleep_delay(now_after, poll_s, completed_frame);
+            self.watchdog.beat();
+            wintimer::wait_seconds(delay);
         }
         self.exit_code
     }
 
     fn cleanup(&mut self) {
+        self.watchdog.shutdown();
         if self.connected {
             self.close_link();
         }
@@ -1522,27 +1869,25 @@ impl<'a> Runner<'a> {
     }
 
     fn capture_report(&self, now: f64) -> Value {
-        let duration = now.max(0.0);
-        let fps = if duration > 0.0 {
-            self.frames as f64 / duration
-        } else {
-            0.0
-        };
-        let rate = self.capture_rate();
-        json!({
-            "frames": self.frames,
-            "errors": self.errors,
-            "duration_s": (duration * 1000.0).round() / 1000.0,
-            "fps_limit": rate,
-            "frames_per_s": if duration > 0.0 { Some((fps * 100.0).round() / 100.0) } else { None },
-            "last_frame_ms": if self.last_frame_at.is_some() { json!(0.0) } else { Value::Null },
-            "max_gap_ms": (self.last_gap_ms.unwrap_or(0.0) * 1000.0).round() / 1000.0,
-            "backend": "gdi",
-            "capture_limited": false,
-            "limited_frames": 0,
-            "ok": self.frames > 0 && self.errors <= self.frames / 100,
-            "diagnosis": if self.session.paused { "paused" } else if self.frames > 0 { "healthy" } else { "waiting for frame" }
-        })
+        let result = self.capture_monitor.capture_result(
+            now,
+            self.session.paused,
+            self.session.trigger_on,
+            "gdi",
+            &self.measurements,
+        );
+        let mut value = serde_json::to_value(&result).unwrap_or_else(|_| json!({}));
+        if let Some(object) = value.as_object_mut() {
+            object.insert(
+                "measurements".into(),
+                diagnostics::summary_json(&self.measurements.summary(true)),
+            );
+            object.insert(
+                "watchdog".into(),
+                json!({"stalled": self.watchdog.tripped(), "timeout_s": WATCHDOG_STALL_S}),
+            );
+        }
+        value
     }
 }
 
@@ -1560,12 +1905,18 @@ pub fn run_simple(
         return EXIT_FAIL;
     }
 
-    let mut panel = match TerminalPanel::open() {
-        Ok(panel) => panel,
-        Err(error) => {
-            eprintln!("error: terminal unavailable: {error}");
-            return EXIT_FAIL;
+    // Default interactive mode is tray-only: no TUI and no application window.
+    // Finite headless runs keep a plain non-interactive sink for their JSON line.
+    let mut panel = if seconds.is_none() {
+        match TerminalPanel::open_tray(cfg.path.clone(), diagnostics::report_folder()) {
+            Ok(panel) => panel,
+            Err(error) => {
+                eprintln!("error: system tray unavailable: {error}");
+                return EXIT_FAIL;
+            }
         }
+    } else {
+        TerminalPanel::open_headless()
     };
     for warning in warnings {
         panel.push_log(format!("Config: {warning}"), "WARN");
@@ -1590,6 +1941,17 @@ pub fn run_simple(
     let timer_started = wintimer::begin(1);
     let started = Instant::now();
     let session = SessionState::new(dry_run, !dry_run, false, false, Some((true, false)));
+    let capture_hz = capture_rate(cfg.get_i64("capture_fps").unwrap_or(60));
+    let poll_ms = cfg.get_i64("poll_ms").unwrap_or(2);
+    let pacer = FramePacer::new(capture_hz);
+    let mut capture_monitor = CaptureMonitor::new(capture_hz, poll_ms);
+    capture_monitor.frame_pacer = Some(pacer.clone());
+    capture_monitor.start_watch(0.0);
+    let watchdog = StallWatchdog::new(Duration::from_secs_f64(WATCHDOG_STALL_S));
+    let (zone_w, zone_h) = cfg.zone_px(true);
+    let frame_pixels = Vec::with_capacity(zone_w as usize * zone_h as usize * 4);
+    console_input::reset_shutdown_requested();
+    let _ = console_input::install_shutdown_handler();
 
     let mut runner = Runner {
         cfg,
@@ -1601,6 +1963,10 @@ pub fn run_simple(
         session,
         link: None,
         connected: false,
+        watchdog,
+        capture_monitor,
+        pacer,
+        frame_pixels,
         priority: ProcessPriority::new(),
         timer_started,
         started,
@@ -1630,6 +1996,7 @@ pub fn run_simple(
         next_stats: 0.0,
         next_noise: 0.0,
         next_reconnect: 0.0,
+        next_auto_arm: 0.0,
         last_frame_at: None,
         last_capture_ms: 0.0,
         last_detect_ms: 0.0,
@@ -1678,6 +2045,7 @@ pub fn run_simple(
     let total_frames = runner.frames;
     let total_errors = runner.errors;
     let was_interactive = runner.panel.is_interactive();
+    let was_tray = runner.panel.is_tray();
     let flash_requested = runner.flash_requested;
     let startup_failed = runner.startup_failed;
     let last_error = runner.last_error.clone();
@@ -1694,13 +2062,13 @@ pub fn run_simple(
             serde_json::to_string(&capture_json).unwrap_or_else(|_| "{}".into())
         );
     }
-    if was_interactive {
+    if was_interactive && !was_tray {
         if code != EXIT_OK || startup_failed {
             println!("Pupue startup failed: {last_error}");
         } else {
             println!("Pupue stopped · {total_frames} frames · {total_errors} errors");
         }
-    } else if code != EXIT_OK && !last_error.is_empty() {
+    } else if !was_tray && code != EXIT_OK && !last_error.is_empty() {
         eprintln!("{last_error}");
     }
     code

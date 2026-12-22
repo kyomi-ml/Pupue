@@ -319,7 +319,13 @@ impl ColorTracker {
     /// While colour is present, refresh at least every `max(50 ms, ttl/3)`
     /// (TTL is clamped to 50..5000 ms by the config accessor).
     pub fn refresh_window(ttl_ms: i64) -> f64 {
-        (ttl_ms as f64 / STATE_REFRESH_DIVISOR).max(0.05)
+        // The board expires its colour state after ttl_ms. Refreshing at the
+        // same instant risks a second rising edge on a continuous colour, so
+        // keep the window strictly below half the TTL. Long TTLs retain the
+        // original ttl/3 cadence; short (legal) TTLs get a 20 ms floor that is
+        // still well inside the 50 ms minimum.
+        let ttl_s = (ttl_ms.max(1) as f64 / 1000.0).max(0.001);
+        (ttl_s / 3.0).max(0.02).min(ttl_s * 0.5)
     }
 
     /// True when `_report_state(present, now)` would write a frame.
@@ -730,18 +736,28 @@ mod tests {
     }
 
     #[test]
-    fn colour_tracker_refresh_has_a_fifty_ms_floor() {
-        assert!((ColorTracker::refresh_window(50) - 0.05).abs() < 1e-12);
+    fn colour_tracker_refresh_stays_safely_below_ttl() {
+        // F-03: refresh must never coincide with the board's TTL expiry.
+        assert!((ColorTracker::refresh_window(50) - 0.02).abs() < 1e-12);
+        assert!((ColorTracker::refresh_window(100) - 1.0 / 30.0).abs() < 1e-12);
+        assert!((ColorTracker::refresh_window(150) - 0.05).abs() < 1e-12);
         assert!((ColorTracker::refresh_window(300) - 0.1).abs() < 1e-12);
         assert!((ColorTracker::refresh_window(900) - 0.3).abs() < 1e-12);
+        for ttl in [50, 75, 100, 149, 150, 300, 1000, 5000] {
+            assert!(
+                ColorTracker::refresh_window(ttl) < ttl as f64 / 2000.0,
+                "ttl={ttl}"
+            );
+        }
         let mut t = ColorTracker::default();
         t.mark(true, 1.0);
+        let window = ColorTracker::refresh_window(50);
         assert_eq!(
-            report_decision(false, true, true, false, &t, 1.049, 50),
+            report_decision(false, true, true, false, &t, 1.0 + window - 0.001, 50),
             None
         );
         assert_eq!(
-            report_decision(false, true, true, false, &t, 1.051, 50),
+            report_decision(false, true, true, false, &t, 1.0 + window + 0.001, 50),
             Some(true)
         );
     }

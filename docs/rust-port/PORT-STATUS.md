@@ -1,10 +1,32 @@
 # Состояние переноса Pupue 3.1.11 → Rust 4.0.0
 
+> ## Актуальное обновление — 22.12.2026
+>
+> После первого релиза реализованы выбранные пункты 1, 3, 4, 5, 9–14, 16–20 (нумерация из списка идей в чате). Прежние строки матрицы про «компактный TUI», неподключённые pacing-модули и непроверяемую подпись **устарели** — актуальная картина ниже.
+>
+> **Интерфейс:** интерактивный рантайм теперь **только системный трей** — иконка + контекстное меню + balloon-уведомления + tooltip; TUI не открывается. `pupue-tray.exe` — GUI-subsystem бинарник без консоли; `pupue.exe` без аргументов тоже уходит в трей и не скрывает консоль родительского терминала. Полный редактор настроек заменён `config.json` (открывается из меню); в меню есть пауза, триггер, смена гейта, отчёт, прошивка, состояние, справка и выход. `--seconds N` — headless без трея/TUI.
+>
+> **Реализовано в коде:**
+> - F-03: refresh ≤ TTL/2 (20 мс floor для TTL 50 мс) + firmware удерживает `trgWasPresent` через TTL-истечение; A-01: nonce коммитится только после валидного PONG.
+> - F-05: EEPROM **v3** с pause% (22-байтная запись, commit/CRC, миграция v1/v2, генерация); STATS byte 35 парсится как `pause_pct`. F-08: unpin снимает pin-trust и требует нового обучения; `learnedMask` отделён от `pinned`.
+> - F-04: предупреждение о слишком малом hold-интервале и TTL<150 мс при валидации; жёсткий clamp/board-side `accepted/refused`-счётчики пока не сделаны.
+> - `FramePacer` + `CaptureMonitor` подключены к `runner`: 30 Hz passive/dry-run, 16-read relief, retry/backoff, health-счётчики, p50/p95/p99 в `measurements`; `grab_into` переиспользует BGRA-буфер; `mac40`/padding не аллоцируют `Vec`.
+> - Waitable-timer высокого разрешения (per-thread), QPC/Instant-тайминги; watchdog: 2 с без heartbeat → отдельный поток шлёт CMD_TRIGGER_STOP, цикл выходит с ошибкой (время открытого трей-меню исключено); Ctrl+C/Break, закрытие консоли, logoff/shutdown → штатный STOP.
+> - Reconnect auto-resume: после переподключения плата сначала разоружается/проверяется `gate_held`, армируется только при наблюдаемом отпущенном гейте; повторные попытки с шагом 0.25 с.
+> - Приватность: отчёты/логи редактируют ключи и абсолютные пути, все строки санитизируются; DPAPI-буферы затираются volatile-zero; `config.json`, `.bak`, логи, restore-point index и support bundle получают DACL только текущего пользователя.
+> - Подпись: Ed25519 manifest (pinned key `pupue-release-1`) проверяется до SHA-256; старые self-signed манифесты отклоняются. `scripts/package_release.mjs` собирает dist и подписывает. См. [RELEASE-SECURITY.md](RELEASE-SECURITY.md).
+> - Safe I/O: лимиты размера, reparse/hardlink-проверки, `simple_name`, canonical-under-root для config/манифестов/bundle/backup/restore point; fuzz-устойчивость покрыта существующими тестами парсинга (отдельный фаззер не добавлен).
+> - `--selftest --deep` (DPAPI round-trip, подпись релиза, bundle), `--doctor --json`, `--support-bundle` (папка с очищенными doctor/config/session/логами; проверено: нет путей/ключей), `BundleStatus` (verified/missing/invalid) и preflight-блокировка `--flash` с перечнем проверенных путей.
+>
+> **Проверка на финале:** **218 модульных + 5 CLI = 223 теста**, 0 failed; `cargo check` без ошибок; release `--selftest --deep`: DPAPI OK, «Release manifest: OK (Ed25519 signature + SHA-256)», bundle unavailable → flash disabled, selftest OK; `--check-update dist` → current; `--dry-run --seconds 2` → 60 кадров, 0 ошибок, ~30 FPS, p50/p95/p99; `pupue-tray.exe --dry-run` и `pupue.exe --dry-run` без seconds — резидентны; `--doctor --json` валиден; support bundle проверен на утечки. Прошивка: PlatformIO `spoof` — 27936/28672 flash (97.4%), RAM 1109/2560, LTO+`mcall-prologues`; C++ safety-harness из legacy-архива **не запускался** (устарел: ссылается на удалённые в 3.1.11 переменные), реальный флэш/железо не проверялись. Меню трея проверено запуском/регистрацией иконки, но не автоматизированным кликом.
+>
+> **Что осталось:** жёсткий clamp F-04 и board-side отказы; полный журнал/health/trend/графики; Authenticode (PE всё ещё unsigned, Ed25519 защищает только манифест); firmware bundle в поставке отсутствует (поэтому `--flash` недоступен); аппаратный soak/бенчмарки; Python `tools/` и C++ harness; сохранённый legacy-`TerminalPanel::open` используется только тестами, не рантаймом.
+
 ## Итог
 
 Хостовая часть перенесена на Rust и собирается как один нативный exe. Прошивка `firmware/` (C++/PlatformIO, ATmega32U4) оставлена без изменений: это отдельный микроконтроллерный проект с бинарным контрактом protocol v5/firmware v7; её переписывание на Rust не входило в безопасный объём работы и не проверялось бы на железе. Старый Python-хост и его тесты лежат в `legacy/python-3.1.11.zip` и не используются сборкой.
 
-Проверенные числа на финале: **206 модульных + 5 CLI-интеграционных тестов = 211**, 0 failed; `cargo check` без предупреждений; release-сборка и `--selftest` проходят (firmware-бандл в source/dist отсутствует, поэтому проверка комплекта честно пишет `unavailable`).
+Проверенные числа на предыдущем этапе: **206 модульных + 5 CLI-интеграционных тестов = 211**, 0 failed; актуальные — 218 + 5 = 223, см. обновление выше. `cargo check` без предупреждений; release-сборка и `--selftest` проходят (firmware-бандл в source/dist отсутствует, поэтому проверка комплекта честно пишет `unavailable`).
 
 ## Матрица переноса
 

@@ -15,6 +15,7 @@ pub const ACTION_ARGS: &[&str] = &[
     "replay",
     "usb_info",
     "doctor",
+    "support_bundle",
     "create_point",
     "list_points",
     "inspect_point",
@@ -104,6 +105,18 @@ pub struct Cli {
     /// Explain the last session and verify local files offline.
     #[arg(long)]
     pub doctor: bool,
+
+    /// Also run deep checks: DPAPI round-trip, signed release and firmware bundle.
+    #[arg(long, requires = "selftest")]
+    pub deep: bool,
+
+    /// Print machine-readable JSON (currently for --doctor).
+    #[arg(long, requires = "doctor")]
+    pub json: bool,
+
+    /// Create a sanitized support bundle directory (no keys or absolute paths).
+    #[arg(long)]
+    pub support_bundle: bool,
 
     /// Save a verified release, profile and firmware set.
     #[arg(long)]
