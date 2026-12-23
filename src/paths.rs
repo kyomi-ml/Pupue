@@ -164,32 +164,32 @@ fn seed_profile(profile: &Path, content: &[u8]) -> bool {
     if has_config(profile) {
         return true;
     }
-    config::replace_file(profile, content).is_ok()
+    let written = config::replace_file(profile, content).is_ok();
+    if written {
+        let _ = crate::privacy::restrict_acl(profile);
+    }
+    written
 }
 
-/// Prefer the adjacent config, then the durable per-user profile, then the
-/// bundled template. Source/debug runs always use the sidecar.
+/// The per-user profile in %LOCALAPPDATA%\Pupue is the single source of truth
+/// for release builds. On first launch it is seeded from the portable defaults
+/// compiled into the exe; the exe folder is never used for writable config.
+/// Source/debug runs still use the repository sidecar for development/tests.
 pub fn config_path(name: &str) -> PathBuf {
-    let app = app_dir();
-    let sidecar = app.join(name);
+    let sidecar = app_dir().join(name);
     if debug_source_mode() {
         return sidecar;
     }
     let profile = app_data_dir().join(name);
-    let profile_has = has_config(&profile);
-    let bundled = bundle_dir().join(name);
-
-    if has_config(&sidecar) {
-        if !profile_has {
-            if let Some(content) = seed_content(&sidecar) {
-                let _ = seed_profile(&profile, &content);
-            }
-        }
-        return sidecar;
-    }
-    if profile_has {
+    if has_config(&profile) {
         return profile;
     }
+    if seed_profile(&profile, crate::embedded::DEFAULT_CONFIG) {
+        return profile;
+    }
+    // Last-resort compatibility with an external template bundle, if the
+    // AppData folder itself is unusable.
+    let bundled = bundle_dir().join(name);
     if let Some(content) = seed_content(&bundled) {
         if seed_profile(&profile, &content) {
             return profile;

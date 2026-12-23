@@ -267,11 +267,62 @@ pub fn read_board_id(eeprom: &[u8]) -> Option<String> {
     }
 }
 
+/// Materialize the embedded firmware bundle into %LOCALAPPDATA%\Pupue\firmware_update
+/// on a release build. This makes the single exe self-contained: --usb-info,
+/// --licenses, --flash and restore points all work without adjacent files.
+fn ensure_embedded_bundle() -> Result<PathBuf, FirmwareUpdateError> {
+    if cfg!(debug_assertions) {
+        return Err(FirmwareUpdateError::new(
+            "embedded firmware bundle is only materialized in release builds",
+        ));
+    }
+    let dir = crate::paths::app_data_dir().join("firmware_update");
+    let manifest_path = dir.join("manifest.json");
+    let matches = fs::read(&manifest_path)
+        .map(|bytes| bytes == crate::embedded::FIRMWARE_MANIFEST)
+        .unwrap_or(false)
+        && crate::embedded::FIRMWARE_ASSETS.iter().all(|(name, data)| {
+            fs::read(dir.join(name))
+                .map(|bytes| bytes == *data)
+                .unwrap_or(false)
+        });
+    if matches {
+        return Ok(dir);
+    }
+    fs::create_dir_all(&dir).map_err(|_| {
+        FirmwareUpdateError::new("The embedded firmware bundle could not be unpacked to AppData.")
+    })?;
+    for (name, data) in crate::embedded::FIRMWARE_ASSETS {
+        let target = dir.join(name);
+        let already = fs::read(&target)
+            .map(|bytes| bytes == *data)
+            .unwrap_or(false);
+        if already {
+            continue;
+        }
+        let temp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+        fs::write(&temp, data)
+            .and_then(|_| fs::rename(&temp, &target))
+            .map_err(|_| {
+                FirmwareUpdateError::new(
+                    "The embedded firmware bundle could not be unpacked to AppData.",
+                )
+            })?;
+    }
+    fs::write(&manifest_path, crate::embedded::FIRMWARE_MANIFEST).map_err(|_| {
+        FirmwareUpdateError::new("The embedded firmware bundle could not be unpacked to AppData.")
+    })?;
+    Ok(dir)
+}
+
 fn default_bundle_roots() -> Vec<PathBuf> {
     let root = crate::paths::bundle_dir();
     let mut candidates = Vec::new();
     if let Some(override_dir) = std::env::var_os("PUPUE_FIRMWARE_BUNDLE") {
         candidates.push(PathBuf::from(override_dir));
+    }
+    if !cfg!(debug_assertions) {
+        candidates.push(crate::paths::app_data_dir().join("firmware_update"));
     }
     if cfg!(debug_assertions) {
         candidates.push(root.join("build").join("firmware_update"));
@@ -335,6 +386,7 @@ impl BundleStatus {
 }
 
 pub fn bundle_status() -> BundleStatus {
+    let _ = ensure_embedded_bundle();
     let mut searched: Vec<PathBuf> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for root in default_bundle_roots() {
@@ -435,6 +487,7 @@ pub fn bundle_manifest_from(
 
 pub fn bundle_manifest(
 ) -> Result<(PathBuf, BTreeMap<String, String>, Application), FirmwareUpdateError> {
+    let _ = ensure_embedded_bundle();
     let mut last = None;
     for root in default_bundle_roots() {
         if !root.join("manifest.json").is_file() {

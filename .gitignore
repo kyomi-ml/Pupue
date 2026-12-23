@@ -41,3 +41,6 @@ Thumbs.db
 # Old PyInstaller distribution kept locally (archive only)
 /legacy/dist-3.1.11/
 
+
+# Sealing side artifacts of the embedded default profile
+/assets/default-config.json.bak

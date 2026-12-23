@@ -8,7 +8,7 @@ Pupue — фоновое трей-приложение для Windows, кото�
 
 - Ядро перенесено и покрыто тестами: протокол, конфиг и печати v2/v3/v4, DPAPI, профили и история, детектор, GDI-захват, Win32 HID, диагностика, отчёты, бенчмарки мыши, Hardware Lab, питание, прошивочные форматы, восстановление и restore point.
 - `cargo test --all-targets` — **223 теста** (218 модульных + 5 CLI-интеграционных), все проходят; `cargo check --all-targets` без ошибок.
-- Готовые релизные бинарники: [dist/pupue-tray.exe](dist/pupue-tray.exe) (запуск без консоли) и [dist/pupue.exe](dist/pupue.exe) (CLI и трей без аргументов). Оба x64, Windows; манифест `dist/pupue.release.json` подписан Ed25519.
+- **Один билд:** [dist/pupue.exe](dist/pupue.exe) (17,3 МБ, x64 Windows), self-contained. Внутрь вшиты дефолтный конфиг и проверенный firmware bundle; в `dist/` кроме него только метаданные (`pupue.release.json` с Ed25519-подписью, `pupue.exe.sha256`, `pupue.sbom.json`). Для друга достаточно скопировать один `pupue.exe`.
 - **Интерфейс — только системный трей**: ни TUI, ни окна приложения. Контекстное меню иконки: пауза, триггер, смена гейта, диагностический отчёт, открытие `config.json`, папка отчётов, прошивка, справка, выход; состояние — в tooltip и всплывающих уведомлениях. Все остальные действия — существующие CLI-флаги.
 - Подробно о переносе и осознанных отличиях: [docs/rust-port/PORT-STATUS.md](docs/rust-port/PORT-STATUS.md), [docs/rust-port/ARCHITECTURE.md](docs/rust-port/ARCHITECTURE.md).
 - Независимый аудит и приоритизированные улучшения: [docs/rust-port/IMPROVEMENTS.md](docs/rust-port/IMPROVEMENTS.md).
@@ -35,16 +35,15 @@ cargo build --release
 Запуск:
 
 ```powershell
-.\dist\pupue-tray.exe                         # windowless: только иконка в трее
-.\dist\pupue.exe                               # тоже трей: консоль скрывается/отсоединяется
-.\dist\pupue.exe --dry-run --seconds 5         # headless, без трея и TUI
+.\dist\pupue.exe                               # windowless: только иконка в трее
+.\dist\pupue.exe --dry-run --seconds 5         # headless, без трея и TUI (консоль/pipe)
 .\dist\pupue.exe --config C:\path\to\config.json --dry-run --seconds 2
 .\dist\pupue.exe --selftest --deep
 .\dist\pupue.exe --doctor --json
 .\dist\pupue.exe --support-bundle
 ```
 
-`dist\config.json` — рабочий профиль рядом с бинарником; для `cargo run`/debug-сборки берётся `config.json` из корня репозитория. Если соседнего профиля нет, release-сборка ищет `%LOCALAPPDATA%\Pupue\config.json`, затем шаблон рядом с exe. Каталоги можно переопределить переменными `PUPUE_APP_DIR`, `PUPUE_DATA_DIR`, `PUPUE_BUNDLE_DIR`, `PUPUE_FIRMWARE_BUNDLE`.
+**Конфиг:** `%LOCALAPPDATA%\Pupue\config.json` — единственный рабочий профиль release-сборки; рядом с exe он больше не читается и не создаётся. Если файла нет, exe создаёт его из вшитого дефолта (`assets/default-config.json` — портируемая копия `C:\Users\signq\Desktop\Timur\builds\config.json`: те же настройки, но `auth_key_protected` заменён на штатный `0xE21D217E`, печать пересчитана; исходный DPAPI-ключ пользователя не переносится между компьютерами). Для `cargo run`/debug-сборки по-прежнему берётся `config.json` из корня репозитория. Переопределения: `--config PATH`, `PUPUE_DATA_DIR`, `PUPUE_APP_DIR`, `PUPUE_BUNDLE_DIR`, `PUPUE_FIRMWARE_BUNDLE`. Firmware bundle при первом обращении распаковывается в `%LOCALAPPDATA%\Pupue\firmware_update`.
 
 ## Что умеет Rust-приложение
 
@@ -52,7 +51,7 @@ cargo build --release
 - Детектор с точной семантикой оригинала: строгие неравенства по каналам, `tol=max(1,tolerance)`, достаточно одного пикселя; отношение показывается только как информация.
 - RawHID protocol v5: `PING/PONG`, 40-битный MAC, nonce, последовательности, POLICY/TRIGGER/STOP, статистика, selftest, диагностические сэмплы, шум, повторное подключение.
 - Безопасная политика: положительное состояние не отправляется без armed/trigger_on/гейта; PC-клавиатурный гейт перепроверяется после захвата перед отправкой; при смене раскладки/паузе подтверждается STOP; после обрыва авто-возврат разрешён только для двух причин; при переподключении без auto-resume плата остаётся разоружённой.
-- **Только системный трей** (Win32 Shell_NotifyIconW + скрытое окно сообщений): иконка, tooltip со статусом, контекстное меню, balloon-уведомления об ошибках/отчётах. Ни TUI, ни окна приложения. `pupue-tray.exe` собран с `windows_subsystem=windows`, поэтому не мигает консолью; `pupue.exe` без аргументов тоже уходит в трей и не скрывает терминал родителя (просто отсоединяется от него).
+- **Только системный трей** (Win32 Shell_NotifyIconW + скрытое окно сообщений): иконка, tooltip со статусом, контекстное меню, balloon-уведомления об ошибках/отчётах. Ни TUI, ни окна приложения. Release-сборка собрана как `windows_subsystem=windows`, поэтому при обычном запуске консоли нет вовсе. Если exe запущен с CLI-аргументами из терминала, он подключается к консоли родителя и печатает как обычно; при перенаправленном stdout/pipe вывод работает без консоли.
 - Трей-меню: пауза/продолжить, триггер вкл/выкл, следующая кнопка-гейт, диагностический отчёт, открыть `config.json`, открыть папку отчётов, мастер прошивки (только при проверенном bundle), состояние, справка, выход. Настройки, не вынесенные в меню, редактируются в `config.json` и подхватываются после перезапуска.
 - Диагностика и отчёты TXT+JSON, сравнение отчётов, тренды, power compare, Hardware Lab, mouse bench (direct/board), mouse check/test, direct button test, профили/история, recovery, restore points.
 - DPAPI-защита `auth_key` и сохранение режима защиты при аварийном fallback на `.bak`; `--protect-profile`, `--seal-config`.
@@ -61,7 +60,7 @@ cargo build --release
 - Авто-возврат после переподключения ждёт наблюдаемого отпускания гейта и повторяет попытки с шагом 0.25 с, а не армирует плату сразу.
 - Приватность: отчёты и логи редактируют пути/ключи, DPAPI-буферы затираются, `config.json`, `.bak`, логи, restore-point index и support-bundle получают DACL только текущего пользователя.
 - Подписанный релиз: Ed25519-подпись манифеста с зашитым публичным ключом (см. [RELEASE-SECURITY.md](docs/rust-port/RELEASE-SECURITY.md)), CycloneDX SBOM из `Cargo.lock` (`dist/pupue.sbom.json`), проверка подписи до хешей; безопасное чтение манифестов/бэкапов/restore points с лимитами размера, проверкой reparse/hardlink и simple-name.
-- `--selftest --deep` (DPAPI round-trip, подпись релиза, bundle), `--doctor --json`, `--support-bundle` (санитизированная папка без ключей и абсолютных путей), `BundleStatus` (verified/missing/invalid) и preflight-проверка `--flash`. В `dist/firmware_update` лежит собранный и проверенный по SHA-256 комплект прошивки, поэтому `--flash` доступен (сам флэш не выполнялся).
+- `--selftest --deep` (DPAPI round-trip, подпись релиза, bundle), `--doctor --json`, `--support-bundle` (санитизированная папка без ключей и абсолютных путей), `BundleStatus` (verified/missing/invalid) и preflight-проверка `--flash`. Проверенный по SHA-256 комплект прошивки вшит в exe и распаковывается в `%LOCALAPPDATA%\Pupue\firmware_update`, поэтому `--flash` доступен и на «чистой» машине (сам флэш не выполнялся).
 - Отдельный блок «Улучшения» ниже в этом файле.
 
 ## CLI
@@ -104,7 +103,7 @@ pupue.exe --check-update [SOURCE] | --rollback-app VERSION NEW_FOLDER
 
 Закрыты выбранные пункты аудита: F-03 (безопасное окно refresh ≤ TTL/2 + удержание edge-latch в прошивке на Continuous-цвете), F-04 (прошивка жёстко поднимает hold-интервал до полного worst-case click lifecycle: delay max + hold max + 25 мс cooldown, включая jitter; отказы requestClick считаются в `trigger_blocked`, принятые — в `trigger_clicks`; предупреждение клиента считает тот же lifecycle), F-05 (EEPROM v3 с pause% и миграцией v1/v2), F-08 (unpin снимает pin-trust), A-01 (nonce коммитится только после PONG). Подпись релиза теперь Ed25519 вместо непроверяемого self-signed; старые self-signed манифесты отклоняются.
 
-Остаётся: жёсткий clamp hold-интервала/счётчики отказов, полный паритет journal/health/trend, Authenticode для PE, firmware bundle в исходниках (поэтому `--flash` заблокирован с понятной причиной, `--usb-info`/`--licenses` работают в fallback), аппаратные soak-прогоны и CI. Подробности — [PORT-STATUS.md](docs/rust-port/PORT-STATUS.md) и [IMPROVEMENTS.md](docs/rust-port/IMPROVEMENTS.md).
+Остаётся: полный паритет journal/health/trend и расширенный редактор настроек (сейчас через `config.json`), Authenticode для PE, аппаратные soak-прогоны/реальный флэш и CI. Firmware bundle теперь вшит в exe и доступен для `--flash`; `pupue-tray.exe` как отдельный билд удалён. Подробности — [PORT-STATUS.md](docs/rust-port/PORT-STATUS.md) и [IMPROVEMENTS.md](docs/rust-port/IMPROVEMENTS.md).
 
 ## Тесты и проверки
 
@@ -115,15 +114,15 @@ cargo check --all-targets
 .\dist\pupue.exe --selftest --deep     # DPAPI + Ed25519-манифест + bundle status
 .\dist\pupue.exe --doctor --json
 .\dist\pupue.exe --dry-run --seconds 2 # PUPUE_CAPTURE JSON, ~30 Hz passive
-.\dist\pupue-tray.exe --dry-run        # только трей (процесс остаётся резидентным)
+.\dist\pupue.exe --dry-run             # только трей (процесс остаётся резидентным)
 ```
 
 Кэши сборки (`target/`, `.cargo-home/`, `firmware/.pio/`), staging `build/` и старый `legacy/dist-3.1.11/` удалены; готовый `dist/` самодостаточен. При пересборке Cargo/PlatformIO заново скачают зависимости (нужна сеть).
 
-Проверено в этой среде: 218 модульных + 5 интеграционных тестов проходят; `cargo check` без ошибок; release `--selftest --deep` — OK (DPAPI round-trip OK, Ed25519-подпись + SHA-256 OK, `Firmware bundle: OK (verified manifest and asset hashes)`, `Flash: available`); `--check-update dist` — current; `--doctor --json` — валидный JSON; `--support-bundle` — создан и проверен на отсутствие путей/ключей; `--dry-run --seconds 2` — 60 кадров, 0 ошибок, ~30 FPS (пассивный cadence), p50/p95/p99 в `measurements`; `pupue-tray.exe --dry-run` и `pupue.exe --dry-run` (без seconds) остаются резидентными, иконка регистрируется; трей-меню открыто через Win32 callback, пункт «Закрыть Pupue (STOP и выход)» выбран реальным кликом мыши — процесс вышел с кодом 0. Аппаратные бенчмарки, реальный флэш и restore point на реальной подписи не перепроверялись. Прошивка: `pio run -e spoof` — 28068/28672 flash (97.9%), RAM 1109/2560; stage-сборка `scripts/stage_firmware_update.py` — 27846/28672 flash, RAM 1125/2560, 826 B flash reserve; bundle упакован в `dist/firmware_update` (manifest SHA-256 `35edbc57…`), но на устройство не заливалась.
+Проверено в этой среде: 218 модульных + 5 интеграционных тестов проходят; `cargo check` без ошибок; release `--selftest --deep` — OK (DPAPI round-trip OK, Ed25519-подпись + SHA-256 OK, `Firmware bundle: OK (verified manifest and asset hashes)`, `Flash: available`), конфиг берётся из `%LOCALAPPDATA%\Pupue\config.json`; `--check-update dist` — current; `--doctor --json` — валидный JSON; `--support-bundle` — создан и проверен на отсутствие путей/ключей; `--dry-run --seconds 2` — 60 кадров, 0 ошибок, ~30 FPS (пассивный cadence), p50/p95/p99 в `measurements`; **симуляция «чистого ПК»:** один `pupue.exe` в пустой папке + пустой `PUPUE_DATA_DIR` → он сам создал `config.json` из вшитого дефолта (зона 5×8, `capture_fps=75`), распаковал вшитый firmware bundle, прошёл `--selftest --deep`, `--usb-info` и `--dry-run`, а трей-меню закрыло процесс с кодом 0. В обычном `dist\pupue.exe --dry-run` трей-меню открыто через Win32 callback, пункт «Закрыть Pupue (STOP и выход)» выбран реальным кликом мыши — exit 0. Аппаратные бенчмарки, реальный флэш и restore point на реальной подписи не перепроверялись. Прошивка: `pio run -e spoof` — 28068/28672 flash (97.9%), RAM 1109/2560; stage-сборка `scripts/stage_firmware_update.py` — 27846/28672 flash, RAM 1125/2560, 826 B flash reserve; manifest SHA-256 `35edbc57…` вшит и проверяется из `assets/firmware_update`.
 
 Финальные SHA-256 и подпись — в `dist/pupue.release.json`; текст подписи/ключ и порядок ротации — в [RELEASE-SECURITY.md](docs/rust-port/RELEASE-SECURITY.md).
 
 ## Лицензии и исторические заметки
 
-Уведомления AVRDUDE/сторонних компонентов: `dist\pupue.exe --licenses` (в source-сборке берётся `packaging/firmware_update_notices.txt`). Старые заметки о выпусках 2.x–3.1.11 сохранены в [docs/history/](docs/history/).
+Уведомления AVRDUDE/сторонних компонентов: `dist\pupue.exe --licenses` (вшиты в exe вместе с firmware bundle). Старые заметки о выпусках 2.x–3.1.11 сохранены в [docs/history/](docs/history/).

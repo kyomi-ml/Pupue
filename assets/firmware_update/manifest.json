@@ -1,0 +1,18 @@
+{
+  "application": {
+    "firmware": 7,
+    "protocol": 5,
+    "usb_pid": 6176,
+    "usb_product": "Rival 3",
+    "usb_vid": 4152
+  },
+  "board": "arduino-leonardo",
+  "files": {
+    "LICENSE.avrdude.txt": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+    "THIRD-PARTY-NOTICES.txt": "fc9309c5be9b6476d6df9a9ba3577f42ad289905a87b311fe8f9f6c2870e3d90",
+    "avrdude.conf": "9e68f685f391c1fa925767729cf9241d29e2f53a6e2ae2d5a5bc68aedf092c19",
+    "avrdude.exe": "dfa5663e4194f917a51e2d04619af914a65eae0f910fc36bcf3739d298988254",
+    "leonardo.hex": "daae0753282741a7bfe5c4710128e81ed03bd52d6cb5a776952a193f5708b856"
+  },
+  "schema_version": 2
+}

@@ -1,6 +1,7 @@
 // Pupue 4.0.0 — native Rust launcher.
 // Usage and dispatch mirror the Python 3.1.11 launcher; offline commands load
 // only the modules they need.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -178,7 +179,7 @@ fn selftest(cfg: &config::Config, warnings: &[String], deep: bool) -> i32 {
                 }
             }
         } else {
-            println!("Release manifest: not present (source build)");
+            println!("Release manifest: not present (portable exe without external manifest)");
         }
     }
 
@@ -558,7 +559,30 @@ fn run() -> i32 {
     runner::run_simple(&mut cfg, cli.seconds, &warnings, allow_flash)
 }
 
+/// Release builds are windowless (tray-first). When invoked with CLI
+/// arguments from a terminal, attach to the parent console so --help,
+/// --selftest and other commands still print normally. Piped output keeps the
+/// inherited handles and is unaffected.
+#[cfg(windows)]
+fn attach_console_for_cli() {
+    if std::env::args_os().len() <= 1 {
+        return;
+    }
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GetConsoleWindow, ATTACH_PARENT_PROCESS,
+    };
+    unsafe {
+        if GetConsoleWindow().is_null() {
+            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_console_for_cli() {}
+
 fn main() -> ExitCode {
+    attach_console_for_cli();
     let code = run();
     ExitCode::from(code.clamp(0, 255) as u8)
 }

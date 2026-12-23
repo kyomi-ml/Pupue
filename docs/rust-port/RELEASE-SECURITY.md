@@ -6,27 +6,28 @@
 - Публичный ключ зашит в `src/release.rs` (`RELEASE_PUBLIC_KEY_HEX`, `RELEASE_KEY_ID`). Приватный seed в репозиторий не попадает: он лежит в `%LOCALAPPDATA%\Pupue\release-signing-key.hex` с ограниченным ACL. Этот путь — локальный секрет владельца сборки; не копируй его в git/архивы.
 - Подписывается канонический JSON манифеста **без поля `signature`**: `sort_keys=True`, `ensure_ascii=True`, разделители `, ` / `: ` (тот же `integrity::canonical_json`, что используется печатями профиля).
 - `release::verify_release()` сначала проверяет подпись, затем метаданные и SHA-256 каждого файла. Она используется в `--check-update`, `--rollback-app`, restore points и `--selftest --deep`.
-- Разрешённые имена файлов: `pupue.exe`, `pupue.exe.sha256`, опционально `pupue-tray.exe`. Обязательны первые два; sidecar обязан содержать `<sha256(pupue.exe)>  pupue.exe`.
+- Единственный билд — `pupue.exe`; в `files` входят `pupue.exe` и `pupue.exe.sha256` (sidecar обязан содержать `<sha256(pupue.exe)>  pupue.exe`). Старое опциональное имя `pupue-tray.exe` ещё принимается верификатором для совместимости, но в поставку больше не входит.
 
 ## Сборка и подпись
 
 ```powershell
 cargo build --release --bins
-python -B scripts\stage_firmware_update.py   # build/ + build/firmware_update
-node scripts\package_release.mjs              # dist/ + подпись
+python -B scripts\stage_firmware_update.py   # assets/firmware_update + MANIFEST_SHA256
+node scripts\package_release.mjs              # dist/pupue.exe + метаданные + подпись
 .\dist\pupue.exe --check-update dist
 .\dist\pupue.exe --selftest --deep
 ```
 
-Кэши `target/`, `.cargo-home/` и `firmware/.pio/`, старый `legacy/dist-3.1.11/` и staging `build/` после финальной сборки удалены; при следующей сборке Cargo/PlatformIO заново скачают зависимости. Готовый `dist/` самодостаточен (включая `dist/firmware_update`).
+Кэши `target/`, `.cargo-home/` и `firmware/.pio/` и старый `legacy/dist-3.1.11/` после финальной сборки удалены; при следующей сборке Cargo/PlatformIO заново скачают зависимости. Готовый `dist/` самодостаточен: `pupue.exe` — один файл, внутри него дефолтный профиль и firmware bundle; в `dist/` рядом лежат только `pupue.exe.sha256`, `pupue.release.json`, `pupue.sbom.json`.
 
-`scripts/package_release.mjs` копирует оба exe, `config.json`, уведомления и проверенный `build/firmware_update` в `dist/`, генерирует CycloneDX SBOM (`dist/pupue.sbom.json` из `Cargo.lock`, 151 компонент), пересчитывает sidecar/хеши, проверяет, что seed соответствует зашитому публичному ключу, и записывает подписанный манифест. Хеши SBOM и firmware-манифеста входят в `build_inputs` и покрыты подписью; SHA-256 самого firmware-манифеста отдельно зашит в `src/firmware_update.rs` (`MANIFEST_SHA256 = 35edbc5790e06d6f8f581602b6c296e7f97eb5cc642c1589889a1fbbf5588d56`).
+`scripts/package_release.mjs` копирует только `target/release/pupue.exe` в `dist/` (удаляя старые `pupue-tray.exe`, `config.json`, `firmware_update/`), генерирует CycloneDX SBOM (`dist/pupue.sbom.json` из `Cargo.lock`, 151 компонент), пересчитывает sidecar/хеши, проверяет, что seed соответствует зашитому публичному ключу, и записывает подписанный манифест. В `build_inputs` входят хеши SBOM, `assets/default-config.json`, firmware-манифеста, `leonardo.hex` и notices; они покрыты подписью. SHA-256 firmware-манифеста отдельно зашит в `src/firmware_update.rs` (`MANIFEST_SHA256 = 35edbc5790e06d6f8f581602b6c296e7f97eb5cc642c1589889a1fbbf5588d56`) и обновляется staging-скриптом.
 
 ## Что именно защищено
 
-- Подмена `pupue.exe`, `pupue-tray.exe`, sidecar или полей манифеста (версия, files, build_inputs) ломает подпись/хеш; без приватного ключа злоумышленник не может переподписать изменённый набор.
+- Подмена `pupue.exe`, sidecar или полей манифеста (версия, files, build_inputs) ломает подпись/хеш; без приватного ключа злоумышленник не может переподписать изменённый набор. Вшитые ресурсы защищены только подписью внешнего манифеста/хешем; сам exe при этом не подписан Authenticode.
 - Отсутствующий или старый формат подписи (`state: self-signed` из Python-релизов) теперь **отклоняется**: старые self-signed архивы не считаются доверенными. Это осознанное ужесточение.
-- `--selftest --deep` дополнительно проверяет DPAPI round-trip, подпись текущего release-манифеста (если он есть рядом) и статус firmware bundle.
+- `--selftest --deep` дополнительно проверяет DPAPI round-trip, подпись текущего release-манифеста (если он есть рядом; у одиночного exe без метаданных — пропускает с пометкой portable), вшитый firmware bundle и его распаковку в AppData.
+- Дефолтный профиль внутри exe: портируемая копия `builds\config.json` с штатным ключом `0xE21D217E` и пересчитанной печатью; DPAPI-токен исходного профиля в exe не вшивается. При первом запуске на чистом `%LOCALAPPDATA%` создаётся `config.json`, существующий профиль не перезаписывается.
 
 ## Ограничения и ротация
 

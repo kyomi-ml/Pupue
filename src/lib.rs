@@ -13,6 +13,7 @@ pub mod console_input;
 pub mod detect;
 pub mod diagnostics;
 pub mod doctor;
+pub mod embedded;
 pub mod firmware_update;
 pub mod gate_settings;
 pub mod hardware_lab;

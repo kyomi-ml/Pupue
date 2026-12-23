@@ -15,7 +15,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-STAGING = ROOT / "build" / "firmware_update"
+STAGING = ROOT / "assets" / "firmware_update"
 APP_LIMIT = 28672
 RAM_LIMIT = 2560
 MIN_FLASH_RESERVE = 512
@@ -208,9 +208,24 @@ def main():
     resources["manifest_sha256"] = digest
     resources["application_sha256"] = manifest["files"]["leonardo.hex"]
     # Keep build metrics outside the authenticated upload bundle.
-    metrics_path = STAGING.parent / "firmware-resources.json"
+    metrics_dir = ROOT / "build"
+    metrics_dir.mkdir(exist_ok=True)
+    metrics_path = metrics_dir / "firmware-resources.json"
     metrics_path.write_text(json.dumps(resources, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"Rival 3 Leonardo resources: {STAGING}")
+    # Keep the pinned constant in sync so a rebuilt embedded bundle verifies.
+    source_file = ROOT / "src" / "firmware_update.rs"
+    source_text = source_file.read_text(encoding="utf-8")
+    updated, count = re.subn(
+        r'(MANIFEST_SHA256: &str =\s*")[0-9a-f]{64}(")',
+        lambda match: match.group(1) + digest + match.group(2),
+        source_text,
+        count=1,
+    )
+    if count != 1:
+        raise ValueError("MANIFEST_SHA256 constant not found in src/firmware_update.rs")
+    if updated != source_text:
+        source_file.write_text(updated, encoding="utf-8")
+    print(f"Rival 3 Leonardo resources embedded at: {STAGING}")
     print(f"Resource budgets passed: {resources['flash_reserve']} B flash, "
           f"{resources['ram_reserve']} B SRAM free before heap/stack")
     print(f"Manifest SHA-256: {digest}")
