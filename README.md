@@ -118,6 +118,8 @@ cargo check --all-targets
 .\dist\pupue-tray.exe --dry-run        # только трей (процесс остаётся резидентным)
 ```
 
+Кэши сборки (`target/`, `.cargo-home/`, `firmware/.pio/`), staging `build/` и старый `legacy/dist-3.1.11/` удалены; готовый `dist/` самодостаточен. При пересборке Cargo/PlatformIO заново скачают зависимости (нужна сеть).
+
 Проверено в этой среде: 218 модульных + 5 интеграционных тестов проходят; `cargo check` без ошибок; release `--selftest --deep` — OK (DPAPI round-trip OK, Ed25519-подпись + SHA-256 OK, `Firmware bundle: OK (verified manifest and asset hashes)`, `Flash: available`); `--check-update dist` — current; `--doctor --json` — валидный JSON; `--support-bundle` — создан и проверен на отсутствие путей/ключей; `--dry-run --seconds 2` — 60 кадров, 0 ошибок, ~30 FPS (пассивный cadence), p50/p95/p99 в `measurements`; `pupue-tray.exe --dry-run` и `pupue.exe --dry-run` (без seconds) остаются резидентными, иконка регистрируется; трей-меню открыто через Win32 callback, пункт «Закрыть Pupue (STOP и выход)» выбран реальным кликом мыши — процесс вышел с кодом 0. Аппаратные бенчмарки, реальный флэш и restore point на реальной подписи не перепроверялись. Прошивка: `pio run -e spoof` — 28094/28672 flash (98.0%), RAM 1109/2560; stage-сборка `scripts/stage_firmware_update.py` — 27870/28672 flash, RAM 1125/2560, 802 B flash reserve; bundle упакован в `dist/firmware_update` (manifest SHA-256 `ec1d5984…`), но на устройство не заливалась.
 
 Финальные SHA-256 и подпись — в `dist/pupue.release.json`; текст подписи/ключ и порядок ротации — в [RELEASE-SECURITY.md](docs/rust-port/RELEASE-SECURITY.md).
