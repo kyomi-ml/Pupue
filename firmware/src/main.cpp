@@ -808,14 +808,14 @@ static bool rateAllows(uint32_t now) {
 // triangular (bell-ish) distribution without any floating point
 static uint16_t jitteredInterval() {
     uint16_t base = trgIntervalMs;
-    if (trgJitterMs == 0) return base;
+    const int32_t floorMs = (int32_t)minClickIntervalMs();
+    if (trgJitterMs == 0) return base < floorMs ? (uint16_t)floorMs : base;
     int32_t lo = (int32_t)base - (int32_t)trgJitterMs;
     if (lo < 0) lo = 0;
     int32_t span = 2 * (int32_t)trgJitterMs;
     int32_t a = (int32_t)randRange(0, span + 1);
     int32_t b = (int32_t)randRange(0, span + 1);
     int32_t val = lo + (a + b) / 2;
-    const int32_t floorMs = (int32_t)minClickIntervalMs();
     if (val < floorMs) val = floorMs;
     if (val > 60000) val = 60000;
     return (uint16_t)val;
@@ -863,7 +863,10 @@ static void triggerTick() {
         if ((int32_t)(now - trgNextAtMs) < 0) return;
         if (!rateAllows(now)) {
             trgBlocked++;
-            trgNextAtMs = now + trgIntervalMs;
+            // Keep the same lifecycle floor even when the rate limiter
+            // refuses this tick, so a stored interval that predates a timing
+            // change can never schedule a repeat that requestClick drops.
+            trgNextAtMs = now + jitteredInterval();
             return;
         }
         if (rollPause()) {

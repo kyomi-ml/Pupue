@@ -20,7 +20,7 @@ node scripts\package_release.mjs              # dist/ + подпись
 
 Кэши `target/`, `.cargo-home/` и `firmware/.pio/`, старый `legacy/dist-3.1.11/` и staging `build/` после финальной сборки удалены; при следующей сборке Cargo/PlatformIO заново скачают зависимости. Готовый `dist/` самодостаточен (включая `dist/firmware_update`).
 
-`scripts/package_release.mjs` копирует оба exe, `config.json`, уведомления и проверенный `build/firmware_update` в `dist/`, генерирует CycloneDX SBOM (`dist/pupue.sbom.json` из `Cargo.lock`, 151 компонент), пересчитывает sidecar/хеши, проверяет, что seed соответствует зашитому публичному ключу, и записывает подписанный манифест. Хеши SBOM и firmware-манифеста входят в `build_inputs` и покрыты подписью; SHA-256 самого firmware-манифеста отдельно зашит в `src/firmware_update.rs` (`MANIFEST_SHA256 = ec1d5984c6157dcda8d98aadf8b2b494fdced1df6adce3ef576efb4edef06c42`).
+`scripts/package_release.mjs` копирует оба exe, `config.json`, уведомления и проверенный `build/firmware_update` в `dist/`, генерирует CycloneDX SBOM (`dist/pupue.sbom.json` из `Cargo.lock`, 151 компонент), пересчитывает sidecar/хеши, проверяет, что seed соответствует зашитому публичному ключу, и записывает подписанный манифест. Хеши SBOM и firmware-манифеста входят в `build_inputs` и покрыты подписью; SHA-256 самого firmware-манифеста отдельно зашит в `src/firmware_update.rs` (`MANIFEST_SHA256 = 35edbc5790e06d6f8f581602b6c296e7f97eb5cc642c1589889a1fbbf5588d56`).
 
 ## Что именно защищено
 
