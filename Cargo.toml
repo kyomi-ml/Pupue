@@ -5,6 +5,7 @@ edition = "2021"
 rust-version = "1.85"
 description = "Pupue - tray-first Windows colour trigger and controller diagnostics for a Rival 3-based Leonardo board"
 license = "MIT"
+repository = "https://github.com/kyomi-ml/Pupue"
 authors = ["DR1XX"]
 readme = "README.md"
 keywords = ["windows", "tray", "hid", "leonardo", "accessibility"]

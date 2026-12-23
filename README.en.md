@@ -1,5 +1,12 @@
 # Pupue 4.0.0 — native Rust port
 
+
+<p align="center">
+  <a href="https://github.com/kyomi-ml/Pupue/actions/workflows/ci.yml"><img src="https://github.com/kyomi-ml/Pupue/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/kyomi-ml/Pupue/releases/latest"><img src="https://img.shields.io/github/v/release/kyomi-ml/Pupue?style=flat-square" alt="GitHub Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/kyomi-ml/Pupue?style=flat-square" alt="MIT License"></a>
+</p>
+
 <p align="center"><img src="assets/branding/banner.png" alt="Pupue — tray-first colour trigger and controller diagnostics" width="100%"></p>
 
 Pupue is a background tray application for Windows. It watches a small screen area (5×8 px in the shipped default profile; 5×10 when zone dimensions are unset), detects a configured colour and sends “colour present / absent” to a Leonardo board over a protected RawHID channel. The board owns the gate button, click delay, hold, rate limit and colour TTL; if the board link is lost, capture continues locally.
@@ -18,7 +25,7 @@ This repository is a complete port of the **host side** of Pupue 3.1.11 from Pyt
 
 ## Installation
 
-Release archives are published as `pupue-4.0.0-windows-x64.zip` in this repository's GitHub Releases. The ZIP contains `pupue.exe`, its metadata, the root documentation and the install/uninstall scripts. **There is no MSI installer and no auto-update yet**; the downloadable release is the update channel.
+Release archives are published as `pupue-4.0.0-windows-x64.zip` in [GitHub Releases](https://github.com/kyomi-ml/Pupue/releases). The ZIP contains `pupue.exe`, its metadata, the root documentation and the install/uninstall scripts. **There is no MSI installer and no auto-update yet**; the downloadable release is the update channel.
 
 1. Extract the ZIP anywhere.
 2. Run `install.cmd`, or `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`. By default it installs to `%LOCALAPPDATA%\Programs\Pupue`, creates a current-user Start Menu shortcut and registers Pupue in **Settings → Apps**. The installer verifies `pupue.exe` against `pupue.exe.sha256` when that sidecar is present.

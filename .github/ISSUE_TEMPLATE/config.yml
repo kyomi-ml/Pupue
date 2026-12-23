@@ -1,3 +1,8 @@
 blank_issues_enabled: false
-# Security reports go through this repository's Security tab -> Report a vulnerability.
-# Read SECURITY.md and SUPPORT.md before opening a public issue.
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/kyomi-ml/Pupue/security/advisories/new
+    about: Do not open a public issue for an exploit or a secret leak.
+  - name: Support and troubleshooting
+    url: https://github.com/kyomi-ml/Pupue/blob/master/SUPPORT.md
+    about: Read SUPPORT.md before opening an issue.

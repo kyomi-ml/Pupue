@@ -8,7 +8,7 @@ This is the owner checklist for a signed GitHub release.
 2. **Authenticode certificate** — a publicly trusted code-signing certificate exported as password-protected PFX. Add base64 of the PFX as `WINDOWS_CERT_PFX_BASE64` and its password as `WINDOWS_CERT_PFX_PASSWORD`. Both secrets are optional; set both or neither (preflight fails on a partial pair). Without them, the workflow still builds an unsigned release, Windows shows an unknown publisher and SmartScreen reputation is not established. With them, the signing step must produce a certificate that `Get-AuthenticodeSignature` reports as `Valid`, otherwise the release job fails before publishing.
 3. **GitHub repository** — set the default branch protection (required checks: `CI / test`, `CI / firmware`), enable private vulnerability reporting, and optionally add environments/branch protection for `v*` tags. The working branch is `master`; `.github/workflows/ci.yml` runs on pushes to `master` and `main`, on pull requests and on manual dispatch.
 4. **GitHub Pages / screenshots** — optional; update README images and the release notes before public launch.
-5. **Remote** — this working checkout has no remote configured. Add the destination with `git remote add origin <url>` and push only after reviewing `git status` and `git ls-files`.
+5. **Remote** — `origin` points to `https://github.com/kyomi-ml/Pupue.git`; the repository is public. Push only after reviewing `git status` and `git ls-files`. Never force-push a published release tag unless intentionally rebuilding unpublished assets.
 
 ## Release steps
 

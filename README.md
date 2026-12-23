@@ -1,5 +1,12 @@
 # Pupue 4.0.0 — нативный Rust-порт
 
+
+<p align="center">
+  <a href="https://github.com/kyomi-ml/Pupue/actions/workflows/ci.yml"><img src="https://github.com/kyomi-ml/Pupue/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/kyomi-ml/Pupue/releases/latest"><img src="https://img.shields.io/github/v/release/kyomi-ml/Pupue?style=flat-square" alt="GitHub Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/kyomi-ml/Pupue?style=flat-square" alt="MIT License"></a>
+</p>
+
 <p align="center"><img src="assets/branding/banner.png" alt="Pupue — tray-first colour trigger and controller diagnostics" width="100%"></p>
 
 Pupue — фоновое трей-приложение для Windows, которое наблюдает небольшой участок экрана (5×8 px в поставляемом профиле по умолчанию; 5×10, если размеры зоны не заданы), распознаёт заданный цвет и передаёт состояние «цвет есть / цвета нет» плате Leonardo по защищённому RawHID-каналу. Кнопка-гейт, задержка, удержание, лимит частоты и TTL цвета принадлежат прошивке; при потере связи с платой захват продолжается локально.
@@ -18,7 +25,7 @@ Pupue — фоновое трей-приложение для Windows, кото�
 
 ## Установка
 
-Готовый архив `pupue-4.0.0-windows-x64.zip` публикуется в GitHub Releases этого репозитория: внутри `pupue.exe`, метаданные, корневые документы и скрипты установки/удаления. **MSI-установщика и автообновления пока нет**; скачанный релиз и есть канал обновления.
+Готовый архив `pupue-4.0.0-windows-x64.zip` публикуется в [GitHub Releases](https://github.com/kyomi-ml/Pupue/releases): внутри `pupue.exe`, метаданные, корневые документы и скрипты установки/удаления. **MSI-установщика и автообновления пока нет**; скачанный релиз и есть канал обновления.
 
 1. Распакуйте архив в любую папку.
 2. Запустите `install.cmd` или `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`. По умолчанию приложение ставится в `%LOCALAPPDATA%\Programs\Pupue`, создаётся ярлык в меню «Пуск» текущего пользователя и запись в «Параметры → Приложения». При наличии `pupue.exe.sha256` установщик проверяет SHA-256 файла `pupue.exe`.

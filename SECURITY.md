@@ -9,7 +9,7 @@
 
 ## Reporting a vulnerability
 
-Please use GitHub's **Security → Report a vulnerability** private advisory for this repository. Do not open a public issue for an exploit or a secret leak. Include:
+Please use GitHub's [Security → Report a vulnerability](https://github.com/kyomi-ml/Pupue/security/advisories/new) private advisory for this repository. Do not open a public issue for an exploit or a secret leak. Include:
 
 - affected version and Windows build;
 - minimal reproduction (config, command, board/firmware state);
