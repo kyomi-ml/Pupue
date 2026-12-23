@@ -1186,7 +1186,6 @@ fn verify_restart(
 
 /// Update or restore a user-confirmed board after runtime has stopped.
 pub fn run_wizard(cfg: Option<&Config>, rollback: Option<&Path>) -> i32 {
-    let mut programming = false;
     let temp = match tempfile::tempdir() {
         Ok(dir) => dir,
         Err(error) => {
@@ -1303,7 +1302,6 @@ pub fn run_wizard(cfg: Option<&Config>, rollback: Option<&Path>) -> i32 {
             .map_err(|e| FirmwareUpdateError::new(e.to_string()))?;
         println!("Press RESET on the same board to reopen {port} for writing.");
         wait_for_restart(&target)?;
-        programming = true;
         run_avrdude(stage, &port, observed_id.as_deref())?;
         let candidate = backup
             .as_ref()
@@ -1367,11 +1365,7 @@ pub fn run_wizard(cfg: Option<&Config>, rollback: Option<&Path>) -> i32 {
         }
         Ok(_) => EXIT_CANCELLED,
         Err(error) => {
-            if programming {
-                eprintln!("{error}");
-            } else {
-                eprintln!("{error}");
-            }
+            eprintln!("{error}");
             EXIT_FAIL
         }
     }

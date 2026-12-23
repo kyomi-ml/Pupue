@@ -360,6 +360,7 @@ impl CaptureMonitor {
     /// limited this also counts the frame in `limited_frames`; the owner must
     /// call `pacer.observe_read(capture_ms)` immediately afterwards (as Python
     /// does) so the count reflects the state *before* this read is evaluated.
+    #[allow(clippy::too_many_arguments)]
     pub fn frame_processed<M: FrameMeasurements + ?Sized>(
         &mut self,
         now: f64,

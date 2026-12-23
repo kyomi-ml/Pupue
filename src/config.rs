@@ -1508,11 +1508,14 @@ impl ConfigWatch {
     }
 }
 
+/// One changed setting: its key, the previous value and the new value.
+pub type ProfileChange = (String, Value, Value);
+
+/// Result of applying a built-in profile: the updated config and its changes.
+pub type AppliedProfile = (Map<String, Value>, Vec<ProfileChange>);
+
 /// One-click stealth settings (board owns the gate and timing).
-pub fn apply_profile(
-    data: &Map<String, Value>,
-    name: &str,
-) -> Result<(Map<String, Value>, Vec<(String, Value, Value)>), ConfigError> {
+pub fn apply_profile(data: &Map<String, Value>, name: &str) -> Result<AppliedProfile, ConfigError> {
     if name != "stealth" {
         return Err(ConfigError::Invalid(format!("unknown profile {name:?}")));
     }
@@ -1675,7 +1678,7 @@ mod tests {
 
         let (_d2, p2) = tmp_config(None, Some("{ not json"));
         let mut warns = Vec::new();
-        let mut cfg = load(&p2, &mut |w| warns.push(w.to_string()));
+        let cfg = load(&p2, &mut |w| warns.push(w.to_string()));
         assert_eq!(cfg.get_i64("zone"), Some(5));
         assert!(!warns.is_empty());
         assert!(!cfg.source_ok);

@@ -1,0 +1,54 @@
+name: Bug report
+description: Something in Pupue, the tray menu, flashing or docs is wrong.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Never paste keys, full configs, serial numbers or personal paths. For security issues use GitHub private advisories (SECURITY.md)."
+  - type: input
+    id: version
+    attributes:
+      label: Pupue version
+      placeholder: "4.0.0 (pupue.exe --version)"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows build and scaling
+      placeholder: "Windows 11 23H2 x64, 150%, 2 monitors"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: ["Tray menu / icon", "Capture / trigger", "Firmware flashing", "Config / first run", "CLI", "Docs / build"]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Steps, expected and actual result.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Paste redacted output of --doctor --json, --selftest --deep and/or last flash.log lines. Do not include secrets.
+      render: text
+  - type: input
+    id: board
+    attributes:
+      label: Board / mouse
+      placeholder: "Rival 3 + Leonardo/USB Host Shield, firmware 7; or 'no hardware'"
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I killed the old pupue.exe before testing the new build.
+        - label: I searched existing issues and SUPPORT.md.

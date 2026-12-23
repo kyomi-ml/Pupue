@@ -79,6 +79,50 @@ fn acquire_single_instance() -> Result<Option<InstanceLock>, String> {
 
 /// Offline self-check: config, seal, codec, detector and (for a packaged build)
 /// the firmware bundle. Mirrors the Python launcher output.
+/// Read-only board diagnostic for problems after flashing or driver changes.
+/// It opens the HID link, performs the normal handshake, requests SELFTEST and
+/// STATS, then closes. It never sends a gate/trigger/timing command.
+fn board_status(cfg: &config::Config) -> i32 {
+    let link = pupue::hidlink::RawHidLink::new(cfg);
+    if !link.connect() {
+        eprintln!("Board: cannot connect ({:?})", link.last_error());
+        return 1;
+    }
+    let handshake = link.handshake();
+    println!(
+        "Handshake: ok={} protocol={:?} firmware={:?} build={:?} key_match={:?} board_id={:?} caps={:?} error={:?}",
+        handshake.ok,
+        handshake.proto,
+        handshake.firmware,
+        handshake.build,
+        handshake.key_match,
+        handshake.board_id,
+        handshake.capabilities,
+        handshake.error
+    );
+    match link.read_selftest(1200) {
+        Some(info) => println!(
+            "Selftest: {}",
+            serde_json::to_string(&pupue::hidlink::selftest_to_json(&info))
+                .unwrap_or_else(|_| "{}".into())
+        ),
+        None => println!("Selftest: no answer"),
+    }
+    match link.read_stats(1200) {
+        Some(stats) => println!(
+            "Stats: {}",
+            serde_json::to_string(&stats.to_json()).unwrap_or_else(|_| "{}".into())
+        ),
+        None => println!("Stats: no answer"),
+    }
+    link.close();
+    if handshake.ok {
+        0
+    } else {
+        1
+    }
+}
+
 fn selftest(cfg: &config::Config, warnings: &[String], deep: bool) -> i32 {
     let protocol = codec::Codec::new(config::DEFAULT_AUTH_KEY);
     let (dmin, dmax, hmin, hmax) = cfg.timing();
@@ -489,6 +533,9 @@ fn run() -> i32 {
     if cli.register_board {
         return firmware_update::register_board();
     }
+    if cli.board_status {
+        return board_status(&cfg);
+    }
     if let Some(output) = &cli.record_board_health {
         if cli.config.is_some() && blocked_profile && !cli.stock {
             eprintln!("A valid sealed profile is required for a custom board.");
@@ -581,7 +628,34 @@ fn attach_console_for_cli() {
 #[cfg(not(windows))]
 fn attach_console_for_cli() {}
 
+/// Record release-mode panics to %LOCALAPPDATA%\Pupue\crash.log before the
+/// abort. The default hook still runs afterwards (it prints when a console is
+/// attached and then the process terminates as before).
+fn install_panic_log() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let dir = PathBuf::from(local).join("Pupue");
+            let _ = std::fs::create_dir_all(&dir);
+            let path = dir.join("crash.log");
+            let mut record = format!("{} {}\n", chrono::Local::now().to_rfc3339(), info);
+            record.push_str(&std::backtrace::Backtrace::force_capture().to_string());
+            record.push('\n');
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                let _ = file.write_all(record.as_bytes());
+            }
+        }
+        previous(info);
+    }));
+}
+
 fn main() -> ExitCode {
+    install_panic_log();
     attach_console_for_cli();
     let code = run();
     ExitCode::from(code.clamp(0, 255) as u8)

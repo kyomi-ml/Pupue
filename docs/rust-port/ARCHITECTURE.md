@@ -13,10 +13,11 @@ CLI (cli.rs + main.rs)
        │     protocol v5 Codec (codec.rs), sequence/nonce/MAC
        ├─ hotkeys.rs + CaptureEnvironment + wintimer.rs + priority.rs
        ├─ logger.rs (опциональный файл) + journal.rs (сессии)
-       └─ terminal_panel.rs (crossterm TUI) / diagnostics.rs (отчёты)
+       ├─ tray.rs (Win32-трей) / terminal_panel.rs (трей/headless; legacy TUI — только тесты)
+       └─ diagnostics.rs (отчёты) / StallWatchdog (фоновый поток)
 ```
 
-Владелец HID, захвата, состояния сессии и TUI — один поток `runner::Runner`. Это исключает гонки `nonce/seq/armed` между потоками; `RawHidLink` дополнительно сериализует доступ к handle своим mutex. `screen::CaptureEnvironment` отслеживает сон/смену раскладки; `wintimer` просит 1 мс разрешение таймера; `priority` повышает класс только на время armed и всегда восстанавливает.
+Владелец HID, захвата, состояния сессии и трей-цикла — один поток `runner::Runner`; отдельный фоновый `StallWatchdog` только читает heartbeat и при зависании шлёт STOP через `Arc<RawHidLink>`. Это исключает гонки `nonce/seq/armed` между потоками; `RawHidLink` дополнительно сериализует доступ к handle своим mutex. `screen::CaptureEnvironment` отслеживает сон/смену раскладки; `wintimer` просит 1 мс разрешение таймера; `priority` повышает класс только на время armed и всегда восстанавливает.
 
 ## Модули
 
@@ -28,7 +29,7 @@ CLI (cli.rs + main.rs)
 | HID | `win_hid.rs`, `hidlink.rs` | SetupAPI/HID enumeration, overlapped read/write с таймаутами, handshake, stats, gate, STOP, selftest, diag, reconnect |
 | Ввод/таймеры | `hotkeys.rs`, `console_input.rs`, `wintimer.rs`, `priority.rs` | GetAsyncKeyState, фокус консоли, 1 мс таймер, HIGH_PRIORITY_CLASS только для armed |
 | Политика | `simple.rs`, `runner.rs` | чистые переходы armed/pause/gate/TTL + I/O-цикл, настройки, справка, диагностика, отчёты |
-| TUI | `terminal_panel.rs`, `ui/mod.rs`, `ui/ru_data.rs` | компактная VT-панель на crossterm; статический русский словарь |
+| Интерфейс | `tray.rs`, `terminal_panel.rs`, `ui/mod.rs`, `ui/ru_data.rs` | Win32-трей (иконка, меню, balloon); `terminal_panel.rs` — трей/headless-оболочка; компактная VT-панель и русский словарь — legacy, рантаймом не открываются |
 | Диагностика | `diagnostics.rs`, `power_diagnostics.rs`, `journal.rs`, `doctor.rs`, `health.rs`, `performance.rs`, `trend.rs`, `capture.rs`, `pacing.rs`, `logger.rs` | статистика/отчёты/сравнение/тренды, CSV power, журнал сессий, health/performance, room for graphs |
 | Бенчмарки | `mouse_bench.rs`, `mouse_check.rs`, `hardware_lab.rs` | Raw Input direct, board counters, пассивные проверки кнопок/колеса, Hardware Lab |
 | Прошивка/возврат | `winusb.rs`, `image_info.rs`, `firmware_update.rs`, `release.rs`, `restore_point.rs`, `recovery.rs` | USB identity/INF, manifest/HEX/backups, AVRDUDE/Caterina wizard, release hashes, restore points, repair |
@@ -37,7 +38,7 @@ CLI (cli.rs + main.rs)
 
 1. **Никакого положительного состояния без права его отправить.** `report_decision(dry_run, armed, present, resume_pending, …)` возвращает `None` для dry-run/не armed/ожидания resume; PC-гейт проверяется и до захвата, и после него перед отправкой `True`, поэтому отпущенная во время `grab()` клавиша не даёт ложный `True` (исправление F-02 оригинального аудита).
 2. **STOP и disarm.** `confirm_stop` отправляет `CMD_TRIGGER_STOP` и ждёт свежий idle STATS дважды. Пауза, смена раскладки, выход подтверждают STOP. После потери связи авто-возврат разрешён только для `board disconnected`/`board state write failed`; после ручной паузы/смены экрана он не включается. После переподключения без auto-resume плата остаётся разоружённой.
-3. **TTL/refresh.** `trigger_ttl_ms` ограничен 50..5000 мс; положительное состояние переотправляется не реже `max(50ms, ttl/3000)`; false отправляется один раз на смену и при выключенном триггере/гейте. (Остаётся известное ограничение TTL<150мс — см. F-03 в IMPROVEMENTS.)
+3. **TTL/refresh.** `trigger_ttl_ms` ограничен 50..5000 мс; положительное состояние переотправляется каждые `min(max(20ms, ttl/3), ttl/2)` (F-03 исправлен: для TTL 50 мс окно 20 мс), false отправляется один раз на смену и при выключенном триггере/гейте.
 4. **STOP перед сменой политики.** Политика отправляется только после handshake и подтверждённого STOP; при ошибке записи ссылка закрывается, а сессия переводится в безопасное состояние.
 5. **DPAPI-режим принадлежит загруженному профилю.** `Config.protected` восстанавливается из primary/backup и сохраняется даже если primary повреждён (F-01); регрессионный тест `protected_mode_survives_corrupt_primary_fallback` это проверяет.
 6. **Один владелец состояния.** Счётчик seq, nonce, armed, гейт и tracker меняются в одном потоке/под одним lock; фоновые потоки не трогают HID.
@@ -52,7 +53,7 @@ CLI (cli.rs + main.rs)
 
 ## Гонки/потоки и цена
 
-Rust-порт сознательно проще оригинала: один основной цикл вместо набора фоновых writer/health/watchdog-потоков. Захват 5×10 px и HID-запросы занимают миллисекунды; при `poll_ms=2` обычный dry-run показал ~120 FPS (144-лимит) и 0 ошибок. Это ниже теоретического 144 FPS старой панели из-за сна цикла и рендера; для точного 240 FPS нужен адаптивный `FramePacer::sleep_delay`/выделенный capture-поток — см. улучшения.
+Основной цикл один; из собственных фоновых потоков остался `StallWatchdog` (2 с, шлёт STOP) плюс системные потоки Windows. `FramePacer`/`CaptureMonitor` встроены в цикл: пассивный/`--dry-run` захват идёт на 30 Гц, armed — с выбранной частотой до 240 FPS и load relief до 60/120 FPS при медленных чтениях; 16-read история и гистерезис — в `pacing.rs`. Замеры на этой машине: `--dry-run --seconds 2` — 60 кадров (~30 FPS), 0 ошибок; `--dry-run --seconds 1` — 30 кадров. Подробности — в [PERFORMANCE.md](../../PERFORMANCE.md).
 
 ## Использование rust-anything
 
@@ -71,13 +72,13 @@ cargo test --all-targets
 .\dist\pupue.exe --doctor
 ```
 
-Проверка на реальном железе ограничена: в этой сессии плата отвечала на PING/STATS и двухсекундный armed-сеанс завершился подтверждённым STOP; прошивка, AVRDUDE-процедура и аппаратные бенчмарки требуют отдельного стенда. См. PORT-STATUS.
+Прошивка реально записана 23.12.2026 через COM11: бэкап, запись AVRDUDE, `verify_restart ok`; живой probe — протокол 5, firmware 7, build 26969, EEPROM v3. Аппаратные бенчмарки, soak и restore point на реальной подписи всё ещё требуют отдельного стенда. См. [PORT-STATUS.md](PORT-STATUS.md) и README.md.
 
 ## Обновление 22.12.2026: трей, runtime и защита
 
 - `build.rs` + `assets/app.rc`/`app.ico` (из `KyoProd\icons\02-triggerbot.png`): Win32 ICON-ресурс 1 и VERSIONINFO; `tray.rs` грузит ресурс 1 (`LoadIconW(module, 1)`), fallback — стандартная иконка. `enable_dark_menus()` вызывает uxtheme ordinals 135/136 (SetPreferredAppMode ForceDark, FlushMenuThemes).
 - `tray.rs` — Win32-иконка в области уведомлений (`Shell_NotifyIconW`), скрытое окно сообщений, контекстное меню (`TrackPopupMenu`), balloon-уведомления. Клики трея принимает `WndProc` (Shell может доставлять callback синхронно через `SendNotifyMessage`); `poll` диспатчит сообщения и открывает меню по сохранённому событию. `notify_global()` показывает уведомления во время блокирующего `run_wizard_tray`. `terminal_panel.rs` — оболочка: `open_tray()` (интерактивный режим по умолчанию), `open_headless()` (для `--seconds`), `open()` — legacy TUI, рантаймом не вызывается.
-- **Прошивка из трея:** при `flash_requested` в tray-режиме `runner` не закрывает иконку и вызывает `firmware_update::run_wizard_tray` (без консольных запросов): stage вшитого bundle, `probe_current`, ожидание RESET (35 с), проверка board-id, бэкап, второй RESET, `run_avrdude`, `verify_restart`; всё с balloon-уведомлениями. Ошибка/успех показываются уведомлением, затем процесс завершается. `--flash` из CLI по-прежнему использует консольный `run_wizard`. Таймаут ожидания RESET увеличен до 90 с; уже открытый bootloader переиспользуется; при ошибке `runner` остаётся в цикле с треем (F — повтор, Q — выход), шаги и ошибки пишутся в `%LOCALAPPDATA%\Pupue\flash.log`.
+- **Прошивка из трея:** при `flash_requested` в tray-режиме `runner` не закрывает иконку и вызывает `firmware_update::run_wizard_tray` (без консольных запросов): stage вшитого bundle, `probe_current`, ожидание RESET (до 90 с), проверка board-id, бэкап, второй RESET, `run_avrdude`, `verify_restart`; всё с balloon-уведомлениями. Успех показывает уведомление и закрывает приложение; при ошибке трей остаётся жив — можно повторить «Прошивка Leonardo…» или выбрать «Закрыть Pupue». `--flash` из CLI по-прежнему использует консольный `run_wizard`. Уже открытый bootloader переиспользуется; шаги и ошибки пишутся в `%LOCALAPPDATA%\Pupue\flash.log`.
 - Один билд `src/main.rs`: release имеет `windows_subsystem=windows`; при CLI-аргументах подключается к консоли родителя (`AttachConsole`), при pipe-выводе работает через унаследованные handles. Отдельный `pupue-tray.exe` удалён.
 - Рантайм: `FramePacer` + `CaptureMonitor` встроены в цикл, `ScreenCapture::grab_into` переиспользует буфер пикселей, `Codec::mac40` и padding — без временных `Vec`. `StallWatchdog` (2 с) разделяет `Arc<RawHidLink>` и при зависании шлёт STOP; открытый трей-меню исключён из таймаута. Обработчик консоли (`console_input`) выставляет атомарный флаг shutdown.
 - `privacy.rs`: рекурсивная редакция JSON/строк (ключи auth/board/serial и пути), volatile wipe временных DPAPI-буферов, нативный DACL «только текущий пользователь» через `SetEntriesInAclW`/`SetNamedSecurityInfoW`.

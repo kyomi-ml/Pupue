@@ -1382,7 +1382,7 @@ mod tests {
                     "mouse_ready": true, "mouse_disconnects": disconnects, "mouse_len": 8,
                     "last_wheel": 0, "wheel_events": 0, "reports": 10, "dropped": 0,
                 });
-                let mut local = &mut view;
+                let local = &mut view;
                 local.update(now, &board);
                 local
                     .rows(now)
@@ -1424,7 +1424,6 @@ mod tests {
     #[test]
     fn direct_button_test_detects_poll_gaps_and_closes_holds() {
         use crate::mouse_bench::RawMouseWindow;
-        use std::collections::VecDeque;
 
         let timing = Rc::new(RefCell::new(DirectButtonTiming::new()));
         let now = Rc::new(Cell::new(10.0_f64));

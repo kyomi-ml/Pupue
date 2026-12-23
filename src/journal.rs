@@ -76,16 +76,13 @@ fn resolve(source: &str) -> Option<PathBuf> {
         return Some(direct.to_path_buf());
     }
     let folder = folder();
-    for candidate in [
+    [
         folder.join(source),
         folder.join(format!("session-{source}.json")),
         folder.join(format!("session-{source}")),
-    ] {
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
+    ]
+    .into_iter()
+    .find(|candidate| candidate.is_file())
 }
 
 /// --history (None) lists sessions; --replay prints the selected (or latest)

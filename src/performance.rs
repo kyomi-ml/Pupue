@@ -52,8 +52,10 @@ pub fn sample() -> Option<ProcessSample> {
         GetCurrentProcess, GetProcessHandleCount, GetProcessTimes,
     };
     let process = unsafe { GetCurrentProcess() };
-    let mut memory = PROCESS_MEMORY_COUNTERS_EX::default();
-    memory.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    let mut memory = PROCESS_MEMORY_COUNTERS_EX {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        ..Default::default()
+    };
     let memory_ok =
         unsafe { GetProcessMemoryInfo(process, &mut memory as *mut _ as *mut _, memory.cb) } != 0;
     if !memory_ok {

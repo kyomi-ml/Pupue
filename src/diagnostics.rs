@@ -454,6 +454,9 @@ fn find_summary<'a>(summary: &'a SummaryMap, stage: &str) -> Option<&'a Summary>
 // ---------------------------------------------------------------------------
 
 /// Tracks the last successful observation of each local component.
+/// `(sampled_at, reports, dropped, mouse_disconnects, usb_disconnects)`.
+type MouseSample = (f64, u16, u16, Option<Value>, Option<Value>);
+
 #[derive(Debug, Clone, Default)]
 pub struct Availability {
     frame_at: Option<f64>,
@@ -461,7 +464,7 @@ pub struct Availability {
     mouse_at: Option<f64>,
     board_connected: Option<bool>,
     mouse_connected: Option<bool>,
-    mouse_sample: Option<(f64, u16, u16, Option<Value>, Option<Value>)>,
+    mouse_sample: Option<MouseSample>,
 }
 
 impl Availability {
@@ -1263,8 +1266,8 @@ pub fn zone_rows(
         .and_then(Value::as_array)
         .map(|row| row.len())
         .unwrap_or(0);
-    let shown_w = width.max(1).min(first_len as i64).min(18).max(0) as usize;
-    let shown_h = height.max(1).min(rows.len() as i64).min(16).max(0) as usize;
+    let shown_w = width.max(1).min(first_len as i64).clamp(0, 18) as usize;
+    let shown_h = height.max(1).min(rows.len() as i64).clamp(0, 16) as usize;
     let left = if first_len > 0 {
         ((first_len as i64 - shown_w as i64) / 2).max(0) as usize
     } else {
@@ -1297,8 +1300,8 @@ pub fn zone_rows(
         ),
     ];
     let clip = (shown_w as i64 - if shown_w >= 3 { 2 } else { 0 }).max(1) as usize;
-    for y in top..(top + shown_h).min(rows.len()) {
-        let row = rows[y].as_array();
+    for row in rows.iter().skip(top).take(shown_h) {
+        let row = row.as_array();
         let mut cells = String::new();
         for x in left..(left + shown_w) {
             let matched = row
@@ -1841,7 +1844,7 @@ fn trend_valid(points: &Value) -> bool {
             let Some(number) = value.as_f64() else {
                 return false;
             };
-            if !number.is_finite() || number < 0.0 || number >= 9007199254740992.0 {
+            if !(0.0..9007199254740992.0).contains(&number) {
                 return false;
             }
         }
@@ -1868,7 +1871,7 @@ fn trend_fmt_g(number: Option<f64>) -> String {
         return "0".to_string();
     }
     let magnitude = value.abs().log10().floor() as i32;
-    if magnitude >= 6 || magnitude < -4 {
+    if !(-4..6).contains(&magnitude) {
         let raw = format!("{:.5e}", value);
         let (mantissa, exponent) = raw.split_once('e').unwrap_or((&raw, "0"));
         let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
@@ -2401,8 +2404,7 @@ fn read_text_report(path: &Path, text: &str) -> Result<ParsedReport, String> {
                 }
             } else {
                 let unit = condition_unit(field);
-                if value.ends_with(unit) {
-                    let captured = &value[..value.len() - unit.len()];
+                if let Some(captured) = value.strip_suffix(unit) {
                     if !captured.is_empty()
                         && captured.len() <= 5
                         && captured.bytes().all(|byte| byte.is_ascii_digit())

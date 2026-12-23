@@ -123,7 +123,7 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
     {
         let left = a.to_string_lossy().replace('/', "\\");
         let right = b.to_string_lossy().replace('/', "\\");
-        return left.to_lowercase() == right.to_lowercase();
+        left.to_lowercase() == right.to_lowercase()
     }
     #[cfg(not(windows))]
     {

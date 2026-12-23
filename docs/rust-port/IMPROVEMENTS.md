@@ -21,29 +21,13 @@
 
 ## Что уже учтено в Rust-порте 4.0.0
 
-| ID | Статус | Где/чем подтверждено |
-|---|---|---|
-| F-01 DPAPI downgrade после fallback | **Исправлено** | `Config.protected` хранится отдельно от предыдущего файла; `protected_mode_survives_corrupt_primary_fallback` |
-| F-02 keyboard gate после release во время `grab()` | **Исправлено** | `runner.rs`: повторная проверка PC-гейта после детекции до `trigger_state(true)` |
-| F-06 DPI awareness | **Исправлено** | `screen::set_dpi_aware`: PMv2 context первым, старые API — fallback |
-| F-07 clean checkout / source CLI | **Частично** | Rust-тесты герметичны (223 pass); source `--usb-info`/`--licenses` fallback; firmware bundle fixture не добавлен |
-| A-02 лог в `_MEIPASS` | **Исправлено** | `paths::log_path` → `%LOCALAPPDATA%\Pupue` fallback |
-| F-03 refresh > TTL/3 | В работе | Рантайм пока сохраняет формулу оригинала; приоритет №1 для прошивочного раунда |
-| F-04 слишком малые hold-интервалы | В работе | Не исправлено; рекомендация ниже |
-| F-05 EEPROM не хранит pause% | В работе | Прошивка не менялась |
-| F-08 unpin оставляет trusted bit | В работе | Прошивка не менялась |
-| A-01 nonce commit до PONG | В работе | `hidlink` сохраняет поведение оригинала; владение HID уже одно на процесс |
-| A-03/A-05/A-07 | В работе | Не исправлено; см. roadmap ниже |
+- **F-01, F-02, F-06** — исправлены в Rust-хосте: DPAPI-режим переживает fallback на `.bak`, PC-гейт перепроверяется после захвата, DPI awareness v2 включён.
+- **F-03, F-04, F-05, F-08, A-01, A-03** — исправлены в прошивке и клиенте: refresh ≤ TTL/2 с 20 мс floor, нижняя граница hold-интервала по worst-case lifecycle и счётчики принятых/отклонённых кликов, EEPROM v3 с pause%, снятие pin-trust при unpin, nonce только после PONG, pause% в STATS.
+- **F-07** — закрыт: 223 герметичных Rust-теста; `--usb-info`/`--licenses` работают из source fallback; `scripts/stage_firmware_update.py` собирает проверенный bundle (5 ассетов, manifest SHA-256 `35edbc57…`) в `assets/firmware_update`; он вшит в единственный exe и распаковывается в AppData; `selftest --deep` → Firmware bundle OK.
+- **A-02** — лог пишется в `%LOCALAPPDATA%\Pupue`, не в `_MEIPASS`; в release-сборке паника дописывает время и backtrace в `%LOCALAPPDATA%\Pupue\crash.log`.
+- **A-05, A-07 и прочие** — вне выбранного объёма; см. полный аудит ниже.
 
-### Приоритетный список (что делать первым)
-
-1. **F-03 + F-04 + F-08 (прошивка + клиент).** Безопасность таймингов: refresh ≤ TTL/3; reject/clamp интервалов ниже полного click lifecycle; unpin должен снимать pin-trust. Это единственные находки, которые могут привести к лишнему нажатию или молчаливому пропуску.
-2. **A-01 + F-05 + A-03 (контракт/прошивка).** Nonce устанавливать только после PONG; EEPROM v3 с pause%; парсить pause% в STATS.
-3. **Connectivity/релиз:** F-07 firmware bundle fixture, Authenticode-проверка в Rust без PowerShell, CI на чистой Windows; `--flash`/restore point должны быть проверяемы без личного диска.
-4. **Рантайм и UX:** подключить `FramePacer`/`CaptureMonitor` (240 FPS, retry/backoff), TUI-экраны mouse-view/профили/ресурсы, наблюдаемость состояния гейта/TTL/STOP.
-5. **Тест-контур:** общие golden-векторы для C++/Rust, virtual-clock тесты `runner`, mixed-DPI QA, hardware smoke-прогон.
-
-Кратко о 8 главных находках исходного аудита: F-01 — DPAPI-ключ мог снова записаться открытым текстом после fallback; F-02 — клавиатурный гейт мог отправить `present` уже после отпускания; F-03 — короткий легальный TTL истекал между refresh и мог дать повторный клик в edge; F-04 — малые hold-интервалы тихо теряли повторы; F-05 — EEPROM не сохранял pause%; F-06 — DPI awareness оставался system-aware; F-07 — чистый checkout ломал один тест и source `--usb-info`; F-08 — возврат длины отчёта в auto сохранял старый pin-trust.
+Оставшиеся направления (не входит в 4.0.0): полный паритет journal/health/trend/графики, графический редактор настроек, аппаратные soak/бенчмарки, Authenticode для PE (CI поддерживает сертификат владельца), C++ safety-harness. Реальный флэш и живой probe проверены 23.12.2026.
 
 ---
 # Приложение. Полный текст независимого аудита (baseline cdf793e)

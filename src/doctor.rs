@@ -315,13 +315,23 @@ pub fn write_support_bundle(profile: &Path) -> Result<PathBuf, String> {
         );
     }
 
+    // Flash wizard and panic logs: sanitize and include their last 64 KiB.
+    for name in ["flash.log", "crash.log"] {
+        let path = crate::paths::app_data_dir().join(name);
+        if let Ok(bytes) = crate::safeio::read_limited(&path, 1024 * 1024, true) {
+            let start = bytes.len().saturating_sub(64 * 1024);
+            let tail = String::from_utf8_lossy(&bytes[start..]);
+            let _ = fs::write(folder.join(name), crate::privacy::redact_text(&tail));
+        }
+    }
+
     let manifest = json!({
         "kind": "pupue.support-bundle",
         "schema_version": 1,
         "pupue_version": crate::VERSION,
         "generated_at": Local::now().to_rfc3339(),
         "contains_secrets": false,
-        "files": ["doctor.json", "config.redacted.json", "latest-session.json", "recent reports", "log-tail.txt"],
+        "files": ["doctor.json", "config.redacted.json", "latest-session.json", "recent reports", "log-tail.txt", "flash.log tail", "crash.log tail"],
     });
     fs::write(
         folder.join("README.txt"),

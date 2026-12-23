@@ -80,7 +80,7 @@ fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     let mut outer = Sha256::new();
     let opad: Vec<u8> = block.iter().map(|b| b ^ 0x5c).collect();
     outer.update(&opad);
-    outer.update(&inner_digest);
+    outer.update(inner_digest);
     outer.finalize().into()
 }
 

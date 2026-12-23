@@ -518,7 +518,7 @@ pub fn fmt_number(number: Option<f64>) -> String {
         return value.to_string().replace('.', ",");
     }
     let exponent = value.abs().log10().floor() as i32;
-    let mut text = if exponent < -4 || exponent >= 6 {
+    let mut text = if !(-4..6).contains(&exponent) {
         // Rare for the bounded counters; keep a compact exponent form.
         let raw = format!("{:e}", value);
         let (mantissa, exp) = raw.split_once('e').unwrap_or((&raw, "0"));
@@ -627,9 +627,11 @@ pub fn rows(points: &[TrendSummary]) -> Vec<(String, String, Option<&'static str
     result
 }
 
+type ReportColumn = (&'static str, fn(&TrendSummary) -> String);
+
 /// Human-readable table for saved diagnostics reports.
 pub fn report_lines(points: &[TrendSummary]) -> Vec<String> {
-    let columns: [(&str, fn(&TrendSummary) -> String); 12] = [
+    let columns: [ReportColumn; 12] = [
         ("active_s", |p| fmt_number(Some(p.active_s))),
         ("limit", |p| fmt_number(Some(p.limit as f64))),
         ("fps", |p| fmt_number(p.fps)),
@@ -794,8 +796,8 @@ mod tests {
         for i in 0..60 {
             record.step(
                 &[(167, 60)],
-                10 <= i && i < 20,
-                !(30 <= i && i < 40),
+                (10..20).contains(&i),
+                !(30..40).contains(&i),
                 0,
                 false,
             );
@@ -969,6 +971,7 @@ mod tests {
         assert!(!valid(&json!([active])), "active exceeds span");
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn summary(
         start_s: f64,
         end_s: f64,

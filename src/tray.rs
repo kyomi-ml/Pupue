@@ -62,6 +62,8 @@ const ID_FLASH: u32 = 107;
 const ID_HELP: u32 = 108;
 const ID_EXIT: u32 = 109;
 const ID_STATUS: u32 = 110;
+const ID_FLASH_LOG: u32 = 111;
+const ID_SUPPORT_BUNDLE: u32 = 112;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
@@ -74,6 +76,8 @@ pub enum TrayCommand {
     Exit,
     OpenConfig,
     OpenReports,
+    OpenFlashLog,
+    SupportBundle,
     ShowStatus,
 }
 
@@ -188,7 +192,7 @@ impl Tray {
             }
             // Our own icon resource (ID 1) compiled into the exe by build.rs;
             // fall back to the stock icon only if resource loading failed.
-            let mut icon = LoadIconW(module, 1usize as *const u16);
+            let mut icon = LoadIconW(module, std::ptr::without_provenance::<u16>(1));
             if icon.is_null() {
                 icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION as *const u16);
             }
@@ -336,6 +340,8 @@ impl Tray {
         Self::append(menu, MF_STRING, ID_REPORT, "Диагностический отчёт");
         Self::append(menu, MF_STRING, ID_CONFIG, "Открыть config.json");
         Self::append(menu, MF_STRING, ID_REPORTS, "Открыть папку отчётов");
+        Self::append(menu, MF_STRING, ID_FLASH_LOG, "Открыть flash.log");
+        Self::append(menu, MF_STRING, ID_SUPPORT_BUNDLE, "Собрать support bundle");
         Self::append(menu, MF_STRING, ID_FLASH, "Прошивка Leonardo…");
         Self::append(menu, MF_SEPARATOR, 0, "");
         Self::append(menu, MF_STRING, ID_STATUS, "Показать состояние");
@@ -367,6 +373,8 @@ impl Tray {
             ID_REPORT => Some(TrayCommand::Report),
             ID_CONFIG => Some(TrayCommand::OpenConfig),
             ID_REPORTS => Some(TrayCommand::OpenReports),
+            ID_FLASH_LOG => Some(TrayCommand::OpenFlashLog),
+            ID_SUPPORT_BUNDLE => Some(TrayCommand::SupportBundle),
             ID_FLASH => Some(TrayCommand::Flash),
             ID_STATUS => Some(TrayCommand::ShowStatus),
             ID_HELP => Some(TrayCommand::Help),

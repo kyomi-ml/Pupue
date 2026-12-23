@@ -147,6 +147,21 @@ impl TerminalPanel {
         panel.tray = Some(tray);
         panel.tray_config_path = config_path;
         panel.tray_reports_path = reports_path;
+        // Explain the tray-only UI once after the first launch. The marker is
+        // an implementation detail; a failed write only means it is shown again.
+        let marker = crate::paths::app_data_dir().join("onboarding-v1");
+        if !marker.exists() {
+            if let Some(tray) = panel.tray.as_mut() {
+                tray.notify(
+                    "Pupue — первый запуск",
+                    "Pupue запущен в трее. ПКМ по иконке — меню: пауза, триггер, гейт, отчёт, прошивка. Нет иконки? Включи её в скрытых значках Windows. Настройки — config.json (меню «Открыть config.json»).",
+                );
+            }
+            if let Some(parent) = marker.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(&marker, "onboarding-v1\n");
+        }
         Ok(panel)
     }
 
@@ -331,6 +346,39 @@ impl TerminalPanel {
                         crate::tray::shell_open(&self.tray_reports_path);
                         None
                     }
+                    crate::tray::TrayCommand::OpenFlashLog => {
+                        let path = crate::paths::app_data_dir().join("flash.log");
+                        if !path.exists() {
+                            if let Some(parent) = path.parent() {
+                                let _ = std::fs::create_dir_all(parent);
+                            }
+                            let _ = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(&path);
+                        }
+                        crate::tray::shell_open(&path);
+                        None
+                    }
+                    crate::tray::TrayCommand::SupportBundle => {
+                        let profile = self.tray_config_path.clone();
+                        match crate::doctor::write_support_bundle(&profile) {
+                            Ok(path) => {
+                                if let Some(tray) = self.tray.as_mut() {
+                                    tray.notify(
+                                        "Pupue — support bundle",
+                                        &format!("Сохранено: {}", path.display()),
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                if let Some(tray) = self.tray.as_mut() {
+                                    tray.notify_level("ERROR", "Pupue — support bundle", &error);
+                                }
+                            }
+                        }
+                        None
+                    }
                     crate::tray::TrayCommand::ShowStatus => {
                         let body = self.tray_tooltip.clone();
                         if let Some(tray) = self.tray.as_mut() {
@@ -339,7 +387,7 @@ impl TerminalPanel {
                         None
                     }
                     crate::tray::TrayCommand::Help => {
-                        let body = "Меню иконки Pupue: пауза, триггер, следующая кнопка-гейт, диагностический отчёт, config.json, папка отчётов, прошивка и закрытие. Пункт «Закрыть Pupue» отправляет STOP плате, закрывает HID и удаляет иконку. Состояние — во всплывающей подсказке.";
+                        let body = "Меню иконки Pupue: пауза, триггер, следующая кнопка-гейт, диагностический отчёт, config.json, папка отчётов, flash.log, support bundle, прошивка и закрытие. Пункт «Закрыть Pupue» отправляет STOP плате, закрывает HID и удаляет иконку. Состояние — во всплывающей подсказке.";
                         if let Some(tray) = self.tray.as_mut() {
                             tray.notify("Pupue — как пользоваться", body);
                         }

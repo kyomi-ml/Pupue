@@ -902,7 +902,7 @@ mod tests {
             .observe(1.0, &json!({"trigger_on": false, "state": 1, "reports": 1}))
             .is_err());
         assert!(
-            device.closed == false,
+            !device.closed,
             "the lab never closes a link it does not own"
         );
     }
@@ -965,7 +965,6 @@ mod tests {
     #[test]
     fn lab_report_tracks_button_deltas_and_profile_pin() {
         let mut lab = Lab::new(&cfg());
-        let post = full_post();
         lab.before = json!({
             "quick_edges": 10, "long_holds": 20, "poll_errors": 0, "usb_wakeups": 0,
             "learning_reports": 0, "other_reports": 0, "policy_reports": 0, "movement_overflows": 0,

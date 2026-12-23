@@ -3,7 +3,12 @@ name = "pupue"
 version = "4.0.0"
 edition = "2021"
 rust-version = "1.85"
-description = "Pupue — native Rust terminal colour trigger and controller diagnostics for Windows"
+description = "Pupue - tray-first Windows colour trigger and controller diagnostics for a Rival 3-based Leonardo board"
+license = "MIT"
+authors = ["DR1XX"]
+readme = "README.md"
+keywords = ["windows", "tray", "hid", "leonardo", "accessibility"]
+categories = ["command-line-utilities", "hardware-support"]
 publish = false
 
 [lib]

@@ -157,10 +157,9 @@ pub fn verify_release_with_key(
     {
         return Err("Invalid checksum".to_string());
     }
+    let allowed_name = Regex::new(r"^pupue(?:-tray)?\.exe(?:\.sha256)?$").expect("static regex");
     for (name, expected) in files {
         let expected = expected.as_str().unwrap_or("");
-        let allowed_name =
-            Regex::new(r"^pupue(?:-tray)?\.exe(?:\.sha256)?$").expect("static regex");
         if !allowed_name.is_match(name) {
             return Err("Unexpected package entry".to_string());
         }
@@ -181,12 +180,12 @@ pub fn verify_release_with_key(
                 return Err("Incorrect checksum sidecar".to_string());
             }
             let digest = hex::encode(Sha256::digest(&raw));
-            if &digest != expected {
+            if digest != expected {
                 return Err(format!("Package checksum mismatch: {name}"));
             }
         } else {
             let digest = sha256_file(&path, 256 * 1024 * 1024)?;
-            if &digest != expected {
+            if digest != expected {
                 return Err(format!("Package checksum mismatch: {name}"));
             }
         }
@@ -209,6 +208,7 @@ fn archive_roots() -> Vec<PathBuf> {
 }
 
 pub fn archived_versions() -> Vec<String> {
+    let version_re = Regex::new(r"^\d{1,5}\.\d{1,5}\.\d{1,5}$").expect("static regex");
     let mut versions = Vec::new();
     for root in archive_roots() {
         let Ok(entries) = fs::read_dir(&root) else {
@@ -222,9 +222,7 @@ pub fn archived_versions() -> Vec<String> {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if Regex::new(r"^\d{1,5}\.\d{1,5}\.\d{1,5}$")
-                .expect("static regex")
-                .is_match(name)
+            if version_re.is_match(name)
                 && path.join(".pupue-managed-v1").is_file()
                 && !versions.contains(&name.to_string())
             {

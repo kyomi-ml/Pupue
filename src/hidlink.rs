@@ -466,8 +466,8 @@ fn matching_stats(firmware: &Option<Handshake>, info: &StatsFrame) -> bool {
     match firmware {
         None => true,
         Some(fw) => {
-            fw.proto.map_or(true, |p| p == info.proto)
-                && fw.firmware.map_or(true, |v| v == info.firmware)
+            fw.proto.is_none_or(|p| p == info.proto)
+                && fw.firmware.is_none_or(|v| v == info.firmware)
         }
     }
 }
@@ -476,8 +476,8 @@ fn matching_selftest(firmware: &Option<Handshake>, info: &SelfTestInfo) -> bool 
     match firmware {
         None => true,
         Some(fw) => {
-            fw.proto.map_or(true, |p| p == info.proto)
-                && fw.firmware.map_or(true, |v| v == info.firmware)
+            fw.proto.is_none_or(|p| p == info.proto)
+                && fw.firmware.is_none_or(|v| v == info.firmware)
         }
     }
 }
@@ -1014,7 +1014,7 @@ impl RawHidLink {
         let info = codec::parse_selftest_frame(&reply);
         let trusted = info
             .as_ref()
-            .map_or(false, |i| matching_selftest(&st.firmware, i))
+            .is_some_and(|i| matching_selftest(&st.firmware, i))
             && raw_tag_ok(&reply);
         if trusted {
             let info = info.expect("trusted self-test reply");
@@ -1049,9 +1049,7 @@ impl RawHidLink {
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(TryLockError::WouldBlock) => return None,
         };
-        if st.device.is_none() {
-            return None;
-        }
+        st.device.as_ref()?;
         match self.poll_stats_locked(&mut st, request) {
             Ok(stats) => stats,
             Err(e) => {
@@ -1149,9 +1147,7 @@ impl RawHidLink {
     /// Never panics; `None` means "no stats this tick".
     pub fn read_stats(&self, timeout_ms: u32) -> Option<Stats> {
         let mut st = self.lock();
-        if st.device.is_none() {
-            return None;
-        }
+        st.device.as_ref()?;
         match self.read_stats_locked(&mut st, timeout_ms) {
             Ok(stats) => stats,
             Err(e) => {
@@ -1229,9 +1225,7 @@ impl RawHidLink {
     /// older board ignores the command or the timeout expires.
     pub fn read_selftest(&self, timeout_ms: u32) -> Option<SelfTestInfo> {
         let mut st = self.lock();
-        if st.device.is_none() {
-            return None;
-        }
+        st.device.as_ref()?;
         match self.read_selftest_locked(&mut st, timeout_ms) {
             Ok(info) => info,
             Err(e) => {
@@ -2607,7 +2601,7 @@ mod tests {
         assert_eq!(writes[0][0], codec::CMD_PING, "a PING frame was written");
         assert_eq!(writes[0][1], codec::PROTO_VERSION);
         assert_eq!(codec::raw_tag(&writes[0]), Some(codec::PUBLIC_TAG));
-        assert_eq!(link.firmware().unwrap().ok, true);
+        assert!(link.firmware().unwrap().ok);
         // advertised caps are returned as-is when non-zero
         assert_eq!(
             link.capabilities(),
@@ -2937,7 +2931,7 @@ mod tests {
             .poll_stats(false)
             .expect("full frame after truncated one");
         assert_eq!(info.state, 1);
-        assert_eq!(info.trigger_on, false);
+        assert!(!info.trigger_on);
     }
 
     #[test]
@@ -2960,7 +2954,7 @@ mod tests {
             "absent health block must be omitted"
         );
         assert!(json.get("clicks").is_some());
-        assert_eq!(stats.trigger_on, false); // Deref<Target = StatsFrame>
+        assert!(!stats.trigger_on); // Deref<Target = StatsFrame>
         assert_eq!(stats.as_frame().reports, 7);
     }
 

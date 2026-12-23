@@ -44,3 +44,6 @@ Thumbs.db
 
 # Sealing side artifacts of the embedded default profile
 /assets/default-config.json.bak
+
+# Local coding-agent instructions (not distributed)
+/AGENTS.md

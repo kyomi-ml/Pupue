@@ -566,7 +566,7 @@ pub fn firmware_accepts(pkt: &[u8], key: u32, nonce: &[u8]) -> bool {
     v.ok && v.cmd == Some(CMD_CLICK)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Pong {
     pub cmd: Option<u8>,
     pub proto: Option<u8>,
@@ -578,23 +578,6 @@ pub struct Pong {
     pub capabilities: u32,
     pub board_id: Option<String>,
     pub error: Option<String>,
-}
-
-impl Default for Pong {
-    fn default() -> Self {
-        Self {
-            cmd: None,
-            proto: None,
-            firmware: None,
-            key_fp: None,
-            nonce: Vec::new(),
-            key_match: None,
-            build: None,
-            capabilities: 0,
-            board_id: None,
-            error: None,
-        }
-    }
 }
 
 pub fn parse_pong(pkt: &[u8], key: u32, nonce: Option<&[u8]>) -> Option<Pong> {
@@ -940,7 +923,7 @@ pub fn format_report_samples(frames: &[DiagFrame], duration_s: Option<f64>) -> S
             rows.push(f);
         }
     }
-    rows.sort_by(|a, b| b.count.cmp(&a.count));
+    rows.sort_by_key(|f| std::cmp::Reverse(f.count));
     let total: u32 = summary
         .map(|s| s.count as u32)
         .unwrap_or_else(|| rows.iter().map(|f| f.count as u32).sum());

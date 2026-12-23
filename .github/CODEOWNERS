@@ -1,0 +1,7 @@
+# The owner reviews every change to the release and security surface.
+* @kyomi-ml
+/.github/ @kyomi-ml
+/scripts/ @kyomi-ml
+/src/release.rs @kyomi-ml
+/src/integrity.rs @kyomi-ml
+/docs/rust-port/RELEASE-SECURITY.md @kyomi-ml

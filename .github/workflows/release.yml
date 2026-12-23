@@ -1,0 +1,214 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to build and publish (for example v4.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Validate release tag, version and secrets
+        shell: pwsh
+        env:
+          PUPUE_RELEASE_SIGNING_KEY: ${{ secrets.PUPUE_RELEASE_SIGNING_KEY }}
+          PUPUE_WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PUPUE_WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          if ([string]::IsNullOrWhiteSpace($tag)) { throw 'RELEASE_TAG is empty; dispatch this workflow with an existing vX.Y.Z tag.' }
+
+          $cargo = Get-Content -LiteralPath 'Cargo.toml' -Raw
+          if ($cargo -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw 'Could not read the package version from Cargo.toml.' }
+          $version = $Matches[1]
+          if ($tag -ne "v$version") { throw "Release tag '$tag' does not match Cargo.toml version '$version' (expected 'v$version')." }
+
+          $headTags = @(git tag --points-at HEAD)
+          if ($LASTEXITCODE -ne 0) { throw 'git tag --points-at HEAD failed.' }
+          if ($headTags -notcontains $tag) { $headSha = (git rev-parse --short HEAD).Trim(); throw "Checked-out commit $headSha does not carry tag '$tag'; push the tag or dispatch this workflow with an existing tag." }
+          Write-Host "Release tag: $tag (Cargo.toml version $version)"
+
+          if ([string]::IsNullOrWhiteSpace($env:PUPUE_RELEASE_SIGNING_KEY) -or $env:PUPUE_RELEASE_SIGNING_KEY.Trim() -notmatch '^[0-9a-fA-F]{64}$') {
+            throw 'GitHub secret PUPUE_RELEASE_SIGNING_KEY must be set to the 64-character hex Ed25519 release seed that matches the key pinned in src/release.rs.'
+          }
+          Write-Host 'Ed25519 release signing secret: configured'
+
+          $hasPfx = -not [string]::IsNullOrWhiteSpace($env:PUPUE_WINDOWS_PFX_BASE64)
+          $hasPwd = -not [string]::IsNullOrWhiteSpace($env:PUPUE_WINDOWS_PFX_PASSWORD)
+          if ($hasPfx -ne $hasPwd) { throw 'Set both WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PFX_PASSWORD secrets, or neither.' }
+          if ($hasPfx) { Write-Host 'Authenticode certificate secrets: configured (a valid signature will be required)' }
+          else { Write-Host 'Authenticode certificate secrets: not set (unsigned build)' }
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install PlatformIO
+        shell: pwsh
+        run: python -m pip install --upgrade platformio
+
+      - name: Build spoof firmware
+        shell: pwsh
+        run: pio run -d firmware -e spoof
+
+      - name: Stage verified firmware bundle
+        shell: pwsh
+        run: python scripts/stage_firmware_update.py
+
+      - name: Verify staged firmware matches committed sources
+        shell: pwsh
+        run: |
+          git diff --exit-code -- assets/firmware_update src/firmware_update.rs
+          if ($LASTEXITCODE -ne 0) { throw 'stage_firmware_update.py changed committed firmware assets; commit the regenerated bundle before tagging a release.' }
+          $status = @(git status --porcelain -- assets/firmware_update src/firmware_update.rs)
+          if ($LASTEXITCODE -ne 0) { throw 'git status failed' }
+          if ($status.Count -gt 0) { $status; throw 'Staged firmware bundle contains untracked or modified files.' }
+          Write-Host 'Staged firmware bundle matches the committed sources and assets.'
+
+      - name: Test
+        shell: pwsh
+        run: cargo test --all-targets
+
+      - name: Build release exe
+        shell: pwsh
+        run: cargo build --release
+
+      - name: Authenticode sign when certificate secrets are configured
+        shell: pwsh
+        env:
+          PUPUE_WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PUPUE_WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
+        run: .\scripts\sign_pe.ps1 -Path .\target\release\pupue.exe
+
+      - name: Package signed release manifest
+        shell: pwsh
+        env:
+          PUPUE_RELEASE_SIGNING_KEY: ${{ secrets.PUPUE_RELEASE_SIGNING_KEY }}
+        run: node scripts/package_release.mjs
+
+      - name: Verify release metadata matches the tag
+        shell: pwsh
+        run: |
+          $version = $env:RELEASE_TAG.Substring(1)
+          $manifest = Get-Content -LiteralPath .\dist\pupue.release.json -Raw | ConvertFrom-Json
+          $sbom = Get-Content -LiteralPath .\dist\pupue.sbom.json -Raw | ConvertFrom-Json
+          if ($manifest.version -ne $version) { throw "pupue.release.json version '$($manifest.version)' does not match tag version '$version'; update scripts/package_release.mjs." }
+          if ($sbom.metadata.component.version -ne $version) { throw "pupue.sbom.json version '$($sbom.metadata.component.version)' does not match tag version '$version'; update scripts/package_release.mjs." }
+          $manifestExe = [string]$manifest.files.'pupue.exe'
+          $actualExe = (Get-FileHash -LiteralPath .\dist\pupue.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($manifestExe -ne $actualExe) { throw 'pupue.release.json exe hash does not match dist/pupue.exe.' }
+          Write-Host "Release metadata: version $version, exe hash $actualExe"
+
+      - name: Package portable release archive
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/package_portable.ps1
+
+      - name: Verify packaged release
+        shell: pwsh
+        run: |
+          $env:PUPUE_DATA_DIR = Join-Path $env:RUNNER_TEMP 'pupue-release-check'
+          function Invoke-PupueCli {
+            param([string]$Name, [string[]]$Arguments)
+            $stdout = Join-Path $env:RUNNER_TEMP "pupue-$Name.out"
+            $stderr = Join-Path $env:RUNNER_TEMP "pupue-$Name.err"
+            $exe = (Resolve-Path -LiteralPath '.\dist\pupue.exe').Path
+            $process = Start-Process -FilePath $exe -ArgumentList $Arguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            if (Test-Path -LiteralPath $stdout) { Get-Content -LiteralPath $stdout }
+            if ((Test-Path -LiteralPath $stderr) -and (Get-Item -LiteralPath $stderr).Length -gt 0) { Get-Content -LiteralPath $stderr }
+            if ($process.ExitCode -ne 0) { throw "pupue.exe $($Arguments -join ' ') failed with exit code $($process.ExitCode)" }
+          }
+          # pupue.exe is a GUI-subsystem executable. Start-Process -Wait is required so PowerShell waits for it and returns its exit code.
+          Invoke-PupueCli -Name 'selftest' -Arguments @('--selftest', '--deep')
+          Invoke-PupueCli -Name 'check-update' -Arguments @('--check-update', 'dist')
+
+          $expectedExe = (Get-Content -LiteralPath .\dist\pupue.exe.sha256 -Raw).Trim().Split(' ')[0].ToLowerInvariant()
+          $actualExe = (Get-FileHash -LiteralPath .\dist\pupue.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expectedExe -ne $actualExe) { throw 'pupue.exe.sha256 does not match dist/pupue.exe.' }
+
+          $archives = @(Get-Item -Path .\dist\pupue-*-windows-x64.zip)
+          if ($archives.Count -ne 1) { throw "Expected exactly one portable archive in dist, found $($archives.Count)." }
+          $archive = $archives[0]
+          $archiveHashFile = $archive.FullName + '.sha256'
+          if (-not (Test-Path -LiteralPath $archiveHashFile -PathType Leaf)) { throw "Missing $archiveHashFile" }
+          $expectedZip = ((Get-Content -LiteralPath $archiveHashFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualZip = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expectedZip -ne $actualZip) { throw 'Portable archive .sha256 does not match the archive.' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
+          try {
+            $entries = @($zip.Entries.FullName)
+            foreach ($name in @('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json', 'THIRD_PARTY_NOTICES.md', 'LICENSE', 'install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd')) {
+              if ($entries -notcontains $name) { throw "Portable archive is missing $name" }
+            }
+          } finally { $zip.Dispose() }
+          Write-Host "Portable archive: $($archive.Name) ($actualZip)"
+
+          $signature = Get-AuthenticodeSignature -FilePath .\dist\pupue.exe
+          if ($env:PUPUE_SIGNED -eq '1') {
+            if ($signature.Status -ne 'Valid') { throw "Expected a valid Authenticode signature, got $($signature.Status)." }
+            Write-Host "Authenticode: Valid ($($signature.SignerCertificate.Subject))"
+          } elseif ($env:PUPUE_SIGNED -eq '0') {
+            Write-Host 'Authenticode: certificate secrets not configured; release executable is unsigned.'
+          } else {
+            throw 'The signing step did not report PUPUE_SIGNED through GITHUB_ENV; cannot verify Authenticode state.'
+          }
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/pupue.exe
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: |
+            dist/pupue.exe
+            dist/pupue.exe.sha256
+            dist/pupue.release.json
+            dist/pupue.sbom.json
+            dist/pupue-*-windows-x64.zip
+            dist/pupue-*-windows-x64.zip.sha256
+            LICENSE
+            PRIVACY.md
+            SECURITY.md
+            THIRD_PARTY_NOTICES.md
+            CHANGELOG.md
+          body_path: CHANGELOG.md
+          fail_on_unmatched_files: true

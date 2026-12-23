@@ -272,10 +272,10 @@ pub fn direct_mice(cfg: Option<&Config>) -> Result<Vec<DirectMouse>, String> {
 
 /// Pick the 1-based device number, requiring an explicit choice when several
 /// eligible mice are connected.
-pub fn select_direct_mouse<'a>(
-    devices: &'a [DirectMouse],
+pub fn select_direct_mouse(
+    devices: &[DirectMouse],
     device: Option<i32>,
-) -> Result<&'a DirectMouse, String> {
+) -> Result<&DirectMouse, String> {
     if devices.is_empty() {
         return Err("Windows Raw Input found no eligible directly attached USB mouse.".to_string());
     }
@@ -556,7 +556,7 @@ impl RawMouseWindow {
             inner.received = 0;
             return Ok(count);
         }
-        let limit = (timeout.min(0.1).max(0.0) * 1000.0).ceil() as u32;
+        let limit = (timeout.clamp(0.0, 0.1) * 1000.0).ceil() as u32;
         let wait = unsafe {
             MsgWaitForMultipleObjectsEx(
                 0,
@@ -1138,10 +1138,10 @@ pub fn read_report(path: &Path, source: &str) -> Result<Value, String> {
     }
     let reports_count = object["reports"].as_u64().unwrap_or(0);
     let rejections = &object["parser_rejections"];
-    if source == "board" {
-        if !is_json_int(rejections) || rejections.as_u64().unwrap_or(u64::MAX) > reports_count {
-            return Err("Invalid board parser rejection count.".to_string());
-        }
+    if source == "board"
+        && (!is_json_int(rejections) || rejections.as_u64().unwrap_or(u64::MAX) > reports_count)
+    {
+        return Err("Invalid board parser rejection count.".to_string());
     }
     if source == "direct" && !rejections.is_null() {
         return Err(
@@ -1481,50 +1481,6 @@ mod tests {
         }
     }
 
-    struct ScriptClock {
-        values: VecDeque<f64>,
-        last: f64,
-    }
-
-    impl ScriptClock {
-        fn new(values: Vec<f64>) -> Self {
-            let last = *values.last().unwrap_or(&0.0);
-            Self {
-                values: values.into(),
-                last,
-            }
-        }
-    }
-
-    impl BenchClock for ScriptClock {
-        fn monotonic(&self) -> f64 {
-            self.last
-        }
-        fn sleep(&mut self, _seconds: f64) {}
-    }
-
-    struct ScriptClockMut {
-        values: VecDeque<f64>,
-        last: f64,
-    }
-
-    impl ScriptClockMut {
-        fn new(values: Vec<f64>) -> Self {
-            let last = *values.last().unwrap_or(&0.0);
-            Self {
-                values: values.into(),
-                last,
-            }
-        }
-    }
-
-    impl BenchClock for ScriptClockMut {
-        fn monotonic(&self) -> f64 {
-            self.last
-        }
-        fn sleep(&mut self, _seconds: f64) {}
-    }
-
     // A clock whose monotonic() advances through a script; the first read is
     // the start time, then each loop iteration and sleep consume one value.
     struct TickingClock {
@@ -1723,13 +1679,16 @@ mod tests {
         assert!(select_direct_mouse(&two, Some(3)).is_err());
     }
 
+    type ButtonEventLog = Rc<RefCell<Vec<(u32, Option<u16>)>>>;
+
+    #[allow(clippy::too_many_arguments)]
     fn synthetic_window(
         device: usize,
         header_device: Rc<Cell<usize>>,
         command_log: Rc<RefCell<Vec<u32>>>,
         def_calls: Rc<Cell<u32>>,
         fail_headers: Rc<Cell<bool>>,
-        events: Rc<RefCell<Vec<(u32, Option<u16>)>>>,
+        events: ButtonEventLog,
         with_events: bool,
         flags_value: u16,
     ) -> RawMouseWindow {

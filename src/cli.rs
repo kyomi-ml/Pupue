@@ -102,6 +102,10 @@ pub struct Cli {
     #[arg(long)]
     pub usb_info: bool,
 
+    /// Probe the board read-only: handshake, self-test and live statistics.
+    #[arg(long)]
+    pub board_status: bool,
+
     /// Explain the last session and verify local files offline.
     #[arg(long)]
     pub doctor: bool,

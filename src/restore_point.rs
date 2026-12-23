@@ -198,10 +198,10 @@ fn build_index(
     Ok(index)
 }
 
-fn check_set(
-    root: &Path,
-    token: &str,
-) -> Result<(Value, Vec<u8>, Map<String, Value>, Vec<u8>), String> {
+/// Verified restore-point content: release metadata, profile bytes, index and firmware image.
+type RestoreSet = (Value, Vec<u8>, Map<String, Value>, Vec<u8>);
+
+fn check_set(root: &Path, token: &str) -> Result<RestoreSet, String> {
     if !id_re().is_match(token) {
         return Err("Choose an ID from --list-points.".to_string());
     }
