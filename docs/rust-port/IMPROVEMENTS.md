@@ -7,12 +7,12 @@
 | ID | Текущий статус | Изменение / подтверждение |
 |---|---|---|
 | F-03 refresh > TTL/3 | **Исправлено** | `simple::ColorTracker::refresh_window`: `min(ttl/3, ttl/2)` с 20 мс floor; тест на TTL 50–5000 мс; firmware сохраняет edge-latch при истечении TTL. Непрерывный цвет не даёт второго клика. |
-| F-04 малые hold-интервалы | **Частично** | Валидатор предупреждает, если `hold_click_interval_ms < delay_max+hold_max+15`. Автоматического clamp и board-side `accepted/refused` счётчиков нет — остаётся. |
+| F-04 малые hold-интервалы | **Исправлено** | Firmware: `minClickIntervalMs()` = `(clkDelayMax-1)+(clkHoldMax-1)+25`; `jitteredInterval()` не опускается ниже floor; `CMD_SET_GATE` поднимает interval до floor; `requestClick()` при отказе инкрементит `trgBlocked`, принятые — `trgClicks` (STATS[25..28]); валидатор предупреждает с тем же lifecycle. |
 | F-05 EEPROM не хранит pause% | **Исправлено** | Firmware EEPROM v3: pause byte, commit/CRC, миграция v1/v2, generation; STATS[35] парсится клиентом (`StatsFrame.pause_pct`). |
 | F-08 unpin оставляет trusted bit | **Исправлено** | `learnedMask` отделён от pin; `setPinnedLen(0)` снимает pin-only trust и обнуляет голоса старой длины. |
 | A-01 nonce commit до PONG | **Исправлено** | `Codec::ping_packet` не меняет nonce; `handshake_timeout` коммитит его только после всех проверок PONG; регрессионный тест. |
 | A-03 pause в STATS | **Исправлено** | `pause_pct: Option<u8>` из байта 35, сериализуется в JSON статистики. |
-| F-07 clean checkout / source CLI | **Частично** | 223 герметичных Rust-теста; source fallback остаётся; firmware bundle fixture отсутствует, но статус missing/invalid теперь явный. |
+| F-07 clean checkout / source CLI | **Исправлено** | 223 герметичных Rust-теста; `--usb-info`/`--licenses` работают из source fallback; `scripts/stage_firmware_update.py` собирает проверенный bundle (5 ассетов, manifest SHA-256 `ec1d5984…`), он включён в `dist/firmware_update`; `selftest --deep` → Firmware bundle OK. |
 | A-05/A-07 и прочие | **Не исправлено** | Вне выбранного объёма; см. полный аудит ниже. |
 
 Выбранные пункты 1,3,4,5,9–14,16–20 реализованы: TTL-safe refresh; unpin trust; EEPROM v3; nonce-after-PONG; `FramePacer`/`CaptureMonitor` в рантайме; без аллокаций в hot path; waitable timer + QPC + p50/p95/p99; reconnect с ожиданием отпускания гейта; watchdog 2 с с CMD_TRIGGER_STOP; graceful shutdown по Ctrl/Break/close/logoff; redaction + native DACL + wipe; Ed25519-подпись манифеста и безопасный I/O; `--selftest --deep`, `--doctor --json`, `--support-bundle`, честный `BundleStatus` и блокировка `--flash`. Трей-режим заменил TUI.

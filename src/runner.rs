@@ -1079,6 +1079,22 @@ impl<'a> Runner<'a> {
                 self.frames, self.errors, self.noise_sent, self.presents
             ),
         ));
+        let accepted = self
+            .last_stats
+            .as_ref()
+            .and_then(|value| value.get("trigger_clicks"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let refused = self
+            .last_stats
+            .as_ref()
+            .and_then(|value| value.get("trigger_blocked"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        rows.push(Row::new(
+            "Клики платы",
+            format!("принято {accepted} · отклонено {refused}"),
+        ));
         if self.session.paused {
             rows.push(Row::toned(
                 "Подсказка",
@@ -1295,6 +1311,17 @@ impl<'a> Runner<'a> {
             && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
         {
             return true; // quit
+        }
+        // Tray Exit (and every other quit key) must work from any view:
+        // cleanup sends the confirmed STOP and removes the tray icon.
+        if key.modifiers.is_empty()
+            && matches!(
+                key.code,
+                KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Char('й') | KeyCode::Char('Й')
+            )
+        {
+            self.session.running = false;
+            return true;
         }
         match self.view {
             View::Help => {

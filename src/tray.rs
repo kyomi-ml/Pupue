@@ -275,7 +275,7 @@ impl Tray {
         Self::append(menu, MF_STRING, ID_STATUS, "Показать состояние");
         Self::append(menu, MF_STRING, ID_HELP, "Как пользоваться");
         Self::append(menu, MF_SEPARATOR, 0, "");
-        Self::append(menu, MF_STRING, ID_EXIT, "Выход");
+        Self::append(menu, MF_STRING, ID_EXIT, "Закрыть Pupue (STOP и выход)");
 
         // Keep a check mark on pause/trigger for discoverability.
         let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };

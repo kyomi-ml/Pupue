@@ -203,8 +203,15 @@ impl TerminalPanel {
                 crate::VERSION,
                 rows.first().map(|r| r.value.as_str()).unwrap_or(title)
             );
-            for row in rows.iter().take(5) {
-                tip.push_str(&format!("\n{}: {}", row.label, row.value));
+            let mut shown = 0usize;
+            for row in rows.iter() {
+                if shown < 4 || row.label.contains("Клики") {
+                    tip.push_str(&format!("\n{}: {}", row.label, row.value));
+                    shown += 1;
+                    if shown >= 5 {
+                        break;
+                    }
+                }
             }
             self.tray_status = status;
             self.tray_tooltip = tip.clone();
@@ -332,7 +339,7 @@ impl TerminalPanel {
                         None
                     }
                     crate::tray::TrayCommand::Help => {
-                        let body = "Меню иконки Pupue: пауза, триггер, следующая кнопка-гейт, диагностический отчёт, config.json, папка отчётов, прошивка и выход. Состояние — во всплывающей подсказке и в пункте Показать состояние.";
+                        let body = "Меню иконки Pupue: пауза, триггер, следующая кнопка-гейт, диагностический отчёт, config.json, папка отчётов, прошивка и закрытие. Пункт «Закрыть Pupue» отправляет STOP плате, закрывает HID и удаляет иконку. Состояние — во всплывающей подсказке.";
                         if let Some(tray) = self.tray.as_mut() {
                             tray.notify("Pupue — как пользоваться", body);
                         }

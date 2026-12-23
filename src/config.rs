@@ -991,18 +991,29 @@ pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
         .get("hold_click_interval_ms")
         .and_then(Value::as_i64)
         .unwrap_or(150);
-    let lifecycle = data
+    let jitter = data
+        .get("interval_jitter_ms")
+        .and_then(Value::as_i64)
+        .unwrap_or(20)
+        .max(0);
+    // Config maxima are exclusive; add the board's 25 ms post-release cooldown.
+    let lifecycle = (data
         .get("delay_max_ms")
         .and_then(Value::as_i64)
         .unwrap_or(3)
-        + data
+        - 1)
+    .max(1)
+        + (data
             .get("hold_max_ms")
             .and_then(Value::as_i64)
             .unwrap_or(25)
-        + 15;
-    if hold_interval > 0 && hold_interval < lifecycle {
+            - 1)
+        .max(1)
+        + 25;
+    let effective_min = hold_interval - jitter;
+    if hold_interval > 0 && effective_min < lifecycle {
         warn.push(format!(
-            "hold_click_interval_ms={hold_interval} is below the click lifecycle (~{lifecycle} ms with guard); repeats may be refused by the board"
+            "hold_click_interval_ms={hold_interval} minus jitter {jitter} is below the click lifecycle (~{lifecycle} ms incl. cooldown); the firmware will clamp repeats to {lifecycle} ms"
         ));
     }
 

@@ -40,6 +40,12 @@ for (const [name, src] of [
   if (!fs.existsSync(src)) throw new Error('missing build input: ' + src);
   fs.copyFileSync(src, path.join(dist, name));
 }
+// Verified firmware update bundle (built by scripts/stage_firmware_update.py).
+const bundleSrc = path.join(root, 'build', 'firmware_update');
+if (!fs.existsSync(path.join(bundleSrc, 'manifest.json'))) throw new Error('missing firmware bundle: run scripts/stage_firmware_update.py first');
+fs.rmSync(path.join(dist, 'firmware_update'), { recursive: true, force: true });
+fs.cpSync(bundleSrc, path.join(dist, 'firmware_update'), { recursive: true });
+
 const exeSha = sha(path.join(dist, 'pupue.exe'));
 fs.writeFileSync(path.join(dist, 'pupue.exe.sha256'), exeSha + '  pupue.exe\n');
 const files = {
@@ -62,7 +68,7 @@ for (const block of lock.split('[[package]]').slice(1)) {
 components.sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
 const sbom = { bomFormat: 'CycloneDX', specVersion: '1.5', version: 1, metadata: { component: { type: 'application', name: 'Pupue', version: '4.0.0' } }, components };
 fs.writeFileSync(path.join(dist, 'pupue.sbom.json'), JSON.stringify(sbom, null, 2) + '\n');
-const buildInputs = { 'firmware_update_notices.txt': sha(path.join(dist, 'firmware_update_notices.txt')), 'pupue.sbom.json': sha(path.join(dist, 'pupue.sbom.json')) };
+const buildInputs = { 'firmware_update_notices.txt': sha(path.join(dist, 'firmware_update_notices.txt')), 'pupue.sbom.json': sha(path.join(dist, 'pupue.sbom.json')), 'firmware-manifest.json': sha(path.join(dist, 'firmware_update', 'manifest.json')) };
 const manifest = { schema_version: 1, product: 'Pupue', platform: 'windows-x64', version: '4.0.0', variant: 'pupue', files, build_inputs: buildInputs };
 const signature = crypto.sign(null, Buffer.from(canonical(manifest)), privateKey).toString('hex');
 manifest.signature = { scheme: 'ed25519', key_id: keyId, value: signature };

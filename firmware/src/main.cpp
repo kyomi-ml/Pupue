@@ -320,6 +320,15 @@ static bool clickInCooldown(uint32_t now) {
     }
     return clickCooldownActive;
 }
+// Earliest interval that can never overlap the previous click's random delay,
+// hold and cooldown. RequestClick() would silently drop repeats scheduled
+// sooner; using the worst-case draw here gives a hard, random-proof floor.
+static uint16_t minClickIntervalMs() {
+    const uint32_t delayMax = clkDelayMax ? (uint32_t)clkDelayMax - 1 : 0;
+    const uint32_t holdMax = clkHoldMax ? (uint32_t)clkHoldMax - 1 : 0;
+    const uint32_t total = delayMax + holdMax + CLICK_COOLDOWN_MS;
+    return total > 60000 ? 60000 : (uint16_t)total;
+}
 
 // --- Button arbitration -----------------------------------------------------
 // The physical mouse and the bot share one HID mouse interface, so their button
@@ -806,7 +815,8 @@ static uint16_t jitteredInterval() {
     int32_t a = (int32_t)randRange(0, span + 1);
     int32_t b = (int32_t)randRange(0, span + 1);
     int32_t val = lo + (a + b) / 2;
-    if (val < 1) val = 1;
+    const int32_t floorMs = (int32_t)minClickIntervalMs();
+    if (val < floorMs) val = floorMs;
     if (val > 60000) val = 60000;
     return (uint16_t)val;
 }
@@ -815,6 +825,9 @@ static void requestClick(bool dryRun) {
     uint32_t now = micros();
     if (clickPending || clickHolding ||
         clickInCooldown(now)) {
+        // Board-side refused-click counter: the PC can compare it with
+        // trgClicks (accepted requests) in STATS[25..28].
+        if (trgBlocked < 0xFFFFFFFFUL) trgBlocked++;
         return;
     }
     clickDryRun = dryRun;
@@ -1674,9 +1687,10 @@ static void processPacket(const uint8_t (&pkt)[sizeof(rawhidData)]) {
         setTriggerDryRun((flags & 0x04) != 0);
         gateRequired = (flags & 0x08) == 0;
         uint16_t interval = readBigEndian16(body + 2);
-        // a repeat rate faster than the click cooldown would be silently
-        // dropped by requestClick(); clamp here so the knob cannot lie
-        if (interval < CLICK_COOLDOWN_MS) interval = CLICK_COOLDOWN_MS;
+        // A repeat rate faster than the full click lifecycle would be
+        // silently dropped by requestClick(); clamp here so the knob cannot lie.
+        const uint16_t minimumInterval = minClickIntervalMs();
+        if (interval < minimumInterval) interval = minimumInterval;
         if (interval <= 60000) trgIntervalMs = interval;
         uint16_t jitter = readBigEndian16(body + 4);
         if (jitter <= 5000) trgJitterMs = jitter;
