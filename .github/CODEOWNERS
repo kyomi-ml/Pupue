@@ -4,4 +4,4 @@
 /scripts/ @kyomi-ml
 /src/release.rs @kyomi-ml
 /src/integrity.rs @kyomi-ml
-/docs/rust-port/RELEASE-SECURITY.md @kyomi-ml
+/docs/engineering/RELEASE-SECURITY.md @kyomi-ml

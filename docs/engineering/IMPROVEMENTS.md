@@ -1,6 +1,6 @@
 # Pupue — аудит и приоритизированные варианты улучшения
 
-> Полный текст независимого аудита ниже относится к baseline-коммиту `cdf793e` (Pupue 3.1.11 на Python/C++). Сначала — краткий статус того, что уже изменено в Rust-порте 4.0.0, затем исходные находки с доказательствами и критериями приёмки. Статус переноса — в [PORT-STATUS.md](PORT-STATUS.md), архитектура — в [ARCHITECTURE.md](ARCHITECTURE.md).
+> Полный текст независимого аудита ниже относится к baseline-коммиту `cdf793e` (Pupue 3.1.11 на Python/C++). Сначала — краткий статус того, что уже изменено в Pupue 4.0.0, затем исходные находки с доказательствами и критериями приёмки. Статус проекта — в [STATUS.md](STATUS.md), архитектура — в [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Обновление статуса — 22.12.2026
 
@@ -17,9 +17,9 @@
 
 Выбранные пункты 1,3,4,5,9–14,16–20 реализованы: TTL-safe refresh; unpin trust; EEPROM v3; nonce-after-PONG; `FramePacer`/`CaptureMonitor` в рантайме; без аллокаций в hot path; waitable timer + QPC + p50/p95/p99; reconnect с ожиданием отпускания гейта; watchdog 2 с с CMD_TRIGGER_STOP; graceful shutdown по Ctrl/Break/close/logoff; redaction + native DACL + wipe; Ed25519-подпись манифеста и безопасный I/O; `--selftest --deep`, `--doctor --json`, `--support-bundle`, честный `BundleStatus` и блокировка `--flash`. Трей-режим заменил TUI.
 
-Подробный отчёт о проверках — в [PORT-STATUS.md](PORT-STATUS.md), ключ/подпись — в [RELEASE-SECURITY.md](RELEASE-SECURITY.md).
+Подробный отчёт о проверках — в [STATUS.md](STATUS.md), ключ/подпись — в [RELEASE-SECURITY.md](RELEASE-SECURITY.md).
 
-## Что уже учтено в Rust-порте 4.0.0
+## Что уже учтено в Pupue 4.0.0
 
 - **F-01, F-02, F-06** — исправлены в Rust-хосте: DPAPI-режим переживает fallback на `.bak`, PC-гейт перепроверяется после захвата, DPI awareness v2 включён.
 - **F-03, F-04, F-05, F-08, A-01, A-03** — исправлены в прошивке и клиенте: refresh ≤ TTL/2 с 20 мс floor, нижняя граница hold-интервала по worst-case lifecycle и счётчики принятых/отклонённых кликов, EEPROM v3 с pause%, снятие pin-trust при unpin, nonce только после PONG, pause% в STATS.
@@ -32,7 +32,7 @@
 ---
 # Приложение. Полный текст независимого аудита (baseline cdf793e)
 
-Baseline: commit `cdf793e` (`baseline: Pupue 3.1.11 before Rust rewrite`), working tree at audit start was clean. Scope: `README.md`, `V2.md`, `V3.md`, `V25.md`, `V25-HARDWARE.md`, `V25-TESTS.md`, `pupue.py`, `core/`, `firmware/src/`, protocol codec, tests and generated fixtures. I did not modify source; this is the only file I wrote. Parallel Rust drafts under `docs/rust-port/` and `src/` were read only for awareness, not used as evidence below.
+Baseline: commit `cdf793e` (`baseline: Pupue 3.1.11 before Rust rewrite`), working tree at audit start was clean. Scope: `README.md`, `V2.md`, `V3.md`, `V25.md`, `V25-HARDWARE.md`, `V25-TESTS.md`, `pupue.py`, `core/`, `firmware/src/`, protocol codec, tests and generated fixtures. I did not modify source; this is the only file I wrote. Parallel Rust drafts under `docs/engineering/` and `src/` were read only for awareness, not used as evidence below.
 
 ## Verdict
 
@@ -171,6 +171,6 @@ Baseline checks actually run on this machine:
 
 ## Scope limits
 
-- No source edits were made by this audit; `docs/rust-port/` and `src/` were being added by parallel work during the audit and may change after commit `cdf793e`. Findings cite the baseline Python/C++ tree.
+- No source edits were made by this audit; `docs/engineering/` and `src/` were being added by parallel work during the audit and may change after commit `cdf793e`. Findings cite the baseline Python/C++ tree.
 - No physical board or receiver was available here, and no C++ compiler was on PATH, so hardware-dependent claims are from code/tests, not a fresh board run. The DPAPI, DPI, TTL arithmetic, keyboard-gate race and missing-fixture observations were reproduced locally; the remaining C++ timing/pin/EEPROM findings are static-code findings with explicit deterministic acceptance tests proposed above.
 - Existing hardware claims in README/V3/V25-TESTS are documentary evidence from the author's runs; they were not treated as proof for a clean checkout or for this machine. The failing offline check is a reproducibility defect of the snapshot, not a claim that the shipped frozen EXE is broken.

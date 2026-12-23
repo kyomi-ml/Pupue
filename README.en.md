@@ -1,5 +1,4 @@
-# Pupue 4.0.0 — native Rust port
-
+# Pupue 4.0.0
 
 <p align="center">
   <a href="https://github.com/kyomi-ml/Pupue/actions/workflows/ci.yml"><img src="https://github.com/kyomi-ml/Pupue/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -7,25 +6,45 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/kyomi-ml/Pupue?style=flat-square" alt="MIT License"></a>
 </p>
 
-<p align="center"><img src="assets/branding/banner.png" alt="Pupue — tray-first colour trigger and controller diagnostics" width="100%"></p>
+<p align="center"><img src="assets/branding/banner.png" alt="Pupue — Windows tray controller and firmware for SteelSeries Rival 3 / Leonardo" width="100%"></p>
 
-Pupue is a background tray application for Windows. It watches a small screen area (5×8 px in the shipped default profile; 5×10 when zone dimensions are unset), detects a configured colour and sends “colour present / absent” to a Leonardo board over a protected RawHID channel. The board owns the gate button, click delay, hold, rate limit and colour TTL; if the board link is lost, capture continues locally.
+**Pupue** is a Windows tray application plus C++ firmware for the **SteelSeries Rival 3 + Leonardo board** stack (ATmega32U4 + USB Host Shield 2.0). The Windows side watches a small screen area (5×8 px in the shipped default profile; 5×10 when zone dimensions are unset), detects a configured colour and sends “colour present / absent” to the board over a protected RawHID channel. The board owns the gate button, click delay, hold, rate limit and colour TTL; if the board link is lost, capture continues locally.
 
-This repository is a complete port of the **host side** of Pupue 3.1.11 from Python to Rust. The `firmware/` directory remains C++ (ATmega32U4 + Arduino AVR core + USB Host Shield 2.0); protocol v5 and firmware v7 are unchanged, while firmware-side fixes (EEPROM v3 with migration, edge-latch through TTL, hold-interval clamp, accepted/refused counters) are summarised in [CHANGELOG.md](CHANGELOG.md). The Python version is frozen in [legacy/python-3.1.11.zip](legacy/python-3.1.11.zip) and is not built, tested or used at runtime; the baseline is the git tag `python-3.1.11-baseline`.
+The Windows application and firmware work as one product: Windows handles screen capture, the tray UI, diagnostics and firmware updates; the board enforces the physical gate, timing and clicks. The **protocol v5 / firmware v7** contract and profile format are stable. Firmware changes (EEPROM v3 with v1/v2 migration, edge-latch through TTL, hold-interval lower bound, accepted/refused click counters) are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Status
 
-- Core ported and covered by tests: protocol, config and v2/v3/v4 seals, DPAPI, profiles and history, detector, GDI capture, Win32 HID, diagnostics, reports, mouse benchmarks, Hardware Lab, power diagnostics, firmware formats, recovery and restore points.
-- `cargo test --all-targets` — **223 tests** (218 unit + 5 CLI integration), all passing; `cargo check --all-targets` clean.
-- **One build:** `dist/pupue.exe` (≈17.5 MB, x64 Windows), self-contained. The embedded default profile and verified firmware bundle live inside it; `dist/` only carries metadata beside it (`pupue.release.json` with an Ed25519 signature, `pupue.exe.sha256`, `pupue.sbom.json`). A user can copy just `pupue.exe`, or install from the release ZIP below.
-- **Tray-only UI:** no TUI and no application window. The tray menu has Pause/Resume, Trigger, Next gate, Diagnostics report, Open `config.json`, Open reports, Open `flash.log`, Build support bundle, firmware wizard, Show status, How to use and Close; state is shown in the tooltip and balloon notifications. Everything else is available through CLI flags.
-- Port details and deliberate differences: [PORT-STATUS.md](docs/rust-port/PORT-STATUS.md), [ARCHITECTURE.md](docs/rust-port/ARCHITECTURE.md).
-- Independent audit and prioritised improvements: [IMPROVEMENTS.md](docs/rust-port/IMPROVEMENTS.md).
-- Research inputs: [analysis-core.md](docs/rust-port/analysis-core.md), [analysis-runtime-ui.md](docs/rust-port/analysis-runtime-ui.md), [analysis-ops.md](docs/rust-port/analysis-ops.md).
+- Core covered by tests: protocol, config and v2/v3/v4 seals, DPAPI, profiles and history, detector, GDI capture, Win32 HID, diagnostics, reports, mouse benchmarks, Hardware Lab, power diagnostics, firmware formats, recovery and restore points.
+- `cargo test --all-targets` — **223 tests** (218 unit + 5 CLI integration), all passing; `cargo check --all-targets` clean; `cargo clippy --all-targets -- -D warnings` clean.
+- **One exe:** `dist/pupue.exe` (≈17.5 MB, x64 Windows), self-contained. It embeds the default profile and the verified firmware bundle; `dist/` also contains metadata (`pupue.release.json` with an Ed25519 signature, `pupue.exe.sha256`, `pupue.sbom.json`), the MSI, the portable ZIP and their `.sha256` files. A single `pupue.exe` still works, but the MSI is recommended for normal users.
+- **Tray-only UI:** no TUI and no application window. The tray menu has Pause/Resume, Trigger, Next gate, Diagnostics report, Open config.json, Open reports, Open flash.log, Build support bundle, Firmware Leonardo, Show status, How to use and Close; state is shown in the tooltip and balloon notifications. Everything else is available through CLI flags. The first launch shows a one-time onboarding balloon (marker `%LOCALAPPDATA%\Pupue\onboarding-v1`).
+- Architecture and project state: [ARCHITECTURE.md](docs/engineering/ARCHITECTURE.md), [STATUS.md](docs/engineering/STATUS.md).
+- Independent audit and prioritised improvements: [IMPROVEMENTS.md](docs/engineering/IMPROVEMENTS.md).
+- Research and audit inputs: [analysis-core.md](docs/engineering/analysis-core.md), [analysis-runtime-ui.md](docs/engineering/analysis-runtime-ui.md), [analysis-ops.md](docs/engineering/analysis-ops.md).
 
 ## Installation
 
-Release archives are published as `pupue-4.0.0-windows-x64.zip` in [GitHub Releases](https://github.com/kyomi-ml/Pupue/releases). The ZIP contains `pupue.exe`, its metadata, the root documentation and the install/uninstall scripts. **There is no MSI installer and no auto-update yet**; the downloadable release is the update channel.
+Pupue 4.0.0 is published on [GitHub Releases](https://github.com/kyomi-ml/Pupue/releases) in three forms: the **recommended MSI installer**, the portable ZIP and a standalone `pupue.exe`. There is no auto-update: install a newer release over the old one manually.
+
+### MSI (recommended)
+
+Download `pupue-4.0.0-windows-x64.msi` and `pupue-4.0.0-windows-x64.msi.sha256`, compare the first column of the `.sha256` file, then run the MSI — the standard Windows installer wizard opens. That is installer UI; after launch the application opens no windows and lives strictly in the system tray.
+
+- The package is a **WiX 3.14.1** per-user MSI: no administrator rights are required, and files go to `%LOCALAPPDATA%\Programs\Pupue` by default.
+- Default features: `MainFeature` (application, documentation, firmware tools) and `StartMenuShortcutFeature` — `Start Menu\Programs\Pupue\Pupue.lnk`.
+- Optional features: `DesktopShortcutFeature` (desktop shortcut) and `AutostartFeature` (Startup-folder shortcut). Select them with `ADDLOCAL`, including the full feature set you need, for example:
+
+  ```powershell
+  msiexec /i .\pupue-4.0.0-windows-x64.msi ADDLOCAL=MainFeature,StartMenuShortcutFeature,DesktopShortcutFeature,AutostartFeature
+  ```
+
+- Close a running Pupue from the tray before installing or upgrading: the MSI does not stop the process itself. The profile, logs and firmware backups in `%LOCALAPPDATA%\Pupue` are not touched by install, upgrade or uninstall.
+- Uninstall from **Settings → Apps → Pupue**. Installed files and shortcuts are removed; data in `%LOCALAPPDATA%\Pupue` stays (delete it manually if you no longer need it).
+- The MSI, like `pupue.exe`, gets an Authenticode signature only when the owner certificate is configured in the release workflow. Check `.msi.sha256`; the Ed25519 `pupue.release.json` covers `pupue.exe` and its metadata, not the MSI.
+
+### Portable ZIP and install.ps1
+
+`pupue-4.0.0-windows-x64.zip` (+ `.zip.sha256`) contains `pupue.exe`, metadata, documentation, images and install/uninstall scripts:
 
 1. Extract the ZIP anywhere.
 2. Run `install.cmd`, or `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`. By default it installs to `%LOCALAPPDATA%\Programs\Pupue`, creates a current-user Start Menu shortcut and registers Pupue in **Settings → Apps**. The installer verifies `pupue.exe` against `pupue.exe.sha256` when that sidecar is present.
@@ -73,25 +92,27 @@ pupue.exe --create-point | --list-points | --inspect-point ID | --restore-point 
 pupue.exe --check-update [SOURCE] | --rollback-app VERSION NEW_FOLDER
 ```
 
-Defaults: tray mode; no arguments needed. `--seconds N` runs bounded headless capture and exits. `--dry-run` never sends commands to the board. `--config PATH` overrides the AppData config location. `--report-trends` without arguments uses the last 20 reports. `--check-update` without an argument checks `updates\` next to the application; it only verifies a signed release manifest in a local folder and never downloads or installs anything.
+Defaults: tray mode; no arguments needed. `--seconds N` runs bounded headless capture and exits. `--dry-run` never sends commands to the board. `--config PATH` overrides the AppData config location. `--report-trends` without arguments uses the last 20 reports. `--check-update` without an argument checks `updates\` next to the application; it only verifies a signed release manifest in a local folder and never downloads or installs anything. There is no network auto-update.
 
-## Diagnostics
+## Profiles and protocol compatibility
 
-- `pupue.exe --selftest --deep` — DPAPI round-trip, Ed25519 release manifest, embedded firmware bundle.
-- `pupue.exe --doctor --json` — health/config/capture summary as JSON.
-- `pupue.exe --board-status` — read-only probe of the connected board: HID handshake, SELFTEST and live STATS, then closes. It never sends gate/trigger/timing commands; exit code 0 means the handshake succeeded.
-- `pupue.exe --support-bundle` — writes a sanitized bundle to `%LOCALAPPDATA%\Pupue\support\pupue-support-*` (doctor output, redacted config, latest session, recent reports, log tail, and sanitized tails of `flash.log` and `crash.log`); the tray menu can build the same bundle and shows its path. Review it before sharing.
-- `pupue.exe --dry-run --seconds N` — capture-only run; prints `PUPUE_CAPTURE` JSON (`frames`, `frames_per_s`, gap percentiles, `measurements`).
-- Reports are saved as TXT+JSON under `%LOCALAPPDATA%\Pupue\reports`; `--compare-reports` and `--report-trends` compare them.
-- A panic appends a timestamp and backtrace to `%LOCALAPPDATA%\Pupue\crash.log` before the process exits; it stays local and a sanitized tail is included in a support bundle.
-- See [SUPPORT.md](SUPPORT.md) for troubleshooting and what to attach, and [PERFORMANCE.md](PERFORMANCE.md) for the measured numbers and how to reproduce them.
+- `config.json` schema 1 is read with the same defaults, ranges, warnings and preservation of unknown/retired keys.
+- v2/v3/v4 seals and the legacy unversioned digest are verified with canonical JSON (`sort_keys=True`, `ensure_ascii=True`, default separators). Protocol v5 and seal golden vectors are pinned by tests; the root `config.json` seal is checked by `--selftest`.
+- `auth_key_protected` (DPAPI, user scope, UI forbidden) is read and saved; conflicting `auth_key` + `auth_key_protected` is rejected. With a broken primary and a protected `.bak`, DPAPI mode survives the next `save`.
+- Profile history (up to 20 revisions), presets, portable transfer and restore points keep their names/limits; writes go through the named profile mutex and atomic replace with `.bak`.
+- The protocol v5 command/timing layout and firmware v7 contract are stable. `--stock` selects 0x2341:0x8036 and stock key 0x5EED1234.
 
-## What is verified
+## Architecture in brief
 
-- 223 automated tests (218 unit + 5 CLI), `cargo check --all-targets`, `cargo fmt --check`, release build.
-- Release `--selftest --deep` on a fresh `PUPUE_DATA_DIR`: embedded config seeds, firmware bundle verifies, DPAPI round-trip, Ed25519 release manifest, SHA-256 of exe.
-- A real field flash on 2026-12-23 over COM11 completed: backup saved, AVRDUDE wrote the bundle, `verify_restart` passed, and a live HID probe reported proto 5, firmware 7, build 26969, `ee_version=3`, `eeprom_ok=true`, flash 27,846 B / static RAM 1,125 B. `board_id` is optional and was not registered in that test.
-- Not re-verified: hardware benchmarks and restore points against a real signature. Hardware behaviour still needs a matrix across Windows versions, DPI and monitor setups before broad deployment; see [SUPPORT.md](SUPPORT.md) and [PORT-STATUS.md](docs/rust-port/PORT-STATUS.md) for the honest checklist.
+`src/` is one library `pupue` plus a thin `main.rs`. Pure modules (codec, config, integrity, detect, diagnostics, trend, profiles, power_diagnostics, firmware formats, release) do not depend on UI state; Windows adapters (screen, win_hid, hidlink, hotkeys, priority, wintimer, console_input, tray) encapsulate Win32; `runner.rs` is the single owner of HID/capture/session, while `tray.rs`/`terminal_panel.rs` are the tray and headless shells. See [ARCHITECTURE.md](docs/engineering/ARCHITECTURE.md).
+
+## Limitations
+
+- **UI:** tray only; there is no full graphical settings editor or graph view — settings are edited in `config.json` and apply after a restart.
+- **Journal/health/trend:** aggregate journal, `--history` and `--replay`; no full 90-second history or automatic rollups.
+- **Signing and updates:** Authenticode for the exe and MSI is present only when the owner-supplied certificate is configured; `--check-update` never downloads or installs, and there is no auto-update. The Ed25519 manifest covers `pupue.exe` and its metadata.
+- **Hardware:** a real flash and live probe were verified on 2026-12-23; hardware benchmarks, `--hardware-lab`, mouse-bench/check/test, `--register-board`, soak and restore points against a real signature were not run.
+- **Firmware:** the debug PlatformIO environment exceeds flash; the production `spoof` and staged bundle fit. Click timing is verified by protocol/tests, not on a live game.
 
 ## Build from source
 
@@ -102,26 +123,29 @@ cargo test --all-targets
 cargo check --all-targets
 cargo build --release
 node scripts\package_release.mjs                 # signed dist + SBOM; needs the signing seed
+powershell -File scripts\build_msi.ps1            # MSI via WiX 3.14.1
 powershell -File scripts\package_portable.ps1   # release ZIP with install/uninstall scripts
+powershell -File scripts\build_msi.ps1           # MSI via WiX 3.14.1
 ```
+
+`scripts\build_msi.ps1` builds the MSI: on first use it downloads **WiX 3.14.1** (SHA-256 pinned) into `%TEMP%\pupue-wix314` (archive `%TEMP%\wix314-binaries.zip`), stages the payload, then runs `heat` → `candle` → `light`. The installer source is [packaging/msi/Pupue.wxs](packaging/msi/Pupue.wxs); the result is `dist/pupue-4.0.0-windows-x64.msi` plus `.msi.sha256`. The first run needs network access; no administrator rights are required.
 
 For a local machine where MSVC is not on PATH, `scripts\cargo.ps1` loads VS Build Tools (2019/2022) and a project-local Cargo home. `python scripts\stage_firmware_update.py` rebuilds the verified firmware bundle and updates the pinned manifest hash (needs PlatformIO or network for the first toolchain download). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## What is verified
+
+- 223 automated tests (218 unit + 5 CLI), `cargo check --all-targets`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, release build.
+- Release `--selftest --deep` on a fresh `PUPUE_DATA_DIR`: embedded config seeds, firmware bundle verifies, DPAPI round-trip, Ed25519 release manifest, SHA-256 of exe.
+- A real field flash on 2026-12-23 over COM11 completed: backup saved, AVRDUDE wrote the bundle, `verify_restart` passed, and a live HID probe reported proto 5, firmware 7, build 26969, `ee_version=3`, `eeprom_ok=true`, flash 27,846 B / static RAM 1,125 B. `board_id` is optional and was not registered in that test.
+- Not re-verified: hardware benchmarks and restore points against a real signature. Hardware behaviour still needs a matrix across Windows versions, DPI and monitor setups before broad deployment; see [SUPPORT.md](SUPPORT.md) and [STATUS.md](docs/engineering/STATUS.md) for the honest checklist.
+
 ## Security and privacy
 
-- Ed25519 release manifest verification, pinned public key, SBOM; see [RELEASE-SECURITY.md](docs/rust-port/RELEASE-SECURITY.md).
+- Ed25519 release manifest verification, pinned public key, SBOM; see [RELEASE-SECURITY.md](docs/engineering/RELEASE-SECURITY.md).
 - Windows DPAPI-protected controller key, current-user DACLs, bounded/safe file I/O, redacted reports, safe support bundle.
-- No telemetry, no accounts, no background network. Local data is in `%LOCALAPPDATA%\Pupue\` (the installer defaults to `%LOCALAPPDATA%\Programs\Pupue` and writes a current-user uninstall entry and shortcuts); delete the data folder to remove local data. See [PRIVACY.md](PRIVACY.md).
+- No telemetry, no accounts, no background network. Local data is in `%LOCALAPPDATA%\Pupue\` (installers default to `%LOCALAPPDATA%\Programs\Pupue` and write current-user uninstall entries and shortcuts); uninstalling keeps the data folder. See [PRIVACY.md](PRIVACY.md).
 - Report vulnerabilities privately via GitHub Security → Report a vulnerability ([SECURITY.md](SECURITY.md)).
-- **Authenticode note:** development builds are not code-signed by a public CA; the release workflow supports an owner-supplied certificate. Always check SHA-256 and the Ed25519 manifest.
-
-## Limitations
-
-- Windows x64 only; one board (Leonardo/ATmega32U4 + USB Host Shield) and one Rival 3-family mouse are the tested hardware.
-- Tray UI is the supported UI; rich settings editing is via `config.json` (there is no full graphical settings dialog yet). Config edits apply after restart.
-- No MSI installer and no auto-update channel: `--check-update DIR` checks local files only and never installs. The downloadable GitHub release is the update channel.
-- Debug PlatformIO environment exceeds flash; the production `spoof` and staged bundle fit.
-- No guarantee of third-party anti-cheat acceptance. See [SECURITY.md](SECURITY.md).
+- **Authenticode note:** development builds of the exe and MSI are not code-signed by a public CA; the release workflow signs both only when an owner-supplied certificate is configured. Always check the relevant `.sha256`, the MSI hash and the Ed25519 manifest.
 
 ## Support, licence and third parties
 
@@ -129,4 +153,4 @@ For a local machine where MSVC is not on PATH, `scripts\cargo.ps1` loads VS Buil
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development setup and PR rules; [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - [PERFORMANCE.md](PERFORMANCE.md) — reference measurements.
 - MIT © 2026 DR1XX. See [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the AVRDUDE/licence files inside `assets/firmware_update/`.
-- Historical release notes for 2.x–3.1.11: [docs/history/](docs/history/).
+- Archive of notes for earlier releases: [docs/history/](docs/history/) and [legacy/README.md](legacy/README.md).

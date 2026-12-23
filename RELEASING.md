@@ -13,12 +13,12 @@ This is the owner checklist for a signed GitHub release.
 ## Release steps
 
 1. Update `CHANGELOG.md` and the version in `Cargo.toml` / `Cargo.lock` / `scripts/package_release.mjs` (manifest/SBOM/version metadata). `scripts/package_release.mjs` currently hard-codes `version: '4.0.0'` in the manifest and SBOM; the workflow checks both against the tag and fails if they differ.
-2. Run locally: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all-targets`, `cargo build --release`.
+2. Run locally: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all-targets`, `cargo build --release`, then `powershell -File scripts\build_msi.ps1` (downloads checksum-pinned WiX 3.14.1 to `%TEMP%` on first run) and `powershell -File scripts\package_portable.ps1`.
 3. Optional firmware check: `python scripts/stage_firmware_update.py` must leave the pinned manifest hash consistent with `assets/firmware_update/`. Both the CI `firmware` job and the release workflow rebuild the firmware and fail if staging changes any tracked file under `assets/firmware_update/` or `src/firmware_update.rs`.
-4. Commit the clean tree, tag the release commit `v4.0.0` (tag must be `v` + the exact `Cargo.toml` package version) and push the tag: `git tag v4.0.0` then `git push origin v4.0.0`. A `v*` tag push runs `.github/workflows/release.yml`. It checks the tag/version pair, stages firmware, tests, builds `target/release/pupue.exe`, optionally Authenticode-signs it, packages and Ed25519-signs the dist metadata, creates `dist/pupue-<version>-windows-x64.zip` plus its `.sha256`, runs `--selftest --deep` and `--check-update dist`, verifies both artifact hashes and the signed state, attests build provenance for `dist/pupue.exe`, and publishes the GitHub Release with `CHANGELOG.md` as its body.
-5. The release assets are: `pupue.exe`, `pupue.exe.sha256`, `pupue.release.json`, `pupue.sbom.json`, `pupue-<version>-windows-x64.zip`, `pupue-<version>-windows-x64.zip.sha256`, `LICENSE`, `PRIVACY.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`, `CHANGELOG.md`. The portable zip additionally contains `README.md`, `README.en.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `PERFORMANCE.md`, `SUPPORT.md`, the docs above, and `install.ps1`, `install.cmd`, `uninstall.ps1`, `uninstall.cmd`.
+4. Commit the clean tree, tag the release commit `v4.0.0` (tag must be `v` + the exact `Cargo.toml` package version) and push the tag: `git tag v4.0.0` then `git push origin v4.0.0`. A `v*` tag push runs `.github/workflows/release.yml`. It checks the tag/version pair, stages firmware, tests, builds `target/release/pupue.exe`, optionally Authenticode-signs it, packages and Ed25519-signs the dist metadata, builds `dist/pupue-<version>-windows-x64.msi` (optionally Authenticode-signed) and `dist/pupue-<version>-windows-x64.zip` plus their `.sha256`, runs `--selftest --deep` and `--check-update dist`, verifies artifact hashes and the signed state, attests build provenance for exe/MSI/ZIP, and publishes the GitHub Release with `CHANGELOG.md` as its body.
+5. The release assets are deliberately minimal: `pupue.exe` + `.sha256`, `pupue.release.json`, `pupue.sbom.json`, `pupue-<version>-windows-x64.zip` + `.sha256`, `pupue-<version>-windows-x64.msi` + `.sha256`. Documentation lives in the repository, inside the ZIP/MSI, and in the release body (CHANGELOG); do not upload duplicate docs as release assets. The ZIP additionally contains `README.md`, `README.en.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `PERFORMANCE.md`, `SUPPORT.md`, `THIRD_PARTY_NOTICES.md`, the docs and screenshots, and `install.ps1`, `install.cmd`, `uninstall.ps1`, `uninstall.cmd`.
 6. To rebuild an existing tag without re-pushing it, dispatch the workflow **on the tag ref**: `gh workflow run release.yml --ref v4.0.0` (the Actions UI must use that tag as the workflow ref). The workflow checks out that ref and applies the same tag/version and secret checks; running it on a branch fails the tag/version preflight.
-7. Verify the workflow output: download all assets, compare `pupue.exe` and portable-zip hashes with their `.sha256` files, run `pupue.exe --check-update <folder-with-release-json>`, and check `Get-AuthenticodeSignature` on the exe (the workflow requires `Valid` for signed builds; unsigned builds report `NotSigned`). Extract the zip and check `install.cmd`; it carries the exe, metadata, docs, `THIRD_PARTY_NOTICES.md` and the install/uninstall scripts.
+7. Verify the workflow output: download all assets, compare `pupue.exe`, portable-zip and MSI hashes with their `.sha256` files, run `pupue.exe --check-update <folder-with-release-json>`, and check `Get-AuthenticodeSignature` on exe and MSI (the workflow requires `Valid` when signed; unsigned builds report `NotSigned`). Extract the zip and check `install.cmd`; it carries the exe, metadata, docs, `THIRD_PARTY_NOTICES.md` and the install/uninstall scripts. For the MSI, check a silent per-user install to a temp `INSTALLFOLDER` with `ADDLOCAL=MainFeature`, then uninstall.
 8. Add release notes with breaking changes, migration notes and the hardware test matrix.
 
 ## Manual local release (no CI)
@@ -28,6 +28,7 @@ cargo build --release
 # optional: .\scripts\sign_pe.ps1 -Path .\target\release\pupue.exe
 $env:PUPUE_RELEASE_SIGNING_KEY = (Get-Content "$env:LOCALAPPDATA\Pupue\release-signing-key.hex" -Raw).Trim()
 node scripts\package_release.mjs
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_msi.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package_portable.ps1
 .\dist\pupue.exe --selftest --deep
 .\dist\pupue.exe --check-update dist
@@ -55,9 +56,9 @@ A self-signed signature verifies cryptographically but is **not trusted** on oth
 ## Publishing checklist
 
 - [ ] `LICENSE`, `THIRD_PARTY_NOTICES.md`, `PRIVACY.md`, `SECURITY.md`, `SUPPORT.md` present and up to date (Rust crate table and license texts match `Cargo.lock`; firmware component/version list matches `packaging/firmware_update.ini` and `assets/firmware_update/`).
-- [ ] CI green on Windows: `CI / test` and `CI / firmware` both pass.
-- [ ] Release workflow green; all dist files plus `pupue-<version>-windows-x64.zip` and `.zip.sha256`, licence/notice docs, `CHANGELOG.md`, `LICENSE`, `PRIVACY.md` and `SECURITY.md` attached.
-- [ ] Exe SHA-256 and Ed25519 manifest verified; portable archive extracts and its `pupue.exe` hash matches `dist/pupue.exe`.
+- [ ] CI green on Windows: required contexts `test` and `firmware` both pass (branch protection requires them on `master`).
+- [ ] Release workflow green; exactly the minimal assets are attached: exe + sha, release manifest, SBOM, ZIP + sha, MSI + sha. No duplicate documentation assets.
+- [ ] Exe and MSI SHA-256 verified; Ed25519 manifest verified; portable archive extracts and its `pupue.exe` hash matches `dist/pupue.exe`; MSI silent install/uninstall smoke passed.
 - [ ] Authenticode: `Valid` with the expected publisher when certificate secrets are configured; documented as unsigned otherwise.
-- [ ] Real hardware flash smoke on a clean Windows VM + current board; notes added to `docs/rust-port/PORT-STATUS.md`.
+- [ ] Real hardware flash smoke on a clean Windows VM + current board; notes added to `docs/engineering/STATUS.md`.
 - [ ] No secrets in git history or artifacts (`git grep -i -E 'seed|password|private' -- ':!*.md'` reviewed).

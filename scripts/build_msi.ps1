@@ -1,0 +1,115 @@
+[CmdletBinding()]
+param(
+    [string]$DistDir,
+    [string]$WixDir = (Join-Path $env:TEMP 'pupue-wix314'),
+    [string]$Version
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+if (-not $DistDir) { $DistDir = Join-Path $root 'dist' }
+$DistDir = [IO.Path]::GetFullPath($DistDir)
+$sourceExe = Join-Path $DistDir 'pupue.exe'
+if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) { throw "pupue.exe not found in $DistDir; build the release first." }
+
+if (-not $Version) {
+    $manifestPath = Join-Path $DistDir 'pupue.release.json'
+    if (Test-Path -LiteralPath $manifestPath) {
+        $Version = [string](Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json).version
+    } else {
+        $cargo = Get-Content -LiteralPath (Join-Path $root 'Cargo.toml') -Raw
+        if ($cargo -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw 'Cannot read package version from Cargo.toml.' }
+        $Version = $Matches[1]
+    }
+}
+if ($Version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw "Invalid MSI product version: $Version" }
+
+$wixSha = '6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31'
+$wixUrl = 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip'
+$candle = Join-Path $WixDir 'candle.exe'
+$light = Join-Path $WixDir 'light.exe'
+$heat = Join-Path $WixDir 'heat.exe'
+if (-not (Test-Path -LiteralPath $candle -PathType Leaf) -or -not (Test-Path -LiteralPath $light -PathType Leaf)) {
+    $zip = Join-Path $env:TEMP 'wix314-binaries.zip'
+    $haveZip = $false
+    if (Test-Path -LiteralPath $zip) {
+        $haveZip = ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -eq $wixSha)
+        if (-not $haveZip) { Remove-Item -LiteralPath $zip -Force }
+    }
+    if (-not $haveZip) {
+        for ($attempt = 1; $attempt -le 4; $attempt++) {
+            & curl.exe -L --fail --silent --show-error --retry 2 --retry-delay 2 -o $zip $wixUrl
+            if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $zip)) {
+                if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -eq $wixSha) { $haveZip = $true; break }
+            }
+            Start-Sleep -Seconds (2 * $attempt)
+        }
+    }
+    if (-not $haveZip) { throw 'Could not download WiX 3.14.1 binaries (or checksum mismatch).' }
+    New-Item -ItemType Directory -Path $WixDir -Force | Out-Null
+    Expand-Archive -LiteralPath $zip -DestinationPath $WixDir -Force
+}
+if (-not (Test-Path -LiteralPath $candle -PathType Leaf)) { throw "candle.exe missing in $WixDir" }
+if (-not (Test-Path -LiteralPath $light -PathType Leaf)) { throw "light.exe missing in $WixDir" }
+if (-not (Test-Path -LiteralPath $heat -PathType Leaf)) { throw "heat.exe missing in $WixDir" }
+
+$tempRoot = Join-Path $env:TEMP ('pupue-msi-build-' + [guid]::NewGuid().ToString('N'))
+$stage = Join-Path $tempRoot 'payload'
+$work = Join-Path $tempRoot 'work'
+$msi = Join-Path $DistDir ("pupue-$Version-windows-x64.msi")
+New-Item -ItemType Directory -Path $stage, $work -Force | Out-Null
+try {
+    foreach ($name in @('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json')) {
+        $src = Join-Path $DistDir $name
+        if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage $name) -Force }
+    }
+    foreach ($name in @('LICENSE', 'README.md', 'README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'PRIVACY.md', 'SUPPORT.md', 'CONTRIBUTING.md', 'PERFORMANCE.md', 'THIRD_PARTY_NOTICES.md')) {
+        $src = Join-Path $root $name
+        if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage $name) -Force }
+    }
+    foreach ($src in @((Join-Path $root 'docs'), (Join-Path $root 'assets\branding'), (Join-Path $root 'assets\screenshots'))) {
+        if (Test-Path -LiteralPath $src) {
+            $rel = $src.Substring($root.Length).TrimStart('\')
+            $dst = Join-Path $stage $rel
+            New-Item -ItemType Directory -Path (Split-Path -Parent $dst) -Force | Out-Null
+            Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force
+        }
+    }
+    foreach ($name in @('app.png', 'app.ico')) {
+        $src = Join-Path $root ('assets\' + $name)
+        if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage ('assets\' + $name)) -Force }
+    }
+    foreach ($name in @('install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd')) {
+        $src = Join-Path $PSScriptRoot $name
+        if (Test-Path -LiteralPath $src) {
+            New-Item -ItemType Directory -Path (Join-Path $stage 'scripts') -Force | Out-Null
+            Copy-Item -LiteralPath $src -Destination (Join-Path $stage ('scripts\' + $name)) -Force
+        }
+    }
+
+    $payloadWxs = Join-Path $work 'payload.wxs'
+    & $heat dir $stage -sw5150 -var var.StageDir -cg PayloadFiles -gg -g1 -sfrag -srd -dr INSTALLFOLDER -out $payloadWxs | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "heat.exe failed with exit code $LASTEXITCODE" }
+
+    $mainWxs = Join-Path $root 'packaging\msi\Pupue.wxs'
+    $mainObj = Join-Path $work 'Pupue.wixobj'
+    $payloadObj = Join-Path $work 'payload.wixobj'
+    & $candle -nologo -arch x64 ('-dVersion=' + $Version) ('-dIconPath=' + (Join-Path $root 'assets\app.ico')) -out $mainObj $mainWxs | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "candle.exe (main) failed with exit code $LASTEXITCODE" }
+    & $candle -nologo -arch x64 ('-dStageDir=' + $stage) -out $payloadObj $payloadWxs | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "candle.exe (payload) failed with exit code $LASTEXITCODE" }
+    if (Test-Path -LiteralPath $msi) { Remove-Item -LiteralPath $msi -Force }
+    & $light -nologo -ext WixUIExtension -cultures:en-us -sice:ICE91 -sice:ICE64 -sice:ICE38 -sice:ICE61 -out $msi $mainObj $payloadObj | Out-Host
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $msi -PathType Leaf)) { throw "light.exe failed with exit code $LASTEXITCODE" }
+
+    $wixpdb = [IO.Path]::ChangeExtension($msi, '.wixpdb')
+    if (Test-Path -LiteralPath $wixpdb) { Remove-Item -LiteralPath $wixpdb -Force -ErrorAction SilentlyContinue }
+    $sha = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant()
+    Set-Content -LiteralPath ($msi + '.sha256') -Value ($sha + '  ' + (Split-Path -Leaf $msi)) -Encoding ASCII
+    $size = (Get-Item -LiteralPath $msi).Length
+    Write-Host "MSI built: $msi ($size bytes)"
+    Write-Host "SHA-256: $sha"
+} finally {
+    if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue }
+}

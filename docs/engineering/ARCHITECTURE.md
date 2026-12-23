@@ -1,4 +1,4 @@
-# Архитектура Rust-порта Pupue 4.0.0
+# Архитектура Pupue 4.0.0
 
 ## Поток данных
 
@@ -72,7 +72,7 @@ cargo test --all-targets
 .\dist\pupue.exe --doctor
 ```
 
-Прошивка реально записана 23.12.2026 через COM11: бэкап, запись AVRDUDE, `verify_restart ok`; живой probe — протокол 5, firmware 7, build 26969, EEPROM v3. Аппаратные бенчмарки, soak и restore point на реальной подписи всё ещё требуют отдельного стенда. См. [PORT-STATUS.md](PORT-STATUS.md) и README.md.
+Прошивка реально записана 23.12.2026 через COM11: бэкап, запись AVRDUDE, `verify_restart ok`; живой probe — протокол 5, firmware 7, build 26969, EEPROM v3. Аппаратные бенчмарки, soak и restore point на реальной подписи всё ещё требуют отдельного стенда. См. [STATUS.md](STATUS.md) и README.md.
 
 ## Обновление 22.12.2026: трей, runtime и защита
 

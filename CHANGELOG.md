@@ -6,7 +6,7 @@ All notable changes to Pupue are documented here. Format follows [Keep a Changel
 
 ### Added
 - Single self-contained `pupue.exe` (x64, Windows) with embedded portable default profile and verified firmware update bundle.
-- Current-user installer and uninstaller (`install.cmd`/`install.ps1`, `uninstall.cmd`/`uninstall.ps1`) plus a portable release ZIP produced by `scripts/package_portable.ps1`: default `%LOCALAPPDATA%\Programs\Pupue`, Start Menu shortcut, Settings → Apps entry, optional Startup/Desktop shortcuts, SHA-256 check when the sidecar is present. No MSI installer and no auto-update.
+- Current-user installers: the recommended **WiX 3.14.1 per-user MSI** (`pupue-4.0.0-windows-x64.msi`, source `packaging/msi/Pupue.wxs`, built by `scripts/build_msi.ps1`) installs to `%LOCALAPPDATA%\Programs\Pupue`, creates `Start Menu\Programs\Pupue\Pupue.lnk`, registers Settings → Apps and offers optional `DesktopShortcutFeature` / `AutostartFeature`. Also the portable ZIP with `install.cmd`/`install.ps1` and `uninstall.cmd`/`uninstall.ps1` (`scripts/package_portable.ps1`) with SHA-256 verification, optional Startup/Desktop shortcuts and the `HKCU\...\Uninstall\Pupue` entry. No auto-update.
 - Tray-first runtime: context menu (Pause/Resume, Trigger, Next gate, Diagnostics report, Open config/reports/`flash.log`, Build support bundle, Firmware, Show status, How to use, Close), status tooltip, balloon notifications.
 - Dark Win32 context menu via uxtheme; application icon generated from the supplied `02-triggerbot.png` artwork and embedded as Win32 ICON + VERSIONINFO.
 - Tray-driven firmware update wizard: progress via balloon notifications, physical RESET prompts, backup save, AVRDUDE write, post-flash verification; no console prompts.
@@ -17,7 +17,7 @@ All notable changes to Pupue are documented here. Format follows [Keep a Changel
 - 223 automated tests (218 unit + 5 CLI), CI, GitHub issue/PR templates, security policy, privacy policy, contributing guide, support/performance docs, code of conduct and English README.
 
 ### Changed
-- Rewrote the host application from Python 3.1.11 to Rust.
+- The Windows host is written in Rust; the board firmware is C++ (ATmega32U4, Arduino AVR core, USB Host Shield 2.0).
 - Configuration lives in `%LOCALAPPDATA%\Pupue\config.json`; the release exe never reads or writes config in its own folder.
 - Default profile is a portable copy of the previous `builds/config.json` with the default controller key and a recomputed seal.
 
@@ -34,7 +34,7 @@ All notable changes to Pupue are documented here. Format follows [Keep a Changel
 - First-run failure when no nearest config/bundle existed: default profile and bundle are embedded.
 
 ### Security
-- See `docs/rust-port/RELEASE-SECURITY.md` and `SECURITY.md`.
+- See `docs/engineering/RELEASE-SECURITY.md` and `SECURITY.md`.
 - Ed25519 manifest verification happens before file hashes; CSO/DR1XX controls the release signing seed outside the repository.
 - PE Authenticode signing is prepared in the release workflow but requires an owner-supplied code-signing certificate; without it Windows shows an unknown publisher.
 - Installers verify `pupue.exe.sha256` when present; updates stay manual (download the newer ZIP and run `install.cmd`), and `--check-update` only verifies a local signed manifest without downloading or installing anything.

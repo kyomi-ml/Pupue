@@ -45,6 +45,15 @@ jobs:
         shell: pwsh
         run: cargo build --release
 
+      - name: Build MSI installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\scripts\build_msi.ps1 -DistDir .\target\release
+          $msi = @(Get-ChildItem -Path .\target\release\pupue-*-windows-x64.msi)
+          if ($msi.Count -ne 1) { throw 'Expected exactly one built MSI.' }
+          Write-Host "MSI built: $($msi[0].Name) ($($msi[0].Length) bytes)"
+
       - name: Smoke selftest
         shell: pwsh
         run: |

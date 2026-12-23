@@ -36,7 +36,7 @@ Out of scope: social engineering, physical attacks requiring hardware access bey
 ## Known limitations
 
 - PE files are **not Authenticode-signed** in the development build. The release workflow supports signing with an owner-supplied certificate; verify the publisher and SHA-256 from `pupue.exe.sha256` and `pupue.release.json`.
-- There is no MSI installer, no automatic update channel and no network downloader yet. Updates are manual: download the release ZIP and run `install.cmd` (or `install.ps1`). The installer verifies the exe hash when `pupue.exe.sha256` is present; verify the Ed25519 manifest before installing a downloaded release.
+- There is no automatic update channel and no network downloader. Updates are manual: download the release MSI (recommended; verify `.msi.sha256`) or the portable ZIP (run `install.cmd`/`install.ps1`, which verifies the exe hash when present). The Ed25519 manifest covers `pupue.exe` and metadata, not the MSI. Authenticode signatures for exe and MSI exist only when an owner certificate is configured.
 - The default firmware controller key is public (it is compiled into firmware and defaults); use DPAPI protection and a custom key for stronger remote-control isolation.
 - A compromised signing seed can sign a malicious manifest. Keep `%LOCALAPPDATA%\Pupue\release-signing-key.hex` offline/backed up, and rotate the pinned key after any suspected leak.
 - Old self-signed Python-era manifests and pre-signature restore points are rejected by design.

@@ -9,7 +9,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// Ed25519 key pinned in the binary. The private seed lives only outside the
-/// repository (see docs/rust-port/RELEASE-SECURITY.md).
+/// repository (see docs/engineering/RELEASE-SECURITY.md).
 pub const RELEASE_KEY_ID: &str = "pupue-release-1";
 pub const RELEASE_PUBLIC_KEY_HEX: &str =
     "a3899d413e6fddccf0a44f6ea44c4667582b9e7786d3385b6fe85b99e03a1e0f";

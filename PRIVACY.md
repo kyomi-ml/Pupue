@@ -17,16 +17,16 @@ Pupue is local-first. It has **no telemetry, analytics, accounts, cloud service 
 | `%LOCALAPPDATA%\Pupue\crash.log` | Local panic record: timestamp, panic description and backtrace. It can contain file paths or stack symbols; it is never uploaded; a sanitized tail is included in a support bundle. Review it before sharing. |
 | `%LOCALAPPDATA%\Pupue\restore-points\` | Optional local restore-point sets. |
 | `%LOCALAPPDATA%\Pupue\support\pupue-support-*\` | User-created support bundle; sanitized copies only. |
-| `%LOCALAPPDATA%\Programs\Pupue\` | Default program folder when installed with `install.cmd`/`install.ps1`. Contains the exe, metadata, root docs and uninstall scripts. |
-| Start Menu / optional Desktop and Startup shortcuts, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pupue` | Current-user shortcuts and the Settings → Apps entry written by `install.ps1` (unless `-NoStartMenu`/`-NoRegistry` is used). |
+| `%LOCALAPPDATA%\Programs\Pupue\` | Default program folder when installed with the MSI or `install.cmd`/`install.ps1`. Contains the exe, metadata, root docs and uninstall scripts. |
+| Start Menu / optional Desktop and Startup shortcuts, Windows Installer registration, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pupue` | Current-user shortcuts and the Settings → Apps entry written by the MSI, and by `install.ps1` (unless `-NoStartMenu`/`-NoRegistry` is used). |
 | `%LOCALAPPDATA%\Pupue\release-signing-key.hex` | Developer signing seed only, if the release builder stored one locally. **Users should never have this file; it is not part of a release.** |
 
 `--support-bundle` (also available from the tray menu) creates a folder containing doctor output, redacted config, latest session, recent reports, a `pupue.log` tail and sanitized tails of `flash.log` and `crash.log`. Review it before sharing; reports are aggregate diagnostics. No auth_key, board serial, or absolute user path is intentionally included.
 
 ## Controlling data
 
-Use **Settings → Apps → Pupue** or `uninstall.cmd`/`uninstall.ps1` to remove the program files, shortcuts and uninstall entry; add `-RemoveData` to also delete `%LOCALAPPDATA%\Pupue`. Deleting that data folder by hand removes all local profile, report, log and marker data. Use `--config PATH` to keep a specific profile elsewhere. Reports/logs are never uploaded automatically.
+Use **Settings → Apps → Pupue** for the MSI (or ZIP install), or `uninstall.cmd`/`uninstall.ps1` in the portable ZIP install folder, to remove program files, shortcuts and the uninstall entry; add `-RemoveData` to the ZIP uninstaller to also delete `%LOCALAPPDATA%\Pupue` (the MSI leaves data for manual deletion). Deleting that data folder by hand removes all local profile, report, log and marker data. Use `--config PATH` to keep a specific profile elsewhere. Reports/logs are never uploaded automatically.
 
 ## Network
 
-The release exe does not make network requests. `--check-update [DIR]` checks only local files (the given folder, or `updates\` next to the exe) and never downloads or installs anything. The installer scripts also make no network requests; installation happens from a local ZIP. If a future GitHub update checker is enabled, it must be explicit, documented here, and verify the Ed25519 manifest before installation.
+The release exe does not make network requests. `--check-update [DIR]` checks only local files (the given folder, or `updates\` next to the exe) and never downloads or installs anything. The installer scripts and MSI make no network requests; installation happens from a local file. If a future GitHub update checker is enabled, it must be explicit, documented here, and verify the Ed25519 manifest before installation.

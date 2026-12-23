@@ -130,6 +130,25 @@ jobs:
           if ($manifestExe -ne $actualExe) { throw 'pupue.release.json exe hash does not match dist/pupue.exe.' }
           Write-Host "Release metadata: version $version, exe hash $actualExe"
 
+      - name: Build MSI installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\scripts\build_msi.ps1
+          $msi = @(Get-ChildItem -Path .\dist\pupue-*-windows-x64.msi)
+          if ($msi.Count -ne 1) { throw 'Expected exactly one built MSI.' }
+          Write-Host "MSI built: $($msi[0].Name) ($($msi[0].Length) bytes)"
+
+      - name: Authenticode sign MSI when certificate secrets are configured
+        shell: pwsh
+        env:
+          PUPUE_WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PUPUE_WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
+        run: |
+          $msi = @(Get-ChildItem -Path .\dist\pupue-*-windows-x64.msi)
+          if ($msi.Count -ne 1) { throw 'Expected exactly one built MSI.' }
+          .\scripts\sign_pe.ps1 -Path $msi[0].FullName
+
       - name: Package portable release archive
         shell: pwsh
         run: pwsh -NoProfile -File scripts/package_portable.ps1
@@ -174,6 +193,18 @@ jobs:
           } finally { $zip.Dispose() }
           Write-Host "Portable archive: $($archive.Name) ($actualZip)"
 
+          $msis = @(Get-Item -Path .\dist\pupue-*-windows-x64.msi)
+          if ($msis.Count -ne 1) { throw "Expected exactly one MSI in dist, found $($msis.Count)." }
+          $msi = $msis[0]
+          $msiHashFile = $msi.FullName + '.sha256'
+          if (-not (Test-Path -LiteralPath $msiHashFile -PathType Leaf)) { throw "Missing $msiHashFile" }
+          $expectedMsi = ((Get-Content -LiteralPath $msiHashFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualMsi = (Get-FileHash -LiteralPath $msi.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expectedMsi -ne $actualMsi) { throw 'MSI .sha256 does not match the MSI.' }
+          $msiSignature = Get-AuthenticodeSignature -FilePath $msi.FullName
+          if ($env:PUPUE_SIGNED -eq '1' -and $msiSignature.Status -ne 'Valid') { throw "Expected a valid Authenticode signature for MSI, got $($msiSignature.Status)." }
+          Write-Host "MSI: $($msi.Name) ($actualMsi), Authenticode=$($msiSignature.Status)"
+
           $signature = Get-AuthenticodeSignature -FilePath .\dist\pupue.exe
           if ($env:PUPUE_SIGNED -eq '1') {
             if ($signature.Status -ne 'Valid') { throw "Expected a valid Authenticode signature, got $($signature.Status)." }
@@ -187,7 +218,10 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: dist/pupue.exe
+          subject-path: |
+            dist/pupue.exe
+            dist/pupue-*-windows-x64.msi
+            dist/pupue-*-windows-x64.zip
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
@@ -200,10 +234,7 @@ jobs:
             dist/pupue.sbom.json
             dist/pupue-*-windows-x64.zip
             dist/pupue-*-windows-x64.zip.sha256
-            LICENSE
-            PRIVACY.md
-            SECURITY.md
-            THIRD_PARTY_NOTICES.md
-            CHANGELOG.md
+            dist/pupue-*-windows-x64.msi
+            dist/pupue-*-windows-x64.msi.sha256
           body_path: CHANGELOG.md
           fail_on_unmatched_files: true
