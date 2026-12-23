@@ -31,7 +31,7 @@ pub const EEPROM_SIZE: usize = 1024;
 pub const BOARD_ID_ADDRESS: usize = 64;
 pub const BOARD_ID_HEADER: &[u8] = b"PI\x01";
 pub const BOARD_ID_COMMIT: u8 = 0xA5;
-pub const DISCOVERY_TIMEOUT_S: f64 = 35.0;
+pub const DISCOVERY_TIMEOUT_S: f64 = 90.0;
 pub const UPLOAD_TIMEOUT_S: f64 = 60.0;
 pub const BUNDLED_USB: (u16, u16) = (0x1038, 0x1820);
 pub const BACKUP_LIMIT: usize = 65536;
@@ -819,10 +819,15 @@ pub fn scan_bootloaders() -> Result<Vec<Bootloader>, FirmwareUpdateError> {
                     }
                 }
             }
-            found.push(Bootloader {
-                instance_id: id.to_uppercase(),
-                port,
-            });
+            // Registry keeps historical Caterina instances after the board is
+            // unplugged. Only entries with a live DOS device (COMx) are
+            // present bootloaders; stale entries must not count as boards.
+            if port.is_some() {
+                found.push(Bootloader {
+                    instance_id: id.to_uppercase(),
+                    port,
+                });
+            }
         }
     }
     found.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
@@ -1120,14 +1125,13 @@ fn read_prompt(prompt: &str) -> io::Result<String> {
 
 fn wait_for_restart(target: &Bootloader) -> Result<Bootloader, FirmwareUpdateError> {
     let deadline = Instant::now() + Duration::from_secs_f64(DISCOVERY_TIMEOUT_S);
-    let mut offline = false;
+    // The registry scan only returns live COM ports now. AVRDUDE may reset the
+    // board after the readback; wait until the same bootloader is live again.
     while Instant::now() < deadline {
-        let present = single_bootloader(scan_bootloaders()?, Some(target))?;
-        match present {
-            None => offline = true,
-            Some(candidate) if candidate.port.is_none() => offline = true,
-            Some(candidate) if offline => return Ok(candidate),
-            Some(_) => {}
+        if let Some(candidate) = single_bootloader(scan_bootloaders()?, Some(target))? {
+            if candidate.port.is_some() {
+                return Ok(candidate);
+            }
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -1376,9 +1380,15 @@ pub fn run_wizard(cfg: Option<&Config>, rollback: Option<&Path>) -> i32 {
 /// and the tray icon must still be alive.
 pub fn run_wizard_tray(cfg: &Config) -> i32 {
     let _ = ensure_embedded_bundle();
+    let log_path = crate::paths::app_data_dir().join("flash.log");
+    let flog = |message: &str| {
+        crate::logger::append(&log_path, "INFO", message, false);
+    };
     let notify = |title: &str, body: &str, level: &str| {
+        flog(&format!("[notify] {title}: {body}"));
         let _ = crate::tray::notify_global(title, body, level);
     };
+    flog("run_wizard_tray: start");
     let temp = match tempfile::tempdir() {
         Ok(dir) => dir,
         Err(error) => {
@@ -1391,7 +1401,9 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
     let mut programming = false;
     let result: Result<String, FirmwareUpdateError> = (|| {
         let bundled = stage_bundle(stage)?;
+        flog("bundle staged");
         let (_current, current_id) = probe_current(Some(cfg));
+        flog(&format!("probe_current id={current_id:?}"));
         if (cfg.vid(), cfg.pid()) != (bundled.usb_vid, bundled.usb_pid)
             || cfg.auth_key() != DEFAULT_AUTH_KEY
         {
@@ -1402,24 +1414,44 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
             );
             std::thread::sleep(Duration::from_millis(1200));
         }
-        if !scan_bootloaders()?.is_empty() {
-            return Err(FirmwareUpdateError::new(
-                "A Leonardo bootloader is already present. Let it exit before starting the wizard again.",
-            ));
+        // If an earlier attempt left the board in Caterina, use that bootloader
+        // instead of forcing another RESET.
+        let mut target = single_bootloader(scan_bootloaders()?, None)?;
+        let has_ready_bootloader = target
+            .as_ref()
+            .is_some_and(|candidate| candidate.port.is_some());
+        if has_ready_bootloader {
+            notify(
+                "Pupue — прошивка Leonardo",
+                "Bootloader уже открыт — продолжаю прошивку без RESET.",
+                "INFO",
+            );
+        } else {
+            notify(
+                "Pupue — прошивка Leonardo",
+                &format!(
+                    "Подготовка завершена. Нажмите физическую кнопку RESET на плате и держите USB подключённым. Жду до {DISCOVERY_TIMEOUT_S:.0} секунд…"
+                ),
+                "INFO",
+            );
+            flog("waiting for bootloader (RESET #1)");
+            target = Some(wait_for_bootloader(None)?);
         }
-        notify(
-            "Pupue — прошивка Leonardo",
-            "Подготовка завершена. Нажмите RESET на плате и держите USB подключённым. Жду до 35 секунд…",
-            "INFO",
-        );
-        let target = wait_for_bootloader(None)?;
+        let target = target.ok_or_else(|| {
+            FirmwareUpdateError::new("The Leonardo bootloader did not expose a COM port.")
+        })?;
         let port = target.port.clone().unwrap_or_default();
+        flog(&format!("bootloader detected port={port}"));
         if port.is_empty() {
             return Err(FirmwareUpdateError::new(
                 "The bootloader appeared without a COM port.",
             ));
         }
         let (previous, observed_id) = read_previous(stage, &port)?;
+        flog(&format!(
+            "previous read len={} observed_id={observed_id:?}",
+            previous.len()
+        ));
         if current_id
             .as_deref()
             .is_some_and(|expected| Some(expected) != observed_id.as_deref())
@@ -1454,7 +1486,7 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
         notify(
             "Pupue — прошивка Leonardo",
             &format!(
-                "Bootloader {port} подтверждён, бэкап сохранён. Нажмите RESET на той же плате ещё раз — жду до 35 секунд…"
+                "Bootloader {port} подтверждён, бэкап сохранён. Нажмите RESET на той же плате ещё раз — жду до 90 секунд…"
             ),
             "INFO",
         );
@@ -1470,11 +1502,13 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
                 )
         {
             let _ = verify_restart(&profile, observed_id.as_deref(), &bundled)?;
+            flog("verify_restart ok");
         }
         Ok(port)
     })();
     match result {
         Ok(port) => {
+            flog(&format!("result ok port={port}"));
             notify(
                 "Pupue — прошивка завершена",
                 &format!(
@@ -1486,6 +1520,26 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
             EXIT_OK
         }
         Err(error) => {
+            flog(&format!("result error programming={programming}: {error}"));
+            let raw = error.to_string();
+            let human = if raw.contains("No fresh Leonardo bootloader port appeared") {
+                format!(
+                    "Плата не вошла в режим прошивки за {DISCOVERY_TIMEOUT_S:.0} с. Нажмите RESET на плате и повторите."
+                )
+            } else if raw.contains("did not reopen after reset") {
+                "После второго RESET плата не появилась. Нажмите RESET ещё раз и повторите."
+                    .to_string()
+            } else if raw.contains("did not expose a COM port") {
+                "Bootloader открыт, но COM-порт не найден. Переподключите USB и повторите."
+                    .to_string()
+            } else if raw.contains("board identifier does not match") {
+                "ID платы не совпадает с текущим профилем. Прошивка не начата.".to_string()
+            } else if raw.contains("AVRDUDE could not read") {
+                "AVRDUDE не смог прочитать старую прошивку/ID платы. Проверьте кабель и повторите."
+                    .to_string()
+            } else {
+                raw
+            };
             let prefix = if programming {
                 "Ошибка после начала записи. "
             } else {
@@ -1493,10 +1547,10 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
             };
             notify(
                 "Pupue — ошибка прошивки",
-                &format!("{prefix}{error}"),
+                &format!("{prefix}{human}"),
                 "ERROR",
             );
-            std::thread::sleep(Duration::from_secs(8));
+            std::thread::sleep(Duration::from_secs(3));
             EXIT_FAIL
         }
     }

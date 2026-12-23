@@ -116,6 +116,32 @@ unsafe extern "system" fn wnd_proc(
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+/// Ask uxtheme (Windows 10 1903+/11) to render classic menu popups in dark
+/// mode. The release exe has no manifest dark-mode opt-in, so on a dark Windows
+/// theme TrackPopupMenu otherwise stays light. Undocumented ordinals fail
+/// gracefully on older Windows builds (menu simply stays system-default).
+fn enable_dark_menus() {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    type SetPreferredAppMode = unsafe extern "system" fn(i32) -> i32;
+    type FlushMenuThemes = unsafe extern "system" fn();
+    unsafe {
+        let name = wide("uxtheme.dll");
+        let module = LoadLibraryW(name.as_ptr());
+        if module.is_null() {
+            return;
+        }
+        // uxtheme ordinals: 135 = SetPreferredAppMode, 136 = FlushMenuThemes.
+        if let Some(proc) = GetProcAddress(module, 135usize as *const u8) {
+            let set_mode: SetPreferredAppMode = std::mem::transmute(proc);
+            let _ = set_mode(2); // ForceDark
+        }
+        if let Some(proc) = GetProcAddress(module, 136usize as *const u8) {
+            let flush: FlushMenuThemes = std::mem::transmute(proc);
+            flush();
+        }
+    }
+}
+
 pub struct Tray {
     hwnd: HWND,
     icon: isize,
@@ -125,6 +151,7 @@ pub struct Tray {
 
 impl Tray {
     pub fn new() -> Result<Self, String> {
+        enable_dark_menus();
         unsafe {
             let module = GetModuleHandleW(std::ptr::null());
             let class = wide(CLASS_NAME);
@@ -159,7 +186,13 @@ impl Tray {
             if hwnd.is_null() {
                 return Err("CreateWindowExW failed".into());
             }
-            let icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION as *const u16) as isize;
+            // Our own icon resource (ID 1) compiled into the exe by build.rs;
+            // fall back to the stock icon only if resource loading failed.
+            let mut icon = LoadIconW(module, 1usize as *const u16);
+            if icon.is_null() {
+                icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION as *const u16);
+            }
+            let icon = icon as isize;
             let tooltip = format!("Pupue {} · запуск", crate::VERSION);
             let mut tray = Self {
                 hwnd,

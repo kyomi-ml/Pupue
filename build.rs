@@ -1,0 +1,78 @@
+//! Embed the application icon (tray + Explorer) and Windows version metadata
+//! into the single exe via the Windows SDK resource compiler.
+
+use std::env;
+use std::ffi::OsString;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+fn kit_rc_candidates() -> Vec<PathBuf> {
+    let mut roots = vec![
+        PathBuf::from(r"C:\Program Files (x86)\Windows Kits\10\bin"),
+        PathBuf::from(r"C:\Program Files\Windows Kits\10\bin"),
+    ];
+    roots.retain(|root| root.is_dir());
+    let mut found = Vec::new();
+    for root in roots {
+        let Ok(entries) = fs::read_dir(&root) else {
+            continue;
+        };
+        let mut versions: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect();
+        versions.sort();
+        versions.reverse();
+        for version in versions {
+            let candidate = version.join("x64").join("rc.exe");
+            if candidate.is_file() {
+                found.push(candidate);
+            }
+        }
+    }
+    found
+}
+
+fn main() {
+    println!("cargo:rerun-if-changed=assets/app.rc");
+    println!("cargo:rerun-if-changed=assets/app.ico");
+    println!("cargo:rerun-if-changed=build.rs");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let resource = out_dir.join("pupue-resource.res");
+
+    let mut candidates: Vec<OsString> = Vec::new();
+    if let Some(explicit) = env::var_os("RC") {
+        candidates.push(explicit);
+    }
+    candidates.push(OsString::from("rc.exe"));
+    candidates.extend(kit_rc_candidates().into_iter().map(Into::into));
+
+    let mut errors = Vec::new();
+    for candidate in &candidates {
+        let attempt = Command::new(candidate)
+            .arg("/nologo")
+            .arg("/fo")
+            .arg(&resource)
+            .arg(manifest.join("assets").join("app.rc"))
+            .current_dir(&manifest)
+            .status();
+        match attempt {
+            Ok(status) if status.success() => {
+                println!("cargo:rustc-link-arg-bins={}", resource.display());
+                return;
+            }
+            Ok(status) => errors.push(format!("{}: exit {}", candidate.to_string_lossy(), status)),
+            Err(error) => errors.push(format!("{}: {error}", candidate.to_string_lossy())),
+        }
+    }
+    panic!(
+        "cannot compile assets/app.rc with rc.exe (install Windows SDK or set RC): {}",
+        errors.join("; ")
+    );
+}

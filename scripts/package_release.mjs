@@ -32,7 +32,7 @@ function canonical(v) {
   return JSON.stringify(v);
 }
 
-for (const f of ['default-config.json', 'firmware_update/manifest.json', 'firmware_update/avrdude.exe', 'firmware_update/avrdude.conf', 'firmware_update/leonardo.hex', 'firmware_update/LICENSE.avrdude.txt', 'firmware_update/THIRD-PARTY-NOTICES.txt']) {
+for (const f of ['app.ico', 'default-config.json', 'firmware_update/manifest.json', 'firmware_update/avrdude.exe', 'firmware_update/avrdude.conf', 'firmware_update/leonardo.hex', 'firmware_update/LICENSE.avrdude.txt', 'firmware_update/THIRD-PARTY-NOTICES.txt']) {
   if (!fs.existsSync(path.join(assets, f))) throw new Error('missing embedded asset: assets/' + f);
 }
 if (!fs.existsSync(path.join(release, 'pupue.exe'))) throw new Error('missing target/release/pupue.exe; run cargo build --release first');
@@ -70,6 +70,7 @@ const files = {
 };
 const buildInputs = {
   'pupue.sbom.json': sha(path.join(dist, 'pupue.sbom.json')),
+  'app.ico': sha(path.join(assets, 'app.ico')),
   'default-config.json': sha(path.join(assets, 'default-config.json')),
   'firmware-manifest.json': sha(path.join(assets, 'firmware_update/manifest.json')),
   'firmware-assets': sha(path.join(assets, 'firmware_update/leonardo.hex')),

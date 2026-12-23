@@ -2106,9 +2106,49 @@ pub fn run_simple(
     // Tray mode: keep the icon alive during the notification-driven wizard.
     // run_wizard() expects a console, so it must not be used for tray clicks.
     if flash_requested && was_tray {
-        let code = firmware_update::run_wizard_tray(&*runner.cfg);
+        let mut flash_code = firmware_update::run_wizard_tray(&*runner.cfg);
+        // On failure keep the tray icon and its error notification alive so the
+        // user can read it, retry with F, or exit explicitly with Q. The normal
+        // runtime is already stopped, so only Flash/Close are meaningful here.
+        while flash_code != EXIT_OK {
+            while let Some(key) = runner.panel.poll_key().unwrap_or(None) {
+                let plain = key.modifiers.is_empty();
+                if terminal_panel::key_ctrl_c(key)
+                    || (plain
+                        && matches!(
+                            key.code,
+                            KeyCode::Char('q')
+                                | KeyCode::Char('Q')
+                                | KeyCode::Char('й')
+                                | KeyCode::Char('Й')
+                                | KeyCode::Esc
+                        ))
+                {
+                    runner.panel.close();
+                    return flash_code;
+                }
+                if plain
+                    && matches!(
+                        key.code,
+                        KeyCode::Char('f')
+                            | KeyCode::Char('F')
+                            | KeyCode::Char('а')
+                            | KeyCode::Char('А')
+                    )
+                {
+                    flash_code = firmware_update::run_wizard_tray(&*runner.cfg);
+                    break;
+                }
+                let _ = crate::tray::notify_global(
+                    "Pupue — прошивка не завершена",
+                    "Доступны «Прошивка Leonardo…» (повтор) и «Закрыть Pupue» (выход). Остальные действия — после перезапуска.",
+                    "WARN",
+                );
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
         runner.panel.close();
-        return code;
+        return flash_code;
     }
     runner.panel.close();
 
