@@ -1125,15 +1125,18 @@ fn read_prompt(prompt: &str) -> io::Result<String> {
 
 fn wait_for_restart(target: &Bootloader) -> Result<Bootloader, FirmwareUpdateError> {
     let deadline = Instant::now() + Duration::from_secs_f64(DISCOVERY_TIMEOUT_S);
-    // The registry scan only returns live COM ports now. AVRDUDE may reset the
-    // board after the readback; wait until the same bootloader is live again.
+    // The registry scan only returns live COM ports. Require the Caterina
+    // instance to disappear and come back: writing immediately after the
+    // readback (before the user presses RESET) makes AVRDUDE fail with code 1.
+    let mut offline = false;
     while Instant::now() < deadline {
-        if let Some(candidate) = single_bootloader(scan_bootloaders()?, Some(target))? {
-            if candidate.port.is_some() {
-                return Ok(candidate);
-            }
+        let present = single_bootloader(scan_bootloaders()?, Some(target))?;
+        match present {
+            None => offline = true,
+            Some(candidate) if offline && candidate.port.is_some() => return Ok(candidate),
+            Some(_) => {}
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(50));
     }
     Err(FirmwareUpdateError::new(
         "The confirmed bootloader did not reopen after reset. No PC-side write was started.",
@@ -1490,9 +1493,13 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
             ),
             "INFO",
         );
+        flog("waiting for restart (RESET #2)");
         wait_for_restart(&target)?;
+        flog("bootloader reopened after RESET #2");
         programming = true;
+        flog("run_avrdude");
         run_avrdude(stage, &port, observed_id.as_deref())?;
+        flog("run_avrdude returned ok");
         let profile = bundled_profile();
         if (profile.vid(), profile.pid()) == (bundled.usb_vid, bundled.usb_pid)
             && (bundled.firmware, bundled.protocol)
