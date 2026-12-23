@@ -12,3 +12,4 @@
 *.png binary
 *.exe binary
 *.zip binary
+*.hex binary

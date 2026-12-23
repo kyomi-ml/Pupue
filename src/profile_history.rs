@@ -390,7 +390,10 @@ mod tests {
         let profile = dir.path().join("config.json");
         fs::write(&profile, b"{}").unwrap();
         let folder = folder(&profile);
-        assert_eq!(folder, dir.path().join(".config.json.history"));
+        assert_eq!(
+            folder,
+            resolve_path(dir.path()).join(".config.json.history")
+        );
         fs::create_dir_all(&folder).unwrap();
         let old = format!("20240101T010203000001Z-{}.json", "a".repeat(64));
         let new = format!("20240102T010203000001Z-{}.json", "b".repeat(64));
