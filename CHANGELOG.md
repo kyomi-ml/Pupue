@@ -8,7 +8,7 @@ All notable changes to Pupue are documented here. Format follows [Keep a Changel
 - Single self-contained `pupue.exe` (x64, Windows) with embedded portable default profile and verified firmware update bundle.
 - Current-user installer and uninstaller (`install.cmd`/`install.ps1`, `uninstall.cmd`/`uninstall.ps1`) plus a portable release ZIP produced by `scripts/package_portable.ps1`: default `%LOCALAPPDATA%\Programs\Pupue`, Start Menu shortcut, Settings → Apps entry, optional Startup/Desktop shortcuts, SHA-256 check when the sidecar is present. No MSI installer and no auto-update.
 - Tray-first runtime: context menu (Pause/Resume, Trigger, Next gate, Diagnostics report, Open config/reports/`flash.log`, Build support bundle, Firmware, Show status, How to use, Close), status tooltip, balloon notifications.
-- Dark Win32 context menu via uxtheme; application icon generated from `KyoProd/icons/02-triggerbot.png` and embedded as Win32 ICON + VERSIONINFO.
+- Dark Win32 context menu via uxtheme; application icon generated from the supplied `02-triggerbot.png` artwork and embedded as Win32 ICON + VERSIONINFO.
 - Tray-driven firmware update wizard: progress via balloon notifications, physical RESET prompts, backup save, AVRDUDE write, post-flash verification; no console prompts.
 - Ed25519 release manifest signing with a pinned public key, CycloneDX SBOM, Windows DACL restrictions for sensitive files, redacted reports/logs, safe file I/O.
 - `--selftest --deep`, `--doctor --json`, `--board-status` (read-only handshake/SELFTEST/STATS probe), `--support-bundle` (now including sanitized tails of `flash.log` and `crash.log`), `--flash` preflight with explicit bundle state.
