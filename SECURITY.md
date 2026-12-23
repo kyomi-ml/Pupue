@@ -31,7 +31,7 @@ Out of scope: social engineering, physical attacks requiring hardware access bey
 - File reads use size limits, regular-file/reparse/hardlink checks, canonical path containment and simple-name validation; profile/log/backup/index files receive a current-user-only DACL.
 - Reports and logs redact auth/board/serial/path fields; temporary DPAPI buffers are wiped.
 - Firmware pins colour-gate, hold lifecycle and TTL semantics on the board; nonce commits only after a verified PONG; STOP is sent on close, watchdog trip, power/logoff and system shutdown.
-- No telemetry and no background network access. `--check-update` only verifies a user-supplied local folder (or the local `updates\` folder) and never installs anything. `install.ps1` verifies `pupue.exe.sha256` when the sidecar is present and copies files into a current-user directory; it writes only current-user shortcuts and the `HKCU\...\Uninstall\Pupue` entry. Any future update feature must verify the signed manifest before replacing files.
+- No telemetry and no background network access. `--check-update` only verifies a user-supplied local folder (or the local `updates\` folder) and never installs anything. The explicit tray item «Проверить обновления» / `--check-release` performs a read-only HTTPS GET to the GitHub Releases API through the system `curl.exe` and never downloads or installs anything; «Открыть GitHub Releases» is the only other network-adjacent action and opens the default browser. `install.ps1` verifies `pupue.exe.sha256` when the sidecar is present and copies files into a current-user directory; it writes only current-user shortcuts and the `HKCU\...\Uninstall\Pupue` entry. Any future update feature must verify the signed manifest before replacing files.
 
 ## Known limitations
 

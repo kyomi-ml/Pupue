@@ -345,6 +345,25 @@ fn run() -> i32 {
         );
     }
 
+    if cli.check_release {
+        return match pupue::update_check::check_latest() {
+            Ok(Some(release)) => {
+                println!(
+                    "Доступна новая версия Pupue {}: {}",
+                    release.version, release.url
+                );
+                0
+            }
+            Ok(None) => {
+                println!("Pupue {} — актуальная версия.", pupue::VERSION);
+                0
+            }
+            Err(error) => {
+                eprintln!("Проверка обновлений не удалась: {error}");
+                1
+            }
+        };
+    }
     if cli.usb_info {
         let bundle = firmware_update::bundle_status();
         println!("Firmware bundle: {}", bundle.summary());

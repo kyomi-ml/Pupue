@@ -215,6 +215,13 @@ jobs:
             throw 'The signing step did not report PUPUE_SIGNED through GITHUB_ENV; cannot verify Authenticode state.'
           }
 
+      - name: Smoke test MSI installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = @(Get-ChildItem -Path .\dist\pupue-*-windows-x64.msi)
+          & .\scripts\test_msi.ps1 -MsiPath $msi[0].FullName
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4
         with:

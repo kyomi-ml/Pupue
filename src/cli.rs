@@ -14,6 +14,8 @@ pub const ACTION_ARGS: &[&str] = &[
     "history",
     "replay",
     "usb_info",
+    "board_status",
+    "check_release",
     "doctor",
     "support_bundle",
     "create_point",
@@ -105,6 +107,10 @@ pub struct Cli {
     /// Probe the board read-only: handshake, self-test and live statistics.
     #[arg(long)]
     pub board_status: bool,
+
+    /// Check GitHub Releases for a newer version (network; never downloads).
+    #[arg(long)]
+    pub check_release: bool,
 
     /// Explain the last session and verify local files offline.
     #[arg(long)]
@@ -276,6 +282,8 @@ mod tests {
                 r"C:\path\to\backup.pupue-fw.json",
             ],
             vec!["Pupue", "--licenses"],
+            vec!["Pupue", "--check-release"],
+            vec!["Pupue", "--board-status"],
             vec!["Pupue", "--config", r"C:\path\to\config.json"],
         ] {
             Cli::try_parse_from(argv).expect("documented arguments must parse");
@@ -286,6 +294,7 @@ mod tests {
     fn action_flags_are_mutually_exclusive() {
         assert!(Cli::try_parse_from(["Pupue", "--selftest", "--doctor"]).is_err());
         assert!(Cli::try_parse_from(["Pupue", "--flash", "--history"]).is_err());
+        assert!(Cli::try_parse_from(["Pupue", "--check-release", "--selftest"]).is_err());
         assert!(
             Cli::try_parse_from(["Pupue", "--replay", "--mouse-check", "--seconds", "3"]).is_err()
         );

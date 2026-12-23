@@ -54,6 +54,13 @@ jobs:
           if ($msi.Count -ne 1) { throw 'Expected exactly one built MSI.' }
           Write-Host "MSI built: $($msi[0].Name) ($($msi[0].Length) bytes)"
 
+      - name: Smoke test MSI installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = @(Get-ChildItem -Path .\target\release\pupue-*-windows-x64.msi)
+          & .\scripts\test_msi.ps1 -MsiPath $msi[0].FullName
+
       - name: Smoke selftest
         shell: pwsh
         run: |

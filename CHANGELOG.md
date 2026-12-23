@@ -13,8 +13,9 @@ All notable changes to Pupue are documented here. Format follows [Keep a Changel
 - Ed25519 release manifest signing with a pinned public key, CycloneDX SBOM, Windows DACL restrictions for sensitive files, redacted reports/logs, safe file I/O.
 - `--selftest --deep`, `--doctor --json`, `--board-status` (read-only handshake/SELFTEST/STATS probe), `--support-bundle` (now including sanitized tails of `flash.log` and `crash.log`), `--flash` preflight with explicit bundle state.
 - One-time first-launch onboarding balloon (local `onboarding-v1` marker); a panic handler appends a timestamp and backtrace to `%LOCALAPPDATA%\Pupue\crash.log` before the process exits.
+- Explicit read-only update check: tray «Проверить обновления», «Открыть GitHub Releases» and `--check-release` (GitHub Releases API; no background polling, no download, no install).
 - Firmware: EEPROM v3 with pause percentage, nonce commit after PONG, TTL-safe colour refresh, unpin trust fix, hard hold-interval clamp, accepted/refused counters.
-- 223 automated tests (218 unit + 5 CLI), CI, GitHub issue/PR templates, security policy, privacy policy, contributing guide, support/performance docs, code of conduct and English README.
+- 225 automated tests (220 unit + 5 CLI), CI, GitHub issue/PR templates, security policy, privacy policy, contributing guide, support/performance docs, code of conduct and English README.
 
 ### Changed
 - The Windows host is written in Rust; the board firmware is C++ (ATmega32U4, Arduino AVR core, USB Host Shield 2.0).

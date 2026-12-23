@@ -274,7 +274,7 @@ impl StallWatchdog {
                     if stop_thread.load(Ordering::SeqCst) {
                         break;
                     }
-                    if crate::tray::menu_is_open() {
+                    if crate::tray::menu_is_open() || crate::tray::ui_is_blocked() {
                         // The user is reading the tray context menu: the loop
                         // is intentionally blocked inside TrackPopupMenu.
                         if let Ok(mut at) = heartbeat_thread.lock() {

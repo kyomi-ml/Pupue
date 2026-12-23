@@ -379,6 +379,51 @@ impl TerminalPanel {
                         }
                         None
                     }
+                    crate::tray::TrayCommand::CheckUpdates => {
+                        crate::tray::set_ui_blocked(true);
+                        let outcome = crate::update_check::check_latest();
+                        crate::tray::set_ui_blocked(false);
+                        match outcome {
+                            Ok(Some(release)) => {
+                                if let Some(tray) = self.tray.as_mut() {
+                                    tray.notify(
+                                        "Pupue — доступно обновление",
+                                        &format!(
+                                            "Версия {}. Скачайте MSI или ZIP в GitHub Releases — пункт «Открыть GitHub Releases».",
+                                            release.version
+                                        ),
+                                    );
+                                }
+                            }
+                            Ok(None) => {
+                                if let Some(tray) = self.tray.as_mut() {
+                                    tray.notify(
+                                        "Pupue — обновления",
+                                        &format!(
+                                            "Установлена актуальная версия {}.",
+                                            crate::VERSION
+                                        ),
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                if let Some(tray) = self.tray.as_mut() {
+                                    tray.notify_level(
+                                        "ERROR",
+                                        "Pupue — проверка обновлений",
+                                        &error,
+                                    );
+                                }
+                            }
+                        }
+                        None
+                    }
+                    crate::tray::TrayCommand::OpenReleases => {
+                        crate::tray::shell_open(std::path::Path::new(
+                            crate::update_check::RELEASES_PAGE,
+                        ));
+                        None
+                    }
                     crate::tray::TrayCommand::ShowStatus => {
                         let body = self.tray_tooltip.clone();
                         if let Some(tray) = self.tray.as_mut() {
@@ -387,7 +432,7 @@ impl TerminalPanel {
                         None
                     }
                     crate::tray::TrayCommand::Help => {
-                        let body = "Меню иконки Pupue: пауза, триггер, следующая кнопка-гейт, диагностический отчёт, config.json, папка отчётов, flash.log, support bundle, прошивка и закрытие. Пункт «Закрыть Pupue» отправляет STOP плате, закрывает HID и удаляет иконку. Состояние — во всплывающей подсказке.";
+                        let body = "Меню иконки Pupue: пауза, триггер, следующая кнопка-гейт, диагностический отчёт, config.json, папка отчётов, flash.log, support bundle, прошивка, проверка обновлений, GitHub Releases и закрытие. Пункт «Закрыть Pupue» отправляет STOP плате, закрывает HID и удаляет иконку. Состояние — во всплывающей подсказке.";
                         if let Some(tray) = self.tray.as_mut() {
                             tray.notify("Pupue — как пользоваться", body);
                         }

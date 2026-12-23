@@ -47,6 +47,7 @@ pub mod terminal_panel;
 pub mod tray;
 pub mod trend;
 pub mod ui;
+pub mod update_check;
 pub mod win_hid;
 pub mod wintimer;
 pub mod winusb;

@@ -29,6 +29,18 @@ pub fn menu_is_open() -> bool {
     MENU_OPEN.load(Ordering::SeqCst)
 }
 
+/// True while a tray command performs a short blocking network request (update
+/// check); the watchdog must not treat that as a stalled main loop.
+static UI_BLOCKED: AtomicBool = AtomicBool::new(false);
+
+pub fn ui_is_blocked() -> bool {
+    UI_BLOCKED.load(Ordering::SeqCst)
+}
+
+pub fn set_ui_blocked(value: bool) {
+    UI_BLOCKED.store(value, Ordering::SeqCst);
+}
+
 const TRAY_CALLBACK: u32 = WM_APP + 41;
 /// Notification-area click event saved by the window procedure. Handled in
 /// WndProc (not only via PeekMessage) because the shell may deliver the
@@ -64,6 +76,8 @@ const ID_EXIT: u32 = 109;
 const ID_STATUS: u32 = 110;
 const ID_FLASH_LOG: u32 = 111;
 const ID_SUPPORT_BUNDLE: u32 = 112;
+const ID_CHECK_UPDATES: u32 = 113;
+const ID_OPEN_RELEASES: u32 = 114;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
@@ -78,6 +92,8 @@ pub enum TrayCommand {
     OpenReports,
     OpenFlashLog,
     SupportBundle,
+    CheckUpdates,
+    OpenReleases,
     ShowStatus,
 }
 
@@ -346,6 +362,8 @@ impl Tray {
         Self::append(menu, MF_SEPARATOR, 0, "");
         Self::append(menu, MF_STRING, ID_STATUS, "Показать состояние");
         Self::append(menu, MF_STRING, ID_HELP, "Как пользоваться");
+        Self::append(menu, MF_STRING, ID_CHECK_UPDATES, "Проверить обновления");
+        Self::append(menu, MF_STRING, ID_OPEN_RELEASES, "Открыть GitHub Releases");
         Self::append(menu, MF_SEPARATOR, 0, "");
         Self::append(menu, MF_STRING, ID_EXIT, "Закрыть Pupue (STOP и выход)");
 
@@ -378,6 +396,8 @@ impl Tray {
             ID_FLASH => Some(TrayCommand::Flash),
             ID_STATUS => Some(TrayCommand::ShowStatus),
             ID_HELP => Some(TrayCommand::Help),
+            ID_CHECK_UPDATES => Some(TrayCommand::CheckUpdates),
+            ID_OPEN_RELEASES => Some(TrayCommand::OpenReleases),
             ID_EXIT => Some(TrayCommand::Exit),
             _ => None,
         }
