@@ -5,7 +5,7 @@
 #![cfg(windows)]
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -17,7 +17,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, PeekMessageW, PostMessageW,
     RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage, UnregisterClassW, HMENU,
-    WM_APP, WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+    WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
 };
 
 /// True while the modal tray context menu is open. The main loop is inside
@@ -30,6 +30,13 @@ pub fn menu_is_open() -> bool {
 }
 
 const TRAY_CALLBACK: u32 = WM_APP + 41;
+/// Notification-area click event saved by the window procedure. Handled in
+/// WndProc (not only via PeekMessage) because the shell may deliver the
+/// callback with SendNotifyMessage; the modal menu is opened by poll() next.
+static TRAY_EVENT: AtomicU32 = AtomicU32::new(0);
+const WM_LBUTTONUP_EVENT: u32 = WM_LBUTTONUP;
+const NIN_SELECT: u32 = 0x0400;
+const NIN_KEYSELECT: u32 = 0x0401;
 const TRAY_ID: u32 = 1;
 const CLASS_NAME: &str = "PupueTrayWindow";
 
@@ -88,6 +95,21 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if msg == TRAY_CALLBACK {
+        let event = (lparam & 0xFFFF) as u32;
+        if matches!(
+            event,
+            WM_RBUTTONUP
+                | WM_CONTEXTMENU
+                | WM_LBUTTONUP_EVENT
+                | WM_LBUTTONDBLCLK
+                | NIN_SELECT
+                | NIN_KEYSELECT
+        ) {
+            TRAY_EVENT.store(event, Ordering::SeqCst);
+        }
+        return 0;
+    }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
@@ -227,23 +249,27 @@ impl Tray {
     pub fn poll(&mut self) -> Option<TrayCommand> {
         unsafe {
             let mut msg: windows_sys::Win32::UI::WindowsAndMessaging::MSG = std::mem::zeroed();
-            let mut command: Option<TrayCommand> = None;
+            // Dispatch every message, including TRAY_CALLBACK: the window
+            // procedure records the click event. This works for both
+            // PostMessage and SendNotifyMessage delivery from the shell.
             while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, 1) != 0 {
-                if msg.message == TRAY_CALLBACK {
-                    let event = (msg.lParam & 0xFFFF) as u32;
-                    if event == WM_RBUTTONUP || event == WM_CONTEXTMENU || event == WM_LBUTTONUP {
-                        command = self.show_menu();
-                        if command.is_some() {
-                            break;
-                        }
-                    }
-                } else {
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
             }
-            command
         }
+        let event = TRAY_EVENT.swap(0, Ordering::SeqCst);
+        if matches!(
+            event,
+            WM_RBUTTONUP
+                | WM_CONTEXTMENU
+                | WM_LBUTTONUP_EVENT
+                | WM_LBUTTONDBLCLK
+                | NIN_SELECT
+                | NIN_KEYSELECT
+        ) {
+            return unsafe { self.show_menu() };
+        }
+        None
     }
 
     unsafe fn append(menu: HMENU, flags: u32, id: u32, label: &str) {
