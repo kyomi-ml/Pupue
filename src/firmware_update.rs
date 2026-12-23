@@ -1370,6 +1370,138 @@ pub fn run_wizard(cfg: Option<&Config>, rollback: Option<&Path>) -> i32 {
     }
 }
 
+/// Tray-driven firmware update: no console prompts. Progress goes through
+/// notification-area balloons; the user's only manual step is pressing RESET
+/// on the board when asked. The caller must have stopped/closes the HID link
+/// and the tray icon must still be alive.
+pub fn run_wizard_tray(cfg: &Config) -> i32 {
+    let _ = ensure_embedded_bundle();
+    let notify = |title: &str, body: &str, level: &str| {
+        let _ = crate::tray::notify_global(title, body, level);
+    };
+    let temp = match tempfile::tempdir() {
+        Ok(dir) => dir,
+        Err(error) => {
+            notify("Pupue — ошибка прошивки", &error.to_string(), "ERROR");
+            std::thread::sleep(Duration::from_secs(5));
+            return EXIT_FAIL;
+        }
+    };
+    let stage = temp.path();
+    let mut programming = false;
+    let result: Result<String, FirmwareUpdateError> = (|| {
+        let bundled = stage_bundle(stage)?;
+        let (_current, current_id) = probe_current(Some(cfg));
+        if (cfg.vid(), cfg.pid()) != (bundled.usb_vid, bundled.usb_pid)
+            || cfg.auth_key() != DEFAULT_AUTH_KEY
+        {
+            notify(
+                "Pupue — внимание",
+                "Профиль отличается от встроенной прошивки (USB identity или auth_key). После прошивки клиент может не подключиться — проверьте config.json.",
+                "WARN",
+            );
+            std::thread::sleep(Duration::from_millis(1200));
+        }
+        if !scan_bootloaders()?.is_empty() {
+            return Err(FirmwareUpdateError::new(
+                "A Leonardo bootloader is already present. Let it exit before starting the wizard again.",
+            ));
+        }
+        notify(
+            "Pupue — прошивка Leonardo",
+            "Подготовка завершена. Нажмите RESET на плате и держите USB подключённым. Жду до 35 секунд…",
+            "INFO",
+        );
+        let target = wait_for_bootloader(None)?;
+        let port = target.port.clone().unwrap_or_default();
+        if port.is_empty() {
+            return Err(FirmwareUpdateError::new(
+                "The bootloader appeared without a COM port.",
+            ));
+        }
+        let (previous, observed_id) = read_previous(stage, &port)?;
+        if current_id
+            .as_deref()
+            .is_some_and(|expected| Some(expected) != observed_id.as_deref())
+        {
+            return Err(FirmwareUpdateError::new(
+                "The bootloader board identifier does not match. No PC-side write was started.",
+            ));
+        }
+        if previous.iter().all(|b| *b == 0xff) {
+            // Fresh board: no application to back up.
+        } else {
+            let original = Backup {
+                target: target.clone(),
+                image: previous,
+                application: _current.clone(),
+                board_id: observed_id.clone(),
+            };
+            let saved = save_backup(&original)?;
+            let verified = load_backup(&saved)?;
+            if verified != original {
+                return Err(FirmwareUpdateError::new(
+                    "The saved backup could not be verified. No PC-side write was started.",
+                ));
+            }
+        }
+        let image = decode_application_hex(
+            &fs::read(stage.join("leonardo.hex"))
+                .map_err(|e| FirmwareUpdateError::new(e.to_string()))?,
+        )?;
+        fs::write(stage.join("leonardo.hex"), encode_application_hex(&image))
+            .map_err(|e| FirmwareUpdateError::new(e.to_string()))?;
+        notify(
+            "Pupue — прошивка Leonardo",
+            &format!(
+                "Bootloader {port} подтверждён, бэкап сохранён. Нажмите RESET на той же плате ещё раз — жду до 35 секунд…"
+            ),
+            "INFO",
+        );
+        wait_for_restart(&target)?;
+        programming = true;
+        run_avrdude(stage, &port, observed_id.as_deref())?;
+        let profile = bundled_profile();
+        if (profile.vid(), profile.pid()) == (bundled.usb_vid, bundled.usb_pid)
+            && (bundled.firmware, bundled.protocol)
+                == (
+                    Some(crate::codec::FIRMWARE_VERSION),
+                    Some(crate::codec::PROTO_VERSION),
+                )
+        {
+            let _ = verify_restart(&profile, observed_id.as_deref(), &bundled)?;
+        }
+        Ok(port)
+    })();
+    match result {
+        Ok(port) => {
+            notify(
+                "Pupue — прошивка завершена",
+                &format!(
+                    "Прошивка записана и проверена на {port}. Запустите Pupue заново: иконка в трее сейчас закроется."
+                ),
+                "INFO",
+            );
+            std::thread::sleep(Duration::from_secs(5));
+            EXIT_OK
+        }
+        Err(error) => {
+            let prefix = if programming {
+                "Ошибка после начала записи. "
+            } else {
+                ""
+            };
+            notify(
+                "Pupue — ошибка прошивки",
+                &format!("{prefix}{error}"),
+                "ERROR",
+            );
+            std::thread::sleep(Duration::from_secs(8));
+            EXIT_FAIL
+        }
+    }
+}
+
 /// Assign a stable, project-owned identifier to a supported Pupue board.
 pub fn register_board() -> i32 {
     let link = RawHidLink::new(&bundled_profile());

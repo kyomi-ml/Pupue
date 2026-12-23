@@ -5,7 +5,7 @@
 #![cfg(windows)]
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -34,6 +34,9 @@ const TRAY_CALLBACK: u32 = WM_APP + 41;
 /// WndProc (not only via PeekMessage) because the shell may deliver the
 /// callback with SendNotifyMessage; the modal menu is opened by poll() next.
 static TRAY_EVENT: AtomicU32 = AtomicU32::new(0);
+/// Active tray window handle for notifications emitted while the runner is
+/// blocked in the firmware wizard (no Tray reference is available there).
+static ACTIVE_TRAY: AtomicIsize = AtomicIsize::new(0);
 const WM_LBUTTONUP_EVENT: u32 = WM_LBUTTONUP;
 const NIN_SELECT: u32 = 0x0400;
 const NIN_KEYSELECT: u32 = 0x0401;
@@ -191,6 +194,7 @@ impl Tray {
             return Err("Shell_NotifyIconW(NIM_ADD) failed".into());
         }
         self.installed = true;
+        ACTIVE_TRAY.store(self.hwnd as isize, Ordering::SeqCst);
         Ok(())
     }
 
@@ -267,7 +271,10 @@ impl Tray {
                 | NIN_SELECT
                 | NIN_KEYSELECT
         ) {
-            return unsafe { self.show_menu() };
+            let command = unsafe { self.show_menu() };
+            // Clicks that landed inside the modal menu must not reopen it later.
+            TRAY_EVENT.store(0, Ordering::SeqCst);
+            return command;
         }
         None
     }
@@ -343,11 +350,45 @@ impl Drop for Tray {
                 let data = self.notify_data(0);
                 Shell_NotifyIconW(NIM_DELETE, &data);
             }
+            let _ = ACTIVE_TRAY.compare_exchange(
+                self.hwnd as isize,
+                0,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
             DestroyWindow(self.hwnd);
             let class = wide(CLASS_NAME);
             UnregisterClassW(class.as_ptr(), GetModuleHandleW(std::ptr::null()));
         }
     }
+}
+
+/// Show a balloon notification on the currently active tray icon. Used by the
+/// tray-driven firmware wizard while the runner loop is blocked. No-op if no
+/// tray icon is installed.
+pub fn notify_global(title: &str, body: &str, level: &str) -> bool {
+    let raw = ACTIVE_TRAY.load(Ordering::SeqCst);
+    if raw == 0 {
+        return false;
+    }
+    let hwnd = raw as HWND;
+    let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
+    data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    data.hWnd = hwnd;
+    data.uID = TRAY_ID;
+    data.uFlags = NIF_INFO;
+    data.uCallbackMessage = TRAY_CALLBACK;
+    copy_wide(&mut data.szInfoTitle, title);
+    copy_wide(
+        &mut data.szInfo,
+        &body.chars().take(240).collect::<String>(),
+    );
+    data.dwInfoFlags = match level {
+        "ERROR" => NIIF_ERROR,
+        "WARN" => NIIF_WARNING,
+        _ => NIIF_INFO,
+    };
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) != 0 }
 }
 
 /// Open a local file or folder in the shell's default handler. Used by tray

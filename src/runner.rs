@@ -1306,6 +1306,26 @@ impl<'a> Runner<'a> {
         }
     }
 
+    /// Shared by the tray/menu Flash entry points. With a console wizard this
+    /// used to require a running board; the tray wizard can also rescue a
+    /// board that is already in bootloader/startup-failed state.
+    fn request_flash(&mut self) {
+        let bundle = firmware_update::bundle_status();
+        if !bundle.is_verified() {
+            self.log("WARN", format!("Прошивка недоступна: {}", bundle.summary()));
+        } else if self.allow_flash {
+            self.flash_requested = true;
+            self.session.running = false;
+            self.panel
+                .push_log("Открываю мастер прошивки Leonardo.", "INFO");
+        } else {
+            self.log(
+                "WARN",
+                "Мастер прошивки недоступен для ограниченного профиля или режима наблюдения.",
+            );
+        }
+    }
+
     fn handle_key(&mut self, key: KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
@@ -1371,17 +1391,7 @@ impl<'a> Runner<'a> {
                 self.save_report(now)
             }
             KeyCode::Char('f') | KeyCode::Char('F') | KeyCode::Char('а') | KeyCode::Char('А') => {
-                let bundle = firmware_update::bundle_status();
-                if !bundle.is_verified() {
-                    self.log("WARN", format!("Прошивка недоступна: {}", bundle.summary()));
-                } else if self.allow_flash {
-                    self.flash_requested = true;
-                    self.session.running = false;
-                    self.panel
-                        .push_log("Открываю мастер прошивки Leonardo.", "INFO");
-                } else {
-                    self.log("WARN", "Мастер прошивки недоступен для ограниченного профиля или режима наблюдения.");
-                }
+                self.request_flash();
             }
             KeyCode::Char('q') | KeyCode::Char('Q') | KeyCode::Char('й') | KeyCode::Char('Й') => {
                 self.session.running = false;
@@ -1675,6 +1685,20 @@ impl<'a> Runner<'a> {
                         && matches!(key.code, KeyCode::Char('r') | KeyCode::Char('R'))
                     {
                         self.retry_startup();
+                    }
+                    if key.modifiers.is_empty()
+                        && matches!(
+                            key.code,
+                            KeyCode::Char('f')
+                                | KeyCode::Char('F')
+                                | KeyCode::Char('а')
+                                | KeyCode::Char('А')
+                        )
+                    {
+                        self.request_flash();
+                        if self.flash_requested {
+                            break;
+                        }
                     }
                 }
                 let _ = self.render();
@@ -2078,6 +2102,14 @@ pub fn run_simple(
     let last_error = runner.last_error.clone();
 
     runner.cleanup();
+
+    // Tray mode: keep the icon alive during the notification-driven wizard.
+    // run_wizard() expects a console, so it must not be used for tray clicks.
+    if flash_requested && was_tray {
+        let code = firmware_update::run_wizard_tray(&*runner.cfg);
+        runner.panel.close();
+        return code;
+    }
     runner.panel.close();
 
     if flash_requested {
