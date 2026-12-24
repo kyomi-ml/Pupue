@@ -9,7 +9,7 @@ Measured on the development Windows 11 x64 machine with MSVC release build (LTO,
 | `--dry-run --seconds 2` with 144 FPS config | 60 frames, ~30 FPS passive, capture p50 ~3.9 ms / p95 ~7.8 ms / p99 ~8.4 ms |
 | Normal 2 s armed run on the board (before final field hardening) | 203 frames, ~101 FPS effective, p50 frame gap ~7.4 ms, p95 ~14.6 ms |
 | Firmware bundle | 27,846 B flash / 1,125 B static RAM (out of 28,672 / 2,560) |
-| Release exe | 17,459,200 bytes — ≈17.5 MB / 16.7 MiB, single file |
+| Release exe | 19,043,328 bytes — ≈18.2 MiB / 19.0 MB, single file |
 
 ## How to measure
 

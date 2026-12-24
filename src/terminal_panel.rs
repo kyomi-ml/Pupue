@@ -364,6 +364,7 @@ impl TerminalPanel {
                         let profile = self.tray_config_path.clone();
                         match crate::doctor::write_support_bundle(&profile) {
                             Ok(path) => {
+                                crate::sounds::play(crate::sounds::Sound::Success);
                                 if let Some(tray) = self.tray.as_mut() {
                                     tray.notify(
                                         "Pupue — support bundle",
@@ -385,6 +386,7 @@ impl TerminalPanel {
                         crate::tray::set_ui_blocked(false);
                         match outcome {
                             Ok(Some(release)) => {
+                                crate::sounds::play(crate::sounds::Sound::UpdateReady);
                                 if let Some(tray) = self.tray.as_mut() {
                                     tray.notify(
                                         "Pupue — доступно обновление",
@@ -418,6 +420,7 @@ impl TerminalPanel {
                         }
                         None
                     }
+                    crate::tray::TrayCommand::ToggleSound => Some('m'),
                     crate::tray::TrayCommand::OpenReleases => {
                         crate::tray::shell_open(std::path::Path::new(
                             crate::update_check::RELEASES_PAGE,
@@ -459,6 +462,7 @@ impl TerminalPanel {
 
     pub fn close(&mut self) {
         if let Some(tray) = self.tray.take() {
+            crate::sounds::play_sync(crate::sounds::Sound::AppClose);
             drop(tray);
             self.active = false;
             return;

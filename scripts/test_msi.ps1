@@ -35,7 +35,11 @@ try {
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($startMenuLink)
     $exe = Join-Path $install 'pupue.exe'
-    if ($shortcut.TargetPath -ine $exe) { throw "Start Menu shortcut targets $($shortcut.TargetPath), expected $exe" }
+    if (-not (Test-Path -LiteralPath $shortcut.TargetPath -PathType Leaf)) { throw "Start Menu shortcut target is missing: $($shortcut.TargetPath)" }
+    # Windows may store the shortcut target with the long 8.3 spelling while $install uses the short spelling (RUNNER~1); compare the actual file instead of raw path text.
+    $shortcutHash = (Get-FileHash -LiteralPath $shortcut.TargetPath -Algorithm SHA256).Hash
+    $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    if ($shortcutHash -ne $exeHash) { throw "Start Menu shortcut targets a different file: $($shortcut.TargetPath)" }
     $v = Start-Process -FilePath $exe -ArgumentList '--version' -PassThru -Wait -RedirectStandardOutput $versionOut
     if ($v.ExitCode -ne 0) { throw "Installed pupue.exe --version failed with exit code $($v.ExitCode)" }
     if (((Get-Content -LiteralPath $versionOut -Raw).Trim()) -notmatch '^Pupue\s+\d+\.\d+\.\d+') { throw 'Installed pupue.exe reported an unexpected version string.' }

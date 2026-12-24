@@ -43,6 +43,7 @@ pub mod runner;
 pub mod safeio;
 pub mod screen;
 pub mod simple;
+pub mod sounds;
 pub mod terminal_panel;
 pub mod tray;
 pub mod trend;

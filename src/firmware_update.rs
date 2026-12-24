@@ -1517,6 +1517,7 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
                 ),
                 "INFO",
             );
+            crate::sounds::play(crate::sounds::Sound::Success);
             std::thread::sleep(Duration::from_secs(5));
             EXIT_OK
         }

@@ -15,9 +15,10 @@ The Windows application and firmware work as one product: Windows handles screen
 ## Status
 
 - Core covered by tests: protocol, config and v2/v3/v4 seals, DPAPI, profiles and history, detector, GDI capture, Win32 HID, diagnostics, reports, mouse benchmarks, Hardware Lab, power diagnostics, firmware formats, recovery and restore points.
-- `cargo test --all-targets` — **225 tests** (220 unit + 5 CLI integration), all passing; `cargo check --all-targets` clean; `cargo clippy --all-targets -- -D warnings` clean.
-- **One exe:** `dist/pupue.exe` (≈17.5 MB, x64 Windows), self-contained. It embeds the default profile and the verified firmware bundle; `dist/` also contains metadata (`pupue.release.json` with an Ed25519 signature, `pupue.exe.sha256`, `pupue.sbom.json`), the MSI, the portable ZIP and their `.sha256` files. A single `pupue.exe` still works, but the MSI is recommended for normal users.
-- **Tray-only UI:** no TUI and no application window. The tray menu has Pause/Resume, Trigger, Next gate, Diagnostics report, Open config.json, Open reports, Open flash.log, Build support bundle, Firmware Leonardo, Show status, How to use, Check for updates, Open GitHub Releases and Close; state is shown in the tooltip and balloon notifications. Everything else is available through CLI flags. The first launch shows a one-time onboarding balloon (marker `%LOCALAPPDATA%\Pupue\onboarding-v1`).
+- `cargo test --all-targets` — **226 tests** (221 unit + 5 CLI integration), all passing; `cargo check --all-targets` clean; `cargo clippy --all-targets -- -D warnings` clean.
+- **One exe:** `dist/pupue.exe` (≈18.2 MiB, x64 Windows), self-contained. It embeds the default profile and the verified firmware bundle; `dist/` also contains metadata (`pupue.release.json` with an Ed25519 signature, `pupue.exe.sha256`, `pupue.sbom.json`), the MSI, the portable ZIP and their `.sha256` files. A single `pupue.exe` still works, but the MSI is recommended for normal users.
+- **Tray-only UI:** no TUI and no application window. The tray menu has Pause/Resume, Trigger, Next gate, Diagnostics report, Open config.json, Open reports, Open flash.log, Build support bundle, Firmware Leonardo, Show status, How to use, Check for updates, Open GitHub Releases, Sounds on/off and Close; state is shown in the tooltip and balloon notifications. Everything else is available through CLI flags. The first launch shows a one-time onboarding balloon (marker `%LOCALAPPDATA%\Pupue\onboarding-v1`).
+- **Event Horizon sounds:** 14 embedded WAV clips for start/close, tray menu, pause/resume, trigger on/off, success/warning/error, update available and the sound toggle. Disable via tray **Sounds on/off** or `"sound_enabled": false` in `config.json`; mapping — [SOUNDS.md](docs/engineering/SOUNDS.md).
 - Architecture and project state: [ARCHITECTURE.md](docs/engineering/ARCHITECTURE.md), [STATUS.md](docs/engineering/STATUS.md).
 - Independent audit and prioritised improvements: [IMPROVEMENTS.md](docs/engineering/IMPROVEMENTS.md).
 - Research and audit inputs: [analysis-core.md](docs/engineering/analysis-core.md), [analysis-runtime-ui.md](docs/engineering/analysis-runtime-ui.md), [analysis-ops.md](docs/engineering/analysis-ops.md).
@@ -57,7 +58,7 @@ The scripts are [install.ps1](scripts/install.ps1), [install.cmd](scripts/instal
 ## Quick start
 
 1. Run `pupue.exe`; it creates `%LOCALAPPDATA%\Pupue\config.json` from the embedded default and lives in the notification area. The first launch shows a one-time onboarding balloon and writes `%LOCALAPPDATA%\Pupue\onboarding-v1`; the balloon is not shown again. Pin the icon under Windows 11’s `^` overflow if needed.
-2. Right-click the tray icon: the dark menu (uxtheme) has Pause/Resume, Trigger, Next gate, Diagnostics report, Open config, Open reports, Open `flash.log`, Build support bundle, Firmware, Show status, How to use and Close.
+2. Right-click the tray icon: the dark menu (uxtheme) has Pause/Resume, Trigger, Next gate, Diagnostics report, Open config, Open reports, Open `flash.log`, Build support bundle, Firmware, Show status, How to use, Check for updates, Open GitHub Releases, Sounds on/off and Close.
 3. Edit `config.json` for anything not in the menu. **Changes are picked up after a restart; live config reload is not implemented.**
 4. Firmware: `--flash` in a terminal starts the console wizard; from the tray the same wizard uses balloon notifications and no console input. Wait for the physical RESET prompts (up to 90 s each): the first enters Caterina, the second confirms the bootloader has disappeared and reappeared; if the board is already in the bootloader, a second RESET is not needed. AVRDUDE is bundled; the wizard verifies the board afterwards and writes `%LOCALAPPDATA%\Pupue\flash.log`. On error the tray stays alive to retry or close. Success shows a notification and closes the app.
 5. Optional: `--register-board` stores a stable board ID; `--rollback-firmware BACKUP` restores a saved backup.
@@ -134,7 +135,7 @@ For a local machine where MSVC is not on PATH, `scripts\cargo.ps1` loads VS Buil
 
 ## What is verified
 
-- 225 automated tests (220 unit + 5 CLI), `cargo check --all-targets`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, release build.
+- 226 automated tests (221 unit + 5 CLI), `cargo check --all-targets`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, release build.
 - Release `--selftest --deep` on a fresh `PUPUE_DATA_DIR`: embedded config seeds, firmware bundle verifies, DPAPI round-trip, Ed25519 release manifest, SHA-256 of exe.
 - A real field flash on 2026-12-23 over COM11 completed: backup saved, AVRDUDE wrote the bundle, `verify_restart` passed, and a live HID probe reported proto 5, firmware 7, build 26969, `ee_version=3`, `eeprom_ok=true`, flash 27,846 B / static RAM 1,125 B. `board_id` is optional and was not registered in that test.
 - Not re-verified: hardware benchmarks and restore points against a real signature. Hardware behaviour still needs a matrix across Windows versions, DPI and monitor setups before broad deployment; see [SUPPORT.md](SUPPORT.md) and [STATUS.md](docs/engineering/STATUS.md) for the honest checklist.

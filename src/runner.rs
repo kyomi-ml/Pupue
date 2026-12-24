@@ -882,7 +882,10 @@ impl<'a> Runner<'a> {
             .map(|(at, text)| ((now - *at).max(0.0), text.clone()))
             .collect();
         match diagnostics::save_report(&snapshot, &summary, &events) {
-            Ok(path) => self.log("INFO", format!("Отчёт сохранён: {}", path.display())),
+            Ok(path) => {
+                self.log("INFO", format!("Отчёт сохранён: {}", path.display()));
+                crate::sounds::play(crate::sounds::Sound::Success);
+            }
             Err(error) => self.log("WARN", format!("Не удалось сохранить отчёт: {error}")),
         }
     }
@@ -1403,6 +1406,9 @@ impl<'a> Runner<'a> {
                     self.save_report(now);
                 }
             }
+            KeyCode::Char('m') | KeyCode::Char('M') | KeyCode::Char('ь') | KeyCode::Char('Ь') => {
+                self.toggle_sound();
+            }
             _ => {}
         }
     }
@@ -1501,6 +1507,46 @@ impl<'a> Runner<'a> {
             self.tracker_reset();
             self.log("INFO", "Цветовой триггер выключен.");
         }
+        crate::sounds::play(if on {
+            crate::sounds::Sound::TriggerOn
+        } else {
+            crate::sounds::Sound::TriggerOff
+        });
+    }
+
+    fn toggle_sound(&mut self) {
+        let next = !self.cfg.get_bool("sound_enabled").unwrap_or(true);
+        if next {
+            crate::sounds::set_enabled(true);
+            crate::sounds::play(crate::sounds::Sound::Unmute);
+        } else {
+            crate::sounds::play(crate::sounds::Sound::Mute);
+            crate::sounds::set_enabled(false);
+        }
+        self.cfg.set("sound_enabled", json!(next));
+        if let Err(error) = self.cfg.save() {
+            self.log(
+                "WARN",
+                format!("Не удалось сохранить настройку звука: {error}"),
+            );
+        }
+        self.log(
+            "INFO",
+            if next {
+                "Звуки включены."
+            } else {
+                "Звуки выключены."
+            },
+        );
+        crate::tray::notify_global(
+            "Pupue — звуки",
+            if next {
+                "Звуки включены."
+            } else {
+                "Звуки выключены."
+            },
+            "INFO",
+        );
     }
 
     fn toggle_pause(&mut self, now: f64) {
@@ -1548,6 +1594,11 @@ impl<'a> Runner<'a> {
             self.tracker_reset();
             self.reset_capture_pacing(now);
         }
+        crate::sounds::play(if self.session.paused {
+            crate::sounds::Sound::Pause
+        } else {
+            crate::sounds::Sound::Resume
+        });
     }
 }
 
@@ -1969,6 +2020,10 @@ pub fn run_simple(
     } else {
         TerminalPanel::open_headless()
     };
+    crate::sounds::set_enabled(cfg.get_bool("sound_enabled").unwrap_or(true));
+    if panel.is_tray() {
+        crate::sounds::play(crate::sounds::Sound::AppOpen);
+    }
     for warning in warnings {
         panel.push_log(format!("Config: {warning}"), "WARN");
         if !panel.is_interactive() {

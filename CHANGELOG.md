@@ -14,8 +14,9 @@ All notable changes to Pupue are documented here. Format follows [Keep a Changel
 - `--selftest --deep`, `--doctor --json`, `--board-status` (read-only handshake/SELFTEST/STATS probe), `--support-bundle` (now including sanitized tails of `flash.log` and `crash.log`), `--flash` preflight with explicit bundle state.
 - One-time first-launch onboarding balloon (local `onboarding-v1` marker); a panic handler appends a timestamp and backtrace to `%LOCALAPPDATA%\Pupue\crash.log` before the process exits.
 - Explicit read-only update check: tray «Проверить обновления», «Открыть GitHub Releases» and `--check-release` (GitHub Releases API; no background polling, no download, no install).
+- Event Horizon UI sounds (14 embedded WAV clips: app start/close, tray menu, pause/resume, trigger on/off, success/warning/error, update-ready, mute/unmute), with immediate tray toggle «Звуки: вкл / выкл» and persisted `sound_enabled` config field. Mapping and disabling are documented in `docs/engineering/SOUNDS.md`.
 - Firmware: EEPROM v3 with pause percentage, nonce commit after PONG, TTL-safe colour refresh, unpin trust fix, hard hold-interval clamp, accepted/refused counters.
-- 225 automated tests (220 unit + 5 CLI), CI, GitHub issue/PR templates, security policy, privacy policy, contributing guide, support/performance docs, code of conduct and English README.
+- 226 automated tests (221 unit + 5 CLI), CI, GitHub issue/PR templates, security policy, privacy policy, contributing guide, support/performance docs, code of conduct and English README.
 
 ### Changed
 - The Windows host is written in Rust; the board firmware is C++ (ATmega32U4, Arduino AVR core, USB Host Shield 2.0).

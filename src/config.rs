@@ -68,8 +68,9 @@ pub const RETIRED_KEYS: [&str; 33] = [
 
 pub const INTERNAL_KEYS: [&str; 2] = ["config_seal", "schema_version"];
 
-pub const BOOL_KEYS: [&str; 15] = [
+pub const BOOL_KEYS: [&str; 16] = [
     "always_enabled",
+    "sound_enabled",
     "noise_enabled",
     "dry_run",
     "board_trigger",
@@ -154,6 +155,7 @@ pub static DEFAULTS: LazyLock<Map<String, Value>> = LazyLock::new(|| {
         "capture_fps": DEFAULT_CAPTURE_FPS,
         "profile_name": "",
         "watchdog_enabled": true,
+        "sound_enabled": true,
         "watchdog_timeout_ms": 5000,
         "log_json": false,
         "ui_shimmer": true,

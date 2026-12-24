@@ -78,6 +78,7 @@ const ID_FLASH_LOG: u32 = 111;
 const ID_SUPPORT_BUNDLE: u32 = 112;
 const ID_CHECK_UPDATES: u32 = 113;
 const ID_OPEN_RELEASES: u32 = 114;
+const ID_SOUND_TOGGLE: u32 = 115;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
@@ -94,6 +95,7 @@ pub enum TrayCommand {
     SupportBundle,
     CheckUpdates,
     OpenReleases,
+    ToggleSound,
     ShowStatus,
 }
 
@@ -285,6 +287,11 @@ impl Tray {
         if !self.installed {
             return;
         }
+        match level {
+            "ERROR" => crate::sounds::play(crate::sounds::Sound::Error),
+            "WARN" => crate::sounds::play(crate::sounds::Sound::Warning),
+            _ => {}
+        }
         let mut data = self.notify_data(NIF_INFO);
         copy_wide(&mut data.szInfoTitle, title);
         copy_wide(
@@ -364,6 +371,12 @@ impl Tray {
         Self::append(menu, MF_STRING, ID_HELP, "Как пользоваться");
         Self::append(menu, MF_STRING, ID_CHECK_UPDATES, "Проверить обновления");
         Self::append(menu, MF_STRING, ID_OPEN_RELEASES, "Открыть GitHub Releases");
+        let sound_flags = if crate::sounds::is_enabled() {
+            MF_STRING | windows_sys::Win32::UI::WindowsAndMessaging::MF_CHECKED
+        } else {
+            MF_STRING
+        };
+        Self::append(menu, sound_flags, ID_SOUND_TOGGLE, "Звуки: вкл / выкл");
         Self::append(menu, MF_SEPARATOR, 0, "");
         Self::append(menu, MF_STRING, ID_EXIT, "Закрыть Pupue (STOP и выход)");
 
@@ -372,6 +385,7 @@ impl Tray {
         GetCursorPos(&mut point);
         SetForegroundWindow(self.hwnd);
         MENU_OPEN.store(true, Ordering::SeqCst);
+        crate::sounds::play(crate::sounds::Sound::MenuOpen);
         let selected = TrackPopupMenu(
             menu,
             TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
@@ -382,6 +396,7 @@ impl Tray {
             std::ptr::null(),
         ) as u32;
         MENU_OPEN.store(false, Ordering::SeqCst);
+        crate::sounds::play(crate::sounds::Sound::MenuClose);
         DestroyMenu(menu);
         PostMessageW(self.hwnd, WM_NULL, 0, 0);
         match selected {
@@ -398,6 +413,7 @@ impl Tray {
             ID_HELP => Some(TrayCommand::Help),
             ID_CHECK_UPDATES => Some(TrayCommand::CheckUpdates),
             ID_OPEN_RELEASES => Some(TrayCommand::OpenReleases),
+            ID_SOUND_TOGGLE => Some(TrayCommand::ToggleSound),
             ID_EXIT => Some(TrayCommand::Exit),
             _ => None,
         }
@@ -431,6 +447,11 @@ pub fn notify_global(title: &str, body: &str, level: &str) -> bool {
     let raw = ACTIVE_TRAY.load(Ordering::SeqCst);
     if raw == 0 {
         return false;
+    }
+    match level {
+        "ERROR" => crate::sounds::play(crate::sounds::Sound::Error),
+        "WARN" => crate::sounds::play(crate::sounds::Sound::Warning),
+        _ => {}
     }
     let hwnd = raw as HWND;
     let mut data: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
