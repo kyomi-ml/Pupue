@@ -18,7 +18,7 @@ Pupue is local-first. It has **no telemetry, analytics, accounts, cloud service 
 | `%LOCALAPPDATA%\Pupue\restore-points\` | Optional local restore-point sets. |
 | `%LOCALAPPDATA%\Pupue\support\pupue-support-*\` | User-created support bundle; sanitized copies only. |
 | `%LOCALAPPDATA%\Programs\Pupue\` | Default program folder when installed with the MSI or `install.cmd`/`install.ps1`. Contains the exe, metadata, root docs and uninstall scripts. |
-| Start Menu / optional Desktop and Startup shortcuts, Windows Installer registration, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pupue` | Current-user shortcuts and the Settings → Apps entry written by the MSI, and by `install.ps1` (unless `-NoStartMenu`/`-NoRegistry` is used). |
+| Start Menu / optional Desktop and Startup shortcuts, Windows Installer registration, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pupue`, and optionally `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Pupue` when the tray Autostart toggle is enabled | Current-user shortcuts and the Settings → Apps entry written by the MSI, and by `install.ps1` (unless `-NoStartMenu`/`-NoRegistry` is used). |
 | `%LOCALAPPDATA%\Pupue\release-signing-key.hex` | Developer signing seed only, if the release builder stored one locally. **Users should never have this file; it is not part of a release.** |
 
 `--support-bundle` (also available from the tray menu) creates a folder containing doctor output, redacted config, latest session, recent reports, a `pupue.log` tail and sanitized tails of `flash.log` and `crash.log`. Review it before sharing; reports are aggregate diagnostics. No auth_key, board serial, or absolute user path is intentionally included.

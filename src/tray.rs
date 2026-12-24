@@ -79,6 +79,7 @@ const ID_SUPPORT_BUNDLE: u32 = 112;
 const ID_CHECK_UPDATES: u32 = 113;
 const ID_OPEN_RELEASES: u32 = 114;
 const ID_SOUND_TOGGLE: u32 = 115;
+const ID_AUTOSTART_TOGGLE: u32 = 116;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
@@ -96,6 +97,7 @@ pub enum TrayCommand {
     CheckUpdates,
     OpenReleases,
     ToggleSound,
+    ToggleAutostart,
     ShowStatus,
 }
 
@@ -377,6 +379,17 @@ impl Tray {
             MF_STRING
         };
         Self::append(menu, sound_flags, ID_SOUND_TOGGLE, "Звуки: вкл / выкл");
+        let autostart_flags = if crate::autostart::is_enabled() {
+            MF_STRING | windows_sys::Win32::UI::WindowsAndMessaging::MF_CHECKED
+        } else {
+            MF_STRING
+        };
+        Self::append(
+            menu,
+            autostart_flags,
+            ID_AUTOSTART_TOGGLE,
+            "Автозапуск: вкл / выкл",
+        );
         Self::append(menu, MF_SEPARATOR, 0, "");
         Self::append(menu, MF_STRING, ID_EXIT, "Закрыть Pupue (STOP и выход)");
 
@@ -414,6 +427,7 @@ impl Tray {
             ID_CHECK_UPDATES => Some(TrayCommand::CheckUpdates),
             ID_OPEN_RELEASES => Some(TrayCommand::OpenReleases),
             ID_SOUND_TOGGLE => Some(TrayCommand::ToggleSound),
+            ID_AUTOSTART_TOGGLE => Some(TrayCommand::ToggleAutostart),
             ID_EXIT => Some(TrayCommand::Exit),
             _ => None,
         }

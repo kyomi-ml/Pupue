@@ -12,6 +12,7 @@ Pupue is a small hardware-adjacent project; please include enough detail to repr
 
 ## Common issues
 
+- **Autostart:** toggle it in the tray menu («Автозапуск: вкл / выкл»); disabling removes both the Run entry and a Startup-folder shortcut. No registry editing is needed.
 - **No tray icon:** Windows 11 may hide it under the caret (^). Pin Pupue to the taskbar tray or enable "Other system tray icons". On first launch Pupue shows a one-time balloon explaining that it lives in the tray.
 - **Install or update (recommended):** download `pupue-4.0.0-windows-x64.msi` and `pupue-4.0.0-windows-x64.msi.sha256`, verify the hash, and run the MSI. Close Pupue from the tray beforehand; the MSI does not stop it. It is a per-user WiX MSI (no administrator rights), installs to `%LOCALAPPDATA%\Programs\Pupue`, creates `Start Menu\Programs\Pupue\Pupue.lnk` and a Settings → Apps entry. Optional features `DesktopShortcutFeature` / `AutostartFeature` can be selected with `msiexec ... ADDLOCAL=MainFeature,StartMenuShortcutFeature,DesktopShortcutFeature,AutostartFeature`.
 - **Install or update (portable ZIP):** download `pupue-4.0.0-windows-x64.zip`, extract it and run `install.cmd` (or `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1`). If Pupue is running, close it from the tray or pass `-Force`. There is no auto-update.

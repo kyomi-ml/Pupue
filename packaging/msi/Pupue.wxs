@@ -78,6 +78,13 @@
       <ComponentRef Id="AutostartComponent" />
     </Feature>
 
+    <CustomAction Id="RemovePupueRunValue" Directory="TARGETDIR"
+                  ExeCommand="reg.exe DELETE &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v Pupue /f"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RemovePupueRunValue" Before="RemoveFiles">REMOVE~=&quot;ALL&quot;</Custom>
+    </InstallExecuteSequence>
+
     <UIRef Id="WixUI_InstallDir" />
     <UIRef Id="WixUI_ErrorProgressText" />
     <Condition Message="Pupue requires a 64-bit Windows installation.">VersionNT64</Condition>

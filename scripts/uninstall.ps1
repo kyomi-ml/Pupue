@@ -43,6 +43,7 @@ Remove-PupueShortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'Pupu
 Remove-PupueShortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Pupue.lnk')
 Remove-PupueShortcut (Join-Path ([Environment]::GetFolderPath('Startup')) 'Pupue.lnk')
 Remove-Item -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pupue' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Pupue' -ErrorAction SilentlyContinue
 
 $files = @(
     'pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json',

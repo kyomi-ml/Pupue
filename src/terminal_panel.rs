@@ -421,6 +421,30 @@ impl TerminalPanel {
                         None
                     }
                     crate::tray::TrayCommand::ToggleSound => Some('m'),
+                    crate::tray::TrayCommand::ToggleAutostart => {
+                        let was = crate::autostart::is_enabled();
+                        match crate::autostart::set_enabled(!was) {
+                            Ok(()) => {
+                                crate::sounds::play(crate::sounds::Sound::Success);
+                                if let Some(tray) = self.tray.as_mut() {
+                                    tray.notify(
+                                        "Pupue — автозапуск",
+                                        if was {
+                                            "Автозапуск выключен."
+                                        } else {
+                                            "Автозапуск включён."
+                                        },
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                if let Some(tray) = self.tray.as_mut() {
+                                    tray.notify_level("ERROR", "Pupue — автозапуск", &error);
+                                }
+                            }
+                        }
+                        None
+                    }
                     crate::tray::TrayCommand::OpenReleases => {
                         crate::tray::shell_open(std::path::Path::new(
                             crate::update_check::RELEASES_PAGE,
@@ -435,7 +459,7 @@ impl TerminalPanel {
                         None
                     }
                     crate::tray::TrayCommand::Help => {
-                        let body = "Меню иконки Pupue: пауза, триггер, следующая кнопка-гейт, диагностический отчёт, config.json, папка отчётов, flash.log, support bundle, прошивка, проверка обновлений, GitHub Releases и закрытие. Пункт «Закрыть Pupue» отправляет STOP плате, закрывает HID и удаляет иконку. Состояние — во всплывающей подсказке.";
+                        let body = "Меню иконки Pupue: пауза, триггер, следующая кнопка-гейт, диагностический отчёт, config.json, папка отчётов, flash.log, support bundle, прошивка, проверка обновлений, GitHub Releases, звуки, автозапуск и закрытие. Пункт «Закрыть Pupue» отправляет STOP плате, закрывает HID и удаляет иконку. Состояние — во всплывающей подсказке.";
                         if let Some(tray) = self.tray.as_mut() {
                             tray.notify("Pupue — как пользоваться", body);
                         }
