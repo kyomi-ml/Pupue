@@ -19,8 +19,8 @@
 
 ## Как включить
 
-1. Прошейте новую прошивку v8 (`pupue.exe --flash` или трей → «Прошивка Leonardo…»). В прошивке появилась `CMD_AIM_MOVE` и `CAP_AIM_MOVE`.
-2. В `%LOCALAPPDATA%\Pupue\config.json` задайте `"aim_enabled": true` и при необходимости поправьте цвета/скорость (см. таблицу ниже).
+1. Запускайте **новый aim-билд** (в этой ветке: `dist\pupue.exe`, он пересобран из ветки), а не старый `dist\pupue.exe`/ярлык v4.0.0. Прошейте новую прошивку v8 (`pupue.exe --flash` или трей → «Прошивка Leonardo…»); для v8 нужны два RESET-а: сначала вход в bootloader, затем после подтверждения бэкапа — второй. В прошивке есть `CMD_AIM_MOVE` и `CAP_AIM_MOVE`.
+2. Включите aim безопасно: `pupue.exe --enable-aim` (сам выставит `aim_enabled=true` и пересчитает печать профиля). Отключить: `pupue.exe --disable-aim`. **Не редактируйте `aim_enabled` в `config.json` вручную** — у профиля есть печать `config_seal`, после ручной правки приложение уходит в capture-only и перестаёт работать с платой. Остальные aim-поля можно менять через JSON только вместе с последующим `pupue.exe --seal-config` (или сначала `--disable-aim`, правка, `--seal-config`).
 3. Запустите `pupue.exe` — трей-режим, окон нет. Удерживайте `aim_hold_keys` (по умолчанию `rmb`). `F2` переключает aim on/off; по умолчанию при старте aim on, если `aim_enabled=true`.
 4. Если `aim_enabled=true`, а плата на firmware v7 (без `CAP_AIM_MOVE`), запуск завершится ошибкой с подсказкой перепрошить `firmware/`. При `aim_enabled=false` старые v7-платы продолжают работать как раньше.
 

@@ -476,6 +476,29 @@ fn run() -> i32 {
                 }
             };
         }
+        if cli.enable_aim || cli.disable_aim {
+            if !cfg.source_ok {
+                eprintln!("Restore a readable primary profile before changing aim_enabled.");
+                return 1;
+            }
+            let enabled = cli.enable_aim;
+            cfg.set("aim_enabled", Value::Bool(enabled));
+            cfg.data = integrity::seal(&cfg.data);
+            return match cfg.save() {
+                Ok(_) => {
+                    println!(
+                        "aim_enabled={} (profile resealed: {})",
+                        enabled,
+                        cfg.path.display()
+                    );
+                    0
+                }
+                Err(error) => {
+                    eprintln!("Cannot save aim setting: {error}");
+                    1
+                }
+            };
+        }
         if cli.seal_config {
             if !cfg.source_ok {
                 eprintln!("Restore a readable primary profile before sealing it.");

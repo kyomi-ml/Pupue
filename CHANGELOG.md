@@ -10,6 +10,7 @@ All notable changes to Pupue are documented here. Format follows [Keep a Changel
 - Aim settings: `aim_enabled`, `aim_hold_keys`, `aim_toggle_key`, `aim_speed`, `aim_smoothing_factor`, `aim_y_speed_multiplier`, `aim_height`, `aim_capture_fov_x/y`, `aim_fov_x/y`, `aim_max_fps`, `aim_screen_center_offset`, `aim_group_x/y`, `aim_lower_color`/`aim_upper_color`, `aim_recoil_enabled/mode/x/y/max_offset/recover`. See `docs/engineering/AIMBOT.md`.
 - Host accepts v7 boards only with `aim_enabled=false`; aim requires firmware v8 + `CAP_AIM_MOVE`.
 - 249 tests (244 unit + 5 CLI), including 22 aim-core tests.
+- Safe aim toggle CLI: `pupue.exe --enable-aim` / `--disable-aim` update and reseal the profile; hand-editing `aim_enabled` in sealed JSON puts the app into capture-only mode.
 
 ## [4.0.0] - 2026-12-23
 

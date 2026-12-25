@@ -45,6 +45,8 @@ pub const ACTION_ARGS: &[&str] = &[
     "licenses",
     "seal_config",
     "protect_profile",
+    "enable_aim",
+    "disable_aim",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -236,6 +238,14 @@ pub struct Cli {
     #[arg(long)]
     pub protect_profile: bool,
 
+    /// Enable the Unibot-style aim assist and reseal the profile.
+    #[arg(long)]
+    pub enable_aim: bool,
+
+    /// Disable the Unibot-style aim assist and reseal the profile.
+    #[arg(long)]
+    pub disable_aim: bool,
+
     /// Direct input number from --list-mice.
     #[arg(long, value_name = "DEVICE")]
     pub mouse_device: Option<i32>,
@@ -283,6 +293,8 @@ mod tests {
             ],
             vec!["Pupue", "--licenses"],
             vec!["Pupue", "--check-release"],
+            vec!["Pupue", "--enable-aim"],
+            vec!["Pupue", "--disable-aim"],
             vec!["Pupue", "--board-status"],
             vec!["Pupue", "--config", r"C:\path\to\config.json"],
         ] {
