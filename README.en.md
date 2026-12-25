@@ -3,19 +3,21 @@
 <p align="center">
   <a href="https://github.com/kyomi-ml/Pupue/actions/workflows/ci.yml"><img src="https://github.com/kyomi-ml/Pupue/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/kyomi-ml/Pupue/releases/latest"><img src="https://img.shields.io/github/v/release/kyomi-ml/Pupue?style=flat-square" alt="GitHub Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/kyomi-ml/Pupue?style=flat-square" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/kyomi-ml/Pupue?style=flat-square" alt="GPL-3.0-or-later License"></a>
 </p>
 
 <p align="center"><img src="assets/branding/banner.png" alt="Pupue — Windows tray controller and firmware for SteelSeries Rival 3 / Leonardo" width="100%"></p>
 
 **Pupue** is a Windows tray application plus C++ firmware for the **SteelSeries Rival 3 + Leonardo board** stack (ATmega32U4 + USB Host Shield 2.0). The Windows side watches a small screen area (5×8 px in the shipped default profile; 5×10 when zone dimensions are unset), detects a configured colour and sends “colour present / absent” to the board over a protected RawHID channel. The board owns the gate button, click delay, hold, rate limit and colour TTL; if the board link is lost, capture continues locally.
 
-The Windows application and firmware work as one product: Windows handles screen capture, the tray UI, diagnostics and firmware updates; the board enforces the physical gate, timing and clicks. The **protocol v5 / firmware v7** contract and profile format are stable. Firmware changes (EEPROM v3 with v1/v2 migration, edge-latch through TTL, hold-interval lower bound, accepted/refused click counters) are listed in [CHANGELOG.md](CHANGELOG.md).
+The Windows application and firmware work as one product: Windows handles screen capture, the tray UI, diagnostics and firmware updates; the board enforces the physical gate, timing and clicks. The **protocol v5 / firmware v8** contract and profile format are stable. Firmware changes (EEPROM v3 with v1/v2 migration, edge-latch through TTL, hold-interval lower bound, accepted/refused click counters) are listed in [CHANGELOG.md](CHANGELOG.md).
+
+> **Experimental branch `feature/unibot-aim-assist`.** Adds a Unibot-inspired aimbot: HSV target detection in a FOV, smooth aiming and recoil, with all mouse movement going only through `CMD_AIM_MOVE` → Arduino firmware while the existing colour trigger stays unchanged. The Unibot port is GPL-3.0-or-later, so this branch as a whole is GPL-3.0-or-later; the original Pupue 4.0.0 on `main` remains MIT. Details: [docs/engineering/AIMBOT.md](docs/engineering/AIMBOT.md).
 
 ## Status
 
 - Core covered by tests: protocol, config and v2/v3/v4 seals, DPAPI, profiles and history, detector, GDI capture, Win32 HID, diagnostics, reports, mouse benchmarks, Hardware Lab, power diagnostics, firmware formats, recovery and restore points.
-- `cargo test --all-targets` — **226 tests** (221 unit + 5 CLI integration), all passing; `cargo check --all-targets` clean; `cargo clippy --all-targets -- -D warnings` clean.
+- `cargo test --all-targets` — **249 tests** (244 unit + 5 CLI integration), all passing; `cargo check --all-targets` clean; `cargo clippy --all-targets -- -D warnings` clean.
 - **One exe:** `dist/pupue.exe` (≈18.2 MiB, x64 Windows), self-contained. It embeds the default profile and the verified firmware bundle; `dist/` also contains metadata (`pupue.release.json` with an Ed25519 signature, `pupue.exe.sha256`, `pupue.sbom.json`), the MSI, the portable ZIP and their `.sha256` files. A single `pupue.exe` still works, but the MSI is recommended for normal users.
 - **Tray-only UI:** no TUI and no application window. The tray menu has Pause/Resume, Trigger, Next gate, Diagnostics report, Open config.json, Open reports, Open flash.log, Build support bundle, Firmware Leonardo, Show status, How to use, Check for updates, Open GitHub Releases, Sounds on/off, Autostart on/off and Close; state is shown in the tooltip and balloon notifications. Everything else is available through CLI flags. The first launch shows a one-time onboarding balloon (marker `%LOCALAPPDATA%\Pupue\onboarding-v1`).
 - **Event Horizon sounds:** 14 embedded WAV clips for start/close, tray menu, pause/resume, trigger on/off, success/warning/error, update available and the sound toggle. Disable via tray **Sounds on/off** or `"sound_enabled": false` in `config.json`; mapping — [SOUNDS.md](docs/engineering/SOUNDS.md).
@@ -102,7 +104,7 @@ Defaults: tray mode; no arguments needed. `--seconds N` runs bounded headless ca
 - v2/v3/v4 seals and the legacy unversioned digest are verified with canonical JSON (`sort_keys=True`, `ensure_ascii=True`, default separators). Protocol v5 and seal golden vectors are pinned by tests; the root `config.json` seal is checked by `--selftest`.
 - `auth_key_protected` (DPAPI, user scope, UI forbidden) is read and saved; conflicting `auth_key` + `auth_key_protected` is rejected. With a broken primary and a protected `.bak`, DPAPI mode survives the next `save`.
 - Profile history (up to 20 revisions), presets, portable transfer and restore points keep their names/limits; writes go through the named profile mutex and atomic replace with `.bak`.
-- The protocol v5 command/timing layout and firmware v7 contract are stable. `--stock` selects 0x2341:0x8036 and stock key 0x5EED1234.
+- The protocol v5 command/timing layout and firmware v8 contract are stable; older v7 boards are accepted only with `aim_enabled=false`. `--stock` selects 0x2341:0x8036 and stock key 0x5EED1234.
 
 ## Architecture in brief
 
@@ -136,7 +138,7 @@ For a local machine where MSVC is not on PATH, `scripts\cargo.ps1` loads VS Buil
 
 ## What is verified
 
-- 226 automated tests (221 unit + 5 CLI), `cargo check --all-targets`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, release build.
+- 249 automated tests (244 unit + 5 CLI), `cargo check --all-targets`, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, release build.
 - Release `--selftest --deep` on a fresh `PUPUE_DATA_DIR`: embedded config seeds, firmware bundle verifies, DPAPI round-trip, Ed25519 release manifest, SHA-256 of exe.
 - A real field flash on 2026-12-23 over COM11 completed: backup saved, AVRDUDE wrote the bundle, `verify_restart` passed, and a live HID probe reported proto 5, firmware 7, build 26969, `ee_version=3`, `eeprom_ok=true`, flash 27,846 B / static RAM 1,125 B. `board_id` is optional and was not registered in that test.
 - Not re-verified: hardware benchmarks and restore points against a real signature. Hardware behaviour still needs a matrix across Windows versions, DPI and monitor setups before broad deployment; see [SUPPORT.md](SUPPORT.md) and [STATUS.md](docs/engineering/STATUS.md) for the honest checklist.
@@ -154,5 +156,5 @@ For a local machine where MSVC is not on PATH, `scripts\cargo.ps1` loads VS Buil
 - [SUPPORT.md](SUPPORT.md) — troubleshooting and what to include in an issue.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development setup and PR rules; [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - [PERFORMANCE.md](PERFORMANCE.md) — reference measurements.
-- MIT © 2026 DR1XX. See [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the AVRDUDE/licence files inside `assets/firmware_update/`.
+- GPL-3.0-or-later for this branch (original Pupue MIT text: [LICENSE-MIT-PUPUE.txt](LICENSE-MIT-PUPUE.txt)). See [NOTICE-UNIBOT.md](NOTICE-UNIBOT.md), [LICENSE](LICENSE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the AVRDUDE/licence files inside `assets/firmware_update/`.
 - Archive of notes for earlier releases: [docs/history/](docs/history/) and [legacy/README.md](legacy/README.md).

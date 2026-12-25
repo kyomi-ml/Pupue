@@ -2,6 +2,15 @@
 
 All notable changes to Pupue are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — feature/unibot-aim-assist
+
+### Added
+- Unibot-style aim assist port (`src/aim.rs`, `src/aim_runtime.rs`): HSV detection, dilation/connected components, nearest target, smoothing/speed/aim FOV, fractional remainder, recoil in `move`/`offset` modes. Upstream Unibot — Copyright (C) 2026 vike256, GPL-3.0-or-later; this branch is therefore GPL-3.0-or-later (original MIT text preserved as `LICENSE-MIT-PUPUE.txt`, see `NOTICE-UNIBOT.md`).
+- Firmware v8: `CMD_AIM_MOVE 0x0F` (int16 LE dx,dy), `CAP_AIM_MOVE (1<<7)`, aim counts join the existing pending/flush/Mouse.move path; command flood cap 150→400/s with 16-bit counter. Existing Pupue colour trigger and button arbitration are unchanged.
+- Aim settings: `aim_enabled`, `aim_hold_keys`, `aim_toggle_key`, `aim_speed`, `aim_smoothing_factor`, `aim_y_speed_multiplier`, `aim_height`, `aim_capture_fov_x/y`, `aim_fov_x/y`, `aim_max_fps`, `aim_screen_center_offset`, `aim_group_x/y`, `aim_lower_color`/`aim_upper_color`, `aim_recoil_enabled/mode/x/y/max_offset/recover`. See `docs/engineering/AIMBOT.md`.
+- Host accepts v7 boards only with `aim_enabled=false`; aim requires firmware v8 + `CAP_AIM_MOVE`.
+- 249 tests (244 unit + 5 CLI), including 22 aim-core tests.
+
 ## [4.0.0] - 2026-12-23
 
 ### Added

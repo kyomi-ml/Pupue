@@ -45,7 +45,7 @@ CLI (cli.rs + main.rs)
 
 ## Совместимость форматов
 
-- **Protocol v5 / firmware v7:** golden-векторы в `codec::tests` (mix32, key fingerprint, tag24, mac40, click seq0/seq7) получены из Python 3.1.11 и совпадают байт-в-байт. Это контракт с `firmware/src/main.cpp`; менять его без прошивки нельзя.
+- **Protocol v5 / firmware v8:** golden-векторы в `codec::tests` (mix32, key fingerprint, tag24, mac40, click seq0/seq7) получены из Python 3.1.11 и совпадают байт-в-байт. Это контракт с `firmware/src/main.cpp`; менять его без прошивки нельзя.
 - **Печать профиля:** `integrity.rs` реализует Python `json.dumps(sort_keys=True)` (пробелы после `:` и `,`, `ensure_ascii=True`, `null` для отсутствующих), legacy-repr-дайджест и HMAC-SHA256; `config::tests` проверяет golden: `digest=931784…72c8`, `v4:cd36ca8d…2a65`. `target_process` и `max_frame_age_ms` сохранены в списках, иначе старые печати ломаются.
 - **Конфиг:** `validate` повторяет приведения/диапазоны/предупреждения, включая `dry_run` invalid→True, до 40 кликов/с, своп шумовых интервалов и `delay_max > delay_min` после clamp. Запись — тот же mutex `Global\pupue-config-<sha256>` и atomic replace с `.bak`/историей.
 - **Отчёты/CSV/бэкапы:** JSON-схемы сохраняются; бэкап прошивки — Python-совместимый `json.dumps(sort_keys=True)` с SHA-256; Intel HEX валидируется и дополняется 0xFF до 0x7000.

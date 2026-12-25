@@ -3,19 +3,21 @@
 <p align="center">
   <a href="https://github.com/kyomi-ml/Pupue/actions/workflows/ci.yml"><img src="https://github.com/kyomi-ml/Pupue/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/kyomi-ml/Pupue/releases/latest"><img src="https://img.shields.io/github/v/release/kyomi-ml/Pupue?style=flat-square" alt="GitHub Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/kyomi-ml/Pupue?style=flat-square" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/kyomi-ml/Pupue?style=flat-square" alt="GPL-3.0-or-later License"></a>
 </p>
 
 <p align="center"><img src="assets/branding/banner.png" alt="Pupue — Windows tray controller and firmware for SteelSeries Rival 3 / Leonardo" width="100%"></p>
 
 **Pupue** — Windows-приложение с системным треем и прошивка на C++ для связки **SteelSeries Rival 3 + плата Leonardo** (ATmega32U4 + USB Host Shield 2.0). Windows-часть наблюдает небольшой участок экрана (5×8 px в поставляемом профиле; 5×10, если размеры зоны не заданы), распознаёт заданный цвет и передаёт плате состояние «цвет есть / цвета нет» по защищённому RawHID-каналу. Кнопка-гейт, задержка, удержание, лимит частоты и TTL цвета принадлежат прошивке; при потере связи с платой захват продолжается локально.
 
-Приложение и прошивка работают как одно целое: Windows отвечает за захват экрана, трей, диагностику и обновление прошивки, плата — за физический гейт, тайминги и клики. Контракт **protocol v5 / firmware v7** и формат профиля стабильны; изменения прошивки (EEPROM v3 с миграцией v1/v2, удержание edge-latch через TTL, нижняя граница hold-интервала, счётчики принятых/отклонённых кликов) перечислены в [CHANGELOG.md](CHANGELOG.md).
+Приложение и прошивка работают как одно целое: Windows отвечает за захват экрана, трей, диагностику и обновление прошивки, плата — за физический гейт, тайминги и клики. Контракт **protocol v5 / firmware v8** и формат профиля стабильны; изменения прошивки (EEPROM v3 с миграцией v1/v2, удержание edge-latch через TTL, нижняя граница hold-интервала, счётчики принятых/отклонённых кликов) перечислены в [CHANGELOG.md](CHANGELOG.md).
+
+> **Экспериментальная ветка `feature/unibot-aim-assist`.** Добавляет аимбот по мотивам Unibot: HSV-детекция в FOV, плавное наведение и отдача, при этом движение мыши идёт только через `CMD_AIM_MOVE` → Arduino-прошивку, а существующий цветовой триггер остаётся без изменений. Код порта Unibot распространяется под GPL-3.0-or-later, поэтому эта ветка целиком — GPL-3.0-or-later; оригинальный Pupue 4.0.0 (main) остаётся MIT. Подробности: [docs/engineering/AIMBOT.md](docs/engineering/AIMBOT.md).
 
 ## Состояние
 
 - Ядро покрыто тестами: протокол, конфиг и печати v2/v3/v4, DPAPI, профили и история, детектор, GDI-захват, Win32 HID, диагностика, отчёты, бенчмарки мыши, Hardware Lab, питание, прошивочные форматы, восстановление и restore point.
-- `cargo test --all-targets` — **226 теста** (221 модульных + 5 CLI-интеграционных), все проходят; `cargo check --all-targets` без ошибок; `cargo clippy --all-targets -- -D warnings` — без предупреждений.
+- `cargo test --all-targets` — **249 тестов** (244 модульных + 5 CLI-интеграционных), все проходят; `cargo check --all-targets` без ошибок; `cargo clippy --all-targets -- -D warnings` — без предупреждений.
 - **Один exe:** `dist/pupue.exe` (≈18,2 МиБ, x64 Windows), self-contained. Внутрь вшиты дефолтный конфиг и проверенный firmware bundle; рядом в `dist/` публикуются метаданные (`pupue.release.json` с Ed25519-подписью, `pupue.exe.sha256`, `pupue.sbom.json`), MSI, переносимый ZIP и их `.sha256`. Для друга достаточно одного `pupue.exe`, но обычным пользователям рекомендуется MSI (см. «Установка» ниже).
 - **Интерфейс — только системный трей**: ни TUI, ни окна приложения. Контекстное меню иконки: пауза/продолжить, триггер, следующая кнопка-гейт, диагностический отчёт, открыть `config.json`, открыть папку отчётов, открыть `flash.log`, собрать support bundle, прошивка Leonardo, показать состояние, как пользоваться, проверить обновления, открыть GitHub Releases, звуки: вкл / выкл, автозапуск: вкл / выкл, закрыть; состояние — в tooltip и всплывающих уведомлениях. Все остальные действия — существующие CLI-флаги. При первом запуске один раз показывается onboarding-уведомление (отметка `%LOCALAPPDATA%\Pupue\onboarding-v1`).
 - **Звуки Event Horizon:** 14 встроенных WAV для запуска/закрытия, меню, паузы/возобновления, вкл/выкл триггера, успеха/предупреждения/ошибки, доступного обновления и переключения звука. Отключение — пункт трея «Звуки: вкл / выкл» или `"sound_enabled": false` в `config.json`; подробности и таблица событий — [SOUNDS.md](docs/engineering/SOUNDS.md).
@@ -122,7 +124,7 @@ pupue.exe --check-update [SOURCE] | --check-release | --rollback-app VERSION NEW
 - Печати v2/v3/v4 и старый неподписанный дайджест проверяются с точным каноническим JSON (`sort_keys=True`, `ensure_ascii=True`, пробелы по умолчанию). Golden-векторы protocol v5 и печатей закреплены тестами; печать корневого `config.json` проверяется в `--selftest`.
 - `auth_key_protected` (DPAPI, user scope, UI forbidden) читается и сохраняется; конфликт `auth_key` + `auth_key_protected` отклоняется. При повреждённом primary и защищённом `.bak` режим DPAPI не теряется при следующем `save`.
 - История профиля (до 20 ревизий), presets, portable transfer и restore points сохраняют прежние имена/лимиты; операции записи идут через именованный mutex профиля и атомарную замену с `.bak`.
-- Команды и раскладка protocol v5 / firmware v7 стабильны. `--stock` подставляет 0x2341:0x8036 и stock-key 0x5EED1234.
+- Команды и раскладка protocol v5 / firmware v8 стабильны; старые v7-платы принимаются только при `aim_enabled=false`. `--stock` подставляет 0x2341:0x8036 и stock-key 0x5EED1234.
 
 ## Архитектура в двух словах
 
@@ -163,7 +165,7 @@ powershell -File scripts\build_msi.ps1           # MSI через WiX 3.14.1
 ## Тесты и проверки
 
 ```powershell
-cargo test --all-targets                 # 226 теста: 221 модульных + 5 CLI
+cargo test --all-targets                 # 249 тестов: 244 модульных + 5 CLI
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo check --all-targets
@@ -177,7 +179,7 @@ cargo check --all-targets
 
 Прошивка на плате проверена 23.12.2026: мастер завершил запись (COM11), `verify_restart ok`; живой probe: proto 5, firmware 7, build 26969, `ee_version=3`, `eeprom_ok=true`, flash 27846 Б / RAM 1125 Б, `key_match=true`. `board_id` не зарегистрирован (опционально `--register-board`).
 
-Проверено в этой среде: 221 модульных + 5 интеграционных тестов проходят; `cargo check` без ошибок; release `--selftest --deep` — OK (DPAPI round-trip OK, Ed25519-подпись + SHA-256 OK, `Firmware bundle: OK (verified manifest and asset hashes)`, `Flash: available`), конфиг берётся из `%LOCALAPPDATA%\Pupue\config.json`; `--check-update dist` — current; `--doctor --json` — валидный JSON; `--support-bundle` — создан и проверен на отсутствие путей/ключей; `--dry-run --seconds 2` — 60 кадров, 0 ошибок, ~30 FPS (пассивный cadence), p50/p95/p99 в `measurements`; **симуляция «чистого ПК»:** один `pupue.exe` в пустой папке + пустой `PUPUE_DATA_DIR` → он сам создал `config.json` из вшитого дефолта (зона 5×8, `capture_fps=75`), распаковал вшитый firmware bundle, прошёл `--selftest --deep`, `--usb-info` и `--dry-run`, а трей-меню закрыло процесс с кодом 0. В обычном `dist\pupue.exe --dry-run` трей-меню открыто через Win32 callback, пункт «Закрыть Pupue (STOP и выход)» выбран реальным кликом мыши — exit 0. Аппаратные бенчмарки и restore point на реальной подписи не перепроверялись. Прошивка: `pio run -e spoof` — 28068/28672 flash (97.9%), RAM 1109/2560; stage-сборка `scripts/stage_firmware_update.py` — 27846/28672 flash, RAM 1125/2560, 826 B flash reserve; manifest SHA-256 `35edbc57…` вшит и проверяется из `assets/firmware_update`.
+Проверено в этой среде: 244 модульных + 5 интеграционных тестов проходят; `cargo check` без ошибок; release `--selftest --deep` — OK (DPAPI round-trip OK, Ed25519-подпись + SHA-256 OK, `Firmware bundle: OK (verified manifest and asset hashes)`, `Flash: available`), конфиг берётся из `%LOCALAPPDATA%\Pupue\config.json`; `--check-update dist` — current; `--doctor --json` — валидный JSON; `--support-bundle` — создан и проверен на отсутствие путей/ключей; `--dry-run --seconds 2` — 60 кадров, 0 ошибок, ~30 FPS (пассивный cadence), p50/p95/p99 в `measurements`; **симуляция «чистого ПК»:** один `pupue.exe` в пустой папке + пустой `PUPUE_DATA_DIR` → он сам создал `config.json` из вшитого дефолта (зона 5×8, `capture_fps=75`), распаковал вшитый firmware bundle, прошёл `--selftest --deep`, `--usb-info` и `--dry-run`, а трей-меню закрыло процесс с кодом 0. В обычном `dist\pupue.exe --dry-run` трей-меню открыто через Win32 callback, пункт «Закрыть Pupue (STOP и выход)» выбран реальным кликом мыши — exit 0. Аппаратные бенчмарки и restore point на реальной подписи не перепроверялись. Прошивка: `pio run -e spoof` — 28068/28672 flash (97.9%), RAM 1109/2560; stage-сборка `scripts/stage_firmware_update.py` — 27846/28672 flash, RAM 1125/2560, 826 B flash reserve; manifest SHA-256 `35edbc57…` вшит и проверяется из `assets/firmware_update`.
 
 Финальные SHA-256 и подпись — в `dist/pupue.release.json`; текст подписи/ключ и порядок ротации — в [RELEASE-SECURITY.md](docs/engineering/RELEASE-SECURITY.md).
 
@@ -186,5 +188,5 @@ cargo check --all-targets
 - [SUPPORT.md](SUPPORT.md) — диагностика и частые проблемы; [PERFORMANCE.md](PERFORMANCE.md) — замеры и как их повторить.
 - [SECURITY.md](SECURITY.md) — приватные сообщения об уязвимостях; [PRIVACY.md](PRIVACY.md) — какие данные хранятся локально.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — сборка, тесты и правила PR; [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-- [LICENSE](LICENSE) — MIT; [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — уведомления сторонних компонентов. Уведомления AVRDUDE также доступны через `pupue.exe --licenses` (вшиты в exe вместе с firmware bundle).
+- [LICENSE](LICENSE) — GPL-3.0-or-later для этой ветки (MIT-версия исходного Pupue — [LICENSE-MIT-PUPUE.txt](LICENSE-MIT-PUPUE.txt)); [NOTICE-UNIBOT.md](NOTICE-UNIBOT.md); [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — уведомления сторонних компонентов. Уведомления AVRDUDE также доступны через `pupue.exe --licenses` (вшиты в exe вместе с firmware bundle).
 - Архив заметок о прошлых версиях: [docs/history/](docs/history/) и [legacy/README.md](legacy/README.md).

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{json, Map, Value};
 
+use crate::aim_runtime::AimRuntime;
 use crate::capture::{CaptureEvent, CaptureMonitor};
 use crate::codec::{self, FIRMWARE_VERSION};
 use crate::config::Config;
@@ -340,6 +341,7 @@ struct Runner<'a> {
     cfg: &'a mut Config,
     panel: TerminalPanel,
     capture: ScreenCapture,
+    aim: Option<AimRuntime>,
     detector: Detector,
     gate: GatePolicy,
     environment: CaptureEnvironment,
@@ -437,6 +439,15 @@ impl<'a> Runner<'a> {
                 format!("Не удалось применить геометрию захвата: {error}"),
             ),
         }
+        if self.aim.is_some() {
+            match AimRuntime::new(self.cfg) {
+                Ok(aim) => self.aim = Some(aim),
+                Err(error) => {
+                    self.aim = None;
+                    self.log("WARN", format!("Аимбот отключён: {error}"));
+                }
+            }
+        }
     }
 
     fn build_gate(&self, arm: bool) -> hidlink::GatePolicy {
@@ -512,10 +523,20 @@ impl<'a> Runner<'a> {
             };
             return Err((format!("handshake failed: {detail}"), EXIT_NO_BOARD));
         }
+        let aim_wanted = self.cfg.get_bool("aim_enabled").unwrap_or(false);
         if let Some(fw) = info.firmware {
-            if fw != FIRMWARE_VERSION {
+            if !(7..=FIRMWARE_VERSION).contains(&fw) {
                 link.close();
-                return Err((format!("board firmware v{fw}, this client needs v{FIRMWARE_VERSION} (reflash firmware/)"), EXIT_NO_BOARD));
+                return Err((format!("board firmware v{fw}, this client supports v7..=v{FIRMWARE_VERSION} (reflash firmware/)"), EXIT_NO_BOARD));
+            }
+            if aim_wanted
+                && (fw != FIRMWARE_VERSION || info.capabilities & codec::CAP_AIM_MOVE == 0)
+            {
+                link.close();
+                return Err((
+                    format!("board firmware v{fw} has no aim-move support; reflash firmware/ v{FIRMWARE_VERSION} (CAP_AIM_MOVE) to enable aim_enabled"),
+                    EXIT_NO_BOARD,
+                ));
             }
         }
         let expected = self.cfg.expected_build();
@@ -796,6 +817,36 @@ impl<'a> Runner<'a> {
         held
     }
 
+    fn tick_aim(&mut self, now: f64) {
+        if self.aim.is_none() || (!self.connected && !self.session.dry_run) {
+            return;
+        }
+        let link = if self.connected {
+            self.link.as_deref()
+        } else {
+            None
+        };
+        let tick = {
+            let Some(aim) = self.aim.as_mut() else {
+                return;
+            };
+            aim.tick(self.cfg, link, now)
+        };
+        if let Some(toggled) = tick.toggled {
+            self.log(
+                "INFO",
+                if toggled {
+                    "Аимбот: наведение включено."
+                } else {
+                    "Аимбот: наведение выключено."
+                },
+            );
+        }
+        if let Some(error) = tick.error {
+            self.log("WARN", format!("Аимбот: {error}"));
+        }
+    }
+
     fn try_reconnect(&mut self) {
         let now = self.now();
         if self.connected || now < self.next_reconnect {
@@ -808,6 +859,9 @@ impl<'a> Runner<'a> {
         let result = self.open_board(false);
         match result {
             Ok(()) => {
+                if let Some(aim) = self.aim.as_mut() {
+                    aim.reset_motion();
+                }
                 if should_resume {
                     if self.push_policy(false) {
                         let gate_held = self.probe_gate_held();
@@ -1599,6 +1653,9 @@ impl<'a> Runner<'a> {
         } else {
             crate::sounds::Sound::Resume
         });
+        if let Some(aim) = self.aim.as_mut() {
+            aim.reset_motion();
+        }
     }
 }
 
@@ -1631,6 +1688,9 @@ impl<'a> Runner<'a> {
         self.protocol = None;
         self.last_stats = None;
         self.tracker_reset();
+        if let Some(aim) = self.aim.as_mut() {
+            aim.reset_motion();
+        }
         self.next_reconnect = self.now() + RECONNECT_S;
         self.log("WARN", "Связь с платой потеряна. Переподключение…");
     }
@@ -1942,6 +2002,7 @@ impl<'a> Runner<'a> {
             }
 
             let now = self.now();
+            self.tick_aim(now);
             if self.connected {
                 self.collect_stats(now);
                 self.send_noise(now);
@@ -1963,6 +2024,18 @@ impl<'a> Runner<'a> {
             self.close_link();
         }
         self.priority.restore();
+        if let Some(aim) = self.aim.as_ref() {
+            if aim.frames > 0 || aim.moves_sent > 0 {
+                let summary = format!(
+                    "Aim summary: frames={}, targets={}, moves_sent={}",
+                    aim.frames, aim.targets, aim.moves_sent
+                );
+                self.log("INFO", summary);
+            }
+        }
+        if let Some(aim) = self.aim.as_mut() {
+            aim.reset_motion();
+        }
         self.capture.close();
         if self.timer_started {
             wintimer::end();
@@ -2063,6 +2136,7 @@ pub fn run_simple(
         cfg,
         panel,
         capture,
+        aim: None,
         detector,
         gate,
         environment: CaptureEnvironment::new(),
@@ -2116,6 +2190,26 @@ pub fn run_simple(
         fps_window_frames: 0,
         fps_history: VecDeque::new(),
     };
+
+    if runner.cfg.get_bool("aim_enabled").unwrap_or(false)
+        || runner.cfg.get_bool("aim_recoil_enabled").unwrap_or(false)
+    {
+        match AimRuntime::new(runner.cfg) {
+            Ok(aim) => {
+                let s = aim.settings();
+                let message = format!(
+                    "Aim: HSV {}..{}, {}..{}, {}..{}; FOV {}x{}, aim FOV {}x{}; {} fps; hold=\"{}\" toggle=\"{}\"",
+                    s.lower_color[0], s.upper_color[0], s.lower_color[1], s.upper_color[1], s.lower_color[2], s.upper_color[2],
+                    s.capture_fov_x, s.capture_fov_y, s.aim_fov_x, s.aim_fov_y, s.max_loops_per_sec,
+                    runner.cfg.get_str("aim_hold_keys").unwrap_or("rmb"),
+                    runner.cfg.get_str("aim_toggle_key").unwrap_or("f2"),
+                );
+                runner.log("INFO", message);
+                runner.aim = Some(aim);
+            }
+            Err(error) => runner.log("ERROR", format!("Aim runtime unavailable: {error}")),
+        }
+    }
 
     if !dry_run {
         match runner.open_board(true) {

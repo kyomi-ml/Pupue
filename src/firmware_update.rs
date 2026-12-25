@@ -43,7 +43,7 @@ pub const BUNDLED_ASSETS: [&str; 5] = [
     "THIRD-PARTY-NOTICES.txt",
 ];
 pub const MANIFEST_SHA256: &str =
-    "35edbc5790e06d6f8f581602b6c296e7f97eb5cc642c1589889a1fbbf5588d56";
+    "7cf5c91a2fe63e07cdbdcdf81cd8e57de57e2880c065a5b91089f1a32eb284b3";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FirmwareUpdateError(pub String);

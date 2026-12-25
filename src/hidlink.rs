@@ -1313,6 +1313,25 @@ impl RawHidLink {
         }
     }
 
+    /// Send one relative aim step to the board (CMD_AIM_MOVE). The board is
+    /// the only component that emits mouse movement.
+    pub fn aim_move(&self, dx: i16, dy: i16) -> bool {
+        let mut st = self.lock();
+        if caps_from(&st.firmware) & codec::CAP_AIM_MOVE == 0 {
+            st.last_error =
+                Some("board firmware has no CAP_AIM_MOVE; reflash firmware/".to_string());
+            return false;
+        }
+        let payload = st.codec.aim_move(dx, dy);
+        match Self::write_locked(&mut st, &payload) {
+            Ok(n) => ok_len(n),
+            Err(e) => {
+                st.last_error = Some(format!("aim_move: {e}"));
+                false
+            }
+        }
+    }
+
     /// Tell the board whether the colour is present (CMD_TRIGGER_STATE).
     pub fn trigger_state(&self, present: bool, ttl_ms: i64, stop: bool) -> bool {
         let mut st = self.lock();

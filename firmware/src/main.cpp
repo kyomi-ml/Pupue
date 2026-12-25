@@ -1,5 +1,5 @@
 /*
- * Pupue Leonardo firmware revision 6 (PlatformIO)
+ * Pupue Leonardo firmware revision 8 (PlatformIO)
  * ========================================
  * Arduino Leonardo R3 + USB Host Shield 2.0 + ATTACK SHARK R5 ULTRA
  * (ATmega32u4)
@@ -8,8 +8,10 @@
  * -----------------------------------------
  * The physical path remains available without the PC application. Valid
  * reports drive movement, 5 buttons (incl. XButton1/XButton2) and the wheel.
- * The bot may only ADD the left button, and only while the physical left
- * button is not already down (see "button arbitration").
+ * The bot may only ADD the left button (only while the physical left button
+ * is not already down, see "button arbitration") and relative movement via
+ * CMD_AIM_MOVE, which is summed into the same pending accumulator as the
+ * physical mouse. It can never hide or block a physical report.
  *
  * COMMAND CHANNEL (protocol v5)
  * -----------------------------
@@ -34,6 +36,10 @@
  *   0x0A CMD_SAVE        persist the current policy/timing to EEPROM
  *   0x0B CMD_LOAD        load the persisted policy/timing from EEPROM
  *   0x0C CMD_SELFTEST    power-on self-test: USB host, EEPROM, WDT, RawHID
+ *   0x0F CMD_AIM_MOVE    authenticated relative mouse move: signed 16-bit
+ *                        little-endian dx,dy (4-byte payload). Each axis is
+ *                        clamped to +/-512 and joins the same pending/flush
+ *                        path as physical movement.
  *   0xFF CMD_NOISE       authenticated, then ignored
  *   0x83 CMD_PONG        board -> PC reply (includes capability bits)
  *   0x84 CMD_DIAG_DATA   board -> PC sampler reply
@@ -72,14 +78,17 @@
 #endif
 
 // --- Protocol ---------------------------------------------------------------
-// The frame layout is unchanged from v4. The colour trigger path is untouched;
-// an experimental relative-move command from an intermediate build is gone.
+// The frame layout is unchanged from v4. The colour trigger path is untouched.
 #define PROTO_VERSION    5
-#define FIRMWARE_VERSION 7
+#define FIRMWARE_VERSION 8
 // v7: microsecond click timing, sliding 1000/max-per-second cap, PING only
 // proposes a nonce (the previous session survives its grace window), and a
-// PONG flood is rate-limited. The wire format is still protocol v5, but an old
-// board silently keeps the weaker behaviour, so the client asks for v7.
+// PONG flood is rate-limited.
+// v8: CMD_AIM_MOVE (0x0F) adds authenticated relative movement from the PC,
+// advertised by CAP_AIM_MOVE, and the command flood cap is raised to 400/s so
+// a 60 Hz aim stream plus trigger/state/stats traffic is not cut off. The wire
+// format is still protocol v5, so an old board simply lacks the new command
+// and capability bit.
 
 #ifndef AUTH_KEY
 #define AUTH_KEY         0xE21D217EUL
@@ -100,6 +109,7 @@
 #ifdef PUPUE_BOARD_ID
 #define CMD_BOARD_REGISTER 0x0E
 #endif
+#define CMD_AIM_MOVE    0x0F
 #define CMD_NOISE       0xFF
 #define CMD_PONG        0x83
 #define CMD_DIAG_DATA   0x84
@@ -115,13 +125,15 @@
 #define CAP_FRAME_POLICY  (1UL << 4)
 #define CAP_SELFTEST      (1UL << 5)
 #define CAP_WATCHDOG      (1UL << 6)
+#define CAP_AIM_MOVE      (1UL << 7)
 #ifdef PUPUE_BOARD_ID
 #define CAP_BOARD_ID      (1UL << 8)
 #else
 #define CAP_BOARD_ID      0UL
 #endif
 #define BOARD_CAPS (CAP_BOARD_TRIGGER | CAP_EEPROM | CAP_STATS | CAP_DIAG | \
-                    CAP_FRAME_POLICY | CAP_SELFTEST | CAP_WATCHDOG | CAP_BOARD_ID)
+                    CAP_FRAME_POLICY | CAP_SELFTEST | CAP_WATCHDOG | \
+                    CAP_AIM_MOVE | CAP_BOARD_ID)
 
 
 // Public tag of the one unauthenticated command (CMD_PING). This is what lets a
@@ -133,10 +145,10 @@
 // ignores commands for CMD_FLOOD_LOCK_MS. CMD_TRIGGER_STOP and the plaintext
 // PING are always allowed through.
 //
-// The limit has to sit ABOVE any legitimate rate: the click cooldown alone
-// allows 40 presses/s, plus state refreshes and stats polls, so real traffic
-// peaks near 60/s. 150/s still stops a runaway process (thousands/s).
-#define CMD_FLOOD_PER_SEC 150
+// The limit has to sit ABOVE any legitimate rate: 60-75 Hz trigger_state plus
+// 60 Hz aim steps plus stats/noise traffic. The previous 150/s cap would cut
+// off the aim stream. 400/s still stops a runaway process (thousands/s).
+#define CMD_FLOOD_PER_SEC 400
 #define CMD_FLOOD_LOCK_MS 2000
 static uint16_t cmdLocked = 0;
 
@@ -352,6 +364,8 @@ static uint32_t lastHostMs = 0;
 
 // --- Passthrough throttle ---
 #define PASS_THROTTLE_MS 1
+// A single CMD_AIM_MOVE frame may add at most this many counts per axis.
+#define AIM_MOVE_MAX 512
 static int16_t pendX = 0, pendY = 0, pendZ = 0;
 static uint32_t lastMoveFlush = 0;
 
@@ -527,6 +541,23 @@ void onMouseMove(int16_t xMovement, int16_t yMovement) {
         spillPhysical();
     pendX += xMovement;
     pendY += yMovement;
+}
+
+// Relative movement requested by the PC through CMD_AIM_MOVE. It shares the
+// pending accumulator with onMouseMove(), so the loop's PASS_THROTTLE_MS flush
+// emits both kinds of motion through the single HID mouse interface, and STOP
+// is still handled before the next flush. Overflow takes the same spill path
+// as physical movement instead of dropping counts.
+static void queueAimMove(int16_t dx, int16_t dy) {
+    if (dx > AIM_MOVE_MAX) dx = AIM_MOVE_MAX;
+    else if (dx < -AIM_MOVE_MAX) dx = -AIM_MOVE_MAX;
+    if (dy > AIM_MOVE_MAX) dy = AIM_MOVE_MAX;
+    else if (dy < -AIM_MOVE_MAX) dy = -AIM_MOVE_MAX;
+    if (dx == 0 && dy == 0) return;
+    if (wouldOverflow(pendX, dx) || wouldOverflow(pendY, dy))
+        spillPhysical();
+    pendX += dx;
+    pendY += dy;
 }
 
 void onScroll(int8_t scrollValue) {
@@ -1508,6 +1539,7 @@ static bool validPayloadLength(uint8_t cmd, uint8_t length) {
         case CMD_TRIGGER_STATE: return length >= 3;
         case CMD_FRAME_POLICY: return length >= 1;
         case CMD_SET_GATE: return length >= 9;
+        case CMD_AIM_MOVE: return length >= 4;
 #ifdef PUPUE_BOARD_ID
         case CMD_BOARD_REGISTER: return length == boardIdSize;
 #endif
@@ -1612,7 +1644,9 @@ static void processPacket(const uint8_t (&pkt)[sizeof(rawhidData)]) {
     //     turn the board into a click machine. Everything except a stop/ping is
     //     ignored for a while, and the lockout is reported in the stats frame.
     static uint16_t cmdSec = 0;
-    static uint8_t cmdCount = 0;
+    // uint16_t: the 400/s limit does not fit in a byte; a uint8_t would wrap
+    // before the comparison and silently disable the flood guard.
+    static uint16_t cmdCount = 0;
     static uint32_t cmdLockUntil = 0;
     uint32_t nowMs = millis();
     uint16_t sec = (uint16_t)(nowMs / 1000);
@@ -1727,6 +1761,11 @@ static void processPacket(const uint8_t (&pkt)[sizeof(rawhidData)]) {
     } else if (cmd == CMD_BOARD_REGISTER) {
         registerBoard(body);
 #endif
+    } else if (cmd == CMD_AIM_MOVE) {
+        // payload: signed int16 LE dx, dy (4 bytes). Authentication, replay
+        // protection and the command flood guard above already apply;
+        // queueAimMove() clamps each axis and joins the pending/flush path.
+        queueAimMove((int16_t)readLe16(body), (int16_t)readLe16(body + 2));
     } else if (cmd == CMD_NOISE) {
         // accepted (authenticated), then deliberately ignored: it keeps the
         // RawHID bus looking busy without affecting the trigger. Passthrough is

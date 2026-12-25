@@ -1,10 +1,12 @@
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 //! Pupue — native Rust rewrite of the Pupue 3.1.11 Windows host application.
 //!
 //! The library is split by responsibility: pure protocol/config logic first, then
 //! Windows platform adapters, then the runtime and terminal UI. The binary entry
 //! point is intentionally thin so every behavior can be tested from the library.
 
+pub mod aim;
+pub mod aim_runtime;
 pub mod autostart;
 pub mod capture;
 pub mod cli;

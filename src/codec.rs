@@ -9,7 +9,9 @@ use rand::RngCore;
 use thiserror::Error;
 
 pub const PROTO_VERSION: u8 = 5;
-pub const FIRMWARE_VERSION: u8 = 7;
+/// v8 adds CMD_AIM_MOVE (CAP_AIM_MOVE). v7 boards still work for the
+/// colour trigger; the runner gates aim on the new capability bit.
+pub const FIRMWARE_VERSION: u8 = 8;
 
 pub const CMD_CLICK: u8 = 0x01;
 pub const CMD_SET_TIMING: u8 = 0x02;
@@ -24,6 +26,7 @@ pub const CMD_SAVE: u8 = 0x0A;
 pub const CMD_LOAD: u8 = 0x0B;
 pub const CMD_SELFTEST: u8 = 0x0C;
 pub const CMD_BOARD_REGISTER: u8 = 0x0E;
+pub const CMD_AIM_MOVE: u8 = 0x0F;
 pub const CMD_NOISE: u8 = 0xFF;
 pub const CMD_PONG: u8 = 0x83;
 pub const CMD_DIAG_DATA: u8 = 0x84;
@@ -37,6 +40,7 @@ pub const CAP_DIAG: u32 = 1 << 3;
 pub const CAP_FRAME_POLICY: u32 = 1 << 4;
 pub const CAP_SELFTEST: u32 = 1 << 5;
 pub const CAP_WATCHDOG: u32 = 1 << 6;
+pub const CAP_AIM_MOVE: u32 = 1 << 7;
 pub const CAP_BOARD_ID: u32 = 1 << 8;
 pub const BOARD_ID_SIZE: usize = 16;
 pub const LEGACY_V4_CAPS: u32 =
@@ -351,6 +355,15 @@ impl Codec {
             if present { 1 } else { 0 },
             &[state, (ttl >> 8) as u8, ttl as u8],
         )
+    }
+
+    /// Relative aim step for the board firmware (CMD_AIM_MOVE): signed i16 LE
+    /// dx, dy. The firmware adds it to the same pending-move path as the
+    /// physical mouse and emits HID `Mouse.move`; no WinAPI mouse injection.
+    pub fn aim_move(&mut self, dx: i16, dy: i16) -> [u8; PACKET_SIZE] {
+        let x = dx.to_le_bytes();
+        let y = dy.to_le_bytes();
+        self.build(CMD_AIM_MOVE, 0, &[x[0], x[1], y[0], y[1]])
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1168,6 +1181,19 @@ mod tests {
             Some(expected.as_str())
         );
         assert_eq!(parse_pong(&reply[..36], KEY, None).unwrap().board_id, None);
+    }
+
+    #[test]
+    fn aim_move_packet_roundtrips_signed_deltas() {
+        let mut cdc = Codec::new(KEY);
+        let pkt = cdc.aim_move(-321, 654);
+        let v = verify(&pkt, KEY, None, &[]);
+        assert!(v.ok);
+        assert_eq!(v.cmd, Some(CMD_AIM_MOVE));
+        let body = payload(&pkt, KEY);
+        assert_eq!(i16::from_le_bytes([body[0], body[1]]), -321);
+        assert_eq!(i16::from_le_bytes([body[2], body[3]]), 654);
+        assert_eq!(CAP_AIM_MOVE, 1 << 7);
     }
 
     #[test]

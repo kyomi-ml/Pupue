@@ -68,9 +68,11 @@ pub const RETIRED_KEYS: [&str; 33] = [
 
 pub const INTERNAL_KEYS: [&str; 2] = ["config_seal", "schema_version"];
 
-pub const BOOL_KEYS: [&str; 16] = [
+pub const BOOL_KEYS: [&str; 18] = [
     "always_enabled",
     "sound_enabled",
+    "aim_enabled",
+    "aim_recoil_enabled",
     "noise_enabled",
     "dry_run",
     "board_trigger",
@@ -88,14 +90,20 @@ pub const BOOL_KEYS: [&str; 16] = [
 ];
 
 pub const STR_KEYS: [&str; 3] = ["log_file", "gate_button", "app_name"];
-pub const OPTIONAL_STR_KEYS: [&str; 4] =
-    ["toggle_key", "expected_build", "profile_name", "hid_serial"];
+pub const OPTIONAL_STR_KEYS: [&str; 6] = [
+    "toggle_key",
+    "expected_build",
+    "profile_name",
+    "hid_serial",
+    "aim_hold_keys",
+    "aim_toggle_key",
+];
 pub const TIMING_PAIRS: [(&str, &str); 2] = [
     ("delay_min_ms", "delay_max_ms"),
     ("hold_min_ms", "hold_max_ms"),
 ];
 
-const ENUMS: [(&str, &[&str]); 8] = [
+const ENUMS: [(&str, &[&str]); 9] = [
     (
         "ui_theme",
         &["aqua", "ice", "mint", "violet", "mono", "silver"],
@@ -107,10 +115,11 @@ const ENUMS: [(&str, &[&str]); 8] = [
     ("ui_stripe_width", &["narrow", "normal", "wide"]),
     ("ui_motion", &["off", "soft", "strong"]),
     ("trigger_mode", &["edge", "hold"]),
+    ("aim_recoil_mode", &["move", "offset"]),
 ];
 
 // (key, low, high)
-const RANGES: [(&str, i64, i64); 21] = [
+const RANGES: [(&str, i64, i64); 30] = [
     ("color_tolerance", 0, 255),
     ("zone", 1, 4096),
     ("zone_width", 0, 4096),
@@ -132,9 +141,27 @@ const RANGES: [(&str, i64, i64); 21] = [
     ("hold_max_ms", 1, 254),
     ("max_frame_age_ms", 0, 1000),
     ("poll_ms", 1, 1000),
+    ("aim_capture_fov_x", 32, 1024),
+    ("aim_capture_fov_y", 32, 1024),
+    ("aim_fov_x", 0, 2048),
+    ("aim_fov_y", 0, 2048),
+    ("aim_max_fps", 1, 240),
+    ("aim_screen_center_offset", -10000, 10000),
+    ("aim_group_x", 1, 15),
+    ("aim_group_y", 1, 15),
+    ("aim_recoil_max_offset", 0, 500),
 ];
 const WATCHDOG_RANGE: (&str, i64, i64) = ("watchdog_timeout_ms", 500, 60000);
 const FLOAT_RANGE: (&str, f64, f64) = ("click_pause_chance", 0.0, 1.0);
+const AIM_FLOAT_RANGES: [(&str, f64, f64); 7] = [
+    ("aim_speed", 0.05, 10.0),
+    ("aim_smoothing_factor", 0.0, 1.0),
+    ("aim_height", 0.0, 1.0),
+    ("aim_y_speed_multiplier", 0.05, 10.0),
+    ("aim_recoil_x", -5000.0, 5000.0),
+    ("aim_recoil_y", -5000.0, 5000.0),
+    ("aim_recoil_recover", 0.0, 5000.0),
+];
 
 pub static DEFAULTS: LazyLock<Map<String, Value>> = LazyLock::new(|| {
     let value = json!({
@@ -153,6 +180,29 @@ pub static DEFAULTS: LazyLock<Map<String, Value>> = LazyLock::new(|| {
         "ui_stripe_width": "normal",
         "ui_motion": "soft",
         "capture_fps": DEFAULT_CAPTURE_FPS,
+        "aim_enabled": false,
+        "aim_hold_keys": "rmb",
+        "aim_toggle_key": "f2",
+        "aim_speed": 1.0,
+        "aim_smoothing_factor": 0.0,
+        "aim_y_speed_multiplier": 1.0,
+        "aim_height": 0.5,
+        "aim_capture_fov_x": 256,
+        "aim_capture_fov_y": 256,
+        "aim_fov_x": 256,
+        "aim_fov_y": 256,
+        "aim_max_fps": 60,
+        "aim_screen_center_offset": 0,
+        "aim_group_x": 3,
+        "aim_group_y": 3,
+        "aim_lower_color": [58, 210, 80],
+        "aim_upper_color": [63, 255, 255],
+        "aim_recoil_enabled": false,
+        "aim_recoil_mode": "move",
+        "aim_recoil_x": 0.0,
+        "aim_recoil_y": 0.0,
+        "aim_recoil_max_offset": 100,
+        "aim_recoil_recover": 0.0,
         "profile_name": "",
         "watchdog_enabled": true,
         "sound_enabled": true,
@@ -844,6 +894,15 @@ pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
     }
     {
         let (key, lo, hi) = FLOAT_RANGE;
+        let default = DEFAULTS.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+        let raw = as_f64_py(data.get(key)).unwrap_or(default);
+        let fixed = raw.clamp(lo, hi);
+        if (fixed - raw).abs() > f64::EPSILON {
+            warn.push(format!("{key}={raw} out of range {lo}..{hi} -> {fixed}"));
+        }
+        data.insert(key.to_string(), Value::from(fixed));
+    }
+    for (key, lo, hi) in AIM_FLOAT_RANGES {
         let default = DEFAULTS.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         let raw = as_f64_py(data.get(key)).unwrap_or(default);
         let fixed = raw.clamp(lo, hi);

@@ -870,8 +870,11 @@ mod tests {
         assert!(item
             .start(&json!({"proto": 1, "firmware": 1}), &mut device)
             .is_err());
-        item.start(&json!({"proto": 5, "firmware": 7}), &mut device)
-            .unwrap();
+        item.start(
+            &json!({"proto": 5, "firmware": crate::codec::FIRMWARE_VERSION}),
+            &mut device,
+        )
+        .unwrap();
         let base = json!({"trigger_on": false, "state": 0, "mouse_len": 8, "reports": 65530, "dropped": 0, "mouse_disconnects": 2});
         item.observe(0.0, &base).unwrap();
         item.observe(0.25, &json!({"trigger_on": false, "state": 0, "mouse_len": 8, "reports": 200, "dropped": 0, "mouse_disconnects": 2})).unwrap();
