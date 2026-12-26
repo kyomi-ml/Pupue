@@ -4,6 +4,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing vX.Y.Z tag to build from master after a workflow fix (leave empty on tag runs)'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -11,21 +16,39 @@ permissions:
   attestations: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.release_tag || github.ref_name }}
   cancel-in-progress: false
 
 env:
-  RELEASE_TAG: ${{ github.ref_name }}
+  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
 
 jobs:
   release:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
+      - name: Validate release source
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected a vX.Y.Z tag.' }
+          if ($env:GITHUB_REF -ceq "refs/tags/$env:RELEASE_TAG") { exit 0 }
+          if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or $env:GITHUB_REF -ne 'refs/heads/master') {
+            throw 'Run on the matching tag or manually select an existing tag from master.'
+          }
+
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.ref }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
+
+      - name: Check tagged sources against the manual release revision
+        if: github.ref == 'refs/heads/master'
+        shell: pwsh
+        run: |
+          git merge-base --is-ancestor HEAD $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'The requested tag is not on master.' }
+          git diff --exit-code --quiet HEAD $env:GITHUB_SHA -- . ':(exclude).github/workflows/release.yml' ':(exclude)RELEASING.md' ':(exclude)README.md' ':(exclude)README.en.md' ':(exclude)RELEASE_NOTES.md' ':(exclude)assets/branding/silune.svg' ':(exclude)assets/screenshots/silune.gif' ':(exclude)assets/screenshots/silune.mp4'
+          if ($LASTEXITCODE -ne 0) { throw 'Application or packaging sources differ from the tagged revision.' }
 
       - name: Validate release tag, version and secrets
         shell: pwsh
@@ -147,6 +170,13 @@ jobs:
           if ($manifestSbom -ne $actualSbom) { throw 'pupue.release.json SBOM hash does not match dist/pupue.sbom.json.' }
           Write-Host "Prepared payload: version $version, exe hash $actualExe, sidecar+SBOM covered"
 
+      - name: Use the reviewed presentation for a manual release
+        if: github.ref == 'refs/heads/master'
+        shell: pwsh
+        run: |
+          git restore --source=$env:GITHUB_SHA --worktree -- README.md README.en.md RELEASE_NOTES.md assets/branding/silune.svg assets/screenshots/silune.gif assets/screenshots/silune.mp4
+          if ($LASTEXITCODE -ne 0) { throw 'Could not load presentation files from the workflow revision.' }
+
       - name: Build MSI installer
         shell: pwsh
         run: |
@@ -225,6 +255,8 @@ jobs:
               if ($entries -notcontains $name) { throw "Portable archive is missing $name" }
             }
           } finally { $zip.Dispose() }
+          $previewHash = (Get-FileHash -LiteralPath .\assets\screenshots\silune.mp4 -Algorithm SHA256).Hash
+          Write-Host "Preview SHA-256: $previewHash"
           Write-Host "Portable archive: $($archive.Name) ($actualZip)"
 
           $msis = @(Get-Item -Path .\dist\pupue-*-windows-x64.msi)
@@ -239,7 +271,7 @@ jobs:
           $manifest = Get-Content -LiteralPath .\dist\pupue.release.json -Raw | ConvertFrom-Json
           if ([int]$manifest.schema_version -ne 2) { throw "Final manifest schema_version is '$($manifest.schema_version)', expected 2." }
           if ($manifest.version -ne $env:RELEASE_TAG.Substring(1)) { throw "Final manifest version '$($manifest.version)' does not match the tag version '$($env:RELEASE_TAG.Substring(1))'." }
-          $expectedCovered = @('pupue.exe', 'pupue.exe.sha256', 'pupue.sbom.json', $msi.Name, $msi.Name + '.sha256', $archive.Name, $archive.Name + '.sha256')
+          $expectedCovered = @('pupue.exe', 'pupue.exe.sha256', 'pupue.sbom.json', $msi.Name, ($msi.Name + '.sha256'), $archive.Name, ($archive.Name + '.sha256'))
           $covered = @($manifest.files.PSObject.Properties | ForEach-Object { $_.Name })
           foreach ($name in $expectedCovered) {
             if ($covered -notcontains $name) { throw "Final manifest does not cover $name." }
@@ -289,6 +321,8 @@ jobs:
           foreach ($path in @($root, $installDir, $env:PUPUE_DATA_DIR)) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
           try {
             Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $root -Force
+            $video = Join-Path $root 'assets\screenshots\silune.mp4'
+            if ((Get-FileHash -LiteralPath $video).Hash -ne (Get-FileHash -LiteralPath '.\assets\screenshots\silune.mp4').Hash) { throw 'Wrong preview in portable archive.' }
             $exe = (Resolve-Path -LiteralPath (Join-Path $root 'pupue.exe')).Path
             # The ZIP embeds the signed payload-stage manifest (a container cannot hash itself).
             $p = Start-Process -FilePath $exe -ArgumentList @('--check-update', $root) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $checkOut -RedirectStandardError $checkErr
@@ -322,7 +356,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
           files: |
             dist/pupue.exe
             dist/pupue.exe.sha256
@@ -334,5 +368,5 @@ jobs:
             dist/pupue-*-windows-x64.msi.sha256
             assets/screenshots/silune.mp4
           body_path: RELEASE_NOTES.md
-          name: Silune · Pupue ${{ github.ref_name }}
+          name: Silune · Pupue ${{ env.RELEASE_TAG }}
           fail_on_unmatched_files: true

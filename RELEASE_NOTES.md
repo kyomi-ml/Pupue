@@ -1,8 +1,8 @@
 ## Silune для Windows x64
 
-[![Демонстрация Silune](https://raw.githubusercontent.com/kyomi-ml/Pupue/v5.0.0/assets/screenshots/silune.gif)](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4)
+[![Демонстрация Silune](https://raw.githubusercontent.com/kyomi-ml/Pupue/master/assets/screenshots/silune.gif)](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4)
 
-[Скачать MSI](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi) · [Портативная версия ZIP](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip) · [Видео MP4](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4) · [English guide](https://github.com/kyomi-ml/Pupue/blob/v5.0.0/README.en.md)
+[Скачать MSI](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi) · [Портативная версия ZIP](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip) · [Видео со звуком · 18 секунд · 1080p60](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4) · [English guide](https://github.com/kyomi-ml/Pupue/blob/master/README.en.md)
 
 **Pupue 5.0.0** объединяет настройку устройства, профили, диагностику и обслуживание в одном окне. Откройте его левым щелчком по значку в трее или выполните `pupue.exe --silune`, чтобы настроить профиль без платы.
 

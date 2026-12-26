@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/silune/mark.svg" width="72" alt=""></p>
+<p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune <sup>5.0.0</sup></h1>
 <p align="center"><strong>Окно управления Pupue для Windows</strong><br>Настройте профиль, проверьте мышь и посмотрите состояние Arduino Leonardo.</p>
 <p align="center">
@@ -7,9 +7,9 @@
 </p>
 <p align="center"><a href="README.en.md">English</a> · <a href="docs/GUIDE.ru.md">Руководство</a> · <a href="https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0">Файлы и контрольные суммы</a> · <a href="CHANGELOG.md">История</a></p>
 
-[![Обзор, настройка зоны захвата, профили и параметры окна](assets/screenshots/silune.gif)](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4)
+[![Окно Silune и настройка зоны захвата](assets/screenshots/silune.gif)](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4)
 
-<p align="center"><a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4">Смотреть видео · 16 секунд · MP4</a> · <a href="assets/screenshots/overview.png">Открыть статичный кадр</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4">Смотреть со звуком · 18 секунд · MP4 1080p60</a> · <a href="assets/screenshots/overview.png">Открыть статичный кадр</a></p>
 
 **Pupue** работает в трее Windows. Приложение анализирует выбранную область экрана, а плата Leonardo обрабатывает сигналы мыши и управляет устройством. Через **Silune** можно редактировать профиль даже без подключённой платы. Учётная запись не нужна.
 

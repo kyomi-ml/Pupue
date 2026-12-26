@@ -1,11 +1,11 @@
-<p align="center"><img src="assets/silune/mark.svg" width="72" alt=""></p>
+<p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune <sup>5.0.0</sup></h1>
 <p align="center"><strong>The Windows editor for Pupue</strong><br>Manage profiles, check a USB mouse and inspect an Arduino Leonardo session.</p>
 <p align="center"><a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi">Download MSI</a> · <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip">Portable ZIP</a> · <a href="https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0">Checksums and all files</a> · <a href="README.md">Русский</a></p>
 
-[![Silune window, capture settings and profile navigation](assets/screenshots/silune.gif)](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4)
+[![Silune window and capture settings](assets/screenshots/silune.gif)](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4)
 
-[Watch the 16-second MP4](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4) · [Static preview](assets/screenshots/overview.png)
+[Watch with sound · 18 seconds · MP4 1080p60](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4) · [Static preview](assets/screenshots/overview.png)
 
 Pupue runs in the Windows notification area. The PC reads a configured region of the screen and communicates with a Leonardo over RawHID. The firmware handles physical mouse input and device timing. The Silune editor works offline and requires no account. Its interface is in Russian. The labels below match what you will see on screen.
 
