@@ -1,0 +1,180 @@
+const host = window.chrome?.webview;
+const pending = new Map();
+let next = 0;
+let latest;
+function acceptSnapshot(state) {
+  if (
+    !Number.isSafeInteger(state?.revision) ||
+    !Number.isSafeInteger(state.connection)
+  )
+    return state;
+  if (latest && state.revision <= latest.revision) return latest;
+  latest = state;
+  return state;
+}
+host?.addEventListener(
+  "message",
+  ({ data: { seq, data, error, fullscreen } }) => {
+    if (typeof fullscreen === "boolean") {
+      document.documentElement.classList.toggle("fullscreen", fullscreen);
+      return;
+    }
+    const reply = pending.get(seq);
+    if (!reply) return;
+    pending.delete(seq);
+    clearTimeout(reply.timer);
+    if (error) {
+      reply.reject(Error(error));
+      return;
+    }
+    if (data?.state) data.state = acceptSnapshot(data.state);
+    if (data?.applied?.state)
+      data.applied.state = acceptSnapshot(data.applied.state);
+    reply.resolve(acceptSnapshot(data));
+  },
+);
+export function call(action, args = {}) {
+  if (window.preview) return simulate(action, args);
+  if (!host)
+    return Promise.reject(Error("Откройте редактор через pupue.exe --silune"));
+  const seq = ++next;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pending.delete(seq);
+      reject(
+        Error("Нет ответа приложения. Проверьте состояние перед повтором."),
+      );
+    }, 20000);
+    pending.set(seq, { resolve, reject, timer });
+    host.postMessage({ ...args, action, seq, connection: latest?.connection });
+  });
+}
+export function frame(windowAction, edge) {
+  if (host) host.postMessage({ window: windowAction, edge });
+  else if (windowAction === "full")
+    document.fullscreenElement
+      ? document.exitFullscreen()
+      : document.documentElement.requestFullscreen().catch(() => {});
+  else if (windowAction === "close" || windowAction === "minimize")
+    document.body.classList.add("away");
+}
+const simulated = {
+  checked: true,
+  connected: true,
+  firmware: 8,
+  protocol: 5,
+  trigger: true,
+  paused: false,
+  capable: true,
+  canFlash: false,
+};
+let values = window.preview?.values;
+async function simulate(action, args) {
+  switch (action) {
+    case "init":
+      return {
+        ...window.preview,
+        values,
+        state: simulated,
+        monitors: [
+          { index: 1, name: "ZOWIE · 540 Гц", width: 1920, height: 1080 },
+        ],
+      };
+    case "save":
+      values = { ...values, ...args.edits };
+      return {
+        values,
+        applied: { status: "Изменено в демонстрационной сессии" },
+      };
+    case "reload":
+      return { values };
+    case "pause":
+      simulated.paused = args.enabled;
+      break;
+    case "trigger":
+      simulated.trigger = args.enabled;
+      break;
+    case "profiles":
+      return { presets: [], revisions: [], limit: 9 };
+    case "sessions":
+      return { sessions: [] };
+    case "doctor":
+      return { issues: [], quality: {}, frame_health: {}, rows: [] };
+    case "firmwareInfo":
+      return { verified: false, summary: "Демонстрационный режим" };
+    default:
+      throw Error("Это действие доступно в приложении Silune.");
+  }
+  return { ...simulated };
+}
+export const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export const text = (v) =>
+  Array.isArray(v)
+    ? v.join(", ")
+    : typeof v === "boolean"
+      ? v
+        ? "Включено"
+        : "Выключено"
+      : String(v ?? "—");
+export const names = [
+  "Обзор",
+  "Триггер",
+  "Наведение",
+  "Отдача",
+  "Профили",
+  "Диагностика",
+  "Прошивка",
+  "Настройки",
+];
+export const triggerGroups = [
+  [
+    "monitor",
+    "zone_width",
+    "zone_height",
+    "zone_offset_x",
+    "zone_offset_y",
+    "capture_fps",
+    "color",
+    "color_tolerance",
+  ],
+  ["trigger_mode", "gate_button", "always_enabled"],
+  ["trigger_ttl_ms", "hold_click_interval_ms"],
+];
+export const aimGroups = [
+  [
+    "aim_max_fps",
+    "aim_speed",
+    "aim_smoothing_factor",
+    "aim_y_speed_multiplier",
+    "aim_height",
+  ],
+  [
+    "aim_capture_fov_x",
+    "aim_capture_fov_y",
+    "aim_fov_x",
+    "aim_fov_y",
+    "aim_screen_center_offset",
+    "aim_group_x",
+    "aim_group_y",
+  ],
+  ["aim_lower_color", "aim_upper_color"],
+  ["aim_toggle_key", "aim_hold_keys"],
+];
+export const recoil = [
+  "aim_recoil_mode",
+  "aim_recoil_x",
+  "aim_recoil_y",
+  "aim_recoil_max_offset",
+  "aim_recoil_recover",
+];
+export function route(key) {
+  for (let [page, groups] of [
+    [1, triggerGroups],
+    [2, aimGroups],
+    [3, [recoil]],
+  ]) {
+    const tab = groups.findIndex((group) => group.includes(key));
+    if (tab >= 0) return [page, tab];
+  }
+  return [key === "aim_enabled" ? 2 : 3, 0];
+}

@@ -6,6 +6,8 @@
 //! Hardware paths require an attached Leonardo and AVRDUDE; pure formats are
 //! unit-tested below and with tests/fixtures.
 
+mod progress;
+pub(crate) use progress::Progress;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
@@ -859,8 +861,17 @@ fn single_bootloader(
 }
 
 fn wait_for_bootloader(expected: Option<&Bootloader>) -> Result<Bootloader, FirmwareUpdateError> {
+    wait_for_bootloader_observed(expected, None)
+}
+fn wait_for_bootloader_observed(
+    expected: Option<&Bootloader>,
+    progress: Option<&Progress>,
+) -> Result<Bootloader, FirmwareUpdateError> {
     let deadline = Instant::now() + Duration::from_secs_f64(DISCOVERY_TIMEOUT_S);
     while Instant::now() < deadline {
+        if let Some(ui) = progress {
+            ui.check()?;
+        }
         if let Some(candidate) = single_bootloader(scan_bootloaders()?, expected)? {
             if candidate.port.is_some() {
                 return Ok(candidate);
@@ -1124,12 +1135,21 @@ fn read_prompt(prompt: &str) -> io::Result<String> {
 }
 
 fn wait_for_restart(target: &Bootloader) -> Result<Bootloader, FirmwareUpdateError> {
+    wait_for_restart_observed(target, None)
+}
+fn wait_for_restart_observed(
+    target: &Bootloader,
+    progress: Option<&Progress>,
+) -> Result<Bootloader, FirmwareUpdateError> {
     let deadline = Instant::now() + Duration::from_secs_f64(DISCOVERY_TIMEOUT_S);
     // The registry scan only returns live COM ports. Require the Caterina
     // instance to disappear and come back: writing immediately after the
     // readback (before the user presses RESET) makes AVRDUDE fail with code 1.
     let mut offline = false;
     while Instant::now() < deadline {
+        if let Some(ui) = progress {
+            ui.check()?;
+        }
         let present = single_bootloader(scan_bootloaders()?, Some(target))?;
         match present {
             None => offline = true,
@@ -1376,6 +1396,16 @@ pub fn run_wizard(cfg: Option<&Config>, rollback: Option<&Path>) -> i32 {
 /// on the board when asked. The caller must have stopped/closes the HID link
 /// and the tray icon must still be alive.
 pub fn run_wizard_tray(cfg: &Config) -> i32 {
+    run_wizard_observed(cfg, None)
+}
+
+pub(crate) fn run_wizard_observed(cfg: &Config, progress: Option<&Progress>) -> i32 {
+    let step = |stage: &'static str, text: &str| -> Result<(), FirmwareUpdateError> {
+        if let Some(ui) = progress {
+            ui.transition(stage, text)?;
+        }
+        Ok(())
+    };
     let _ = ensure_embedded_bundle();
     let log_path = crate::paths::app_data_dir().join("flash.log");
     let flog = |message: &str| {
@@ -1383,6 +1413,11 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
     };
     let notify = |title: &str, body: &str, level: &str| {
         flog(&format!("[notify] {title}: {body}"));
+        if let Some(ui) = progress {
+            if level == "ERROR" {
+                ui.finish(false, body);
+            }
+        }
         let _ = crate::tray::notify_global(title, body, level);
     };
     flog("run_wizard_tray: start");
@@ -1390,13 +1425,16 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
         Ok(dir) => dir,
         Err(error) => {
             notify("Pupue — ошибка прошивки", &error.to_string(), "ERROR");
-            std::thread::sleep(Duration::from_secs(5));
+            if progress.is_none() {
+                std::thread::sleep(Duration::from_secs(5));
+            }
             return EXIT_FAIL;
         }
     };
     let stage = temp.path();
     let mut programming = false;
     let result: Result<String, FirmwareUpdateError> = (|| {
+        step("prepare", "Проверяем комплект и совместимость платы…")?;
         let bundled = stage_bundle(stage)?;
         flog("bundle staged");
         let (_current, current_id) = probe_current(Some(cfg));
@@ -1432,7 +1470,11 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
                 "INFO",
             );
             flog("waiting for bootloader (RESET #1)");
-            target = Some(wait_for_bootloader(None)?);
+            step(
+                "reset",
+                "Нажмите RESET на плате. Оставьте USB подключённым.",
+            )?;
+            target = Some(wait_for_bootloader_observed(None, progress)?);
         }
         let target = target.ok_or_else(|| {
             FirmwareUpdateError::new("The Leonardo bootloader did not expose a COM port.")
@@ -1444,6 +1486,10 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
                 "The bootloader appeared without a COM port.",
             ));
         }
+        step(
+            "backup",
+            "Читаем текущую прошивку и проверяем резервную копию…",
+        )?;
         let (previous, observed_id) = read_previous(stage, &port)?;
         flog(&format!(
             "previous read len={} observed_id={observed_id:?}",
@@ -1457,8 +1503,8 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
                 "The bootloader board identifier does not match. No PC-side write was started.",
             ));
         }
-        if previous.iter().all(|b| *b == 0xff) {
-            // Fresh board: no application to back up.
+        let backup_status = if previous.iter().all(|b| *b == 0xff) {
+            "плата пустая, резервная копия не создавалась"
         } else {
             let original = Backup {
                 target: target.clone(),
@@ -1473,27 +1519,44 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
                     "The saved backup could not be verified. No PC-side write was started.",
                 ));
             }
-        }
+            "резервная копия сохранена и проверена"
+        };
         let image = decode_application_hex(
             &fs::read(stage.join("leonardo.hex"))
                 .map_err(|e| FirmwareUpdateError::new(e.to_string()))?,
         )?;
         fs::write(stage.join("leonardo.hex"), encode_application_hex(&image))
             .map_err(|e| FirmwareUpdateError::new(e.to_string()))?;
+        if let Some(ui) = progress {
+            step("confirm", backup_status)?;
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while !ui.confirmed() {
+                ui.check()?;
+                if Instant::now() >= deadline {
+                    return Err(FirmwareUpdateError::new(
+                        "Время подтверждения истекло. Запись не начата.",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        step("second", "Нажмите RESET ещё раз на той же плате.")?;
         notify(
             "Pupue — прошивка Leonardo",
             &format!(
-                "Bootloader {port} подтверждён, бэкап сохранён. Нажмите RESET на той же плате ещё раз — жду до 90 секунд…"
+                "Bootloader {port} подтверждён, {backup_status}. Нажмите RESET на той же плате ещё раз — жду до 90 секунд…"
             ),
             "INFO",
         );
         flog("waiting for restart (RESET #2)");
-        wait_for_restart(&target)?;
+        wait_for_restart_observed(&target, progress)?;
         flog("bootloader reopened after RESET #2");
+        step("writing", "Идёт запись. Не отключайте USB.")?;
         programming = true;
         flog("run_avrdude");
         run_avrdude(stage, &port, observed_id.as_deref())?;
         flog("run_avrdude returned ok");
+        step("verify", "Проверяем запись и повторное подключение…")?;
         let profile = bundled_profile();
         if (profile.vid(), profile.pid()) == (bundled.usb_vid, bundled.usb_pid)
             && (bundled.firmware, bundled.protocol)
@@ -1504,9 +1567,32 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
         {
             let _ = verify_restart(&profile, observed_id.as_deref(), &bundled)?;
             flog("verify_restart ok");
+            if let Some(ui) = progress {
+                ui.finish(
+                    true,
+                    &format!(
+                        "Проверена прошивка v{}. Для запуска сеанса заново откройте приложение.",
+                        crate::codec::FIRMWARE_VERSION
+                    ),
+                );
+            }
+        } else if let Some(ui) = progress {
+            ui.finish(
+                true,
+                "Запись проверена. Версия работающей платы не подтверждена.",
+            );
         }
         Ok(port)
     })();
+    if let Some(ui) = progress {
+        if ui.check().is_err() {
+            ui.finish(
+                false,
+                "Отменено до начала записи. Запустите приложение заново.",
+            );
+            return EXIT_OK;
+        }
+    }
     match result {
         Ok(port) => {
             flog(&format!("result ok port={port}"));
@@ -1518,7 +1604,9 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
                 "INFO",
             );
             crate::sounds::play(crate::sounds::Sound::Success);
-            std::thread::sleep(Duration::from_secs(5));
+            if progress.is_none() {
+                std::thread::sleep(Duration::from_secs(5));
+            }
             EXIT_OK
         }
         Err(error) => {
@@ -1552,7 +1640,9 @@ pub fn run_wizard_tray(cfg: &Config) -> i32 {
                 &format!("{prefix}{human}"),
                 "ERROR",
             );
-            std::thread::sleep(Duration::from_secs(3));
+            if progress.is_none() {
+                std::thread::sleep(Duration::from_secs(3));
+            }
             EXIT_FAIL
         }
     }

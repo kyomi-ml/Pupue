@@ -127,7 +127,15 @@ pub fn read(path: &Path) -> Result<Map<String, Value>, String> {
     }
     let raw = fs::read(&file).map_err(|e| e.to_string())?;
     let text = String::from_utf8(raw).map_err(|_| "Unexpected settings format".to_string())?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    decode_text(&text)
+}
+
+/// Validate exactly the same document when supplied by the UI or a file.
+pub(crate) fn decode_text(text: &str) -> Result<Map<String, Value>, String> {
+    if text.len() > LIMIT {
+        return Err("Oversize settings file".to_string());
+    }
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let value: Value =
         serde_json::from_str(text).map_err(|_| "Unexpected settings format".to_string())?;
     let doc = value.as_object().ok_or("Unexpected settings format")?;
@@ -183,21 +191,26 @@ pub fn existing(path: &Path) -> Result<Option<Map<String, Value>>, String> {
     }
 }
 
-/// Commit only the payload and destination version shown in the preview.
-pub fn write(
-    path: &Path,
-    fields: &Map<String, Value>,
-    previous: Option<&Map<String, Value>>,
-) -> Result<(), String> {
+/// Encode only the portable subset. The UI never chooses a path on the host.
+pub(crate) fn encode_text(fields: &Map<String, Value>) -> Result<String, String> {
     validate(fields)?;
-    let file = exchange_file(path)?;
     let doc = json!({
         "format": FORMAT,
         "version": VERSION,
         "settings": Value::Object(fields.clone()),
         "sha256": digest(fields),
     });
-    let raw = (serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())? + "\n").into_bytes();
+    Ok(serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())? + "\n")
+}
+
+/// Commit only the payload and destination version shown in the preview.
+pub fn write(
+    path: &Path,
+    fields: &Map<String, Value>,
+    previous: Option<&Map<String, Value>>,
+) -> Result<(), String> {
+    let raw = encode_text(fields)?.into_bytes();
+    let file = exchange_file(path)?;
     let _lock = config::ProfileLock::acquire(&file).map_err(|e| e.to_string())?;
     let now = existing(&file)?;
     if now.as_ref() != previous {

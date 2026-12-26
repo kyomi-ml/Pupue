@@ -1,0 +1,495 @@
+import { Wave } from "./wave";
+import React, { useRef, useState } from "react";
+import {
+  ChevronsUpDown,
+  Check,
+  Pause,
+  Play,
+  Pin,
+  Pipette,
+  Eye,
+  Crosshair,
+  Zap,
+  ChevronRight,
+} from "lucide-react";
+import { GlassTabs } from "./glass/glass-tabs";
+import { triggerGroups, aimGroups, recoil, text, frame } from "./bridge";
+
+export function Switch({ name, value, onChange, disabled = false, id }) {
+  return (
+    <button
+      id={id}
+      role="switch"
+      aria-label={name}
+      aria-checked={!!value}
+      disabled={disabled}
+      onClick={() => onChange(!value)}
+      className="toggle"
+    >
+      <i />
+    </button>
+  );
+}
+export function Row({ title, children, icon: Icon, onOpen }) {
+  const label = (
+    <>
+      {Icon && (
+        <span className="tile">
+          <Icon size={28} fill={Icon === Zap ? "white" : "none"} />
+        </span>
+      )}
+      {title}
+    </>
+  );
+  return (
+    <div className="row">
+      {onOpen ? (
+        <button className="rowlink" onClick={onOpen}>
+          {label}
+        </button>
+      ) : (
+        <span className="title">{label}</span>
+      )}
+      <div className="right">{children}</div>
+    </div>
+  );
+}
+export function Card({ title, children, className = "" }) {
+  return (
+    <section className={className}>
+      {title && <h2>{title}</h2>}
+      <div className="card glass">{children}</div>
+    </section>
+  );
+}
+export function Action({ children, primary, ...props }) {
+  return (
+    <button className={"button glass " + (primary ? "primary" : "")} {...props}>
+      {children}
+    </button>
+  );
+}
+export function PauseButton({ s, command, busy }) {
+  const Icon = s.paused ? Play : Pause;
+  return (
+    <button
+      className="pause glass"
+      disabled={s.standalone || (busy && s.paused)}
+      title={s.standalone ? "Автономный редактор без платы" : undefined}
+      onClick={() => command("pause", !s.paused)}
+    >
+      <Icon fill="currentColor" size={22} />
+      {s.standalone ? "Без платы" : s.paused ? "Продолжить" : "Пауза"}
+    </button>
+  );
+}
+const actions = [
+  ["Цветовой триггер", Zap],
+  ["Наведение", Eye],
+  ["Компенсация отдачи", Crosshair],
+];
+export function Overview({ ui }) {
+  const { s, base, pics, go, command, quick, animate, busy } = ui;
+  const state =
+    s.standalone || !s.checked
+      ? "Плата не проверялась"
+      : s.stop === false
+        ? "STOP не подтверждён"
+        : !s.connected
+          ? "Нет ответа платы"
+          : s.paused
+            ? "На паузе"
+            : "Подключено";
+  return (
+    <div className="overview">
+      <div className="hero">
+        <Wave animate={animate && !ui.prefs.pauseWave} />
+        <img src={pics.mouse} alt="Finalmouse ULX" draggable="false" />
+        <div className="device">
+          <h1>Finalmouse ULX</h1>
+          <p>Arduino Leonardo</p>
+          <div className="status">
+            <i>
+              {s.connected && s.stop !== false ? (
+                <Check size={16} strokeWidth={4} />
+              ) : (
+                <b>?</b>
+              )}
+            </i>
+            {state}
+            {!s.connected && s.checked && (
+              <button onClick={() => command("reconnect")}>Повторить</button>
+            )}
+          </div>
+        </div>
+      </div>
+      <Card title="Управление" className="management">
+        {actions.map(([label, Icon], i) => (
+          <Row key={label} title={label} icon={Icon} onOpen={() => go(i + 1)}>
+            {i !== 0 && s.blocked && <small>Выключено F2</small>}
+            <Switch
+              name={label}
+              disabled={busy || (i === 0 && (s.standalone || !s.connected))}
+              value={[s.trigger, base.aim_enabled, base.aim_recoil_enabled][i]}
+              onChange={(v) =>
+                i === 0
+                  ? command("trigger", v)
+                  : quick(i === 1 ? "aim_enabled" : "aim_recoil_enabled", v)
+              }
+            />
+          </Row>
+        ))}
+      </Card>
+      <Card title="Устройство" className="hardware">
+        <Row title="Прошивка">
+          {s.connected && s.firmware ? "v" + s.firmware : "—"}
+        </Row>
+        <Row title="Протокол">
+          {s.connected && s.protocol ? "RawHID v" + s.protocol : "—"}
+        </Row>
+        <Row title="Зона захвата">
+          {base.zone_width} × {base.zone_height} px
+        </Row>
+      </Card>
+    </div>
+  );
+}
+export function Select({ id, name, options, value, change, className = "" }) {
+  return (
+    <span className={"select glass " + className}>
+      <select
+        id={id}
+        aria-label={name}
+        value={value}
+        onChange={(e) =>
+          change(options.find((x) => String(x[0]) === e.target.value)[0])
+        }
+      >
+        {options.map(([v, label]) => (
+          <option key={v} value={v}>
+            {label}
+          </option>
+        ))}
+      </select>
+      <ChevronsUpDown size={25} />
+    </span>
+  );
+}
+function Input({ k, ui, axis, slot }) {
+  const { fields, f, edit } = ui,
+    info = fields[k];
+  const v = slot == null ? f[k] : f[k][slot];
+  const numeric = info.kind !== "text";
+  return (
+    <span className={"input glass " + (axis ? "axis" : "")} title={info.hint}>
+      {axis}
+      <input
+        id={slot == null || slot === 0 ? k : undefined}
+        type={numeric ? "number" : "text"}
+        value={v ?? ""}
+        aria-label={info.label + (slot == null ? "" : " " + (slot + 1))}
+        min={slot != null ? 0 : (info.min ?? undefined)}
+        max={
+          slot != null
+            ? info.kind === "hsv" && slot === 0
+              ? 179
+              : 255
+            : (info.max ?? undefined)
+        }
+        step={info.kind === "float" ? "any" : 1}
+        onChange={(e) => {
+          const val =
+            numeric && e.target.value !== ""
+              ? Number(e.target.value)
+              : e.target.value;
+          edit(
+            k,
+            slot == null ? val : f[k].map((x, i) => (slot === i ? val : x)),
+          );
+        }}
+      />
+    </span>
+  );
+}
+function Field({ k, ui }) {
+  const { fields, f, edit } = ui,
+    info = fields[k];
+  if (info.kind === "bool")
+    return (
+      <Switch
+        id={k}
+        name={info.label}
+        value={f[k]}
+        onChange={(v) => edit(k, v)}
+      />
+    );
+  if (info.kind.endsWith("choice"))
+    return (
+      <Select
+        id={k}
+        name={info.label}
+        options={info.choices.map((x) => [
+          x,
+          x + (k === "capture_fps" ? " FPS" : ""),
+        ])}
+        value={f[k]}
+        change={(v) => edit(k, v)}
+      />
+    );
+  if (info.kind === "hsv")
+    return (
+      <>
+        {[0, 1, 2].map((n) => (
+          <Input key={n} k={k} slot={n} ui={ui} />
+        ))}
+      </>
+    );
+  return <Input k={k} ui={ui} />;
+}
+function Capture({ ui }) {
+  const { data, pics, f, edit, fields, notify } = ui,
+    box = useRef(null),
+    [rgb, setRgb] = useState(false);
+  const displays = data.monitors.map((x) => [
+    x.index,
+    (x.name || "Дисплей " + x.index) +
+      (x.hz && !x.name?.includes("Гц") ? " · " + x.hz + " Гц" : ""),
+  ]);
+  if (!displays.some((d) => d[0] === f.monitor))
+    displays.push([f.monitor, "Недоступен · " + f.monitor]);
+  const display = data.monitors.find((x) => x.index === f.monitor) || {
+    width: 1920,
+    height: 1080,
+  };
+  const clamp = (n, max) => Math.min(max, Math.max(-max, n));
+  function move(e) {
+    const r = box.current.getBoundingClientRect();
+    ui.patch({
+      zone_offset_x: Math.round(
+        clamp((e.clientX - r.left) / r.width - 0.5, 0.5) *
+          (display.width - f.zone_width),
+      ),
+      zone_offset_y: Math.round(
+        clamp((e.clientY - r.top) / r.height - 0.5, 0.5) *
+          (display.height - f.zone_height),
+      ),
+    });
+  }
+  async function pick() {
+    if (!window.EyeDropper) {
+      setRgb(true);
+      return;
+    }
+    try {
+      const c = (await new EyeDropper().open()).sRGBHex;
+      edit(
+        "color",
+        [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)),
+      );
+    } catch (e) {
+      if (e.name !== "AbortError") {
+        setRgb(true);
+        notify("Введите RGB вручную");
+      }
+    }
+  }
+  return (
+    <div className="capture">
+      <h2>Область захвата</h2>
+      <div className="card glass zone">
+        <div className="display">
+          <img src={pics.monitor} draggable="false" alt="ZOWIE XL2586X" />
+          <button
+            ref={box}
+            className="target"
+            aria-label="Выбрать центр зоны на мониторе"
+            title="Перетащите перекрестие. Двойной щелчок возвращает центр."
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              move(e);
+            }}
+            onPointerMove={(e) => {
+              if (
+                e.buttons === 1 &&
+                e.currentTarget.hasPointerCapture(e.pointerId)
+              )
+                move(e);
+            }}
+            onDoubleClick={() =>
+              ui.patch({ zone_offset_x: 0, zone_offset_y: 0 })
+            }
+            onKeyDown={(e) => {
+              if (e.key.startsWith("Arrow")) {
+                e.preventDefault();
+                const x = ["ArrowLeft", "ArrowRight"].includes(e.key);
+                const key = x ? "zone_offset_x" : "zone_offset_y";
+                edit(
+                  key,
+                  Number(f[key]) +
+                    (["ArrowLeft", "ArrowUp"].includes(e.key) ? -1 : 1),
+                );
+              }
+            }}
+          >
+            <i
+              style={{
+                left:
+                  50 + clamp((f.zone_offset_x / display.width) * 100, 49) + "%",
+                top:
+                  50 +
+                  clamp((f.zone_offset_y / display.height) * 100, 49) +
+                  "%",
+              }}
+            />
+          </button>
+        </div>
+        <div>
+          <Row title="Монитор">
+            <Select
+              id="monitor"
+              name="Монитор"
+              value={f.monitor}
+              options={displays}
+              change={(v) => edit("monitor", v)}
+            />
+          </Row>
+          <Row title="Размер зоны">
+            <Input k="zone_width" ui={ui} />×<Input k="zone_height" ui={ui} />
+            px
+          </Row>
+          <Row title="Смещение">
+            <Input axis="X" k="zone_offset_x" ui={ui} />
+            <Input axis="Y" k="zone_offset_y" ui={ui} />
+          </Row>
+        </div>
+      </div>
+      <Card title="Параметры" className="params">
+        <Row title="Частота захвата">
+          <Field k="capture_fps" ui={ui} />
+        </Row>
+        <Row title="Цвет цели">
+          <button
+            className="pick glass"
+            title="Пипетка"
+            aria-label="Пипетка"
+            onClick={pick}
+          >
+            <Pipette size={23} />
+          </button>
+          {rgb ? (
+            <>
+              {[0, 1, 2].map((n) => (
+                <Input key={n} k="color" slot={n} ui={ui} />
+              ))}
+              <button onClick={() => setRgb(false)} aria-label="Готово">
+                <Check />
+              </button>
+            </>
+          ) : (
+            <button
+              aria-label="Изменить RGB"
+              id="color"
+              onClick={() => setRgb(true)}
+            >
+              {text(f.color)}
+            </button>
+          )}
+        </Row>
+        <Row title="Допуск цвета">
+          <input
+            aria-label="Допуск цвета, ползунок"
+            type="range"
+            min="0"
+            max={fields.color_tolerance.max}
+            value={f.color_tolerance || 0}
+            style={{
+              "--ratio":
+                (f.color_tolerance / fields.color_tolerance.max) * 100 + "%",
+            }}
+            onChange={(e) => edit("color_tolerance", +e.target.value)}
+          />
+          <Input k="color_tolerance" ui={ui} />
+        </Row>
+      </Card>
+    </div>
+  );
+}
+export function Editor({ ui }) {
+  const { page, tab, setTab, s, f, fields, command, edit, busy } = ui;
+  const [title, icon] = actions[page - 1];
+  const key = page === 2 ? "aim_enabled" : "aim_recoil_enabled";
+  const tabs =
+    page === 1
+      ? ["Захват", "Срабатывание", "Тайминги"]
+      : page === 2
+        ? ["Основное", "Область", "Цвет", "Клавиши"]
+        : [];
+  const list =
+    page === 1 ? triggerGroups[tab] : page === 2 ? aimGroups[tab] : recoil;
+  return (
+    <div className="editor">
+      <Card className="master">
+        <Row title={title} icon={icon}>
+          <Switch
+            id={page === 1 ? "trigger" : key}
+            name={title}
+            disabled={busy || (page === 1 && (!s.connected || s.standalone))}
+            value={page === 1 ? s.trigger : f[key]}
+            onChange={(v) =>
+              page === 1 ? command("trigger", v) : edit(key, v)
+            }
+          />
+        </Row>
+      </Card>
+      {tabs.length > 0 && (
+        <GlassTabs
+          compact
+          disableMotion={!ui.animate}
+          key={page}
+          className={"tabs " + (tabs.length === 4 ? "four" : "")}
+          surface="liquid"
+          highlightClassName="lens"
+          aria-label="Группа параметров"
+          value={String(tab)}
+          onValueChange={(v) => setTab(+v)}
+          options={tabs.map((label, i) => ({ label, value: String(i) }))}
+        />
+      )}
+      {page === 1 && tab === 0 ? (
+        <Capture ui={ui} />
+      ) : (
+        <>
+          {page !== 1 && (s.blocked || (s.connected && !s.capable)) && (
+            <p className="hint">
+              {s.blocked
+                ? "Режим выключен клавишей F2."
+                : "Функция не поддерживается платой."}
+            </p>
+          )}
+          <Card className="fields" title={tabs[tab] || "Параметры"}>
+            {list.map((k) => (
+              <Row
+                key={k}
+                title={
+                  <label htmlFor={k} title={fields[k].hint}>
+                    {fields[k].label}
+                  </label>
+                }
+              >
+                <Field ui={ui} k={k} />
+              </Row>
+            ))}
+          </Card>
+        </>
+      )}
+      <footer>
+        <Action onClick={ui.cancel} disabled={busy}>
+          Отменить
+        </Action>
+        <Action primary disabled={busy} onClick={() => ui.save()}>
+          Применить
+        </Action>
+      </footer>
+    </div>
+  );
+}

@@ -21,13 +21,14 @@ $stage = Join-Path $env:TEMP ('pupue-portable-' + [guid]::NewGuid().ToString('N'
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 try {
     $fromDist = @('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json')
-    $fromRoot = @('LICENSE', 'README.md', 'README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'PRIVACY.md', 'SUPPORT.md', 'CONTRIBUTING.md', 'PERFORMANCE.md', 'THIRD_PARTY_NOTICES.md')
+    $fromRoot = @('LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'README.md', 'README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'PRIVACY.md', 'SUPPORT.md', 'CONTRIBUTING.md', 'PERFORMANCE.md', 'THIRD_PARTY_NOTICES.md')
     foreach ($name in ($fromDist + $fromRoot)) {
         $src = if ($fromDist -contains $name) { Join-Path $dist $name } else { Join-Path $root $name }
         if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { throw "Portable payload missing: $src" }
         Copy-Item -LiteralPath $src -Destination (Join-Path $stage $name) -Force
     }
-    foreach ($name in @('install.ps1', 'uninstall.ps1', 'install.cmd', 'uninstall.cmd')) {
+    $installScripts = @('install.ps1', 'install_files.ps1', 'uninstall.ps1', 'install.cmd', 'uninstall.cmd')
+    foreach ($name in $installScripts) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $stage $name) -Force
     }
 
@@ -43,7 +44,7 @@ try {
             Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stage ('assets\' + $sub + '\' + $_.Name)) -Force
         }
     }
-    foreach ($name in @('install.ps1', 'uninstall.ps1', 'install.cmd', 'uninstall.cmd')) {
+    foreach ($name in $installScripts) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $stage ('scripts\' + $name)) -Force
     }
 
@@ -52,19 +53,24 @@ try {
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
 
-    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-    $sha = "$hash  $(Split-Path -Leaf $zip)"
-    Set-Content -LiteralPath ($zip + '.sha256') -Value $sha -Encoding ASCII
+    & (Join-Path $PSScriptRoot 'write_sha256.ps1') -Path $zip
+    if (-not (Test-Path -LiteralPath ($zip + '.sha256') -PathType Leaf)) { throw 'Portable archive .sha256 was not written.' }
 
-    # Verify extraction and that the archive carries the exact release exe.
+    # Verify extraction, the required payload and that the archive carries the exact release exe.
     $check = Join-Path $env:TEMP ('pupue-portable-check-' + [guid]::NewGuid().ToString('N'))
     Expand-Archive -LiteralPath $zip -DestinationPath $check -Force
-    $insideHash = (Get-FileHash -LiteralPath (Join-Path $check 'pupue.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-    $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($insideHash -ne $exeHash) { throw 'Portable archive exe hash mismatch.' }
-    Remove-Item -LiteralPath $check -Recurse -Force
+    try {
+        foreach ($name in (@('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md') + $installScripts)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $check $name) -PathType Leaf)) { throw "Portable archive is missing $name" }
+        }
+        $insideHash = (Get-FileHash -LiteralPath (Join-Path $check 'pupue.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+        $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($insideHash -ne $exeHash) { throw 'Portable archive exe hash mismatch.' }
+    } finally {
+        Remove-Item -LiteralPath $check -Recurse -Force -ErrorAction SilentlyContinue
+    }
     Write-Host "Portable archive: $zip"
-    Write-Host "SHA-256: $hash"
+    Write-Host "SHA-256: $((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant())"
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
 }

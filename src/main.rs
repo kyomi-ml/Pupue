@@ -1,4 +1,4 @@
-// Pupue 4.0.0 — native Rust launcher.
+// Pupue — native Rust launcher.
 // Usage and dispatch mirror the Python 3.1.11 launcher; offline commands load
 // only the modules they need.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -46,10 +46,13 @@ impl Drop for InstanceLock {
 }
 
 #[cfg(windows)]
+const INSTANCE_MUTEX_NAME: &str = "Global\\pupue-trigger";
+
+#[cfg(windows)]
 fn acquire_single_instance() -> Result<Option<InstanceLock>, String> {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    let name: Vec<u16> = "Global\\pupue-trigger"
+    let name: Vec<u16> = INSTANCE_MUTEX_NAME
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
@@ -75,6 +78,42 @@ struct InstanceLock;
 #[cfg(not(windows))]
 fn acquire_single_instance() -> Result<Option<InstanceLock>, String> {
     Ok(Some(InstanceLock))
+}
+
+/// Probe for a running Pupue instance without taking ownership of its mutex.
+#[cfg(windows)]
+fn another_instance_running() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    let name: Vec<u16> = INSTANCE_MUTEX_NAME
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let handle = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()) };
+    if handle.is_null() {
+        return false;
+    }
+    unsafe {
+        CloseHandle(handle);
+    }
+    true
+}
+
+#[cfg(not(windows))]
+fn another_instance_running() -> bool {
+    false
+}
+
+/// Mutating profile commands run before `acquire_single_instance`; they must
+/// not write while a running instance owns the controller session.
+fn refuse_if_instance_running(command: &str) -> Option<i32> {
+    if !another_instance_running() {
+        return None;
+    }
+    eprintln!(
+        "Another Pupue instance is already running; close it before using {command}. The running instance owns the controller session and profile."
+    );
+    Some(3)
 }
 
 /// Offline self-check: config, seal, codec, detector and (for a packaged build)
@@ -274,9 +313,7 @@ fn run() -> i32 {
         || cli.mouse_check
         || cli.mouse_test
         || matches!(cli.mouse_bench, Some(MouseBenchMode::Board));
-    if cli.dry_run
-        && (recovery || cli.register_board || board_read || cli.record_board_health.is_some())
-    {
+    if cli.dry_run && cli.requires_board() {
         return usage_error("commands that use the controller cannot be combined with --dry-run");
     }
     if cli.mouse_device.is_some()
@@ -297,6 +334,7 @@ fn run() -> i32 {
 
     // --- Offline, board-free commands -------------------------------------
     if cli.licenses {
+        println!("Silune\n{}", include_str!("../frontend/LICENSES.txt"));
         return firmware_update::show_notices();
     }
     if let Some(compare) = &cli.power_compare {
@@ -444,6 +482,9 @@ fn run() -> i32 {
         return 0;
     }
     if let Some(revision) = &cli.restore_profile {
+        if let Some(code) = refuse_if_instance_running("--restore-profile") {
+            return code;
+        }
         return match profile_history::restore(&profile, revision) {
             Ok(()) => {
                 println!("Profile restored. It will be loaded on the next launch.");
@@ -464,7 +505,61 @@ fn run() -> i32 {
         if cli.selftest {
             return selftest(&cfg, &warnings, cli.deep);
         }
+        if cli.aim_bench {
+            return pupue::aim_bench::run(&cfg, cli.seconds, cli.json);
+        }
+        if let Some(path) = &cli.aim_preview {
+            return pupue::aim_bench::preview(&cfg, path, cli.json);
+        }
+        if cli.control_center || cli.silune {
+            if !cfg.source_ok {
+                eprintln!("No readable primary profile. Start Pupue once so it can create the default config, then use --control-center.");
+                return 1;
+            }
+            if !cfg.seal_ok {
+                eprintln!(
+    "The profile seal is invalid; repair it with '--seal-config' before opening the Control Center."
+                );
+                return 1;
+            }
+            let _instance = match acquire_single_instance() {
+                Ok(Some(lock)) => lock,
+                Ok(None) => {
+                    eprintln!("Another Pupue instance is already running. Use its tray menu to open the Control Center.");
+                    return 3;
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    return 1;
+                }
+            };
+            if cli.silune {
+                pupue::screen::set_dpi_aware();
+                return match pupue::silune::offline(cfg) {
+                    Ok(()) => 0,
+                    Err(error) => {
+                        eprintln!("{error}");
+                        1
+                    }
+                };
+            }
+            let context = pupue::control_center::ControlCenterContext::default();
+            return match pupue::control_center::open(&mut cfg, &context) {
+                Ok(pupue::control_center::ControlOutcome::Saved) => {
+                    println!("Settings saved: {}", cfg.path.display());
+                    0
+                }
+                Ok(pupue::control_center::ControlOutcome::Cancelled) => 0,
+                Err(error) => {
+                    eprintln!("Control Center failed: {error}");
+                    1
+                }
+            };
+        }
         if cli.protect_profile {
+            if let Some(code) = refuse_if_instance_running("--protect-profile") {
+                return code;
+            }
             return match config::protect_profile(&profile) {
                 Ok(()) => {
                     println!("Profile sealed. Windows user protection enabled.");
@@ -477,13 +572,28 @@ fn run() -> i32 {
             };
         }
         if cli.enable_aim || cli.disable_aim {
+            let enabled = cli.enable_aim;
+            let command = if enabled {
+                "--enable-aim"
+            } else {
+                "--disable-aim"
+            };
+            if let Some(code) = refuse_if_instance_running(command) {
+                return code;
+            }
+            if !cfg.seal_ok {
+                eprintln!(
+                    "The profile seal is invalid; aim_enabled was not changed. Review the profile and run '--seal-config' to repair the seal explicitly."
+                );
+                return 1;
+            }
             if !cfg.source_ok {
                 eprintln!("Restore a readable primary profile before changing aim_enabled.");
                 return 1;
             }
-            let enabled = cli.enable_aim;
             cfg.set("aim_enabled", Value::Bool(enabled));
             cfg.data = integrity::seal(&cfg.data);
+            cfg.seal_ok = true;
             return match cfg.save() {
                 Ok(_) => {
                     println!(
@@ -500,11 +610,15 @@ fn run() -> i32 {
             };
         }
         if cli.seal_config {
+            if let Some(code) = refuse_if_instance_running("--seal-config") {
+                return code;
+            }
             if !cfg.source_ok {
                 eprintln!("Restore a readable primary profile before sealing it.");
                 return 1;
             }
             cfg.data = integrity::seal(&cfg.data);
+            cfg.seal_ok = true;
             return match cfg.save() {
                 Ok(_) => {
                     println!("Profile sealed: {}", cfg.path.display());

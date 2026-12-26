@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::aim::AIM_MOVE_MAX;
 use crate::codec::{self, Codec, DiagFrame, SelfTestInfo, StatsFrame};
 use crate::config::Config;
 use crate::win_hid::{self, HidBackend, HidDeviceInfo, HidIo};
@@ -433,6 +434,9 @@ struct LinkState {
     stats_timeout_count: usize,
     stats_sync_timeout_count: usize,
     stats_io_error_count: usize,
+    stats_reply_count: usize,
+    stats_late_reply_count: usize,
+    stats_consecutive_misses: usize,
 }
 
 impl LinkState {
@@ -458,6 +462,9 @@ impl LinkState {
             stats_timeout_count: 0,
             stats_sync_timeout_count: 0,
             stats_io_error_count: 0,
+            stats_reply_count: 0,
+            stats_late_reply_count: 0,
+            stats_consecutive_misses: 0,
         }
     }
 }
@@ -625,6 +632,7 @@ impl RawHidLink {
             Ok(()) => {
                 st.reconnects += 1;
                 st.last_error = None;
+                st.stats_consecutive_misses = 0;
                 // No backoff while the board is alive: a cable glitch must be
                 // recoverable on the very next click. NEG_INFINITY is the
                 // sentinel: process-relative monotonic clocks start near zero.
@@ -758,6 +766,22 @@ impl RawHidLink {
     /// Wire I/O failures that retired the handle.
     pub fn stats_io_error_count(&self) -> usize {
         self.lock().stats_io_error_count
+    }
+
+    /// Accepted non-blocking stats replies since construction.
+    pub fn stats_reply_count(&self) -> usize {
+        self.lock().stats_reply_count
+    }
+
+    /// Accepted stats replies that arrived after their poll window (late).
+    pub fn stats_late_reply_count(&self) -> usize {
+        self.lock().stats_late_reply_count
+    }
+
+    /// Consecutive non-blocking stats timeouts; reset by any accepted reply or
+    /// a successful connect.
+    pub fn stats_consecutive_misses(&self) -> usize {
+        self.lock().stats_consecutive_misses
     }
 
     /// Handshake result saved by the last successful `handshake` (cleared by
@@ -1101,10 +1125,16 @@ impl RawHidLink {
                 }
                 let pending_until = st.stats_pending_until.unwrap_or(now);
                 let last_check = st.stats_last_check;
+                let late = now >= pending_until;
                 st.stats_pending_until = None;
+                st.stats_reply_count += 1;
+                if late {
+                    st.stats_late_reply_count += 1;
+                }
+                st.stats_consecutive_misses = 0;
                 return Ok(Some(Stats {
                     frame: info,
-                    late: now >= pending_until,
+                    late,
                     roundtrip_ms: (now - pending_until + POLL_WINDOW_S).max(0.0) * 1000.0,
                     poll_delay_ms: (now - last_check).max(0.0) * 1000.0,
                 }));
@@ -1114,6 +1144,7 @@ impl RawHidLink {
                 st.stats_pending_until = None;
                 st.stats_needs_drain = true;
                 st.stats_timeout_count += 1;
+                st.stats_consecutive_misses += 1;
             }
         }
         if request && st.stats_pending_until.is_none() {
@@ -1314,8 +1345,12 @@ impl RawHidLink {
     }
 
     /// Send one relative aim step to the board (CMD_AIM_MOVE). The board is
-    /// the only component that emits mouse movement.
+    /// the only component that emits mouse movement. Each axis is capped to
+    /// [`AIM_MOVE_MAX`], matching the firmware clamp; the aim controller
+    /// already caps its steps, so this is a last-line invariant for any caller.
     pub fn aim_move(&self, dx: i16, dy: i16) -> bool {
+        let dx = dx.clamp(-AIM_MOVE_MAX, AIM_MOVE_MAX);
+        let dy = dy.clamp(-AIM_MOVE_MAX, AIM_MOVE_MAX);
         let mut st = self.lock();
         if caps_from(&st.firmware) & codec::CAP_AIM_MOVE == 0 {
             st.last_error =
@@ -2846,6 +2881,9 @@ mod tests {
         assert_eq!(reply.roundtrip_ms.round() as i64, 160);
         assert_eq!(reply.poll_delay_ms.round() as i64, 160);
         assert_eq!(link.stats_timeout_count(), 0);
+        assert_eq!(link.stats_reply_count(), 1, "the late reply was accepted");
+        assert_eq!(link.stats_late_reply_count(), 1);
+        assert_eq!(link.stats_consecutive_misses(), 0);
         assert!(link.connected());
 
         // A new request times out when nothing arrives; the handle stays alive.
@@ -2853,6 +2891,7 @@ mod tests {
         clock.set(100.40);
         assert!(link.poll_stats(false).is_none());
         assert_eq!(link.stats_timeout_count(), 1);
+        assert_eq!(link.stats_consecutive_misses(), 1, "a timeout is a miss");
         assert!(link.connected());
 
         // A stale late packet after a timeout is drained before the next request.
@@ -2868,6 +2907,9 @@ mod tests {
             "the stale packet cannot satisfy the new request"
         );
         assert!(!reply.late, "the fresh reply arrived inside the window");
+        assert_eq!(link.stats_reply_count(), 2);
+        assert_eq!(link.stats_late_reply_count(), 1);
+        assert_eq!(link.stats_consecutive_misses(), 0, "a reply resets misses");
     }
 
     #[test]

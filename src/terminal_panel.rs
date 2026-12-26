@@ -147,20 +147,21 @@ impl TerminalPanel {
         panel.tray = Some(tray);
         panel.tray_config_path = config_path;
         panel.tray_reports_path = reports_path;
-        // Explain the tray-only UI once after the first launch. The marker is
-        // an implementation detail; a failed write only means it is shown again.
-        let marker = crate::paths::app_data_dir().join("onboarding-v1");
+        // Explain the tray-only UI once after the first launch / upgrade. The
+        // marker is an implementation detail; a failed write only means it is
+        // shown again. v2 introduces the Control Center and aim workflow.
+        let marker = crate::paths::app_data_dir().join("onboarding-v3");
         if !marker.exists() {
             if let Some(tray) = panel.tray.as_mut() {
                 tray.notify(
-                    "Pupue — первый запуск",
-                    "Pupue запущен в трее. ПКМ по иконке — меню: пауза, триггер, гейт, отчёт, прошивка. Нет иконки? Включи её в скрытых значках Windows. Настройки — config.json (меню «Открыть config.json»).",
+                    "Silune — первый запуск",
+                    "Левый клик по иконке открывает Silune. Правый клик показывает быстрые действия. Чтобы остановить сеанс и выйти, выберите «STOP и выход».",
                 );
             }
             if let Some(parent) = marker.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            let _ = std::fs::write(&marker, "onboarding-v1\n");
+            let _ = std::fs::write(&marker, "onboarding-v3\n");
         }
         Ok(panel)
     }
@@ -214,7 +215,7 @@ impl TerminalPanel {
                 .map(|row| format!("{}: {}", row.label, row.value))
                 .unwrap_or_else(|| title.to_string());
             let mut tip = format!(
-                "Pupue {} · {}",
+                "Silune {} · {}",
                 crate::VERSION,
                 rows.first().map(|r| r.value.as_str()).unwrap_or(title)
             );
@@ -335,6 +336,11 @@ impl TerminalPanel {
                     crate::tray::TrayCommand::Pause => Some('p'),
                     crate::tray::TrayCommand::Trigger => Some('t'),
                     crate::tray::TrayCommand::NextGate => Some('g'),
+                    crate::tray::TrayCommand::Reconnect => Some('c'),
+                    crate::tray::TrayCommand::ControlCenter => Some('n'),
+                    crate::tray::TrayCommand::ToggleAim => Some('a'),
+                    crate::tray::TrayCommand::ToggleRecoil => Some('j'),
+                    crate::tray::TrayCommand::AimPreview => Some('b'),
                     crate::tray::TrayCommand::Report => Some('r'),
                     crate::tray::TrayCommand::Flash => Some('f'),
                     crate::tray::TrayCommand::Exit => Some('q'),
@@ -360,62 +366,25 @@ impl TerminalPanel {
                         crate::tray::shell_open(&path);
                         None
                     }
-                    crate::tray::TrayCommand::SupportBundle => {
-                        let profile = self.tray_config_path.clone();
-                        match crate::doctor::write_support_bundle(&profile) {
-                            Ok(path) => {
-                                crate::sounds::play(crate::sounds::Sound::Success);
-                                if let Some(tray) = self.tray.as_mut() {
-                                    tray.notify(
-                                        "Pupue — support bundle",
-                                        &format!("Сохранено: {}", path.display()),
-                                    );
-                                }
-                            }
-                            Err(error) => {
-                                if let Some(tray) = self.tray.as_mut() {
-                                    tray.notify_level("ERROR", "Pupue — support bundle", &error);
-                                }
-                            }
-                        }
-                        None
-                    }
+                    crate::tray::TrayCommand::SupportBundle => Some('u'),
                     crate::tray::TrayCommand::CheckUpdates => {
-                        crate::tray::set_ui_blocked(true);
-                        let outcome = crate::update_check::check_latest();
-                        crate::tray::set_ui_blocked(false);
-                        match outcome {
-                            Ok(Some(release)) => {
-                                crate::sounds::play(crate::sounds::Sound::UpdateReady);
-                                if let Some(tray) = self.tray.as_mut() {
-                                    tray.notify(
-                                        "Pupue — доступно обновление",
-                                        &format!(
-                                            "Версия {}. Скачайте MSI или ZIP в GitHub Releases — пункт «Открыть GitHub Releases».",
-                                            release.version
-                                        ),
-                                    );
-                                }
-                            }
-                            Ok(None) => {
-                                if let Some(tray) = self.tray.as_mut() {
-                                    tray.notify(
-                                        "Pupue — обновления",
-                                        &format!(
-                                            "Установлена актуальная версия {}.",
-                                            crate::VERSION
-                                        ),
-                                    );
-                                }
-                            }
-                            Err(error) => {
-                                if let Some(tray) = self.tray.as_mut() {
-                                    tray.notify_level(
-                                        "ERROR",
-                                        "Pupue — проверка обновлений",
-                                        &error,
-                                    );
-                                }
+                        use std::sync::atomic::{AtomicBool, Ordering};
+                        static CHECKING: AtomicBool = AtomicBool::new(false);
+                        if !CHECKING.swap(true, Ordering::AcqRel) {
+                            let started=std::thread::Builder::new().name("tray-update".into()).spawn(||{
+                                let (text,level)=match crate::update_check::check_latest(){
+                                    Ok(Some(release))=>{
+                                        crate::sounds::play(crate::sounds::Sound::UpdateReady);
+                                        (format!("Доступна версия {}. Открыть страницу можно через меню «Ещё».",release.version),"INFO")
+                                    },
+                                    Ok(None)=>(format!("Установлена последняя версия {}.",crate::VERSION),"INFO"),
+                                    Err(error)=>(error,"ERROR"),
+                                };
+                                CHECKING.store(false,Ordering::Release);
+                                crate::tray::notify_global("Silune — обновления",&text,level);
+                            });
+                            if started.is_err() {
+                                CHECKING.store(false, Ordering::Release);
                             }
                         }
                         None
@@ -459,7 +428,7 @@ impl TerminalPanel {
                         None
                     }
                     crate::tray::TrayCommand::Help => {
-                        let body = "Меню иконки Pupue: пауза, триггер, следующая кнопка-гейт, диагностический отчёт, config.json, папка отчётов, flash.log, support bundle, прошивка, проверка обновлений, GitHub Releases, звуки, автозапуск и закрытие. Пункт «Закрыть Pupue» отправляет STOP плате, закрывает HID и удаляет иконку. Состояние — во всплывающей подсказке.";
+                        let body = "Меню иконки Pupue: пауза (P), триггер (T), Aim (A), отдача (J), Silune (N), следующая кнопка-гейт, переподключить плату (C), диагностический отчёт, config.json, отчёты, flash.log, support bundle, прошивка, обновления, звуки, автозапуск и выход. F2 временно выключает наведение и отдачу. «STOP и выход» отправляет STOP, закрывает HID и удаляет иконку. Состояние — во всплывающей подсказке.";
                         if let Some(tray) = self.tray.as_mut() {
                             tray.notify("Pupue — как пользоваться", body);
                         }

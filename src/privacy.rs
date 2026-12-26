@@ -109,50 +109,47 @@ pub fn redact_value(value: &Value) -> Value {
     }
 }
 
-fn replace_windows_paths(text: &str) -> String {
-    // Hand-written scanner: mask drive paths (C:\...) and UNC paths.
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while !rest.is_empty() {
-        let bytes = rest.as_bytes();
-        let mut cut = None;
-        let mut i = 0;
-        while i < bytes.len() {
-            let drive = i + 2 < bytes.len()
-                && bytes[i].is_ascii_alphabetic()
-                && bytes[i + 1] == b':'
-                && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/');
-            let unc = i + 1 < bytes.len() && bytes[i] == b'\\' && bytes[i + 1] == b'\\';
-            if drive || unc {
-                // Do not start inside a longer token (e.g. a URL path).
-                if i == 0
-                    || bytes[i - 1].is_ascii_whitespace()
-                    || b"([{\"'=,:;".contains(&bytes[i - 1])
-                {
-                    cut = Some(i);
-                    break;
+/// Mask free-form local messages conservatively. Unquoted Windows paths may
+/// contain spaces and punctuation. Never resume at the next whitespace.
+/// Export uses a separate typed allowlist, not these heuristics.
+pub fn redact_text(text: &str) -> String {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static PRIVATE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?ix)
+            (?P<secret>
+                \b(?:auth[_-]?key(?:[_-]?protected)?|authorization|(?:access[_-]?)?token|
+                password|secret|hid[_-]?serial|serial(?:[_-]?number)?|board[_-]?id)
+                ['"]?[ \t]*[:=]
+            )
+            |(?:https?|file)://|[a-z]:[\\/]|\\\\|//"#,
+        )
+        .expect("static log redaction pattern")
+    });
+    let mut output = String::with_capacity(text.len());
+    for line in text.split_inclusive(['\r', '\n']) {
+        let content = line.trim_end_matches(['\r', '\n']);
+        if let Some(found) = PRIVATE.captures(content) {
+            output.push_str(&content[..found.get(0).expect("matched").start()]);
+            if found.name("secret").is_some() {
+                output.push_str("<redacted>");
+            } else {
+                output.push_str("<path>");
+                // Keep only a known outcome, never the surrounding raw tail.
+                for status in [" ok;", " failed;", " OK;", " FAILED;"] {
+                    if content.contains(status) {
+                        output.push_str(status);
+                        break;
+                    }
                 }
             }
-            i += 1;
+            output.push_str(&line[content.len()..]);
+        } else {
+            output.push_str(line);
         }
-        let Some(start) = cut else {
-            out.push_str(rest);
-            break;
-        };
-        out.push_str(&rest[..start]);
-        let tail = &rest[start..];
-        let end = tail
-            .find(|c: char| c.is_whitespace() || [',', ';', ')', ']', '}', '"', '\''].contains(&c))
-            .unwrap_or(tail.len());
-        out.push_str("<path>");
-        rest = &tail[end..];
     }
-    out
-}
-
-/// Mask absolute Windows paths in free-form log/event text.
-pub fn redact_text(text: &str) -> String {
-    replace_windows_paths(text)
+    output
 }
 
 /// Wipe a byte buffer with volatile writes + compiler fence, suitable for
@@ -290,6 +287,26 @@ mod tests {
         assert!(!out.contains("share"));
         assert!(out.contains("ok;"));
         assert_eq!(redact_text("plain text, no paths"), "plain text, no paths");
+    }
+
+    #[test]
+    fn paths_with_spaces_and_credentials_do_not_leave_fragments() {
+        let input = [
+            r#"Путь «D:\Общая папка\review-canary\документ 1.txt»"#,
+            r#"saved "C:\Users\Some Folder\review-canary\file.txt" did not finish"#,
+            r"copy \\сервер\общий ресурс\review-canary\file.txt",
+            r"copy //сервер/общий ресурс/review-canary/end",
+            r"path=C:/Users/Some Folder/review-canary/a.txt",
+            r#"AUTH_KEY_PROTECTED="review-canary""#,
+            r#"{ "token": "review-canary" }"#,
+            r"Authorization: Bearer review-canary",
+        ];
+        let result = redact_text(&input.join("\r\n"));
+        assert_eq!(result.lines().count(), input.len());
+        assert!(!result.contains("review-canary"));
+        assert!(!result.contains("Folder"));
+        assert!(!result.contains("сервер"));
+        assert_eq!(redact_text("No paths\nКадры 5"), "No paths\nКадры 5");
     }
 
     #[test]

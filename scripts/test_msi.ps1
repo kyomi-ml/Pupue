@@ -28,7 +28,7 @@ try {
     if ($installProcess.ExitCode -ne 0) { throw "msiexec install failed with exit code $($installProcess.ExitCode)." }
     $installed = $true
 
-    foreach ($relative in @('pupue.exe', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs\engineering\ARCHITECTURE.md', 'assets\screenshots\board-status.png')) {
+    foreach ($relative in @('pupue.exe', 'README.md', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md', 'docs\engineering\ARCHITECTURE.md', 'assets\screenshots\board-status.png')) {
         if (-not (Test-Path -LiteralPath (Join-Path $install $relative) -PathType Leaf)) { throw "MSI payload is missing $relative" }
     }
     if (-not (Test-Path -LiteralPath $startMenuLink -PathType Leaf)) { throw 'Start Menu shortcut was not created.' }

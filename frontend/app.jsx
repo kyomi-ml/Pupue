@@ -1,0 +1,880 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Home,
+  MousePointer2,
+  Eye,
+  Crosshair,
+  Layers,
+  Activity,
+  Cpu,
+  Settings,
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  Menu,
+  Pin,
+  Expand,
+  Minus,
+  X,
+  MoveDiagonal,
+} from "lucide-react";
+import { GlassLens } from "./glass/glass-lens";
+import { Overview, Editor, PauseButton, Action } from "./controls";
+import { Tools } from "./tools";
+import { call, frame, names, equal, route, text } from "./bridge";
+
+const icons = [
+  Home,
+  MousePointer2,
+  Eye,
+  Crosshair,
+  Layers,
+  Activity,
+  Cpu,
+  Settings,
+];
+const prefsStart = () => {
+  try {
+    return JSON.parse(localStorage.getItem("silune.prefs") || "{}");
+  } catch {
+    return {};
+  }
+};
+const surface = document.documentElement;
+const visibility = () => surface.classList.toggle("hidden", document.hidden);
+document.addEventListener("visibilitychange", visibility);
+window.addEventListener("blur", () => surface.classList.add("inactive"));
+window.addEventListener("focus", () => surface.classList.remove("inactive"));
+visibility();
+const motion = matchMedia("(prefers-reduced-motion: reduce)");
+const tabs = [0, 0, 0, 0, 0, 0, 0, 0];
+const nav = [0];
+let userScale = 1;
+function resize() {
+  const preview = document.body.classList.contains("preview");
+  const width =
+    (innerWidth - (preview ? Math.min(64, innerWidth * 0.06) : 0)) / 1422;
+  const height =
+    (innerHeight - (preview ? Math.min(48, innerHeight * 0.06) : 0)) / 921;
+  const small = innerWidth < 780;
+  const zoom = small
+    ? Math.min(0.75, innerWidth / 706)
+    : Math.max(
+        0.55,
+        Math.min(
+          width,
+          height * 1.17,
+          preview && !document.fullscreenElement ? 888 / 1422 : 1.25,
+        ),
+      );
+  surface.style.setProperty(
+    "--scale",
+    Math.min(zoom * userScale, innerWidth / (small ? 680 : 1230)),
+  );
+  const radius = Math.max(
+    22,
+    Math.min(
+      36,
+      Math.round(
+        ((preview && !document.fullscreenElement
+          ? Math.min(888, innerWidth)
+          : innerWidth) *
+          36) /
+          1422,
+      ),
+    ),
+  );
+  surface.style.setProperty("--window-radius", radius + "px");
+  document.body.classList.toggle("small", small);
+}
+addEventListener("resize", resize);
+document.addEventListener("fullscreenchange", resize);
+resize();
+function App({ data }) {
+  const [page, setPage] = useState(data.state.page ?? 0),
+    [tab, assignTab] = useState(0),
+    [idx, setIdx] = useState(0);
+  const [query, search] = useState(""),
+    [menu, openMenu] = useState(false),
+    [mini, compact] = useState(false),
+    [pinned, pin] = useState(false);
+  const [monitors, displays] = useState(data.monitors);
+  const [base, setBase] = useState(data.values),
+    [f, draft] = useState(data.values),
+    [s, setState] = useState(data.state);
+  const previous = useRef({ page, tab });
+  const [dialog, modal] = useState(null),
+    [notice, show] = useState(""),
+    [busy, lock] = useState(false);
+  const [prefs, setPrefs] = useState(() => data.prefs ?? prefsStart());
+  useLayoutEffect(() => {
+    userScale = [90, 110].includes(prefs.scale) ? prefs.scale / 100 : 1;
+    resize();
+  }, [prefs.scale]);
+  const [reduced, setReduced] = useState(motion.matches);
+  const undo = useRef([]),
+    redo = useRef([]),
+    positions = useRef({}),
+    input = useRef(),
+    scroller = useRef(),
+    timer = useRef(),
+    pending = useRef(false),
+    dialogRef = useRef();
+  const fields = Object.fromEntries(data.schema.map((k) => [k.key, k]));
+  const dirty = !equal(f, base);
+  useEffect(() => {
+    if (s.page != null && page !== s.page) go(s.page);
+  }, [s.page]);
+  useEffect(() => {
+    if (window.preview) return;
+    const refresh = () =>
+      call("monitors")
+        .then((r) => displays(r.monitors))
+        .catch(error);
+    window.addEventListener("focus", refresh);
+    if (page === 1) refresh();
+    return () => window.removeEventListener("focus", refresh);
+  }, [page]);
+  const notify = (msg) => {
+    show(msg);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => show(""), 4600);
+  };
+  const error = (e) => notify(e.message || String(e));
+  const animate = !prefs.still && !reduced;
+  const confirm = (options) =>
+    new Promise((resolve) => modal({ ...options, resolve }));
+  const choose = (result) => {
+    dialog.resolve(result);
+    modal(null);
+  };
+  useEffect(() => {
+    if (dialog && !dialogRef.current.open) dialogRef.current.showModal();
+  }, [dialog]);
+  useEffect(() => {
+    const cb = (e) => setReduced(e.matches);
+    motion.addEventListener("change", cb);
+    return () => motion.removeEventListener("change", cb);
+  }, []);
+  function preference(k, v) {
+    const n = { ...prefs, [k]: v };
+    setPrefs(n);
+    if (!window.preview) {
+      call("preferences", { prefs: n }).catch(error);
+      return;
+    }
+    try {
+      localStorage.setItem("silune.prefs", JSON.stringify(n));
+    } catch {
+      notify("Настройка действует до закрытия окна.");
+    }
+  }
+  const refreshing = useRef(false);
+  async function update() {
+    if (
+      document.hidden ||
+      refreshing.current ||
+      pending.current ||
+      s.standalone ||
+      window.preview
+    )
+      return;
+    refreshing.current = true;
+    try {
+      const state = await call("state");
+      if (!pending.current) setState(state);
+    } catch (e) {
+      error(e);
+    } finally {
+      refreshing.current = false;
+    }
+  }
+  useEffect(() => {
+    if (s.standalone || window.preview) return;
+    let id;
+    const visible = () => {
+      clearInterval(id);
+      if (document.hidden) return;
+      update();
+      id = setInterval(update, 850);
+    };
+    visible();
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      document.removeEventListener("visibilitychange", visible);
+      clearInterval(id);
+    };
+  }, []);
+  useEffect(() => {
+    if (s.values && !busy && !dirty && !equal(base, s.values) && !s.outdated) {
+      // The displayed revision remains the server-side merge base until a clean reload.
+      let valid = true;
+      call("reload")
+        .then(({ values }) => {
+          if (valid) {
+            setBase(values);
+            draft(values);
+          }
+        })
+        .catch(error);
+      return () => {
+        valid = false;
+      };
+    }
+  }, [s.values, busy, dirty]);
+  async function perform(task) {
+    if (pending.current) return;
+    pending.current = true;
+    lock(true);
+    try {
+      return await task();
+    } catch (e) {
+      error(e);
+    } finally {
+      pending.current = false;
+      lock(false);
+    }
+  }
+  const pausing = useRef(false);
+  function command(action, enabled) {
+    if (action === "pause" && enabled && pending.current) {
+      if (pausing.current) return;
+      pausing.current = true;
+      return call("pause", { enabled: true })
+        .then((state) => {
+          setState(state);
+          if (state.stop === false)
+            notify("STOP не подтверждён. Проверьте подключение.");
+        })
+        .catch(error)
+        .finally(() => {
+          pausing.current = false;
+        });
+    }
+    return perform(async () => {
+      const state = await call(action, { enabled });
+      setState(state);
+      if (state.stop === false)
+        notify("STOP не подтверждён. Проверьте подключение.");
+      else if (action === "pause" && state.paused !== enabled)
+        notify("Не удалось изменить состояние паузы.");
+      else if (action === "reconnect")
+        notify(state.connected ? "Плата подключена" : "Плата пока недоступна");
+    });
+  }
+  function position() {
+    positions.current[page + "-" + tab] = scroller.current?.scrollTop || 0;
+  }
+  function go(next, t, where) {
+    if (next > 0 && next < 4 && !s.standalone && !s.paused && !window.preview)
+      command("pause", true);
+    position();
+    if (where == null && next !== page) {
+      nav.splice(idx + 1);
+      nav.push(next);
+      setIdx(nav.length - 1);
+    }
+    if (where != null) setIdx(where);
+    if (t != null) tabs[next] = t;
+    search("");
+    openMenu(false);
+    setPage(next);
+    assignTab(tabs[next]);
+  }
+  function setTab(t) {
+    position();
+    tabs[page] = t;
+    assignTab(t);
+  }
+  useLayoutEffect(() => {
+    const pane = scroller.current;
+    if (!pane) return;
+    const last = previous.current;
+    previous.current = { page, tab };
+    pane.scrollTop = positions.current[page + "-" + tab] || 0;
+    if (!animate || (last.page === page && last.tab === tab)) return;
+    // Keep controls and focus stable. Only the changed title glides in.
+    const switched = last.page !== page;
+    const heading = switched
+      ? pane.previousElementSibling?.querySelector("strong")
+      : pane.querySelector(".capture h2, .fields h2");
+    const dir = Math.sign(switched ? page - last.page : tab - last.tab);
+    const effect = heading?.animate(
+      [
+        {
+          transform: switched
+            ? "translateY(" + dir * 5 + "px)"
+            : "translateX(" + dir * 7 + "px)",
+          opacity: 0.66,
+        },
+        { transform: "translate(0,0)", opacity: 1 },
+      ],
+      { duration: 185, easing: "cubic-bezier(.18,.8,.24,1)" },
+    );
+    return () => effect?.cancel();
+  }, [page, tab, animate]);
+  function patch(obj) {
+    undo.current = [...undo.current.slice(-79), f];
+    redo.current = [];
+    draft({ ...f, ...obj });
+  }
+  function edit(k, v) {
+    patch({ [k]: v });
+  }
+  function history(back) {
+    const [from, to] = back ? [undo, redo] : [redo, undo];
+    if (from.current.length) {
+      to.current.push(f);
+      draft(from.current.pop());
+    }
+  }
+  function cancel() {
+    undo.current = [];
+    redo.current = [];
+    draft(base);
+    notify("Изменения отменены");
+  }
+  function jump(key) {
+    const [p, t] = route(key);
+    go(p, t);
+    requestAnimationFrame(() => {
+      const el = document.getElementById(key);
+      el?.focus();
+      el?.scrollIntoView({ block: "center" });
+    });
+  }
+  function validate(k, v) {
+    const info = fields[k];
+    if (v === "" && info.kind !== "text") return "Введите значение";
+    if (
+      (info.min != null && v < info.min) ||
+      (info.max != null && v > info.max)
+    )
+      return "Допустимо от " + info.min + " до " + info.max;
+    if (info.kind === "int" && !Number.isInteger(v))
+      return "Введите целое число";
+    if (
+      Array.isArray(v) &&
+      v.some(
+        (x, i) =>
+          !Number.isInteger(x) ||
+          x < 0 ||
+          x > (info.kind === "hsv" && !i ? 179 : 255),
+      )
+    )
+      return "Проверьте значения каналов цвета";
+  }
+  function save(next = f) {
+    return perform(async () => {
+      const edits = Object.fromEntries(
+        Object.entries(next).filter(([k, v]) => !equal(v, base[k])),
+      );
+      if (!Object.keys(edits).length) {
+        notify("Нет изменений");
+        return;
+      }
+      for (const [k, v] of Object.entries(edits)) {
+        const reason = validate(k, v);
+        if (reason) {
+          jump(k);
+          notify(fields[k].label + " · " + reason);
+          return;
+        }
+      }
+      if (
+        [
+          "zone_width",
+          "zone_height",
+          "zone_offset_x",
+          "zone_offset_y",
+          "monitor",
+        ].some((k) => k in edits)
+      ) {
+        const m = monitors.find((x) => x.index === next.monitor);
+        if (!m) {
+          jump("monitor");
+          notify("Дисплей недоступен. Выберите другой монитор.");
+          return;
+        }
+        if (
+          next.zone_width + 2 * Math.abs(next.zone_offset_x) > m.width ||
+          next.zone_height + 2 * Math.abs(next.zone_offset_y) > m.height
+        ) {
+          jump("zone_width");
+          notify("Зона выходит за границы монитора. Проверьте смещение.");
+          return;
+        }
+      }
+      let resolutions = [];
+      for (;;) {
+        const r = await call("save", { edits, resolutions });
+        if (r.conflicts) {
+          for (const c of r.conflicts) {
+            const choice = await confirm({
+              title: fields[c.key].label,
+              body:
+                "Было " +
+                text(c.base) +
+                " · На диске " +
+                text(c.disk) +
+                " · В окне " +
+                text(c.draft),
+              buttons: [
+                ["Отменить", null],
+                ["С диска", 0],
+                ["Из окна", 1],
+              ],
+            });
+            if (choice == null) return;
+            resolutions = resolutions.filter((x) => x.key !== c.key);
+            resolutions.push({ key: c.key, disk: c.disk, use_draft: !!choice });
+          }
+          continue;
+        }
+        setBase(r.values);
+        draft(r.values);
+        undo.current = [];
+        redo.current = [];
+        setState(
+          (old) =>
+            r.applied.state ?? {
+              ...old,
+              values: r.values,
+              outdated: !!r.applied.error,
+            },
+        );
+        notify(
+          r.applied.error ? "Сохранено. " + r.applied.error : r.applied.status,
+        );
+        break;
+      }
+    });
+  }
+  function quick(key, v) {
+    if (dirty) {
+      notify("Сначала примените или отмените черновик.");
+      return;
+    }
+    save({ ...base, [key]: v });
+  }
+  const q = query.trim().toLowerCase();
+  const hits = q
+    ? [
+        ...names.map((label, i) => ({ label, run: () => go(i) })),
+        ...data.schema.map((o) => ({ ...o, run: () => jump(o.key) })),
+      ]
+        .filter((o) =>
+          (o.label + " " + (o.key || "") + " " + (o.hint || ""))
+            .toLowerCase()
+            .includes(q),
+        )
+        .slice(0, 12)
+    : [];
+  useEffect(() => {
+    function key(e) {
+      if (dialog || s.wizard) return;
+      if (e.key === "Escape") {
+        if (query) search("");
+        else if (menu) openMenu(false);
+        else frame("escape");
+      }
+      if (e.ctrlKey && e.code === "KeyK") {
+        e.preventDefault();
+        openMenu(true);
+        setTimeout(() => input.current?.focus(), 20);
+      }
+      if (
+        e.ctrlKey &&
+        ["KeyZ", "KeyY"].includes(e.code) &&
+        !["INPUT", "TEXTAREA"].includes(e.target.tagName)
+      ) {
+        e.preventDefault();
+        history(e.code === "KeyZ" && !e.shiftKey);
+      }
+      if (e.ctrlKey && e.code === "KeyS") {
+        e.preventDefault();
+        save();
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  const ui = {
+    data: { ...data, monitors },
+    s,
+    base,
+    f,
+    edit,
+    patch,
+    fields,
+    go,
+    tab,
+    setTab,
+    page,
+    notify,
+    command,
+    quick,
+    animate,
+    pics: data.pictures,
+    busy,
+    cancel,
+    save,
+    confirm,
+    perform,
+    prefs,
+    preference,
+    dirty,
+    error,
+    compact: () => {
+      compact(!mini);
+      frame("mini");
+    },
+  };
+  async function chooseConnection() {
+    const check = await confirm({
+      title: "Работа с платой",
+      body: "Можно настроить профиль без устройства. Проверка прочитает версию платы и состояние мыши один раз. Для рабочего сеанса закрой редактор и запусти Pupue из меню «Пуск».",
+      buttons: [
+        ["Открыть без платы", false],
+        ["Проверить подключение", true],
+      ],
+    });
+    if (check === false) {
+      go(0);
+      return;
+    }
+    if (!check) return;
+    await perform(async () => {
+      const result = await call("probe");
+      const mouse =
+        result.mouse === true
+          ? "Мышь подключена."
+          : result.mouse === false
+            ? "Проверь подключение мыши к плате."
+            : "Плата не сообщает состояние мыши.";
+      await confirm({
+        title: "Плата отвечает",
+        body:
+          "Прошивка v" +
+          result.firmware +
+          " · RawHID v" +
+          result.protocol +
+          ". " +
+          mouse +
+          " Проверка завершена. Рабочий сеанс выключен.",
+        buttons: [["Готово", true]],
+      });
+    });
+  }
+  async function close() {
+    if (
+      s.standalone &&
+      dirty &&
+      !(await confirm({
+        title: "Закрыть без сохранения?",
+        body: "Изменения в черновике будут потеряны.",
+        buttons: [
+          ["Назад", false],
+          ["Закрыть", true],
+        ],
+      }))
+    )
+      return;
+    frame("close");
+  }
+  return (
+    <div
+      className={
+        "shell " +
+        (prefs.opaque ? "opaque " : "") +
+        (!animate ? "still " : "") +
+        (menu ? "drawer " : "") +
+        (mini ? "mini" : "")
+      }
+    >
+      {!mini && (
+        <aside inert={!!s.wizard}>
+          <div className="traffic" aria-label="Управление окном">
+            <button
+              aria-label="Закрыть"
+              title={s.standalone ? "Закрыть" : "Закрыть в трей"}
+              onClick={close}
+            >
+              <X size={15} />
+            </button>
+            <button
+              aria-label="Свернуть"
+              title="Свернуть"
+              onClick={() => frame("minimize")}
+            >
+              <Minus size={16} />
+            </button>
+            <button
+              aria-label="На весь экран"
+              title="На весь экран"
+              onClick={() => frame("full")}
+            >
+              <svg width="13" height="13" viewBox="0 0 14 14">
+                <path fill="currentColor" d="M1 1h9L1 10zm12 12H4l9-9z" />
+              </svg>
+            </button>
+          </div>
+          <div className="brand">
+            <img src={data.pictures.logo} alt="" />
+            Silune
+          </div>
+          <label className="search glass">
+            <Search size={25} />
+            <input
+              aria-label="Поиск"
+              ref={input}
+              value={query}
+              onChange={(e) => search(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") hits[0]?.run();
+              }}
+              placeholder="Поиск"
+            />
+            <kbd aria-hidden="true">Ctrl K</kbd>
+          </label>
+          {q && (
+            <div className="hits">
+              {hits.length ? (
+                hits.map((x) => (
+                  <button key={x.key || x.label} onClick={x.run}>
+                    {x.label}
+                  </button>
+                ))
+              ) : (
+                <span>Ничего не найдено</span>
+              )}
+            </div>
+          )}
+          <nav data-glass-host="">
+            <GlassLens
+              compact
+              value={page}
+              orientation="vertical"
+              disabled={!animate}
+              surface="liquid"
+            />
+            {names.map((name, i) => {
+              const Icon = icons[i];
+              return (
+                <React.Fragment key={name}>
+                  {i === 5 && <hr />}
+                  <button
+                    aria-current={page === i ? "page" : undefined}
+                    onClick={() => go(i)}
+                  >
+                    {page === i && (
+                      <span className="lens" data-glass-highlight="" />
+                    )}
+                    <Icon size={29} strokeWidth={1.73} />
+                    <span>{name}</span>
+                  </button>
+                </React.Fragment>
+              );
+            })}
+          </nav>
+        </aside>
+      )}
+      <main inert={!!s.wizard}>
+        {mini ? (
+          <div className="miniBody">
+            <div className="brand">
+              <img src={data.pictures.logo} alt="" />
+              Silune
+            </div>
+            <div>{s.connected ? "Arduino Leonardo" : "Без подключения"}</div>
+            <PauseButton {...ui} />
+            <button
+              aria-label="Поверх окон"
+              aria-pressed={pinned}
+              onClick={() => {
+                pin(!pinned);
+                frame(pinned ? "unpin" : "pin");
+              }}
+            >
+              <Pin />
+            </button>
+            <button aria-label="Вернуться" onClick={ui.compact}>
+              <Expand />
+            </button>
+          </div>
+        ) : (
+          <>
+            <header>
+              <button
+                className="hamburger"
+                aria-label="Меню"
+                onClick={() => openMenu(!menu)}
+              >
+                <Menu />
+              </button>
+              <button
+                aria-label="Назад"
+                className="arrow glass"
+                disabled={!idx}
+                onClick={() => go(nav[idx - 1], null, idx - 1)}
+              >
+                <ChevronLeft />
+              </button>
+              <button
+                aria-label="Вперёд"
+                className="arrow glass"
+                disabled={idx === nav.length - 1}
+                onClick={() => go(nav[idx + 1], null, idx + 1)}
+              >
+                <ChevronRight />
+              </button>
+              <strong>
+                {names[page]}
+                {dirty && (
+                  <button
+                    className="dirty"
+                    title="Есть изменения. Сохранить"
+                    onClick={() => save()}
+                  >
+                    {" "}
+                    •
+                  </button>
+                )}
+              </strong>
+              {s.standalone ? (
+                <button
+                  className="pause glass"
+                  disabled={busy}
+                  onClick={chooseConnection}
+                  title="Режим без платы и проверка подключения"
+                >
+                  <Cpu size={21} />
+                  Подключение
+                </button>
+              ) : (
+                <PauseButton {...ui} />
+              )}
+            </header>
+            <article
+              ref={scroller}
+              onClick={() => {
+                search("");
+                openMenu(false);
+              }}
+            >
+              {page === 0 ? (
+                <Overview ui={ui} />
+              ) : page < 4 ? (
+                <Editor ui={ui} />
+              ) : (
+                <Tools key={page} ui={ui} />
+              )}
+            </article>
+          </>
+        )}
+      </main>
+      {s.wizard && (
+        <div className="wizard">
+          <div className="card glass">
+            <h2>Прошивка Leonardo</h2>
+            <p>{s.wizard.message || "Подготовка…"}</p>
+            {s.wizard.backup && s.wizard.stage !== "confirm" && (
+              <small>Резервная копия · {s.wizard.backup}</small>
+            )}
+            {s.wizard.stage === "confirm" && (
+              <p>
+                Записать новую прошивку на эту плату? После начала записи
+                отключать USB нельзя.
+              </p>
+            )}
+            <div className="actions">
+              {s.wizard.canCancel && (
+                <Action
+                  onClick={() =>
+                    perform(async () => setState(await call("cancelWrite")))
+                  }
+                >
+                  Отменить
+                </Action>
+              )}
+              {s.wizard.canConfirm && (
+                <Action
+                  primary
+                  onClick={() =>
+                    perform(async () =>
+                      setState(await call("confirmWrite", { confirmed: true })),
+                    )
+                  }
+                >
+                  Подтвердить запись
+                </Action>
+              )}
+              {s.wizard.finished && (
+                <Action
+                  primary
+                  onClick={() => perform(() => call("endWizard"))}
+                >
+                  Завершить и выйти
+                </Action>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {notice && (
+        <div role="status" onClick={() => show("")} className="notice">
+          {notice}
+        </div>
+      )}
+      {dialog && (
+        <dialog
+          ref={dialogRef}
+          onCancel={(e) => {
+            e.preventDefault();
+            choose(null);
+          }}
+        >
+          <h2>{dialog.title}</h2>
+          <p>{dialog.body}</p>
+          <div className="actions">
+            {dialog.buttons.map(([label, value], i) => (
+              <Action
+                key={label}
+                primary={i === dialog.buttons.length - 1}
+                onClick={() => choose(value)}
+              >
+                {label}
+              </Action>
+            ))}
+          </div>
+        </dialog>
+      )}
+      {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+        <i
+          aria-hidden
+          key={i}
+          className={"edge e" + i}
+          onPointerDown={() => frame("resize", i)}
+        />
+      ))}
+    </div>
+  );
+}
+const root = createRoot(document.getElementById("root"));
+call("init")
+  .then((data) => {
+    // Predecode the next screen's illustration while the overview is open.
+    const monitor = new Image();
+    monitor.src = data.pictures.monitor;
+    monitor.decode().catch(() => {});
+    root.render(<App data={data} />);
+  })
+  .catch((e) => root.render(<div className="notice">{e.message}</div>));
+if (window.preview) {
+  const back = document.createElement("button");
+  back.id = "back";
+  back.innerText = "Вернуться в Silune";
+  back.onclick = () => document.body.classList.remove("away");
+  document.body.append(back);
+}

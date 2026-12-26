@@ -26,16 +26,26 @@
 //!
 //! Coordinates: the capture frame is top-down BGRA8 with stride `width * 4`
 //! (the layout of `screen::ScreenCapture::grab_into`). Target offsets are
-//! relative to the FOV centre `(capture_fov_x / 2, capture_fov_y / 2)`, as are
-//! Unibot's `fov_center`. `screen_center_offset` and the recoil offset are
-//! capture-geometry inputs: see [`AimSettings::screen_capture_offset`] and
-//! [`RecoilState::capture_offset`].
+//! relative to the centre of the frame that was actually captured:
+//! `(width / 2, height / 2)`. A display can be narrower than the requested
+//! `capture_fov_x/y` (the capture is clipped by `screen::zone_in_rect`), so
+//! detection must not use the requested size as the centre. The legacy
+//! public helpers ([`nearest_target`], [`select_target`], [`aim_offset`],
+//! [`fov_center`]) keep taking the centre from `AimSettings` for callers that
+//! inspect a full, unclipped frame. `screen_center_offset` and the recoil
+//! offset are capture-geometry inputs: see [`AimSettings::screen_capture_offset`]
+//! and [`RecoilState::capture_offset`].
 //!
 //! Short or inconsistent buffers never panic: they produce an empty mask /
 //! result, i.e. no target.
 
 /// Number of `cv2.dilate` iterations used by Unibot.
 pub const DILATE_ITERATIONS: usize = 5;
+
+/// Per-axis limit of one `CMD_AIM_MOVE` in the firmware (`AIM_MOVE_MAX` in
+/// `firmware/src/main.cpp`). The host caps a quantized step to the same value
+/// instead of sending counts the board would silently clamp.
+pub const AIM_MOVE_MAX: i16 = 512;
 
 /// Integer point / offset in frame coordinates (origin at the frame's top-left).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -470,6 +480,16 @@ pub fn fov_center(settings: &AimSettings) -> Point {
     )
 }
 
+/// Centre of the frame that was actually grabbed: integer `width / 2` and
+/// `height / 2`. Use this (not `capture_fov_x/y`) when the captured window may
+/// be clipped by the display edges.
+fn frame_center(width: usize, height: usize) -> Point {
+    Point::new(
+        (width / 2).min(i32::MAX as usize) as i32,
+        (height / 2).min(i32::MAX as usize) as i32,
+    )
+}
+
 fn clamp_unit(value: f64, fallback: f64) -> f64 {
     if value.is_finite() {
         value.clamp(0.0, 1.0)
@@ -490,7 +510,10 @@ pub fn aim_point(rect: BoundingRect, settings: &AimSettings) -> Point {
 
 /// Unibot's `target (x, y)` for a rectangle: aim point minus the FOV centre.
 pub fn aim_offset(rect: BoundingRect, settings: &AimSettings) -> Point {
-    let center = fov_center(settings);
+    aim_offset_at(rect, settings, fov_center(settings))
+}
+
+fn aim_offset_at(rect: BoundingRect, settings: &AimSettings, center: Point) -> Point {
     let point = aim_point(rect, settings);
     Point::new(point.x - center.x, point.y - center.y)
 }
@@ -511,7 +534,14 @@ pub fn within_aim_fov(offset: Point, settings: &AimSettings) -> bool {
 /// distance. Ties keep the first rectangle in slice order. The result is
 /// returned even when it is outside the aim FOV (see [`Detection::closest`]).
 pub fn nearest_target(rects: &[BoundingRect], settings: &AimSettings) -> Option<Target> {
-    let center = fov_center(settings);
+    nearest_target_at(rects, settings, fov_center(settings))
+}
+
+fn nearest_target_at(
+    rects: &[BoundingRect],
+    settings: &AimSettings,
+    center: Point,
+) -> Option<Target> {
     let mut best: Option<Target> = None;
     for &rect in rects {
         let point = aim_point(rect, settings);
@@ -529,11 +559,36 @@ pub fn nearest_target(rects: &[BoundingRect], settings: &AimSettings) -> Option<
     best
 }
 
-/// [`nearest_target`] gated by the aim FOV: Unibot only assigns `target` while
-/// processing the closest contour. If the closest contour is outside the FOV,
-/// `None` is returned even if a farther contour would be inside it.
+/// Choose the nearest target **inside** the aim FOV. Unlike the original
+/// Unibot flow, an out-of-FOV blob cannot suppress a valid in-FOV target: the
+/// FOV is applied before distance is compared. Ties keep slice order.
 pub fn select_target(rects: &[BoundingRect], settings: &AimSettings) -> Option<Target> {
-    nearest_target(rects, settings).filter(|t| within_aim_fov(t.offset, settings))
+    select_target_at(rects, settings, fov_center(settings))
+}
+
+fn select_target_at(
+    rects: &[BoundingRect],
+    settings: &AimSettings,
+    center: Point,
+) -> Option<Target> {
+    let mut best: Option<Target> = None;
+    for &rect in rects {
+        let point = aim_point(rect, settings);
+        let offset = Point::new(point.x - center.x, point.y - center.y);
+        if !within_aim_fov(offset, settings) {
+            continue;
+        }
+        let distance_sq = squared_distance(offset);
+        if best.is_none_or(|b| distance_sq < b.distance_sq) {
+            best = Some(Target {
+                rect,
+                aim_point: point,
+                offset,
+                distance_sq,
+            });
+        }
+    }
+    best
 }
 
 /// Run dilation, component bounding boxes and target selection on an already
@@ -558,8 +613,9 @@ pub fn detect_target_from_mask(
         DILATE_ITERATIONS,
     );
     let rects = bounding_rects(&dilated, width, height);
-    let closest = nearest_target(&rects, settings);
-    let target = closest.filter(|t| within_aim_fov(t.offset, settings));
+    let center = frame_center(width, height);
+    let closest = nearest_target_at(&rects, settings, center);
+    let target = select_target_at(&rects, settings, center);
     Detection {
         rects,
         closest,
@@ -569,9 +625,11 @@ pub fn detect_target_from_mask(
 
 /// Full Unibot detection pass over a top-down BGRA8 frame (`width * height * 4`
 /// bytes): HSV mask -> 3x3 dilation x5 -> 8-connected component rectangles ->
-/// nearest contour -> aim-FOV gate. Returns an empty [`Detection`] for empty,
-/// zero-sized or short buffers. `settings.capture_fov_x/y` define the FOV
-/// centre; pass the frame dimensions separately.
+/// FOV-filtered nearest contour. Returns an empty [`Detection`] for empty,
+/// zero-sized or short buffers. The FOV centre is taken from the actual frame
+/// dimensions (`width / 2`, `height / 2`), not from the requested
+/// `settings.capture_fov_x/y`: a window clipped by the display edge is smaller
+/// than requested and the target must still be chosen around its real centre.
 pub fn detect_target(
     frame: &[u8],
     width: usize,
@@ -602,12 +660,19 @@ pub fn detect_target(
 /// At `smoothing = 0`, `speed = 1`, `y_speed_multiplier = 1` the smoothed move
 /// equals the target offset; adding the remainder and truncating yields the
 /// exact integer target (fractional pieces are carried to the next call).
+/// Each quantized step is capped at [`AIM_MOVE_MAX`] counts per axis because
+/// the firmware clamps `CMD_AIM_MOVE` to the same limit. Whole counts above
+/// the cap are not carried: the next captured target offset already includes
+/// the movement that was performed, so carrying them would overshoot.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct AimController {
     pub previous_x: f64,
     pub previous_y: f64,
     pub remainder_x: f64,
     pub remainder_y: f64,
+    /// True when the last [`apply_move`](Self::apply_move) clamped an axis to
+    /// ±[`AIM_MOVE_MAX`]. Cleared by the next call or by [`reset`](Self::reset).
+    pub last_saturated: bool,
 }
 
 impl AimController {
@@ -617,6 +682,7 @@ impl AimController {
             previous_y: 0.0,
             remainder_x: 0.0,
             remainder_y: 0.0,
+            last_saturated: false,
         }
     }
 
@@ -625,6 +691,15 @@ impl AimController {
     /// equivalent, clearing both keeps a re-arm deterministic).
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// Drop only the pending fractional remainder, keeping the smoothed
+    /// previous position. Used when a target is lost or motion is not
+    /// authorized so a later engagement cannot replay stale sub-count motion.
+    pub fn clear_remainder(&mut self) {
+        self.remainder_x = 0.0;
+        self.remainder_y = 0.0;
+        self.last_saturated = false;
     }
 
     /// Unibot's `Cheats.calculate_aim(state, target)`: return the integer mouse
@@ -640,9 +715,11 @@ impl AimController {
     /// move = trunc(x + remainder_x), trunc(y + remainder_y)  // Python int()
     /// ```
     ///
-    /// The result is clamped to `i16`; the remainder is the fractional part
-    /// (`total - trunc(total)`), exactly like `BaseMouse.calculate_move_amount`.
-    /// A zero move is skipped without consuming a pending remainder.
+    /// Each axis of the result is clamped to ±[`AIM_MOVE_MAX`] counts (the
+    /// firmware limit); [`AimController::last_saturated`] tells whether that
+    /// happened. Only the fractional part (`total - trunc(total)`) is kept as
+    /// remainder, exactly like `BaseMouse.calculate_move_amount`. A zero move
+    /// is skipped without consuming a pending remainder.
     pub fn calculate_aim(
         &mut self,
         state: bool,
@@ -658,6 +735,8 @@ impl AimController {
     /// floats to `move_x/y`, then `mouse.move` does remainder + `int()`. It also
     /// lets recoil move the mouse while aim is inactive (`state = false`,
     /// `target = None`), as Unibot does when the recoil toggle is on.
+    /// The result is limited to ±[`AIM_MOVE_MAX`] per axis; whole counts above
+    /// the firmware limit are dropped, not queued as a catch-up tail.
     pub fn calculate_aim_with_recoil(
         &mut self,
         state: bool,
@@ -687,27 +766,32 @@ impl AimController {
 
     /// Unibot's `BaseMouse.calculate_move_amount`: add the pending fractional
     /// remainder, truncate toward zero (Python `int()`), store the new fractional
-    /// remainder, clamp to `i16`. When both inputs are exactly zero the call is a
-    /// no-op returning `(0, 0)` (Unibot skips `mouse.move`), preserving any
-    /// pending remainder.
+    /// remainder and clamp each axis to ±[`AIM_MOVE_MAX`]. `last_saturated`
+    /// records whether the clamp dropped whole counts. When both inputs are
+    /// exactly zero the call is a no-op returning `(0, 0)` (Unibot skips
+    /// `mouse.move`), preserving any pending fractional remainder.
     pub fn apply_move(&mut self, move_x: f64, move_y: f64) -> (i16, i16) {
+        self.last_saturated = false;
         if move_x == 0.0 && move_y == 0.0 {
             return (0, 0);
         }
-        let x = quantize_axis(move_x + self.remainder_x, &mut self.remainder_x);
-        let y = quantize_axis(move_y + self.remainder_y, &mut self.remainder_y);
+        let (x, saturated_x) = quantize_axis(move_x + self.remainder_x, &mut self.remainder_x);
+        let (y, saturated_y) = quantize_axis(move_y + self.remainder_y, &mut self.remainder_y);
+        self.last_saturated = saturated_x || saturated_y;
         (x, y)
     }
 }
 
-fn quantize_axis(total: f64, remainder: &mut f64) -> i16 {
+fn quantize_axis(total: f64, remainder: &mut f64) -> (i16, bool) {
     if !total.is_finite() {
         *remainder = 0.0;
-        return 0;
+        return (0, false);
     }
     let truncated = total.trunc();
     *remainder = total - truncated;
-    truncated.clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16
+    let limit = f64::from(AIM_MOVE_MAX);
+    let step = truncated.clamp(-limit, limit);
+    (step as i16, step != truncated)
 }
 
 /// Unibot recoil mode (`[recoil] mode`): add the recoil vector to the mouse move
@@ -769,8 +853,9 @@ impl RecoilState {
     /// * `Move`: while `lmb_down`, returns `(recoil_x * dt, recoil_y * dt)`
     ///   (add it via [`AimController::calculate_aim_with_recoil`]); offset stays 0.
     /// * `Offset`: returns `(0, 0)`; with `lmb_down`, `offset = min(offset +
-    ///   recoil_y * dt, max_offset)`; otherwise `offset = max(offset - recover *
-    ///   dt, 0)`. Apply `-capture_offset()` to the capture rectangle's vertical
+    ///   recoil_y * dt, max_offset)` clamped to `0..=max_offset`; otherwise
+    ///   `offset = clamp(offset - recover * dt, 0, max_offset)`. Apply
+    ///   `-capture_offset()` to the capture rectangle's vertical
     ///   position (or pass it to [`AimSettings::screen_capture_offset`]).
     pub fn update(
         &mut self,
@@ -792,10 +877,11 @@ impl RecoilState {
                 }
             }
             RecoilMode::Offset => {
+                let max_offset = cfg.max_offset.max(0.0);
                 if lmb_down {
-                    self.offset = (self.offset + cfg.recoil_y * dt).min(cfg.max_offset);
+                    self.offset = (self.offset + cfg.recoil_y * dt).clamp(0.0, max_offset);
                 } else {
-                    self.offset = (self.offset - cfg.recover * dt).max(0.0);
+                    self.offset = (self.offset - cfg.recover * dt).clamp(0.0, max_offset);
                 }
                 (0.0, 0.0)
             }
@@ -1159,9 +1245,10 @@ mod tests {
     }
 
     #[test]
-    fn closest_out_of_fov_suppresses_farther_in_fov_blobs_like_unibot() {
-        // Unibot only tests the FOV for the closest contour (`target` is left
-        // None), it does not fall back to another in-FOV contour.
+    fn farther_in_fov_blob_is_selected_when_closest_is_outside_fov() {
+        // The FOV is applied before comparing distances: an out-of-FOV blob
+        // must not suppress a valid in-FOV target. `nearest_target` (overall
+        // nearest) and `Detection::closest` keep their diagnostic meaning.
         let mut s = AimSettings::default();
         s.capture_fov_x = 64;
         s.capture_fov_y = 64;
@@ -1177,7 +1264,12 @@ mod tests {
                 .offset,
             Point::new(12, 0)
         );
-        assert_eq!(select_target(&[near_outside, far_inside], &s), None);
+        assert_eq!(
+            select_target(&[near_outside, far_inside], &s)
+                .unwrap()
+                .offset,
+            Point::new(-1, 16)
+        );
     }
 
     #[test]
@@ -1279,14 +1371,62 @@ mod tests {
     }
 
     #[test]
-    fn apply_move_clamps_to_i16_but_keeps_fractional_remainder() {
+    fn apply_move_caps_at_firmware_limit_without_carrying_whole_counts() {
         let mut c = AimController::new();
-        assert_eq!(c.apply_move(1.0e9, -1.0e9), (i16::MAX, i16::MIN));
+        // 2560 px: the host sends the firmware maximum 512 and does not queue
+        // 2048 for a catch-up tail. The next frame's target offset already
+        // accounts for the movement that was performed.
+        assert_eq!(c.apply_move(2560.0, 0.0), (512, 0));
+        assert!(c.last_saturated);
+        assert_eq!((c.remainder_x, c.remainder_y), (0.0, 0.0));
+        // A fresh offset of 2048 is again clamped to 512, without accumulation.
+        assert_eq!(c.apply_move(2048.0, 0.0), (512, 0));
+        assert!(c.last_saturated);
         assert_eq!(c.remainder_x, 0.0);
-        assert_eq!(c.remainder_y, 0.0);
+
+        // The fractional part is still carried, including on a clamped axis.
+        let mut c = AimController::new();
+        assert_eq!(c.apply_move(-2560.75, 16.25), (-512, 16));
+        assert!(c.last_saturated);
+        assert!((c.remainder_x + 0.75).abs() < 1e-12);
+        assert!((c.remainder_y - 0.25).abs() < 1e-12);
+        assert_eq!(c.apply_move(0.0, 0.0), (0, 0));
+        assert!(!c.last_saturated, "a zero no-op clears the flag");
+        assert!(
+            (c.remainder_x + 0.75).abs() < 1e-12,
+            "fraction is preserved"
+        );
+
+        // Exactly 512 is the limit and is not saturation.
+        let mut c = AimController::new();
+        assert_eq!(c.apply_move(512.0, -512.0), (512, -512));
+        assert!(!c.last_saturated);
+        // A clamped 1024 is not added to the next fresh target (2048 -> 512).
+        assert_eq!(c.apply_move(1024.0, 0.0), (512, 0));
+        assert!(c.last_saturated);
+        assert_eq!(
+            c.calculate_aim(true, Some(Point::new(2048, 0)), &AimSettings::default()),
+            (512, 0)
+        );
+        assert_eq!(c.remainder_x, 0.0);
+        assert!(c.last_saturated);
+
+        // Non-finite totals reset the remainder and never saturate.
+        let mut c = AimController::new();
         assert_eq!(c.apply_move(f64::NAN, f64::INFINITY), (0, 0));
-        assert_eq!(c.remainder_x, 0.0);
-        assert_eq!(c.remainder_y, 0.0);
+        assert!(!c.last_saturated);
+        assert_eq!((c.remainder_x, c.remainder_y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn clear_remainder_drops_fraction_but_keeps_previous_position() {
+        let mut c = AimController::new();
+        c.previous_x = 10.0;
+        c.apply_move(0.4, -0.4);
+        c.clear_remainder();
+        assert_eq!((c.remainder_x, c.remainder_y), (0.0, 0.0));
+        assert_eq!(c.previous_x, 10.0);
+        assert!(!c.last_saturated);
     }
 
     #[test]
@@ -1327,6 +1467,22 @@ mod tests {
         assert_eq!(st.offset, 15.0);
         st.offset = 19.9;
         assert_eq!(st.capture_offset(), 19); // int(recoil_offset)
+
+        // A negative recoil rate must not push the capture offset below zero.
+        let mut st = RecoilState::new();
+        let negative = RecoilSettings {
+            mode: RecoilMode::Offset,
+            recoil_x: 0.0,
+            recoil_y: -30.0,
+            max_offset: 50.0,
+            recover: 0.0,
+        };
+        assert_eq!(st.update(true, true, 1.0, &negative), (0.0, 0.0));
+        assert_eq!(st.offset, 0.0);
+        // Recovery is clamped to max_offset as well (offset 80 -> 50, not 70).
+        st.offset = 80.0;
+        st.update(true, false, 1.0, &cfg);
+        assert_eq!(st.offset, 50.0);
 
         // Inactive and dt == 0 both reset the offset.
         st.offset = 15.0;
@@ -1397,6 +1553,49 @@ mod tests {
         assert_eq!(t.offset, Point::new(24, -26));
         assert_eq!(t.distance_sq, 24 * 24 + 26 * 26);
         assert_eq!(det.rects.len(), 2);
+    }
+
+    #[test]
+    fn target_center_uses_actual_frame_size_not_requested_capture_size() {
+        // Requested 1024x1024, but the display clips the capture to 1366x768
+        // (`screen::zone_in_rect`): the real centre is (683, 384), not (512, 512).
+        let mut s = AimSettings::default();
+        s.capture_fov_x = 1024;
+        s.capture_fov_y = 1024;
+        s.aim_fov_x = 32;
+        s.aim_fov_y = 32;
+        let frame = bgra_frame(
+            1366,
+            768,
+            &[(690, 390, 4, 4, GREEN), (510, 510, 4, 4, GREEN)],
+        );
+        let det = detect_target(&frame, 1366, 768, &s);
+        let t = det
+            .target
+            .expect("the blob near the actual centre must be selected");
+        // Blob A dilated: rect (685,385,14,14), aim (692,392), offset (9,8).
+        assert_eq!(t.rect, BoundingRect::new(685, 385, 14, 14));
+        assert_eq!(t.aim_point, Point::new(692, 392));
+        assert_eq!(t.offset, Point::new(9, 8));
+        assert_eq!(t.distance_sq, 9 * 9 + 8 * 8);
+        assert_eq!(det.closest.unwrap().rect, t.rect);
+        // The legacy settings-centre API would pick blob B around (512,512):
+        // detection must not. Public APIs keep their old semantics.
+        assert_eq!(fov_center(&s), Point::new(512, 512));
+        let legacy = nearest_target(&det.rects, &s).expect("legacy nearest");
+        assert_eq!(legacy.rect, BoundingRect::new(505, 505, 14, 14));
+        assert_eq!(legacy.offset, Point::new(0, 0));
+        // Blob B is outside the 32 px aim FOV around the actual centre.
+        assert!(!within_aim_fov(Point::new(-171, 128), &s));
+        // The same applies to the mask entry point.
+        let mut mask = vec![0u8; 1366 * 768];
+        for y in 390..394 {
+            for x in 690..694 {
+                mask[y * 1366 + x] = 255;
+            }
+        }
+        let from_mask = detect_target_from_mask(&mask, 1366, 768, &s);
+        assert_eq!(from_mask.target.unwrap().offset, Point::new(9, 8));
     }
 
     #[test]

@@ -103,6 +103,8 @@ pub const TIMING_PAIRS: [(&str, &str); 2] = [
     ("hold_min_ms", "hold_max_ms"),
 ];
 
+pub(crate) const TRIGGER_MODES: &[&str] = &["edge", "hold"];
+pub(crate) const RECOIL_MODES: &[&str] = &["move", "offset"];
 const ENUMS: [(&str, &[&str]); 9] = [
     (
         "ui_theme",
@@ -114,8 +116,8 @@ const ENUMS: [(&str, &[&str]); 9] = [
     ("ui_glow", &["off", "soft", "bright"]),
     ("ui_stripe_width", &["narrow", "normal", "wide"]),
     ("ui_motion", &["off", "soft", "strong"]),
-    ("trigger_mode", &["edge", "hold"]),
-    ("aim_recoil_mode", &["move", "offset"]),
+    ("trigger_mode", TRIGGER_MODES),
+    ("aim_recoil_mode", RECOIL_MODES),
 ];
 
 // (key, low, high)
@@ -162,6 +164,22 @@ const AIM_FLOAT_RANGES: [(&str, f64, f64); 7] = [
     ("aim_recoil_y", -5000.0, 5000.0),
     ("aim_recoil_recover", 0.0, 5000.0),
 ];
+
+/// Numeric bounds shared by validation and the settings editors.
+pub(crate) fn setting_range(key: &str) -> Option<(Value, Value)> {
+    RANGES
+        .iter()
+        .chain([&WATCHDOG_RANGE])
+        .find(|(name, _, _)| *name == key)
+        .map(|&(_, lo, hi)| (json!(lo), json!(hi)))
+        .or_else(|| {
+            AIM_FLOAT_RANGES
+                .iter()
+                .chain([&FLOAT_RANGE])
+                .find(|(name, _, _)| *name == key)
+                .map(|&(_, lo, hi)| (json!(lo), json!(hi)))
+        })
+}
 
 pub static DEFAULTS: LazyLock<Map<String, Value>> = LazyLock::new(|| {
     let value = json!({
@@ -286,16 +304,31 @@ pub struct Config {
     /// Preserve DPAPI protection across saves, even if the primary file was
     /// corrupt at load time (fix for the Python F-01 fallback downgrade).
     pub protected: bool,
+    /// True when the profile is unsealed or its seal matched the loaded data.
+    /// An invalid seal sets this to false so save() refuses to silently
+    /// re-seal tampered settings; only an explicit --seal-config may repair it.
+    pub seal_ok: bool,
+    /// Distinguish an unsaved profile from one deleted while the editor was open.
+    persisted: bool,
+}
+
+/// Unsealed profiles are allowed, and a seal counts as valid only when it
+/// verifies against the data it was loaded with.
+fn seal_status(data: &Map<String, Value>) -> bool {
+    !data.contains_key(integrity::SEAL_FIELD) || integrity::check(data).0
 }
 
 impl Config {
     pub fn new(path: impl Into<PathBuf>, data: Map<String, Value>) -> Self {
+        let seal_ok = seal_status(&data);
         Self {
             path: path.into(),
             data,
             source_ok: true,
             profile_restricted: false,
             protected: false,
+            seal_ok,
+            persisted: false,
         }
     }
 
@@ -518,6 +551,23 @@ impl Config {
 
     /// Save while preserving the integrity seal and DPAPI protection.
     pub fn save(&mut self) -> Result<Option<PathBuf>, ConfigError> {
+        let lock = ProfileLock::acquire(&self.path)?;
+        let previous = read_file(&self.path)
+            .ok()
+            .filter(|bytes| decode_config(bytes, false).is_ok());
+        self.save_locked(&lock, previous.as_deref())
+    }
+
+    fn save_locked(
+        &mut self,
+        _lock: &ProfileLock,
+        previous: Option<&[u8]>,
+    ) -> Result<Option<PathBuf>, ConfigError> {
+        if self.data.contains_key(integrity::SEAL_FIELD) && !self.seal_ok {
+            return Err(ConfigError::Invalid(
+                "the profile seal is invalid; refusing to overwrite it. Review the profile and run '--seal-config' to re-seal it explicitly".into(),
+            ));
+        }
         self.data
             .insert("schema_version".to_string(), json!(CONFIG_SCHEMA_VERSION));
         for key in RETIRED_KEYS {
@@ -526,14 +576,12 @@ impl Config {
         if self.data.contains_key(integrity::SEAL_FIELD) {
             self.data = integrity::seal(&self.data);
         }
-        let _lock = ProfileLock::acquire(&self.path)?;
-        let previous = read_file(&self.path)
-            .ok()
-            .filter(|bytes| decode_config(bytes, false).is_ok());
-        let protected = self.protected || previous.as_deref().is_some_and(is_protected);
+        let protected = self.protected || previous.is_some_and(is_protected);
         let content = encode_config(&self.data, protected)?;
-        write_profile(&self.path, &content, previous.as_deref())?;
+        write_profile(&self.path, &content, previous)?;
         self.protected = protected;
+        self.seal_ok = true;
+        self.persisted = true;
         Ok(previous.map(|_| self.backup_path()))
     }
 }
@@ -750,6 +798,9 @@ pub fn parse_color(value: Option<&Value>, default: [i64; 3]) -> [i64; 3] {
         Some(Value::String(s)) => {
             let text = s.trim();
             if let Some(hex) = text.strip_prefix('#') {
+                if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return default;
+                }
                 let expanded = if hex.len() == 3 {
                     Some(hex.chars().flat_map(|c| [c, c]).collect::<String>())
                 } else if hex.len() == 6 {
@@ -805,6 +856,97 @@ fn default_bool(key: &str) -> bool {
     DEFAULTS.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
+const AIM_HSV_DEFAULTS: [(&str, [i64; 3]); 2] = [
+    ("aim_lower_color", [58, 210, 80]),
+    ("aim_upper_color", [63, 255, 255]),
+];
+
+fn parse_aim_hsv(value: &Value) -> Option<[i64; 3]> {
+    match value {
+        Value::Array(items) if items.len() >= 3 => Some([
+            parse_component(&items[0])?,
+            parse_component(&items[1])?,
+            parse_component(&items[2])?,
+        ]),
+        Value::String(text) => {
+            let parts: Vec<&str> = text.split(',').map(str::trim).collect();
+            if parts.len() != 3 {
+                return None;
+            }
+            Some([
+                parse_component(&Value::String(parts[0].to_string()))?,
+                parse_component(&Value::String(parts[1].to_string()))?,
+                parse_component(&Value::String(parts[2].to_string()))?,
+            ])
+        }
+        _ => None,
+    }
+}
+
+/// Aim colours use OpenCV HSV (H 0..179, S/V 0..255). Accept an array or an
+/// 'H,S,V' string, clamp out-of-range channels and warn instead of silently
+/// letting an invalid range disable detection.
+fn normalize_aim_hsv(
+    data: &mut Map<String, Value>,
+    key: &str,
+    default: [i64; 3],
+    warn: &mut Vec<String>,
+) {
+    let Some(raw) = data.get(key).cloned() else {
+        data.insert(key.to_string(), json!(default));
+        return;
+    };
+    let Some(parsed) = parse_aim_hsv(&raw) else {
+        warn.push(format!(
+            "{key}={raw:?} is not an HSV triplet; using default {default:?}"
+        ));
+        data.insert(key.to_string(), json!(default));
+        return;
+    };
+    let fixed = [
+        parsed[0].clamp(0, 179),
+        parsed[1].clamp(0, 255),
+        parsed[2].clamp(0, 255),
+    ];
+    if fixed != parsed {
+        warn.push(format!(
+            "{key}={parsed:?} out of OpenCV HSV range; clamped to {fixed:?}"
+        ));
+    }
+    data.insert(key.to_string(), json!(fixed));
+}
+
+pub(crate) fn invalid_hotkeys<'a>(data: &'a Map<String, Value>, key: &str) -> Vec<&'a str> {
+    let raw = data
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    if raw.is_empty() || raw.eq_ignore_ascii_case("off") {
+        return Vec::new();
+    }
+    let max_parts = if key == "aim_hold_keys" {
+        usize::MAX
+    } else {
+        1
+    };
+    raw.splitn(max_parts, ',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty() && crate::hotkeys::combo_codes(part).is_none())
+        .collect()
+}
+
+fn validate_aim_hotkeys(data: &Map<String, Value>, warn: &mut Vec<String>) {
+    for key in ["aim_hold_keys", "aim_toggle_key"] {
+        let invalid = invalid_hotkeys(data, key);
+        if !invalid.is_empty() {
+            warn.push(format!(
+                "{key}: unknown hotkey(s) {invalid:?}; they will be ignored"
+            ));
+        }
+    }
+}
+
 /// Normalize data in place. Returns human-readable warnings; never panics.
 pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
     let mut warn: Vec<String> = Vec::new();
@@ -857,6 +999,27 @@ pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
     if !ui_ok {
         warn.push("ui_color should be #RRGGBB or empty. Using theme color.".into());
         data.insert("ui_color".into(), json!(""));
+    }
+
+    for (key, default) in AIM_HSV_DEFAULTS {
+        normalize_aim_hsv(data, key, default, &mut warn);
+    }
+    if let (Some(lower), Some(upper)) = (
+        data.get("aim_lower_color").and_then(Value::as_array),
+        data.get("aim_upper_color").and_then(Value::as_array),
+    ) {
+        let inverted: Vec<&str> = ["H", "S", "V"]
+            .into_iter()
+            .zip(lower.iter().zip(upper.iter()))
+            .filter(|(_, (lo, hi))| lo.as_i64().zip(hi.as_i64()).is_some_and(|(lo, hi)| lo > hi))
+            .map(|(name, _)| name)
+            .collect();
+        if !inverted.is_empty() {
+            warn.push(format!(
+                "aim_lower_color exceeds aim_upper_color on {:?}; the HSV detector is non-wrapping and will not match those pixels",
+                inverted
+            ));
+        }
     }
 
     let rate_value = data
@@ -969,6 +1132,7 @@ pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
             .unwrap_or_else(|| default_str(key));
         data.insert(key.to_string(), Value::String(out));
     }
+    validate_aim_hotkeys(data, &mut warn);
 
     let mut vid = hexint(data.get("hid_vid"), DEFAULT_VID as i64);
     let mut pid = hexint(data.get("hid_pid"), DEFAULT_PID as i64);
@@ -1354,6 +1518,93 @@ pub fn write_profile(
     result
 }
 
+/// A short-lived transaction for a settings editor. Never hold one across a
+/// user prompt. Reopening it also rechecks the state after conflict resolution.
+pub(crate) struct ProfileEdit {
+    lock: ProfileLock,
+    previous: Option<Vec<u8>>,
+    current: Config,
+}
+
+impl ProfileEdit {
+    pub(crate) fn begin(base: &Config) -> Result<Self, ConfigError> {
+        if !base.source_ok || !base.seal_ok || base.profile_restricted {
+            return Err(ConfigError::Invalid(
+                "Проверьте исходный профиль и его целостность перед сохранением.".into(),
+            ));
+        }
+        let lock = ProfileLock::acquire(&base.path)?;
+        if !base.persisted
+            && matches!(fs::symlink_metadata(&base.path), Err(e) if e.kind() == io::ErrorKind::NotFound)
+        {
+            return Ok(Self {
+                lock,
+                previous: None,
+                current: base.clone(),
+            });
+        }
+        // Do not fall back to a backup or defaults when the actual file
+        // disappears or becomes unreadable during editing.
+        let previous = read_file(&base.path)?;
+        let protected = is_protected(&previous);
+        let mut data = defaults();
+        data.extend(decode_config(&previous, false)?);
+        if as_i64_py(data.get("schema_version")).is_some_and(|v| v > CONFIG_SCHEMA_VERSION) {
+            return Err(ConfigError::Invalid(
+                "Профиль записан более новой версией приложения.".into(),
+            ));
+        }
+        let _ = validate(&mut data);
+        if !seal_status(&data)
+            || (base.data.contains_key(integrity::SEAL_FIELD)
+                && !data.contains_key(integrity::SEAL_FIELD))
+            || (base.protected && !protected)
+        {
+            return Err(ConfigError::Invalid(
+                "Профиль на диске не прошёл проверку целостности или потерял защиту.".into(),
+            ));
+        }
+        let mut current = base.clone();
+        current.data = data;
+        current.protected = protected;
+        current.persisted = true;
+        Ok(Self {
+            lock,
+            previous: Some(previous),
+            current,
+        })
+    }
+
+    pub(crate) fn data(&self) -> &Map<String, Value> {
+        &self.current.data
+    }
+
+    pub(crate) fn commit(mut self, data: Map<String, Value>) -> Result<Config, ConfigError> {
+        if self.previous.is_some() && self.current.data == data {
+            // Same change made twice, or user chose the disk version.
+            return Ok(self.current);
+        }
+        // Catch replacements made by editors that don't use ProfileLock
+        // while the candidate was being prepared.
+        let changed = match &self.previous {
+            Some(bytes) => read_file(&self.current.path)? != *bytes,
+            None => !matches!(
+                fs::symlink_metadata(&self.current.path),
+                Err(e) if e.kind() == io::ErrorKind::NotFound
+            ),
+        };
+        if changed {
+            return Err(ConfigError::Invalid(
+                "Профиль снова изменился на диске. Повторите сохранение.".into(),
+            ));
+        }
+        self.current.data = data;
+        self.current
+            .save_locked(&self.lock, self.previous.as_deref())?;
+        Ok(self.current)
+    }
+}
+
 /// Merge a partial edit with the current revision under one writer lock.
 pub fn update_profile_fields(path: &Path, fields: &Map<String, Value>) -> Result<(), ConfigError> {
     if fields
@@ -1475,10 +1726,15 @@ pub fn load(path: &Path, warn_cb: &mut dyn FnMut(&str)) -> Config {
         source_ok,
         profile_restricted: false,
         protected,
+        seal_ok: false,
+        persisted: true,
     };
     for warning in cfg.normalize() {
         warn_cb(&warning);
     }
+    // Judge the seal against the normalized settings that will actually be
+    // used. This is independent of source_ok: a valid .bak load stays savable.
+    cfg.seal_ok = seal_status(&cfg.data);
     cfg
 }
 
@@ -1679,6 +1935,7 @@ mod tests {
 
     #[test]
     fn parse_color_cases() {
+        assert_eq!(parse_color(Some(&json!("#aбcde")), [1, 2, 3]), [1, 2, 3]);
         let d = [9, 9, 9];
         assert_eq!(parse_color(Some(&json!("#ff0080")), d), [255, 0, 128]);
         assert_eq!(parse_color(Some(&json!("#f0a")), d), [255, 0, 170]);
@@ -1690,6 +1947,60 @@ mod tests {
         assert_eq!(parse_color(Some(&json!([-5, 300, 7])), d), [0, 255, 7]);
         assert_eq!(parse_color(Some(&json!("nope")), d), d);
         assert_eq!(parse_color(Some(&json!([1, 2])), d), d);
+    }
+
+    #[test]
+    fn aim_hsv_is_normalized_and_clamped_with_warnings() {
+        let mut data = defaults();
+        data.insert("aim_lower_color".into(), json!("175,210,80"));
+        data.insert("aim_upper_color".into(), json!("170,300,80"));
+        let warnings = validate(&mut data);
+        assert_eq!(data["aim_lower_color"], json!([175, 210, 80]));
+        assert_eq!(data["aim_upper_color"], json!([170, 255, 80]));
+        assert!(
+            warnings.iter().any(|w| w.contains("aim_upper_color")),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("aim_lower_color exceeds")),
+            "{warnings:?}"
+        );
+
+        let mut bad = defaults();
+        bad.insert("aim_lower_color".into(), json!("not-a-color"));
+        let warnings = validate(&mut bad);
+        assert_eq!(bad["aim_lower_color"], json!([58, 210, 80]));
+        assert!(
+            warnings.iter().any(|w| w.contains("not an HSV triplet")),
+            "{warnings:?}"
+        );
+    }
+
+    #[test]
+    fn aim_hotkeys_warn_about_unknown_keys() {
+        let mut data = defaults();
+        data.insert("aim_hold_keys".into(), json!("rmb, ctrl+nope"));
+        data.insert("aim_toggle_key".into(), json!("not-a-key"));
+        let warnings = validate(&mut data);
+        assert!(
+            warnings.iter().any(|w| w.contains("ctrl+nope")),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings.iter().any(|w| w.contains("not-a-key")),
+            "{warnings:?}"
+        );
+
+        let mut ok = defaults();
+        ok.insert("aim_hold_keys".into(), json!("rmb, ctrl+shift+x"));
+        ok.insert("aim_toggle_key".into(), json!("off"));
+        let warnings = validate(&mut ok);
+        assert!(
+            !warnings.iter().any(|w| w.contains("hotkey")),
+            "{warnings:?}"
+        );
     }
 
     #[test]
@@ -1782,6 +2093,86 @@ mod tests {
     }
 
     #[test]
+    fn invalid_seal_blocks_save_and_leaves_file_untouched() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let mut data = defaults();
+        data.insert("zone".into(), json!(9));
+        data = integrity::seal(&data);
+        data.insert("aim_enabled".into(), json!(true)); // tamper a v5-covered key
+        let original = serde_json::to_vec_pretty(&data).unwrap();
+        fs::write(&path, &original).unwrap();
+
+        let mut cfg = load(&path, &mut |_| {});
+        assert!(cfg.source_ok, "tampered JSON is still readable");
+        assert!(
+            !cfg.seal_ok,
+            "the loaded seal must be remembered as invalid"
+        );
+        assert!(!integrity::check(&cfg.data).0);
+        cfg.set("zone", json!(7));
+        let error = cfg.save().unwrap_err();
+        assert!(matches!(&error, ConfigError::Invalid(_)), "{error:?}");
+        assert!(error.to_string().contains("--seal-config"), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), original, "save wrote the file");
+        assert!(
+            !PathBuf::from(format!("{}.bak", path.display())).exists(),
+            "save must not create a backup either"
+        );
+        assert!(!cfg.seal_ok);
+    }
+
+    #[test]
+    fn valid_v4_profile_is_upgraded_to_v5_on_save() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let mut data = defaults();
+        data.insert(
+            integrity::SEAL_FIELD.into(),
+            json!("v4:cd36ca8d6fe5b205c717c955f05eeea3a0ef959bc08f7a1890841c1911df2a65"),
+        );
+        fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+
+        let mut cfg = load(&path, &mut |_| {});
+        assert!(cfg.source_ok);
+        assert!(cfg.seal_ok, "a valid v4 seal is accepted");
+        assert!(integrity::check(&cfg.data).0);
+        cfg.save().unwrap();
+
+        let on_disk = decode_config(&fs::read(&path).unwrap(), false).unwrap();
+        let seal = on_disk[integrity::SEAL_FIELD].as_str().unwrap();
+        assert!(seal.starts_with("v5:"), "{seal}");
+        assert!(integrity::check(&on_disk).0);
+        let again = load(&path, &mut |_| {});
+        assert!(again.seal_ok);
+    }
+
+    #[test]
+    fn unsealed_profile_stays_unsealed_on_save() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let mut cfg = Config::from_defaults(path.clone());
+        assert!(cfg.seal_ok, "unsealed profiles are allowed");
+        assert!(!cfg.data.contains_key(integrity::SEAL_FIELD));
+        cfg.set("aim_enabled", json!(true));
+        cfg.save().unwrap();
+        let on_disk = decode_config(&fs::read(&path).unwrap(), false).unwrap();
+        assert!(!on_disk.contains_key(integrity::SEAL_FIELD));
+        assert_eq!(on_disk["aim_enabled"], true);
+        assert!(cfg.seal_ok);
+    }
+
+    #[test]
+    fn seal_ok_tracks_the_seal_in_constructors() {
+        let base = defaults();
+        assert!(Config::new("x", base.clone()).seal_ok);
+        let mut sealed = integrity::seal(&base);
+        assert!(Config::new("x", sealed.clone()).seal_ok);
+        sealed.insert("aim_speed".into(), json!(2.0));
+        assert!(!Config::new("x", sealed).seal_ok);
+    }
+
+    #[test]
     fn update_profile_field_preserves_seal() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("config.json");
@@ -1830,6 +2221,10 @@ mod tests {
         let mut cfg = load(&path, &mut |_| {});
         assert!(!cfg.source_ok, "the corrupt primary is a restricted source");
         assert!(cfg.protected, "DPAPI mode comes from the loaded backup");
+        assert!(
+            cfg.seal_ok,
+            "a valid backup seal is trusted even though source_ok is false"
+        );
         assert_eq!(cfg.auth_key(), DEFAULT_AUTH_KEY);
         cfg.set("zone", json!(7));
         cfg.save().unwrap();
@@ -1846,5 +2241,11 @@ mod tests {
         );
         let again = decode_config(&bytes, false).unwrap();
         assert_eq!(again["zone"], 7);
+        let seal = again[integrity::SEAL_FIELD].as_str().unwrap();
+        assert!(seal.starts_with("v5:"), "save must upgrade to v5: {seal}");
+        assert!(integrity::check(&again).0);
+        let reloaded = load(&path, &mut |_| {});
+        assert!(reloaded.source_ok && reloaded.seal_ok && reloaded.protected);
+        assert_eq!(reloaded.get_i64("zone"), Some(7));
     }
 }

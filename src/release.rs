@@ -107,7 +107,8 @@ pub fn verify_release_with_key(
     }
     let data: Value = serde_json::from_slice(&raw).map_err(|_| "Invalid manifest".to_string())?;
     let object = data.as_object().ok_or("Unexpected release metadata")?;
-    if object.get("schema_version").and_then(Value::as_i64) != Some(1)
+    let schema_version = object.get("schema_version").and_then(Value::as_i64);
+    if !matches!(schema_version, Some(1) | Some(2))
         || object.get("product").and_then(Value::as_str) != Some("Pupue")
         || object.get("platform").and_then(Value::as_str) != Some("windows-x64")
     {
@@ -157,26 +158,70 @@ pub fn verify_release_with_key(
     {
         return Err("Invalid checksum".to_string());
     }
-    let allowed_name = Regex::new(r"^pupue(?:-tray)?\.exe(?:\.sha256)?$").expect("static regex");
+    // Schema 1 is the legacy two-file manifest (exe + sidecar). Schema 2 also
+    // covers the SBOM and the MSI/ZIP containers with their sidecars. Names for
+    // containers are bound to the signed version, not accepted as arbitrary files.
+    let schema_v2 = schema_version == Some(2);
+    let schema2_names: Vec<String> = if schema_v2 {
+        let base = format!("pupue-{release_version}-windows-x64");
+        vec![
+            "pupue.exe".to_string(),
+            "pupue.exe.sha256".to_string(),
+            "pupue.sbom.json".to_string(),
+            format!("{base}.msi"),
+            format!("{base}.msi.sha256"),
+            format!("{base}.zip"),
+            format!("{base}.zip.sha256"),
+        ]
+    } else {
+        Vec::new()
+    };
+    let legacy_name = Regex::new(r"^pupue(?:-tray)?\.exe(?:\.sha256)?$").expect("static regex");
     for (name, expected) in files {
         let expected = expected.as_str().unwrap_or("");
-        if !allowed_name.is_match(name) {
+        let allowed = if schema_v2 {
+            schema2_names.iter().any(|candidate| candidate == name)
+        } else {
+            legacy_name.is_match(name)
+        };
+        if !allowed {
             return Err("Unexpected package entry".to_string());
         }
         let path = root.join(name);
+        // Schema 2 allows an installed folder to omit the MSI/ZIP containers
+        // (they are never installed), but every listed file that is present is
+        // verified, and the executable plus its sidecar are always required.
+        let present = match fs::symlink_metadata(&path) {
+            Ok(_) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => return Err("External package entry".to_string()),
+        };
+        if !present {
+            let required = name == "pupue.exe" || name == "pupue.exe.sha256";
+            if schema_v2 && !required {
+                continue;
+            }
+            return Err("Package entry missing".to_string());
+        }
         let resolved = fs::canonicalize(&path).map_err(|_| "External package entry".to_string())?;
         if !resolved.starts_with(&root) {
             return Err("External package entry".to_string());
         }
         crate::safeio::regular_file(&path, false)
             .map_err(|_| "External package entry".to_string())?;
-        if name == "pupue.exe.sha256" {
+        if name == "pupue.exe.sha256" || (schema_v2 && name.ends_with(".sha256")) {
             let raw = crate::safeio::read_limited(&path, 512, false)
                 .map_err(|_| "External package entry".to_string())?;
             let text = String::from_utf8(raw.clone())
                 .map_err(|_| "Incorrect checksum sidecar".to_string())?;
-            let exe_expected = files.get("pupue.exe").and_then(Value::as_str).unwrap_or("");
-            if text.trim() != format!("{exe_expected}  pupue.exe") {
+            let artifact_name = name.strip_suffix(".sha256").unwrap_or("");
+            let artifact_expected = files
+                .get(artifact_name)
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if artifact_expected.is_empty()
+                || text.trim() != format!("{artifact_expected}  {artifact_name}")
+            {
                 return Err("Incorrect checksum sidecar".to_string());
             }
             let digest = hex::encode(Sha256::digest(&raw));
@@ -187,6 +232,19 @@ pub fn verify_release_with_key(
             let digest = sha256_file(&path, 256 * 1024 * 1024)?;
             if digest != expected {
                 return Err(format!("Package checksum mismatch: {name}"));
+            }
+        }
+    }
+    if schema_v2 {
+        // A container or SBOM sitting next to the manifest must be covered by it,
+        // otherwise --check-update could bless a release while silently ignoring
+        // an unlisted MSI/ZIP/SBOM in the same folder.
+        for name in schema2_names.iter().skip(2) {
+            if files.contains_key(name) {
+                continue;
+            }
+            if fs::symlink_metadata(root.join(name)).is_ok() {
+                return Err(format!("Artifact not covered by release manifest: {name}"));
             }
         }
     }

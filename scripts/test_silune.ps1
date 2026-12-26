@@ -1,0 +1,183 @@
+#requires -Version 7.0
+# Run in a separate pwsh process with an interactive Windows desktop.
+param([string]$Exe = (Join-Path $PSScriptRoot '../target/release/pupue.exe'))
+$Exe = (Resolve-Path -LiteralPath $Exe -ErrorAction Stop).Path
+$previousData = $env:PUPUE_DATA_DIR
+try {
+    $ErrorActionPreference='Stop'
+    Add-Type -AssemblyName UIAutomationClient
+    Add-Type -AssemblyName UIAutomationTypes
+    $env:PUPUE_DATA_DIR=Join-Path ([System.IO.Path]::GetTempPath()) ('silune-ui-'+[guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $env:PUPUE_DATA_DIR|Out-Null
+    $out=Join-Path $env:PUPUE_DATA_DIR 'out.log'
+    $err=Join-Path $env:PUPUE_DATA_DIR 'err.log'
+    Add-Type -TypeDefinition @"
+    using System;
+    using System.Runtime.InteropServices;
+    public class SiluneWindowTest{
+      [DllImport("user32.dll")]private static extern int GetWindowRgn(IntPtr h,IntPtr region);
+      [DllImport("gdi32.dll")]private static extern IntPtr CreateRectRgn(int x,int y,int w,int h);
+      [DllImport("gdi32.dll")]private static extern bool PtInRegion(IntPtr r,int x,int y);
+      [DllImport("gdi32.dll")]private static extern bool DeleteObject(IntPtr r);
+      public static void CheckCorners(IntPtr h, int width, int height, bool full) {
+        IntPtr r = CreateRectRgn(0,0,1,1);
+        try {
+          int kind = GetWindowRgn(h,r);
+          if (full) {
+            if (kind != 0) throw new Exception("Stale mask in fullscreen");
+            return;
+          }
+          if (kind == 0 || PtInRegion(r,0,0) || !PtInRegion(r,width/2,0))
+            throw new Exception("Missing rounded frame or wrong size");
+          int radius = ((int)GetDpiForWindow(h)*22+48)/96;
+          for (int y=0;y<=radius;y++)
+            for (int x=0;x<=radius;x++) {
+              bool inside = PtInRegion(r,x,y);
+              if (inside != PtInRegion(r,width-1-x,y)
+                || inside != PtInRegion(r,x,height-1-y)
+                || inside != PtInRegion(r,width-1-x,height-1-y))
+                throw new Exception("Asymmetric corner mask at "+x+","+y);
+            }
+        } finally { DeleteObject(r); }
+      }
+      [DllImport("user32.dll")]public static extern uint GetDpiForWindow(IntPtr h);
+      [DllImport("user32.dll")]public static extern bool ShowWindowAsync(IntPtr h,int cmd);
+      [DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern IntPtr FindWindowEx(IntPtr parent,IntPtr current,string cls,string name);
+      [DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint id);
+      [DllImport("user32.dll")]public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int width,int height,uint flags);
+      [DllImport("user32.dll")]public static extern bool PostMessage(IntPtr h,uint msg,IntPtr w,IntPtr l);
+    }
+"@
+    function Find-OwnSiluneWindow{
+     $h=[IntPtr]::Zero
+     do {
+      $h=[SiluneWindowTest]::FindWindowEx([IntPtr]::Zero,$h,'Silune.WebView2.1','Silune')
+      [uint32]$owner=0
+      [void][SiluneWindowTest]::GetWindowThreadProcessId($h,[ref]$owner)
+      if($owner -eq $proc.Id){return $h}
+     }while($h -ne [IntPtr]::Zero)
+     return [IntPtr]::Zero
+    }
+    $proc=Start-Process -FilePath $exe -ArgumentList '--silune' -WorkingDirectory $env:PUPUE_DATA_DIR -RedirectStandardError $err -RedirectStandardOutput $out -PassThru -WindowStyle Hidden
+    $h=[IntPtr]::Zero
+    try{
+     function Wait-SiluneWindow {
+       for($n=0;$n -lt 100;$n++){
+         if($proc.HasExited){Get-Content -LiteralPath $err;throw "Launch failed $($proc.ExitCode)"}
+         $h=Find-OwnSiluneWindow
+         if($h -ne [IntPtr]::Zero){break}
+         Start-Sleep -Milliseconds 120
+       }
+       if($h -eq [IntPtr]::Zero){throw 'Window missing'}
+       [void][SiluneWindowTest]::ShowWindowAsync($h,4)
+       return $h
+     }
+     $h=Wait-SiluneWindow
+     $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+     function Find-SiluneControl([string]$name) {
+        $q=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+        for($i=0;$i -lt 34;$i++){
+          $item=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$q)
+          if($null -ne $item){return $item}
+          Start-Sleep -Milliseconds 200
+        }
+        throw "Control missing $name"
+     }
+     function Invoke-SiluneClick([string]$name) {
+        $el=Find-SiluneControl $name
+        $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Start-Sleep -Milliseconds 200
+     }
+     function Test-SiluneCorners([bool]$FullScreen = $false) {
+        $size = $root.Current.BoundingRectangle
+        [SiluneWindowTest]::CheckCorners($h, $size.Width, $size.Height, $FullScreen)
+        Write-Host "Window mask OK $($size.Width) x $($size.Height)"
+     }
+     [void](Find-SiluneControl 'Триггер')
+     $bounds = $root.Current.BoundingRectangle
+     $scale = [SiluneWindowTest]::GetDpiForWindow($h) / 96.0
+     Write-Host "Window $($bounds.Width) x $($bounds.Height) at scale $scale"
+     if ($bounds.Width -gt 888*$scale+1 -or $bounds.Height -gt 576*$scale+1) {throw 'Default window is too large'}
+     Test-SiluneCorners
+     Invoke-SiluneClick 'На весь экран'
+     Test-SiluneCorners $true
+     Invoke-SiluneClick 'На весь экран'
+     Test-SiluneCorners
+     Invoke-SiluneClick 'Триггер'
+     $i=Find-SiluneControl 'Применить'
+     Write-Host "Apply button $($i.Current.Name)"
+     $spin=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) |Where-Object {$_.Current.Name -eq 'Допуск цвета' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Spinner'}|Select-Object -First 1
+     $spin.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('69')
+     Start-Sleep -Milliseconds 300
+     Invoke-SiluneClick 'Применить'
+     Start-Sleep -Milliseconds 350
+     $saved=(Get-Content -Raw -LiteralPath (Join-Path $env:PUPUE_DATA_DIR 'config.json') |ConvertFrom-Json).color_tolerance
+     Write-Host "Saved $saved";if($saved -ne 69){throw "Save failed"}
+     foreach($page in 'Наведение','Отдача','Профили','Диагностика','Прошивка','Настройки','Обзор') {
+      Invoke-SiluneClick $page
+      if ($page -eq 'Настройки') {
+        Invoke-SiluneClick 'Открыть'
+        Test-SiluneCorners
+        Invoke-SiluneClick 'Вернуться'
+        Test-SiluneCorners
+        $condition = [System.Windows.Automation.PropertyCondition]::new(
+          [System.Windows.Automation.AutomationElement]::NameProperty, 'Уменьшить движение')
+        $toggles = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+        $toggled = $false
+        foreach ($el in $toggles) {
+          $pattern = $null
+          if ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
+            $pattern.Toggle()
+          } elseif ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+            $pattern.Invoke()
+          } else { continue }
+          $toggled = $true
+          break
+        }
+        if (!$toggled) {throw 'Failed to find the motion switch'}
+        $pref = Join-Path $env:PUPUE_DATA_DIR 'silune-ui.json'
+        for ($i=0; $i -lt 30 -and !(Test-Path -LiteralPath $pref); $i++) { Start-Sleep -Milliseconds 100 }
+        if (!(Get-Content -Raw -LiteralPath $pref | ConvertFrom-Json).still) {throw 'UI preference missing'}
+      }
+      Write-Host "Visited $page"
+     }
+     # Only change the rectangle of the process that owns this isolated profile.
+     $target = [int[]]@(($bounds.X+10), ($bounds.Y+8), ($bounds.Width-16), ($bounds.Height-12))
+     if (![SiluneWindowTest]::SetWindowPos($h, [IntPtr]::Zero, $target[0], $target[1], $target[2], $target[3], 20)) {
+       throw 'Could not move test window'
+     }
+     [void][SiluneWindowTest]::PostMessage($h, 0x0232, [IntPtr]::Zero, [IntPtr]::Zero)
+     $file = Join-Path $env:PUPUE_DATA_DIR 'silune-window.json'
+     for ($i=0; $i -lt 30 -and !(Test-Path -LiteralPath $file); $i++) { Start-Sleep -Milliseconds 100 }
+     if (!(Test-Path -LiteralPath $file)) { throw 'Window placement missing' }
+     foreach ($test in 'saved','detached') {
+       [void][SiluneWindowTest]::PostMessage($h,16,[IntPtr]::Zero,[IntPtr]::Zero)
+       if (!$proc.WaitForExit(6000) -or $proc.ExitCode -ne 0) { throw 'Restart failed' }
+       $h=[IntPtr]::Zero
+       if ($test -eq 'detached') {
+         # Simulate stored coordinates from a monitor that no longer exists.
+         Set-Content -LiteralPath $file -Encoding utf8 -Value '{"rect":[500000,500000,500888,500576],"dpi":96}'
+       }
+       $proc=Start-Process -FilePath $exe -ArgumentList '--silune' -WorkingDirectory $env:PUPUE_DATA_DIR -RedirectStandardError $err -RedirectStandardOutput $out -PassThru -WindowStyle Hidden
+       $h=Wait-SiluneWindow
+       $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+       [void](Find-SiluneControl 'Триггер')
+       $r=$root.Current.BoundingRectangle
+       $actual = @($r.X,$r.Y,$r.Width,$r.Height) -join ','
+       $expected = if ($test -eq 'saved') { $target -join ',' } else {
+         @($bounds.X,$bounds.Y,$bounds.Width,$bounds.Height) -join ','
+       }
+       if ($actual -ne $expected) { throw "Placement $test expected $expected, found $actual" }
+       if (!(Get-Content -Raw -LiteralPath $pref | ConvertFrom-Json).still) {throw 'Preference lost on restart'}
+       Test-SiluneCorners
+       Write-Host "Placement $test OK $actual"
+     }
+    } finally{
+     if($h -ne [IntPtr]::Zero -and !$proc.HasExited){[void][SiluneWindowTest]::PostMessage($h,16,[IntPtr]::Zero,[IntPtr]::Zero)}
+     if(!$proc.WaitForExit(6000)){$proc.Kill(); throw 'Window did not close'}
+     Get-Content -LiteralPath $err -Encoding utf8 -TotalCount 6
+     if ($proc.ExitCode -ne 0) {throw "Process exited with $($proc.ExitCode)"}
+    }
+} finally {
+    $env:PUPUE_DATA_DIR = $previousData
+}
