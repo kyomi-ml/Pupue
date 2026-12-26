@@ -3,8 +3,13 @@
 param([string]$Exe = (Join-Path $PSScriptRoot '../target/release/pupue.exe'))
 $Exe = (Resolve-Path -LiteralPath $Exe -ErrorAction Stop).Path
 $previousData = $env:PUPUE_DATA_DIR
+$previousBrowserArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 try {
     $ErrorActionPreference='Stop'
+    # Enable accessibility at renderer creation for the test process only.
+    # Otherwise UI Automation can attach to the native frame before WebView2
+    # publishes its first accessibility tree on a cold Windows runner.
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "$previousBrowserArgs --force-renderer-accessibility".Trim()
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
     $env:PUPUE_DATA_DIR=Join-Path ([System.IO.Path]::GetTempPath()) ('silune-ui-'+[guid]::NewGuid().ToString('N'))
@@ -76,12 +81,23 @@ try {
      $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
      function Find-SiluneControl([string]$name) {
         $q=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)
-        for($i=0;$i -lt 34;$i++){
-          $item=$root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$q)
-          if($null -ne $item){return $item}
-          Start-Sleep -Milliseconds 200
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        $limit=if ($name -eq 'Триггер') {30000} else {8000}
+        while ($clock.ElapsedMilliseconds -lt $limit) {
+          if ($proc.HasExited) {throw "Window exited while waiting for $name"}
+          try {
+            $current=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+            $item=$current.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$q)
+            if ($null -ne $item) {
+              if ($name -eq 'Триггер') {Write-Host "WebView2 controls ready after $($clock.ElapsedMilliseconds) ms"}
+              return $item
+            }
+          } catch [System.Windows.Automation.ElementNotAvailableException] {
+            # The first accessible provider can be replaced during navigation.
+          }
+          Start-Sleep -Milliseconds 150
         }
-        throw "Control missing $name"
+        throw "Control missing $name after $($clock.ElapsedMilliseconds) ms (window $($root.Current.BoundingRectangle))"
      }
      function Invoke-SiluneClick([string]$name) {
         $el=Find-SiluneControl $name
@@ -180,4 +196,5 @@ try {
     }
 } finally {
     $env:PUPUE_DATA_DIR = $previousData
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previousBrowserArgs
 }
