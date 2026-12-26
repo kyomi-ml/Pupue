@@ -1,3 +1,24 @@
+## Статус реализации — 4.1.0 (2026-12-25/26)
+
+Программа улучшений из аудита 4.1.0 реализована в ветке `feature/unibot-aim-assist` (см. `CHANGELOG.md`, `STATUS.md`, `QA-4.1.0.md`). Ниже — краткое соответствие; полный старый аудит/статус 4.0.0 оставлены как история.
+
+| Направление | Реализовано | Доказательство |
+| --- | --- | --- |
+| Печать профиля | v5 покрывает все 86 DEFAULTS (aim/safety/capture); old v2-v4 valid; `seal_ok`, save отказывает invalid, `--seal-config` repair; `--enable-aim` не лечит invalid | `src/integrity.rs`, `src/config.rs`, `tests/cli.rs`, `tests/release_manifest.rs`; manual tamper test |
+| Гонки CLI/трей | mutating CLI exit 3 при running instance; Control Center save; live reload safe subset; restart-only keys перечислены | `src/main.rs:another_instance_running`, `runner::maybe_reload_config`, live-reload smoke в QA |
+| Aim safety | v8/CAP гейт для aim+recoil, F2 — общий kill switch, recoil-only корректен, pause fail-closed, startup retry, R=report/C=reconnect | `runner.rs`, `aim_runtime.rs`, aim_runtime tests |
+| Aim числа/геометрия | ±512 clamp+счётчик насыщения (без integer carry), FOV-first, center от фактического кадра, negative recoil clamp, display reopen | `aim.rs`, `aim_runtime.rs`, тесты |
+| UX | Control Center (36 полей, status, validation, save через клон), onboarding v2, Aim/Recoil/Preview/Reconnect трей, галочки, aim/F2 status | `control_center.rs` (8 unit + live test), `tray.rs`, `terminal_panel.rs` |
+| Aim Calibration | `--aim-bench` (p50/p95/p99), `--aim-preview BMP` (frame+FOV/bbox / HSV mask), tray B → reports + open | `aim_bench.rs`, `aim_runtime::save_preview`, QA-4.1.0 |
+| Наблюдаемость | report_snapshot реальные frame_health/quality + `aim`; PUPUE_CAPTURE содержит `aim`; health test | `runner.rs`, `capture_report_json` |
+| Release/поставка | schema 2 manifest на 7 файлов, MSI rehash после Authenticode, обязательный install sidecar/manifest, GPL notice files, CI all branches + fmt/clippy release, version 4.1.0 | scripts/workflows, `tests/release_manifest.rs`; QA smoke |
+| Docs/QA | README RU/EN, CHANGELOG, AIMBOT, ARCHITECTURE, STATUS, SECURITY, RELEASE-SECURITY, SUPPORT, PERFORMANCE, PRIVACY; QA-4.1.0 с hardware matrix | current docs |
+| Осознанно не сделано | true single-capture/zero-alloc pipeline; tracking/hysteresis/multi-range HSV; full GUI/graphs; Authenticode с реальным сертификатом; hardware v8 flash/aim/soak; USB Host Shield GPL-2.0-only legal review | `STATUS.md`, `QA-4.1.0.md` |
+
+Особо: старые находки F-01..F-08/A-01..A-07 уже были закрыты в 4.0.0 или остаются вне объёма. В 4.1.0 новые находки аудита закрыты: seal не покрывал aim; save/`--enable-aim` self-heal; recoil bypass; capture не переоткрывался; FOV считался от запрошенного размера; hard-coded health zeros; signed MSI hash order; manifest не покрывал MSI/ZIP; GPL notices не были в поставке. Открытым остаётся USB Host Shield GPL-2.0-only compatibility (legal review), реальное железо и long-term perf/aim enhancements.
+
+---
+
 # Pupue — аудит и приоритизированные варианты улучшения
 
 > Полный текст независимого аудита ниже относится к baseline-коммиту `cdf793e` (Pupue 3.1.11 на Python/C++). Сначала — краткий статус того, что уже изменено в Pupue 4.0.0, затем исходные находки с доказательствами и критериями приёмки. Статус проекта — в [STATUS.md](STATUS.md), архитектура — в [ARCHITECTURE.md](ARCHITECTURE.md).

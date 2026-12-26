@@ -1,6 +1,8 @@
 # Third-party notices
 
-This experimental branch (`feature/unibot-aim-assist`) contains a GPL-3.0-or-later port of Unibot's aim-assist core, so the branch as a whole is licensed GPL-3.0-or-later; see [LICENSE](LICENSE), [NOTICE-UNIBOT.md](NOTICE-UNIBOT.md) and `LICENSE-MIT-PUPUE.txt` for the original MIT Pupue text.
+Pupue 5.0.0 contains a GPL-3.0-or-later port of Unibot's aim-assist core, so the application is licensed GPL-3.0-or-later. See [LICENSE](LICENSE), [NOTICE-UNIBOT.md](NOTICE-UNIBOT.md) and `LICENSE-MIT-PUPUE.txt` for the original MIT Pupue text.
+
+The MSI payload, the portable ZIP and installing with `install.ps1` include `LICENSE`, `LICENSE-MIT-PUPUE.txt`, `LICENSE-UNIBOT-GPL-3.0.txt`, `NOTICE-UNIBOT.md` and this file so the notices travel with every distributed form.
 
 This file covers the third-party components redistributed with Pupue for Windows x64:
 
@@ -10,6 +12,16 @@ This file covers the third-party components redistributed with Pupue for Windows
 - the Unibot aim-assist port (`src/aim.rs`, `src/aim_runtime.rs`) and its GPL-3.0-or-later notice (see `NOTICE-UNIBOT.md`).
 
 `dist/pupue.sbom.json` (CycloneDX 1.5) is the machine-readable inventory of the Rust dependency graph. Full license texts are reproduced under [License texts](#3-license-texts); the links point at the upstream projects.
+
+### Silune desktop editor
+
+The editor bundles React, React DOM, Scheduler, Lucide, Inter, UI SDK and the
+[Liquid Glass components](https://github.com/bilalgursen/liquid-glass/tree/2107a389cc0afecacc98e94c3ebb935123eea4d9).
+The compact renderer adapts GlassTabs and GlassLens to the zoomed WebView2 window.
+The lockfile is in `frontend/package-lock.json`. The build collects the upstream
+license texts, including the glass materials notice, in `frontend/LICENSES.txt`.
+Run `pupue.exe --licenses` to read those notices in the executable.
+The WebView2 Runtime is supplied by the operating system or installed separately.
 
 ## 1. Firmware update bundle
 
@@ -23,6 +35,8 @@ The firmware bundle is embedded in `pupue.exe` and extracted to `%LOCALAPPDATA%\
 | USB Host Shield 2.0 | commit `e5bc9950ba5389b67ad99175c312154af53df71d` | GPL-2.0 | <https://github.com/felis/USB_Host_Shield_2.0/tree/e5bc9950ba5389b67ad99175c312154af53df71d> |
 | Pupue firmware (`firmware/src`, `leonardo.hex`) | firmware 8 / protocol 5 | GPL-3.0-or-later on this branch (original Pupue: MIT); built with the components above | `firmware/src`, `packaging/firmware_update.ini`, `scripts/stage_firmware_update.py` in this repository |
 | Unibot aim-assist port (`src/aim.rs`, `src/aim_runtime.rs`) | upstream snapshot 2026 (vike256/Unibot) | GPL-3.0-or-later | <https://github.com/vike256/Unibot>, `NOTICE-UNIBOT.md` |
+
+**Open legal review:** the USB Host Shield 2.0 row records the upstream GPL-2.0 designation as found in its sources and has not been changed or reclassified. Whether distributing this GPL-3.0-or-later branch with that library is compatible needs a source-backed legal review before a public release; do not edit that license row without upstream sources.
 
 The pinned `avrdude.exe` (from AVRDUDE 8.1) is a static Windows build that also contains these libraries; the versions are identified from build paths embedded in the executable:
 
@@ -3447,4 +3461,3 @@ necessary.  Here is a sample; alter the names:
 
 That's all there is to it!
 ````
-
