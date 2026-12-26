@@ -34,11 +34,18 @@ jobs:
         run: |
           npm ci --prefix frontend
           if ($LASTEXITCODE -ne 0) { throw 'Frontend install failed' }
-          node --test frontend/draft.test.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Draft regression tests failed" }
+          node --test (Get-ChildItem -Path frontend -Filter *.test.mjs -File).FullName
+          if ($LASTEXITCODE -ne 0) { throw "Editor regression tests failed" }
           npm run build --prefix frontend
           if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
           git diff --exit-code -- frontend/silune.html frontend/LICENSES.txt
+
+      - name: Check the offline site
+        shell: pwsh
+        run: |
+          node site/build.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Site build failed' }
+          node --test site/test.mjs
 
       - name: Format
         shell: pwsh

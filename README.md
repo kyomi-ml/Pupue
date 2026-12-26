@@ -1,21 +1,37 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
-<h1 align="center">Silune <sup>5.0.0</sup></h1>
-<p align="center"><strong>Окно управления Pupue для Windows</strong><br>Настройте профиль, проверьте мышь и посмотрите состояние Arduino Leonardo.</p>
+<h1 align="center">Silune</h1>
+<p align="center"><strong>Мышь, экран и профили Pupue в одном окне Windows</strong><br>Проверьте ввод, настройте профиль и посмотрите состояние Arduino Leonardo.</p>
+<p align="center"><a href="README.en.md">English</a> · <a href="docs/SILUNE-6.md#ru">Что нового в 6.0.0</a> · <a href="docs/GUIDE.ru.md">Руководство 5.0.0</a> · <a href="docs/DEVICES.md">Устройства</a> · <a href="CHANGELOG.md">История</a></p>
+
+[![Silune 6.0.0 · предварительный показ редактора](media/silune-6.gif)](media/silune-6.mp4)
+
+<p align="center"><a href="media/silune-6.mp4">Смотреть 6.0.0 со звуком</a> · <a href="media/overview-6.png">Открыть статичный кадр</a> · <a href="docs/SILUNE-6.md#ru">Запустить локальную сборку</a></p>
+
+| Какой выпуск выбрать | Где взять | Для чего |
+| --- | --- | --- |
+| **5.0.0 · стабильная версия** | [MSI, ZIP и контрольные суммы](https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0) | Установить приложение, открыть редактор без платы или запустить сеанс из трея |
+| **6.0.0 · кандидат** | [Сборка из исходников](#сборка-из-исходников) · [Локальная проверка](docs/SILUNE-6.md#ru) | Попробовать Silune Lab, интерактивные модели, виджеты и новые настройки. Публичный выпуск ещё не опубликован |
+
+**Pupue** работает в трее Windows. Компьютер читает выбранную область экрана, а плата Leonardo обрабатывает сигналы мыши. **Silune** открывает редактор профилей даже без подключённой платы. Учётная запись не нужна.
+
+В ролике показаны демонстрационные данные. В редакторе 6.0.0 модели [Finalmouse ULX Lion / Medium](docs/ULX.md) и [ZOWIE XL2586X](docs/ZOWIE.md) воссозданы по размерам без заводских CAD-файлов. Приложение получает частоту дисплея от Windows. Базовая аппаратная конфигурация проекта — SteelSeries Rival 3, Arduino Leonardo и USB Host Shield 2.0. [Какие устройства проверены](docs/DEVICES.md)
+
+## Попробовать 6.0.0 без платы
+
+Завершите запущенный Pupue через «STOP и выход». Для знакомства с кандидатом достаточно автономного редактора. [Пошаговая инструкция](docs/SILUNE-6.md#ru) показывает запуск `pupue.exe --silune` в отдельном тестовом профиле из `dist\Silune-6.0.0-QA` или после сборки из исходников. Без отдельного профиля установленная и распакованная версии используют один каталог данных.
+
+1. В **Silune Lab → Мышь** начните 15-секундный тест. Двигайте мышь внутри поля, нажимайте кнопки и прокручивайте колесо. В отчётах можно сравнить два результата и сохранить сводку в JSON, CSV, PNG или PDF. Частота событий окна зависит от системы и не определяет частоту опроса USB.
+2. В **Silune Lab → Экран** посмотрите на однотонные заливки, градиент и движущуюся полосу. Нажмите `Esc`, чтобы выйти из развёрнутого режима.
+3. В **Настройках** выберите язык, размер виджета и звуки интерфейса. Откройте 3D-модель мыши и поверните её перетаскиванием или стрелками. Клавиша `Home` вернёт исходный ракурс.
+
+## Скачать стабильную 5.0.0
+
 <p align="center">
-  <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi"><img alt="Установить для Windows x64" src="https://img.shields.io/badge/Windows_x64-Скачать_MSI-e9eaec?style=for-the-badge&amp;labelColor=25272b"></a>
-  <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip"><img alt="Загрузить ZIP" src="https://img.shields.io/badge/Portable-ZIP-383a40?style=for-the-badge&amp;labelColor=25272b"></a>
+  <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi"><img alt="Установить 5.0.0 для Windows x64" src="https://img.shields.io/badge/Windows_x64-Скачать_MSI-e9eaec?style=for-the-badge&amp;labelColor=25272b"></a>
+  <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip"><img alt="Загрузить ZIP 5.0.0" src="https://img.shields.io/badge/Portable-ZIP-383a40?style=for-the-badge&amp;labelColor=25272b"></a>
 </p>
-<p align="center"><a href="README.en.md">English</a> · <a href="docs/GUIDE.ru.md">Руководство</a> · <a href="https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0">Файлы и контрольные суммы</a> · <a href="CHANGELOG.md">История</a></p>
 
-[![Окно Silune и настройка зоны захвата](assets/screenshots/silune.gif)](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4)
-
-<p align="center"><a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4">Смотреть со звуком · 18 секунд · MP4 1080p60</a> · <a href="assets/screenshots/overview.png">Открыть статичный кадр</a></p>
-
-**Pupue** работает в трее Windows. Приложение анализирует выбранную область экрана, а плата Leonardo обрабатывает сигналы мыши и управляет устройством. Через **Silune** можно редактировать профиль даже без подключённой платы. Учётная запись не нужна.
-
-На видео показан интерфейс с демонстрационными данными. Finalmouse ULX и ZOWIE XL2586X служат иллюстрациями. Приложение получает частоту дисплея от Windows. Базовая аппаратная конфигурация проекта — SteelSeries Rival 3, Arduino Leonardo и USB Host Shield 2.0.
-
-## С чего начать
+[Видео 5.0.0 со звуком · 18 секунд · MP4 1080p60](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4) · [Анимация](assets/screenshots/silune.gif) · [Статичный кадр](assets/screenshots/overview.png)
 
 | Задача | Что понадобится |
 | --- | --- |
@@ -28,13 +44,13 @@
 
 ```powershell
 $file = ".\pupue-5.0.0-windows-x64.msi"
-$expected = ((Get-Content -Raw -LiteralPath "$file.sha256").Trim() -split '\s+')[0]
-if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
+$expected = ((Get-Content -Raw -LiteralPath "$file.sha256" -ErrorAction Stop).Trim() -split '\s+')[0]
+if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) {
     throw "Сумма не совпала. Отмените установку и скачайте файл заново."
 }
 ```
 
-## Первые пять минут
+## Первые пять минут в 5.0.0
 
 1. **Откройте Silune** левым щелчком по значку Pupue в трее. Правый щелчок открывает меню быстрых действий. Если значок скрыт, раскройте область уведомлений.
 2. **Проверьте «Обзор».** В рабочем сеансе здесь отображаются подключение, версия прошивки, протокол и размер области. В автономном режиме неподтверждённые значения оставлены пустыми.
@@ -50,7 +66,7 @@ if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
 | `←` / `→` | Переключить вкладку с клавиатуры, когда фокус внутри группы |
 | `Esc` | Закрыть диалог или поиск |
 
-## Восемь разделов
+## Восемь разделов в 5.0.0
 
 | Раздел | Для чего он нужен |
 | --- | --- |
@@ -80,17 +96,28 @@ if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
 
 ## Сборка из исходников
 
-Понадобятся Windows x64, Rust stable для MSVC, Visual Studio Build Tools с C++ и Windows SDK. Для изменения Silune нужен Node.js с npm. Для сборки прошивки используется PlatformIO. Все команды выполняются из корня репозитория.
+Понадобятся Windows x64, Rust stable для MSVC, Visual Studio Build Tools с C++ и Windows SDK. Для изменения Silune нужен Node.js с npm. Для сборки прошивки используется PlatformIO. Все команды выполняются из корня репозитория. Сборка использует текущую ветку. Для воспроизведения 5.0.0 используйте исходники [тега v5.0.0](https://github.com/kyomi-ml/Pupue/tree/v5.0.0) и инструкции из этого тега.
 
 ```powershell
 npm ci --prefix frontend
+node --test frontend/draft.test.mjs frontend/device-state.test.mjs frontend/locale.test.mjs frontend/lab.test.mjs
 npm run build --prefix frontend
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 cargo build --locked --release --bin pupue
-.\target\release\pupue.exe --silune
+.\target\release\pupue.exe --version | Out-String
 ```
+
+[Откройте собранный редактор в отдельном профиле](docs/SILUNE-6.md#ru). Для локальной проверки сайта выполните `node site/build.mjs`, затем `node --test site/test.mjs` и откройте `site/dist/ru/index.html`. [Как устроен сайт](site/README.md)
+
+Сравнить ролики можно на странице `site/dist/ru/features/index.html`. Выберите «Смотреть 5.0» или «Превью 6.0». [Фильм 6.0.0 со звуком · 48 секунд · 1080p](media/silune-6.mp4)
+
+## Первая правка
+
+1. Посмотрите [правила участия](CONTRIBUTING.md) и выберите небольшую задачу. Для отчёта о мыши или мониторе пригодятся [каталог и форма](docs/DEVICES.md). Укажите точную модель, тип подключения и то, что удалось проверить.
+2. Создайте ветку в своей копии репозитория. Для изменений интерфейса правьте исходники в `frontend/`, затем пересоберите редактор. Для исправления ошибки добавьте проверку, воспроизводящую её.
+3. В запросе на слияние опишите изменение, команды проверки и ограничения. К изменениям интерфейса приложите кадр с тестовыми данными. Уберите из примеров серийные номера, профили, имена пользователей и приватные пути.
 
 ## Документация
 
@@ -101,4 +128,4 @@ cargo build --locked --release --bin pupue
 
 ## Лицензии
 
-Pupue 5.0.0 распространяется по [GPL-3.0-or-later](LICENSE). Условия исходного кода Pupue и порта Unibot приведены в [MIT](LICENSE-MIT-PUPUE.txt) и [NOTICE-UNIBOT](NOTICE-UNIBOT.md). См. также [сторонние компоненты](THIRD_PARTY_NOTICES.md) и [лицензии интерфейса](frontend/LICENSES.txt). Локальная копия доступна через `pupue.exe --licenses`.
+Pupue распространяется по [GPL-3.0-or-later](LICENSE). Условия исходного кода Pupue и порта Unibot приведены в [MIT](LICENSE-MIT-PUPUE.txt) и [NOTICE-UNIBOT](NOTICE-UNIBOT.md). См. также [сторонние компоненты](THIRD_PARTY_NOTICES.md) и [лицензии интерфейса](frontend/LICENSES.txt). Локальная копия доступна через `pupue.exe --licenses`.

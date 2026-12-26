@@ -8,6 +8,7 @@ use webview2_com::{
     CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
     Microsoft::Web::WebView2::Win32::*, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
+    WebResourceRequestedEventHandler,
 };
 use windows::{
     core::{w, Interface, HSTRING, PCWSTR, PWSTR},
@@ -19,6 +20,9 @@ use windows::{
     },
 };
 
+// Only this in-memory document may access the native bridge.
+const EDITOR_URL: &str = "https://silune.invalid/editor";
+const EDITOR: &[u8] = include_bytes!("../../frontend/silune.html");
 const REPLY: u32 = WM_APP + 10;
 const RESTORE: u32 = WM_APP + 11;
 const QUIT: u32 = WM_APP + 12;
@@ -416,7 +420,8 @@ fn valid_lab_export(uri: &str, filename: &str) -> bool {
     let ext = std::path::Path::new(filename)
         .extension()
         .and_then(|v| v.to_str());
-    uri.starts_with("blob:") && matches!(ext, Some("csv" | "png" | "json" | "pdf"))
+    uri.starts_with("blob:https://silune.invalid/")
+        && matches!(ext, Some("csv" | "png" | "json" | "pdf"))
 }
 unsafe fn run(
     cfg: Config,
@@ -516,6 +521,7 @@ unsafe fn run(
         .recv()?
         .ok_or_else(|| anyhow::anyhow!("WebView2 Runtime отсутствует"))?;
     let (tx, rx) = mpsc::channel();
+    let resources = env.clone();
     CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
         Box::new(move |handler| {
             env.CreateCoreWebView2Controller(h, &handler)
@@ -551,11 +557,36 @@ unsafe fn run(
         });
     }
     let mut token = 0;
+    // NavigateToString rejects large UTF-16 documents. Stream the bundled editor
+    // directly from the executable, without a loopback server or writable UI files.
+    // Unknown HTTP(S) requests never fall through to the network.
+    for pattern in [w!("https://*"), w!("http://*")] {
+        web.AddWebResourceRequestedFilter(pattern, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
+    }
+    web.add_WebResourceRequested(
+        &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {return Ok(())};
+            let mut uri = PWSTR::null();
+            args.Request()?.Uri(&mut uri)?;
+            let local = CoTaskMemPWSTR::from(uri).to_string() == EDITOR_URL;
+            let response = if local {
+                // SHCreateMemStream copies the immutable resource and owns its cursor.
+                let input = windows::Win32::UI::Shell::SHCreateMemStream(Some(EDITOR))
+                    .ok_or_else(|| windows::core::Error::from_hresult(E_OUTOFMEMORY))?;
+                resources.CreateWebResourceResponse(&input,200,w!("OK"),w!("Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff"))?
+            } else {
+                resources.CreateWebResourceResponse(None,403,w!("Forbidden"),w!("Cache-Control: no-store"))?
+            };
+            args.SetResponse(&response)
+        })), &mut token
+    )?;
     let first = std::cell::Cell::new(true);
     web.add_NavigationStarting(
         &NavigationStartingEventHandler::create(Box::new(move |_, args| {
             if let Some(args) = args {
-                if !first.replace(false) {
+                let mut uri = PWSTR::null();
+                args.Uri(&mut uri)?;
+                if CoTaskMemPWSTR::from(uri).to_string() != EDITOR_URL || !first.replace(false) {
                     args.SetCancel(true)?;
                 }
             }
@@ -663,6 +694,11 @@ unsafe fn run(
         &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             let mut value = PWSTR::null();
+            let mut source = PWSTR::null();
+            args.Source(&mut source)?;
+            if CoTaskMemPWSTR::from(source).to_string() != EDITOR_URL {
+                return Ok(());
+            }
             args.WebMessageAsJson(&mut value)?;
             let text = CoTaskMemPWSTR::from(value).to_string();
             let (seq, data) = match protocol::decode(&text) {
@@ -701,7 +737,7 @@ unsafe fn run(
         })),
         &mut token,
     )?;
-    web.NavigateToString(&HSTRING::from(include_str!("../../frontend/silune.html")))?;
+    web.Navigate(&HSTRING::from(EDITOR_URL))?;
     STATE.with_borrow_mut(|slot| {
         *slot = Some(WindowState {
             storage,
@@ -747,11 +783,18 @@ mod tests {
     fn downloads_require_local_blobs_and_expected_extensions() {
         for ext in ["pdf", "json", "csv", "png"] {
             assert!(valid_lab_export(
-                "blob:null/id",
+                "blob:https://silune.invalid/id",
                 &format!("Silune-Lab.{ext}")
             ));
         }
-        assert!(!valid_lab_export("blob:null/id", "Silune-Lab.csv.exe"));
+        assert!(!valid_lab_export(
+            "blob:https://silune.invalid/id",
+            "Silune-Lab.csv.exe"
+        ));
+        assert!(!valid_lab_export(
+            "blob:https://unrelated.invalid/x",
+            "Silune-Lab.csv"
+        ));
         assert!(!valid_lab_export("https://example.com", "Silune-Lab.png"));
         assert!(!valid_lab_export("file:///data", "Silune-Lab.pdf"));
     }

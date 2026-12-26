@@ -1,0 +1,77 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile, stat } from "node:fs/promises";
+import { categories, devices, filterDevices, languages, pages, route, types } from "./catalog.mjs";
+
+const output = new URL("dist/", import.meta.url);
+
+test("search handles alternate spacing, Russian device types and evidence filters", () => {
+  assert.deepEqual(filterDevices("rival3").map((d) => d.slug), ["rival-3"]);
+  assert.deepEqual(filterDevices("ULX", "checked"), []);
+  assert.deepEqual(filterDevices("Монитор").map((d) => d.slug), ["xl2586x"]);
+  assert.equal(filterDevices("USB Host Shield 2.0")[0].status, "reference");
+  assert.equal(filterDevices("несуществующая модель").length, 0);
+});
+
+test("records have stable unique routes, evidence sources and a scope in both languages", () => {
+  assert.equal(new Set(devices.map((d) => d.slug)).size, devices.length);
+  for (const d of devices) {
+    assert.match(d.slug, /^[a-z0-9-]+$/);
+    assert.ok(Object.hasOwn(types, d.type) && Object.hasOwn(categories, d.status));
+    for (const values of [d.summary, d.scope, d.source]) {
+      assert.equal(values.length, 2);
+      assert.ok(values.every((entry) => entry.trim()));
+    }
+    for (const href of d.source) assert.match(href, /^https:\/\/github\.com\/kyomi-ml\/Pupue\//i);
+  }
+  assert.throws(() => route("ru", "no-such-page"));
+});
+
+test("all built pages have localized markup, local resources and working internal links", async () => {
+  const localFiles = new Set();
+  for (const lang of languages) {
+    for (const id of Object.keys(pages)) {
+      const file = new URL(route(lang, id), output);
+      const html = await readFile(file, "utf8");
+      assert.ok(html.includes('<html lang="' + lang + '"'), file.href);
+      assert.equal((html.match(/<h1(?:\s|>)/g) || []).length, 1, file.href);
+      assert.ok(html.includes('hrefLang="en"') && html.includes('hrefLang="ru"'), file.href);
+      assert.ok(!html.includes("localhost") && !html.includes("file:///"), file.href);
+      for (const [, kind, value] of html.matchAll(/ (href|src|content)="([^"]+)"/g)) {
+        if (kind === "content") continue;
+        if (value.startsWith("#")) {
+          assert.ok(html.includes('id="' + value.slice(1) + '"'), value);
+          continue;
+        }
+        const target = new URL(value.replaceAll("&amp;", "&"), file);
+        if (target.protocol === "https:") {
+          assert.equal(kind, "href", value);
+          assert.ok(["github.com", "docs.github.com"].includes(target.hostname));
+          continue;
+        }
+        assert.ok(target.href.startsWith(output.href), value);
+        localFiles.add(target.href);
+      }
+    }
+  }
+  for (const url of localFiles) assert.ok((await stat(new URL(url))).isFile(), url);
+  const css = await readFile(new URL("assets/style.css", output), "utf8");
+  for (const [, font] of css.matchAll(/url\("([^"]+)"\)/g)) {
+    assert.ok((await stat(new URL("assets/" + font, output))).isFile());
+  }
+});
+
+test("the two supplied films retain their versions and the download points to stable releases", async () => {
+  const video = await readFile(new URL("assets/silune-5.mp4", output));
+  const shipped = await readFile(new URL("../assets/screenshots/silune.mp4", import.meta.url));
+  assert.ok(video.equals(shipped));
+  const preview = await readFile(new URL("assets/silune-6.mp4", output));
+  assert.ok(preview.equals(await readFile(new URL("../media/silune-6.mp4", import.meta.url))));
+  for (const lang of languages) {
+    const features = await readFile(new URL(route(lang, "features"), output), "utf8");
+    assert.ok(features.includes("silune-5.mp4") && features.includes("silune-6.mp4"));
+    const html = await readFile(new URL(route(lang, "download"), output), "utf8");
+    assert.ok(html.includes("github.com/kyomi-ml/Pupue/releases/latest"));
+    assert.doesNotMatch(html, /\/download\/v6\./);
+  }
+});

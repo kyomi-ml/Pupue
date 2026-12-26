@@ -1,6 +1,6 @@
 # Privacy
 
-Pupue 5.0.0 works locally without an account. It does not collect usage analytics or upload reports automatically.
+Silune 6.0.0 works locally without an account. It does not collect usage analytics or upload reports automatically.
 
 ## What is stored locally
 
@@ -21,6 +21,16 @@ Pupue 5.0.0 works locally without an account. It does not collect usage analytic
 | Start Menu / optional Desktop and Startup shortcuts, Windows Installer registration, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pupue`, and optionally `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Pupue` when the tray Autostart toggle is enabled | Current-user shortcuts and the Settings → Apps entry written by the MSI, and by `install.ps1` (unless `-NoStartMenu`/`-NoRegistry` is used). |
 | `%LOCALAPPDATA%\Pupue\release-signing-key.hex` | Developer signing seed only, if the release builder stored one locally. **Users should never have this file; it is not part of a release.** |
 
+Silune also stores editor state in the same data directory. The profile path can be isolated with `PUPUE_DATA_DIR`.
+
+| File or directory | Purpose |
+| --- | --- |
+| `silune-library.json` | Local preset notes, tags, icons, favourites and archive flags. |
+| `silune-draft.json` | Unsaved editor fields and their original values, for crash recovery. Applying or discarding a draft clears the record. |
+| `lab-reports.json` | Up to twelve explicitly saved tests, including their time and a sampled trace within the test pad. Lab exports contain aggregate measurements. |
+| `upgrade-backups/` | Local copies of supported profile fields and editor records for major upgrades. |
+| `updates/` | Input files for local verification and separate copies of verified packages prepared on request. |
+
 ## Reviewing a support bundle
 
 Run `pupue.exe --support-bundle` or use the tray action to save a local folder. The export contains structured diagnostics in `doctor.json` and selected numeric or Boolean settings in `config.redacted.json`. When available, it includes measurements from the latest session and up to two recent structured reports. Exports retain diagnostic details such as timestamps, performance metrics and capture dimensions.
@@ -33,7 +43,7 @@ Silune stores scale, motion, transparency and background wave preferences in `si
 
 ## Controlling data
 
-Use **Settings → Apps → Pupue** to remove an MSI installation. MSI removal keeps the user data directory. For a script installation, use `uninstall.cmd` or `uninstall.ps1` in the installed folder. Version 4.1.1 checks the inventory and hashes before removing recorded files. A missing or invalid inventory prevents removal. If an older installation has no inventory, use a new installation directory to preserve it. Avoid running older uninstall scripts in a shared folder.
+Use **Settings → Apps → Silune** (Pupue for older installations) to remove an MSI installation. MSI removal keeps the user data directory. For a script installation, use `uninstall.cmd` or `uninstall.ps1` in the installed folder. Version 4.1.1 checks the inventory and hashes before removing recorded files. A missing or invalid inventory prevents removal. If an older installation has no inventory, use a new installation directory to preserve it. Avoid running older uninstall scripts in a shared folder.
 
 The ZIP uninstaller keeps data by default. Passing `-RemoveData` also clears the following entries from the standard `%LOCALAPPDATA%\Pupue` directory.
 
@@ -45,4 +55,4 @@ Firmware backups, signing material, exported bundles, reports, onboarding marker
 
 ## Network
 
-The release exe makes no background network requests. `--check-update [DIR]` checks only local files (the given folder, or `updates\` next to the exe) and never downloads or installs anything. The explicit tray item «Проверить обновления» and `--check-release` send one HTTPS GET to `https://api.github.com/repos/kyomi-ml/Pupue/releases/latest` through Windows `curl.exe`; no identifiers are sent except the HTTP User-Agent `Pupue/<version>`, and the response is not stored. They do not download or install anything. «Открыть GitHub Releases» opens the GitHub release page in the default browser. The installer scripts and MSI make no network requests; installation happens from a local file.
+The editor checks Stable or Preview when you request it. Preview reads the latest 20 releases from the same GitHub repository. Offline verification and staging use local files. The embedded editor loads from a private in-memory document, with HTTP and HTTPS requests intercepted inside WebView2. `--check-update [DIR]` checks only local files (the given folder, or `updates\` next to the exe) and never downloads or installs anything. The explicit tray item «Проверить обновления» and `--check-release` send one HTTPS GET to `https://api.github.com/repos/kyomi-ml/Pupue/releases/latest` through Windows `curl.exe`; no identifiers are sent except the HTTP User-Agent `Pupue/<version>`, and the response is not stored. They do not download or install anything. «Открыть GitHub Releases» opens the GitHub release page in the default browser. The installer scripts and MSI make no network requests; installation happens from a local file.

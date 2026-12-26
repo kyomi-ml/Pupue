@@ -15,7 +15,7 @@ This file covers the third-party components redistributed with Pupue for Windows
 
 ### Silune desktop editor
 
-The editor bundles React, React DOM, Scheduler, Lucide, Inter, UI SDK and the
+The editor bundles React, React DOM, Scheduler, Lucide, Inter, Three.js, UI SDK and the
 [Liquid Glass components](https://github.com/bilalgursen/liquid-glass/tree/2107a389cc0afecacc98e94c3ebb935123eea4d9).
 The compact renderer adapts GlassTabs and GlassLens to the zoomed WebView2 window.
 The lockfile is in `frontend/package-lock.json`. The build collects the upstream

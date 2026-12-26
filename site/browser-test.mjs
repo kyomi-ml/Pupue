@@ -1,0 +1,149 @@
+// Optional headless QA. The static export has no Playwright dependency.
+import { createRequire } from "node:module";
+import { mkdir } from "node:fs/promises";
+import assert from "node:assert/strict";
+import { languages, pages, route } from "./catalog.mjs";
+
+const { chromium } = createRequire(import.meta.url)(process.env.SILUNE_PLAYWRIGHT || "playwright");
+const browser = await chromium.launch({
+  executablePath: process.env.SILUNE_CHROME || undefined,
+  args: ["--disable-background-networking", "--enable-unsafe-swiftshader"],
+  headless: true,
+});
+const output = new URL("dist/", import.meta.url);
+const errors = [];
+const go = (page, lang, id) => page.goto(new URL(route(lang, id), output).href, { waitUntil: "domcontentloaded" });
+try {
+  const page = await browser.newPage({ offline: true, viewport: { width: 1440, height: 900 } });
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => {if (m.type() === "error") errors.push(m.text());});
+  page.on("request", (r) => {if (/^https?:/.test(r.url())) errors.push("external request " + r.url());});
+  page.setDefaultTimeout(12000);
+  page.setDefaultNavigationTimeout(30000);
+  await go(page, "en", "home");
+  const angle = page.getByLabel("Rotation", {exact: true});
+  await angle.press("End");
+  assert.equal(await angle.inputValue(), "30");
+  await page.getByRole("button", { name: "Reset demo" }).click();
+  assert.equal(await angle.inputValue(), "0");
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all(document.querySelector(".app-frame").getAnimations().map((a) => a.finished));
+  });
+  const stage = await page.locator(".stage").boundingBox();
+  await page.mouse.move(stage.x + 35, stage.y + 120);
+  await page.mouse.down();
+  await page.mouse.move(stage.x + 135, stage.y + 120, {steps: 5});
+  await page.mouse.up();
+  assert.equal(await angle.inputValue(), "15");
+  const display = page.getByRole("radio", {name: "Display"});
+  const mouse = page.getByRole("radio", {name: "Mouse"});
+  await mouse.scrollIntoViewIfNeeded();
+  const from = await mouse.boundingBox();
+  const to = await display.boundingBox();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, {steps: 6});
+  await page.mouse.up();
+  await page.getByText("ZOWIE XL2586X", {exact: true}).waitFor();
+  await mouse.click();
+  await display.click();
+  await page.getByRole("img", {name: "ZOWIE XL2586X"}).waitFor();
+  await display.press("ArrowRight");
+  await page.getByRole("switch", {name: "Silver wave"}).click();
+  assert.equal(await page.locator(".strands").count(), 0);
+  await page.getByRole("button", {name: "Watch 5.0"}).click();
+  await page.waitForFunction(() => document.querySelector("video")?.currentTime > .1);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.querySelector("video").paused);
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("data-open")), "film");
+  await page.getByRole("button", {name: "Start test"}).click();
+  const pad = page.locator("#pad");
+  await pad.scrollIntoViewIfNeeded();
+  const rect = await pad.boundingBox();
+  const counts = page.locator(".numbers dd");
+  await page.mouse.move(rect.x + 44, rect.y + 40);
+  await page.mouse.move(rect.x + 186, rect.y + 115, { steps: 18 });
+  await page.mouse.click(rect.x + 185, rect.y + 120);
+  await page.mouse.click(rect.x + 185, rect.y + 120, {button: "right"});
+  await page.mouse.click(rect.x + 185, rect.y + 120, {button: "middle"});
+  await page.mouse.wheel(0, 100);
+  await page.waitForFunction(() => Array.from(document.querySelectorAll(".numbers dd")).every((dd) => Number(dd.textContent) > 0));
+  assert.equal((await counts.allTextContents())[1], "3");
+  await page.getByRole("button", {name: "Pause test"}).click();
+  const before = await counts.allTextContents();
+  await pad.click();
+  assert.deepEqual(await counts.allTextContents(), before);
+  await page.getByRole("button", {name: "Clear data"}).click();
+  assert.deepEqual(await counts.allTextContents(), ["0","0","0"]);
+  console.log("Desktop interactions, keyboard, video, pointer test, pause and clear OK");
+
+  await go(page, "en", "features");
+  await page.getByRole("button", {name: "Preview 6.0"}).click();
+  await page.waitForFunction(() => document.querySelector("#film-6 video")?.currentTime > .2);
+  const film = page.locator("#film-6 video");
+  assert.ok(await film.evaluate((v) => !v.muted && v.duration > 47 && v.videoWidth === 1920));
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.querySelector("#film-6 video").paused);
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("data-open")), "film-6");
+  console.log("Local 6.0 film plays, pauses and returns focus OK");
+
+  await go(page, "en", "devices");
+  await page.getByRole("searchbox").fill("ulx");
+  await page.waitForFunction(() => document.querySelectorAll(".device-list li").length === 1);
+  await page.locator(".directory select").selectOption("checked");
+  await page.getByRole("button", {name: "Clear filters"}).click();
+  assert.equal(await page.locator(".device-list li").count(), 5);
+  await page.getByText("Finalmouse ULX", {exact:true}).click();
+  await page.locator(".lang").click();
+  assert.ok(page.url().endsWith("/ru/devices/ulx/index.html"));
+  await page.setViewportSize({width: 390, height: 844});
+  await page.getByRole("button", {name: "Открыть меню"}).click();
+  await page.locator("#menu").getByRole("link", {name: "Сообщество", exact:true}).click();
+  await page.locator("form").waitFor();
+  for (const [field, text] of Object.entries({
+    model: "test@example", connection: "USB", version: "5.0.0", windows: "Windows 11", steps: "One click", observed: "One event",
+  })) await page.locator('[name="' + field + '"]').fill(text);
+  await page.locator("form button").click();
+  await page.getByRole("alert").waitFor();
+  await page.locator('[name="model"]').fill("Demo mouse");
+  await page.locator("form button").click();
+  assert.ok((await page.locator(".draft textarea").inputValue()).includes("Demo mouse"));
+  await page.locator('[name="version"]').fill("changed");
+  assert.equal(await page.locator(".draft").count(), 0);
+  const staticPage = await browser.newPage({ offline: true, javaScriptEnabled: false });
+  await go(staticPage, "en", "community");
+  assert.equal(await staticPage.locator("form :enabled").count(), 0);
+  await staticPage.close();
+  console.log("Device filtering, locale switch, mobile navigation, draft and redaction hint OK");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  for (const lang of languages) for (const id of Object.keys(pages)) {
+    await go(page, lang, id);
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [320, 390, 768, 1024, 1440]) {
+      await page.setViewportSize({width, height: 900});
+      const result = await page.evaluate(() => {
+        const failed = [];
+        if (document.documentElement.scrollWidth > innerWidth + 1) failed.push("body");
+        for (const el of document.querySelectorAll("h1,h2,.scope,.inspector,button,a,input,select,textarea")) {
+          const box = el.getBoundingClientRect();
+          if (box.width > 0 && (box.right > innerWidth + 1 || box.left < -1)) failed.push(el.className || el.nodeName);
+        }
+        return failed;
+      });
+      if (result.length) errors.push([lang,id,width,result]);
+    }
+  }
+  assert.deepEqual(errors, []);
+  console.log("34 pages at 5 widths, offline requests and console errors OK");
+  if (process.env.SILUNE_SHOTS) {
+    await mkdir(process.env.SILUNE_SHOTS, {recursive:true});
+    for (const id of ["home", "lab", "devices", "community", "download", "benchmarks"]) {
+      await go(page, "en", id);
+      await page.screenshot({path: process.env.SILUNE_SHOTS + "/" + id + ".png"});
+    }
+  }
+} finally {
+  await browser.close();
+}

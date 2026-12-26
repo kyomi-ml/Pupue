@@ -17,7 +17,11 @@ const output = await build({
   target: "chrome110",
   define: { "process.env.NODE_ENV": '"production"' },
 });
-const js = output.outputFiles[0].text.replaceAll("</script", "<\\/script");
+// Trim line-end padding in embedded shader strings for reproducible source checks.
+const js = output.outputFiles[0].text
+  .replace(/^[ \t]*\t[ \t]*/gm, (indent) => indent.replaceAll("\t", "  "))
+  .replace(/[ \t]+$/gm, "")
+  .replaceAll("</script", "<\\/script");
 const fonts = ["latin", "cyrillic"]
   .map((alphabet, i) => {
     const b64 = fs

@@ -1,0 +1,65 @@
+name: Device report / Отчёт об устройстве
+description: Help document a mouse, board, USB adapter or display.
+title: "[device] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Describe one setup and one test. Leave out personal paths, serial numbers, keys, profiles and screenshots of private data. For a vulnerability use the private security form.
+
+        Заявка публичная. Опишите одну конфигурацию и один тест. Исключите личные пути, серийные номера, ключи, профили и снимки с личными данными. Для уязвимостей используйте приватную форму.
+  - type: dropdown
+    id: device
+    attributes:
+      label: Device type / Тип устройства
+      options:
+        - Mouse / Мышь
+        - Controller / Контроллер
+        - USB adapter / USB-адаптер
+        - Display / Монитор
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Manufacturer and model / Производитель и модель
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Silune or Pupue version / Версия Silune или Pupue
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version / Версия Windows
+    validations:
+      required: true
+  - type: input
+    id: connection
+    attributes:
+      label: Connection and firmware / Подключение и прошивка
+      description: Wired, dongle or other connection. Specify board and firmware if applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to repeat / Шаги для повтора
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Expected and observed behaviour / Ожидаемый и фактический результат
+    validations:
+      required: true
+  - type: checkboxes
+    id: review
+    attributes:
+      label: Public report / Публичный отчёт
+      options:
+        - label: I tested this setup and removed private data. / Я проверил эту конфигурацию и удалил личные данные.
+          required: true

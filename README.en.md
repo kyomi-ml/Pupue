@@ -1,15 +1,39 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
-<h1 align="center">Silune <sup>5.0.0</sup></h1>
-<p align="center"><strong>The Windows editor for Pupue</strong><br>Manage profiles, check a USB mouse and inspect an Arduino Leonardo session.</p>
-<p align="center"><a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi">Download MSI</a> · <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip">Portable ZIP</a> · <a href="https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0">Checksums and all files</a> · <a href="README.md">Русский</a></p>
+<h1 align="center">Silune</h1>
+<p align="center"><strong>Mouse input, display tests and Pupue profiles for Windows</strong><br>Inspect an Arduino Leonardo session or open the profile editor offline.</p>
+<p align="center"><a href="README.md">Русский</a> · <a href="docs/SILUNE-6.md#en">Explore 6.0.0</a> · <a href="docs/CLI.en.md">5.0.0 commands</a> · <a href="docs/DEVICES.md">Devices</a> · <a href="CHANGELOG.md">Changelog</a></p>
 
-[![Silune window and capture settings](assets/screenshots/silune.gif)](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4)
+[![Silune 6.0.0 editor preview](media/silune-6.gif)](media/silune-6.mp4)
 
-[Watch with sound · 18 seconds · MP4 1080p60](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4) · [Static preview](assets/screenshots/overview.png)
+<p align="center"><a href="media/silune-6.mp4">Watch 6.0.0 with sound</a> · <a href="media/overview-6.png">Still image</a> · <a href="docs/SILUNE-6.md#en">Run a local build</a></p>
 
-Pupue runs in the Windows notification area. The PC reads a configured region of the screen and communicates with a Leonardo over RawHID. The firmware handles physical mouse input and device timing. The Silune editor works offline and requires no account. Its interface is in Russian. The labels below match what you will see on screen.
+| Choose a version | Where to get it | What you can do |
+| --- | --- | --- |
+| **5.0.0 · stable** | [MSI, ZIP and checksums](https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0) | Install the app, edit a profile offline or open a tray session |
+| **6.0.0 · candidate** | [Build from source](#development) · [Test locally](docs/SILUNE-6.md#en) | Try Silune Lab, interactive models, widgets and personalisation. The candidate has no public release yet |
 
-The preview uses sample values. Finalmouse ULX and ZOWIE XL2586X are illustrations. Windows reports the actual display mode. The project's hardware baseline is a SteelSeries Rival 3, Arduino Leonardo and USB Host Shield 2.0.
+**Pupue** runs in the Windows notification area. The PC reads a configured region of the screen and communicates with a Leonardo over RawHID. The firmware handles physical mouse input and device timing. The **Silune** profile editor works without a controller or an account.
+
+The preview uses sample values. The 6.0.0 editor reconstructs [Finalmouse ULX Lion / Medium](docs/ULX.md) and [ZOWIE XL2586X](docs/ZOWIE.md) from dimensions without manufacturer CAD files. Windows reports the actual display mode. The project's hardware baseline is a SteelSeries Rival 3, Arduino Leonardo and USB Host Shield 2.0. [Review the evidence by device](docs/DEVICES.md).
+
+## Try 6.0.0 without a controller
+
+Quit any active tray session with **STOP и выход**. The [local walkthrough](docs/SILUNE-6.md#en) shows how to open `pupue.exe --silune` with a separate test profile from `dist\Silune-6.0.0-QA` or a source build. Installed and extracted builds share a profile by default.
+
+1. Select **Silune Lab → Mouse**, start a 15-second run and move, press buttons and scroll inside the test area. Compare two runs in Reports, then export a JSON, CSV, PNG or PDF summary. The rate measures events arriving at the window. USB polling requires a separate measurement.
+2. Try solid colours, the gradient and the moving bar under **Silune Lab → Display**. Press `Esc` to exit the expanded view.
+3. In **Settings**, choose a language, a widget size and interface sounds. Open the 3D mouse model and drag to rotate, or use the arrow keys. Press `Home` to reset the view.
+
+## Download stable 5.0.0
+
+<p align="center">
+  <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi"><img alt="Download 5.0.0 MSI for Windows x64" src="https://img.shields.io/badge/Windows_x64-Download_MSI-e9eaec?style=for-the-badge&amp;labelColor=25272b"></a>
+  <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip"><img alt="Download portable 5.0.0 ZIP" src="https://img.shields.io/badge/Portable-ZIP-383a40?style=for-the-badge&amp;labelColor=25272b"></a>
+</p>
+
+[Watch 5.0.0 with sound · 18 seconds · MP4 1080p60](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4) · [Animated preview](assets/screenshots/silune.gif) · [Still image](assets/screenshots/overview.png)
+
+The 5.0.0 editor is in Russian. The labels below match what you will see on screen.
 
 ## Choose a setup
 
@@ -21,13 +45,13 @@ Before installing, download the matching `.sha256` sidecar from [the release](ht
 
 ```powershell
 $file = ".\pupue-5.0.0-windows-x64.msi"
-$expected = ((Get-Content -Raw -LiteralPath "$file.sha256").Trim() -split '\s+')[0]
-if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
+$expected = ((Get-Content -Raw -LiteralPath "$file.sha256" -ErrorAction Stop).Trim() -split '\s+')[0]
+if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) {
     throw "File mismatch. Stop the installation and download the package again."
 }
 ```
 
-## Using the editor
+## Using the 5.0.0 editor
 
 | Section | Workflow |
 | --- | --- |
@@ -54,18 +78,31 @@ if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) {
 
 ## Development
 
-Use Windows x64, stable Rust MSVC, Visual Studio C++ Build Tools, Windows SDK and Node.js with npm. Firmware builds use PlatformIO. From the repository root run
+Use Windows x64, stable Rust MSVC, Visual Studio C++ Build Tools, Windows SDK and Node.js with npm. Firmware builds use PlatformIO. The following commands build the current checkout. To reproduce 5.0.0, use the [v5.0.0 tag](https://github.com/kyomi-ml/Pupue/tree/v5.0.0) and its instructions. Run from the repository root.
 
 ```powershell
 npm ci --prefix frontend
+node --test frontend/draft.test.mjs frontend/device-state.test.mjs frontend/locale.test.mjs frontend/lab.test.mjs
 npm run build --prefix frontend
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 cargo build --locked --release --bin pupue
-.\target\release\pupue.exe --silune
+.\target\release\pupue.exe --version | Out-String
 ```
+
+[Open the built editor with a separate test profile](docs/SILUNE-6.md#en). To preview the website, run `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`. [Website build guide](site/README.md)
+
+Compare both films in `site/dist/features/index.html` with **Watch 5.0** and **Preview 6.0**. [6.0.0 film with sound · 48 seconds · 1080p](media/silune-6.mp4)
+
+## Your first contribution
+
+1. Read the [contribution guide](CONTRIBUTING.md) and pick a small change. Hardware reports are welcome. Use the [device catalogue and form](docs/DEVICES.md) to record the exact model, connection and observed outcome.
+2. Create a topic branch in your fork. Edit maintained frontend sources in `frontend/` and rebuild the editor. For a bug fix, include a regression test that demonstrates the issue.
+3. In the pull request describe the change, commands run and remaining limitations. Include a screenshot using sample data for visual changes. Remove serial numbers, profiles, usernames and private paths.
+
+## Project references
 
 [Frontend and physical button tests](frontend/README.md) · [MSI packaging](packaging/msi/README.md) · [Release workflow](RELEASING.md) · [Performance](PERFORMANCE.md) · [Verification and limitations](docs/engineering/QA-5.0.0.md)
 
-Pupue 5.0.0 is distributed under [GPL-3.0-or-later](LICENSE). See the [original MIT license](LICENSE-MIT-PUPUE.txt), [Unibot attribution](NOTICE-UNIBOT.md), [third-party notices](THIRD_PARTY_NOTICES.md) and [frontend licenses](frontend/LICENSES.txt). Use `pupue.exe --licenses` for a local copy.
+Pupue is distributed under [GPL-3.0-or-later](LICENSE). See the [original MIT license](LICENSE-MIT-PUPUE.txt), [Unibot attribution](NOTICE-UNIBOT.md), [third-party notices](THIRD_PARTY_NOTICES.md) and [frontend licenses](frontend/LICENSES.txt). Use `pupue.exe --licenses` for a local copy.

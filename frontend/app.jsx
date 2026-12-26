@@ -431,6 +431,7 @@ function App({ data }) {
     if (where == null && next !== page) {
       nav.splice(idx + 1);
       nav.push(next);
+      if (nav.length > 80) nav.shift();
       setIdx(nav.length - 1);
     }
     if (where != null) setIdx(where);

@@ -101,7 +101,14 @@ try {
      }
      function Invoke-SiluneClick([string]$name) {
         $el=Find-SiluneControl $name
-        $el.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $pattern=$null
+        if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+            $pattern.Invoke()
+        } elseif ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
+            $pattern.Toggle()
+        } else {
+            throw "No Invoke or Toggle pattern on $name ($($el.Current.ControlType.ProgrammaticName))"
+        }
         Start-Sleep -Milliseconds 200
      }
      function Test-SiluneCorners([bool]$FullScreen = $false) {
@@ -119,6 +126,16 @@ try {
      Test-SiluneCorners $true
      Invoke-SiluneClick 'На весь экран'
      Test-SiluneCorners
+     Invoke-SiluneClick 'Silune Lab'
+     [void](Find-SiluneControl 'Начать')
+     Write-Host "Lab ready without device access"
+     Invoke-SiluneClick 'Обзор'
+     Invoke-SiluneClick '3D · Finalmouse ULX'
+     [void](Find-SiluneControl 'Сверху')
+     Invoke-SiluneClick 'Монитор'
+     [void](Find-SiluneControl 'ZOWIE XL2586X')
+     Invoke-SiluneClick 'Закрыть'
+     Write-Host "Model viewer switches between both devices"
      Invoke-SiluneClick 'Триггер'
      $i=Find-SiluneControl 'Применить'
      Write-Host "Apply button $($i.Current.Name)"

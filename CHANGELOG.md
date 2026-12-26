@@ -2,6 +2,15 @@
 
 All notable changes to Pupue are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
+## 6.0.0 · release candidate
+
+- The Windows editor gains a first-run tour, ten language choices, sound preferences and three smaller window sizes. The existing profile and technical executable name stay compatible.
+- Inspect the Finalmouse UltralightX Lion and ZOWIE XL2586X in 3D with front, side, top and rear projections. These reconstructions use published dimensions and approximate local contours.
+- [Silune Lab](docs/LAB.md) records local mouse and display tests, compares saved results and exports PDF, PNG, CSV or JSON summaries. Observed application event intervals cannot measure the physical USB polling rate.
+- Organise presets with notes and tags, compare changes field by field and recover compatible draft fields. The desktop creates a local backup of supported settings before a major upgrade.
+- Run a short view and host performance check on demand. Check Stable or Preview manually, or verify a local package offline. Preparing a verified package leaves installation under user control.
+- The [guide](docs/SILUNE-6.md) explains how to evaluate the candidate separately from the stable release.
+
 ## [5.0.0] - 2026-12-26
 
 Silune is the new Windows editor. This release includes the work from the 4.1.x and 4.2 development builds below. The previous public version was 4.0.0.

@@ -1,0 +1,49 @@
+// Static export with no server API. Use the same lockfile, components and fonts
+// as the Windows frontend. Run from any working directory.
+import { createRequire } from "node:module";
+import { mkdir, copyFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { languages, pages, route } from "./catalog.mjs";
+const local = (file) => fileURLToPath(new URL(file, import.meta.url));
+const requireApp = createRequire(local("../frontend/package.json"));
+const { build } = requireApp("esbuild");
+const shared = {
+  absWorkingDir: local("."),
+  bundle: true,
+  jsx: "automatic",
+  nodePaths: [local("../frontend/node_modules")],
+  define: { "process.env.NODE_ENV": '"production"' },
+  logLevel: "warning",
+};
+await mkdir(local("dist/assets"), { recursive: true });
+const inputs = {
+  "mark.svg": "../assets/silune/mark.svg",
+  "ulx.png": "../assets/silune/ulx.png",
+  "zowie.png": "../assets/silune/zowie.png",
+  "overview.png": "../assets/screenshots/overview.png",
+  "silune-5.mp4": "../assets/screenshots/silune.mp4",
+  "silune-6.mp4": "../media/silune-6.mp4",
+  "style.css": "style.css",
+  "LICENSES.txt": "../frontend/LICENSES.txt",
+  "LICENSE.txt": "../LICENSE",
+};
+for (const subset of ["latin", "cyrillic"]) {
+  inputs[subset + ".woff2"] =
+    "../frontend/node_modules/@fontsource-variable/inter/files/inter-" + subset + "-wght-normal.woff2";
+}
+await Promise.all([
+  ...Object.entries(inputs).map(([out, path]) => copyFile(local(path), local("dist/assets/" + out))),
+  build({ ...shared, entryPoints: ["render.jsx"], platform: "node", outfile: "build/render.cjs" }),
+  build({ ...shared, entryPoints: ["client.jsx"], minify: true,
+    target: ["chrome110", "safari16", "firefox110"], outfile: "dist/assets/client.js" }),
+]);
+const { render } = createRequire(import.meta.url)("./build/render.cjs");
+for (const lang of languages) {
+  for (const id of Object.keys(pages)) {
+    const file = route(lang, id);
+    const path = "dist/" + file;
+    await mkdir(local(path.slice(0, path.lastIndexOf("/") + 1)), { recursive: true });
+    await writeFile(local(path), render({ lang, id }));
+  }
+}
+console.log("Silune site • " + Object.keys(pages).length * languages.length + " static pages in site/dist");

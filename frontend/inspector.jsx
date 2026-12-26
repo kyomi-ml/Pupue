@@ -19,13 +19,13 @@ function autoStyle(title) {
   if (/pulsar/i.test(title)) return "pulsar";
   if (/rival/i.test(title)) return "rival";
   if (/ulx|finalmouse/i.test(title)) return "ulx";
-  return "generic";
+  // An unidentified input device keeps the artwork shown in the overview.
+  return "ulx";
 }
 export function Inspector({ ui, kind, onClose }) {
   const ru = ui.lang === "ru";
   const canvas = useRef(),
-    scene = useRef(null),
-    reset = useRef();
+    scene = useRef(null);
   const [failure, failed] = useState(false);
   const [mode, setMode] = useState(kind);
   const monitor = mode === "monitor";
@@ -53,7 +53,6 @@ export function Inspector({ ui, kind, onClose }) {
       });
     return () => {
       active = false;
-      clearTimeout(reset.current);
       el.removeEventListener("webglcontextlost", lost);
       scene.current?.dispose();
       scene.current = null;
@@ -103,7 +102,6 @@ export function Inspector({ ui, kind, onClose }) {
           tabIndex={0}
           style={{ opacity: failure ? 0 : 1 }}
           onPointerDown={(e) => {
-            clearTimeout(reset.current);
             e.currentTarget.setPointerCapture(e.pointerId);
             scene.current?.hold(e.buttons);
           }}

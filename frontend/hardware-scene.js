@@ -54,7 +54,7 @@ function point(u, v, shape) {
     Math.pow(Math.max(0, 1 - b ** 4), 0.46);
   return [x, 0.14 + cap * height, width * b];
 }
-function panel(group, mat, shape, from, to, left, right, n, m, holes = false) {
+function panel(group, mat, shape, from, to, left, right, n, m) {
   const coords = [],
     faces = [];
   const vertex = (x, y, depth = 0) => {
@@ -80,17 +80,6 @@ function panel(group, mat, shape, from, to, left, right, n, m, holes = false) {
     [-0.5, 0.5],
     [-0.5, 0],
   ];
-  const octagon = [
-    [-0.234, -0.336],
-    [0, -0.36],
-    [0.234, -0.336],
-    [0.385, 0],
-    [0.234, 0.336],
-    [0, 0.36],
-    [-0.234, 0.336],
-    [-0.385, 0],
-  ];
-  const quad = (a, b, c, d) => faces.push(a, c, b, a, d, c);
   for (let i = 0; i < n; i++)
     for (let j = 0; j < m; j++) {
       const ring = (ps, scale = 1, depth = 0) =>
@@ -98,20 +87,8 @@ function panel(group, mat, shape, from, to, left, right, n, m, holes = false) {
           vertex(i + 0.5 + x * scale, j + 0.5 + y * scale, depth),
         );
       const a = ring(corners);
-      if (!holes || i < 1 || i >= n - 2 || j < 1 || j >= m - 1) {
-        const o = vertex(i + 0.5, j + 0.5);
-        for (let k = 0; k < 8; k++) faces.push(o, a[(k + 1) % 8], a[k]);
-      } else {
-        const b = ring(octagon),
-          c = ring(octagon, 0.91, 0.016),
-          d = ring(octagon, 0.88, 0.093);
-        for (let k = 0; k < 8; k++) {
-          const l = (k + 1) % 8;
-          quad(a[k], a[l], b[l], b[k]);
-          quad(b[k], b[l], c[l], c[k]);
-          quad(c[k], c[l], d[l], d[k]);
-        }
-      }
+      const o = vertex(i + 0.5, j + 0.5);
+      for (let k = 0; k < 8; k++) faces.push(o, a[(k + 1) % 8], a[k]);
     }
   const geo = new T.BufferGeometry();
   geo.setAttribute("position", new T.Float32BufferAttribute(coords, 3));
@@ -148,7 +125,6 @@ const profiles = {
 };
 function mouse(root, style) {
   const shape = profiles[style] ?? profiles.ulx;
-  const holes = false;
   const paint = metal(
     style === "superlight" || style === "lamzu" ? 0xbfc2c7 : 0x44484e,
     0.37,
@@ -161,7 +137,7 @@ function mouse(root, style) {
   base.scale.set(0.984, 0.89, 0.967);
   base.position.y = -0.018;
   block(root, shadow, [3.45, 0.175, 1.63], [0, 0.105, 0], 0.08);
-  panel(root, paint, shape, -0.024, 1, -1, 1, 14, 16, holes);
+  panel(root, paint, shape, -0.024, 1, -1, 1, 14, 16);
   const buttons = [];
   for (const sign of [1, -1]) {
     const range = sign === 1 ? [0.082, 1] : [-1, -0.082];
