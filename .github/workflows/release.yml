@@ -329,7 +329,8 @@ jobs:
             if (Test-Path -LiteralPath $checkOut) { Get-Content -LiteralPath $checkOut }
             if ((Test-Path -LiteralPath $checkErr) -and (Get-Item -LiteralPath $checkErr).Length -gt 0) { Get-Content -LiteralPath $checkErr }
             if ($p.ExitCode -ne 0) { throw "Portable payload manifest check failed with exit code $($p.ExitCode)." }
-            & (Join-Path $root 'install.ps1') -SourceDir $root -InstallDir $installDir -NoStartMenu -NoRegistry -NoLaunch
+            # Use a child process so LASTEXITCODE belongs to this install, even when the script returns implicitly.
+            pwsh -NoLogo -NoProfile -NonInteractive -File (Join-Path $root 'install.ps1') -SourceDir $root -InstallDir $installDir -NoStartMenu -NoRegistry -NoLaunch
             if ($LASTEXITCODE -ne 0) { throw "Portable install.ps1 failed with exit code $LASTEXITCODE." }
             foreach ($name in @('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md')) {
               if (-not (Test-Path -LiteralPath (Join-Path $installDir $name) -PathType Leaf)) { throw "Portable install is missing $name" }
