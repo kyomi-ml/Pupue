@@ -1,11 +1,13 @@
 //! Single STA for the webview. No worker thread owns an HWND or COM interface.
 use super::*;
+use preferences::CompactSize;
 use std::cell::RefCell;
 use std::sync::atomic::AtomicBool;
 use webview2_com::{
     CoTaskMemPWSTR, CreateCoreWebView2ControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, Microsoft::Web::WebView2::Win32::*,
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
+    Microsoft::Web::WebView2::Win32::*, NavigationStartingEventHandler,
+    NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
 };
 use windows::{
     core::{w, Interface, HSTRING, PCWSTR, PWSTR},
@@ -33,7 +35,7 @@ struct WindowState {
     results: mpsc::Receiver<Value>,
     tray: bool,
     original: Option<RECT>,
-    compact: Option<RECT>,
+    compact: Option<(RECT, Option<CompactSize>)>,
     clip: Option<(i32, i32, i32)>,
 }
 thread_local! {static STATE: RefCell<Option<WindowState>> =const { RefCell::new(None) };}
@@ -120,7 +122,16 @@ impl IsVisible {
         IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool()
     }
 }
-unsafe fn presentation(h: HWND, compact: bool) {
+/// The application and widget have independent geometries. Switching between
+/// widget sizes must never replace the restore rectangle of the editor.
+enum Presentation {
+    Full,
+    ToggleCompact(Option<CompactSize>),
+    ResizeCompact(CompactSize),
+    RefitCompact { suggested: Option<RECT>, snap: bool },
+}
+
+unsafe fn presentation(h: HWND, change: Presentation) {
     let mut bounds = RECT::default();
     if GetWindowRect(h, &mut bounds).is_err() {
         return;
@@ -129,30 +140,49 @@ unsafe fn presentation(h: HWND, compact: bool) {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    if !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut monitor).as_bool() {
+    let anchor = match &change {
+        Presentation::RefitCompact {
+            suggested: Some(r), ..
+        } => *r,
+        _ => bounds,
+    };
+    if !GetMonitorInfoW(
+        MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST),
+        &mut monitor,
+    )
+    .as_bool()
+    {
         return;
     }
+    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h);
     let target = STATE.with_borrow_mut(|state| {
         let state = state.as_mut()?;
-        let old = if compact {
-            &mut state.compact
-        } else {
-            &mut state.original
-        };
-        if let Some(previous) = old.take() {
-            return Some(previous);
-        }
-        *old = Some(bounds);
-        Some(if compact {
-            let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96) as i32;
-            RECT {
-                right: bounds.left + 385 * dpi / 96,
-                bottom: bounds.top + 240 * dpi / 96,
-                ..bounds
+        match change {
+            Presentation::Full if state.compact.is_none() => {
+                Some(state.original.take().unwrap_or_else(|| {
+                    state.original = Some(bounds);
+                    monitor.rcMonitor
+                }))
             }
-        } else {
-            monitor.rcMonitor
-        })
+            Presentation::Full => None,
+            Presentation::ToggleCompact(size) => {
+                if let Some((previous, _)) = state.compact.take() {
+                    return Some(previous);
+                }
+                let next = placement::widget_rect(anchor, monitor.rcWork, dpi, size, false)?;
+                state.compact = Some((bounds, size));
+                Some(next)
+            }
+            Presentation::ResizeCompact(size) => {
+                let (_, active) = state.compact.as_mut()?;
+                let next = placement::widget_rect(anchor, monitor.rcWork, dpi, Some(size), false)?;
+                *active = Some(size);
+                Some(next)
+            }
+            Presentation::RefitCompact { snap, .. } => {
+                placement::widget_rect(anchor, monitor.rcWork, dpi, state.compact?.1, snap)
+            }
+        }
     });
     if let Some(r) = target {
         let _ = SetWindowPos(
@@ -174,7 +204,13 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_NCACTIVATE => return DefWindowProcW(h, msg, wp, LPARAM(-1)),
         WM_GETMINMAXINFO => {
             if lp.0 != 0 {
-                (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 362, y: 216 };
+                let widget =
+                    STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.compact.is_some()));
+                (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize = if widget {
+                    POINT { x: 1, y: 1 }
+                } else {
+                    POINT { x: 362, y: 216 }
+                };
             }
             return LRESULT(0);
         }
@@ -183,6 +219,16 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_DPICHANGED if lp.0 != 0 => {
             let r = *(lp.0 as *const RECT);
+            if STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.compact.is_some())) {
+                presentation(
+                    h,
+                    Presentation::RefitCompact {
+                        suggested: Some(r),
+                        snap: false,
+                    },
+                );
+                return LRESULT(0);
+            }
             let _ = SetWindowPos(
                 h,
                 None,
@@ -194,7 +240,28 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             );
             return LRESULT(0);
         }
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE if !IsIconic(h).as_bool() => {
+            if STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.compact.is_some())) {
+                presentation(
+                    h,
+                    Presentation::RefitCompact {
+                        suggested: None,
+                        snap: false,
+                    },
+                );
+            }
+        }
         WM_EXITSIZEMOVE if !IsIconic(h).as_bool() && !IsZoomed(h).as_bool() => {
+            if STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.compact.is_some())) {
+                presentation(
+                    h,
+                    Presentation::RefitCompact {
+                        suggested: None,
+                        snap: true,
+                    },
+                );
+                return LRESULT(0);
+            }
             let mut r = RECT::default();
             if GetWindowRect(h, &mut r).is_ok() {
                 let position = placement::Placement::from_window(
@@ -256,8 +323,20 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 1 => {
                     let _ = ShowWindow(h, SW_MINIMIZE);
                 }
-                2 => presentation(h, false),
-                3 => presentation(h, true),
+                2 => presentation(h, Presentation::Full),
+                3 | 8 => {
+                    let size = match lp.0 {
+                        1 => Some(CompactSize::Nano),
+                        2 => Some(CompactSize::Mini),
+                        3 => Some(CompactSize::Compact),
+                        _ => None,
+                    };
+                    if wp.0 == 3 {
+                        presentation(h, Presentation::ToggleCompact(size));
+                    } else if let Some(size) = size {
+                        presentation(h, Presentation::ResizeCompact(size));
+                    }
+                }
                 4 | 5 => {
                     let _ = SetWindowPos(
                         h,
@@ -275,10 +354,14 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 }
                 6 => {
                     if STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.original.is_some())) {
-                        presentation(h, false);
+                        presentation(h, Presentation::Full);
                     }
                 }
                 7 => {
+                    if STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.compact.is_some()))
+                    {
+                        return LRESULT(0);
+                    }
                     let _ = PostMessageW(
                         Some(h),
                         WM_SYSCOMMAND,
@@ -286,9 +369,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                         LPARAM(0),
                     );
                 }
-                _ => {
+                0 => {
                     let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
                 }
+                _ => {}
             }
             return LRESULT(0);
         }
@@ -301,12 +385,13 @@ pub(super) fn show(
     cfg: Config,
     link: Option<Link>,
     handle: Arc<AtomicIsize>,
+    first_run: bool,
 ) -> Result<(), String> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED)
             .ok()
             .map_err(|e| e.to_string())?;
-        let result = run(cfg, link, handle);
+        let result = run(cfg, link, handle, first_run);
         STATE.with_borrow_mut(|slot| {
             if let Some(s) = slot.take() {
                 let _ = s.controller.Close();
@@ -327,7 +412,18 @@ fn answer(tx: &mpsc::Sender<Value>, id: isize, seq: u64, result: Result<Value, S
         }
     }
 }
-unsafe fn run(cfg: Config, link: Option<Link>, handle: Arc<AtomicIsize>) -> anyhow::Result<()> {
+fn valid_lab_export(uri: &str, filename: &str) -> bool {
+    let ext = std::path::Path::new(filename)
+        .extension()
+        .and_then(|v| v.to_str());
+    uri.starts_with("blob:") && matches!(ext, Some("csv" | "png" | "json" | "pdf"))
+}
+unsafe fn run(
+    cfg: Config,
+    link: Option<Link>,
+    handle: Arc<AtomicIsize>,
+    first_run: bool,
+) -> anyhow::Result<()> {
     let instance: HINSTANCE = GetModuleHandleW(None)?.into();
     let class = w!("Silune.WebView2.1");
     let wc = WNDCLASSW {
@@ -476,20 +572,48 @@ unsafe fn run(cfg: Config, link: Option<Link>, handle: Arc<AtomicIsize>) -> anyh
         })),
         &mut token,
     )?;
+    // Keep WebView2's own download UI and path selection. Do not give the
+    // embedded page an arbitrary file-writing primitive through the bridge.
+    let mut download_token = 0;
+    let downloads = web.cast::<ICoreWebView2_4>().ok();
+    if let Some(api) = &downloads {
+        api.add_DownloadStarting(
+            &DownloadStartingEventHandler::create(Box::new(|_, args| {
+                let Some(args) = args else { return Ok(()) };
+                args.SetCancel(true)?;
+                let mut uri = PWSTR::null();
+                args.DownloadOperation()?.Uri(&mut uri)?;
+                let uri = CoTaskMemPWSTR::from(uri).to_string();
+                let mut name = PWSTR::null();
+                args.ResultFilePath(&mut name)?;
+                let filename = CoTaskMemPWSTR::from(name).to_string();
+                if valid_lab_export(&uri, &filename) {
+                    args.SetHandled(false)?;
+                    args.SetCancel(false)?;
+                }
+                Ok(())
+            })),
+            &mut download_token,
+        )?;
+    }
     let (respond, results) = mpsc::channel();
     let (send, requests) = mpsc::sync_channel::<Work>(24);
     let storage = Some(send.clone());
     let tray = link.is_some();
     let replies = respond.clone();
-    let (updates, checks) = mpsc::sync_channel::<u64>(1);
+    let (updates, checks) = mpsc::sync_channel::<(u64, Value)>(1);
     let pending = Arc::new(AtomicBool::new(false));
     let busy = pending.clone();
     std::thread::Builder::new()
         .name("silune-release".into())
         .spawn(move || {
-            while let Ok(seq) = checks.recv() {
-                let result = crate::update_check::check_latest()
-                    .map(|r| json!({"version":r.map(|info|info.version)}));
+            while let Ok((seq, request)) = checks.recv() {
+                let result = if request["action"] == "distribution" {
+                    Ok(crate::distribution::execute(&request))
+                } else {
+                    crate::update_check::check_latest()
+                        .map(|r| json!({"version":r.map(|info|info.version)}))
+                };
                 busy.store(false, Ordering::Release);
                 answer(&replies, id, seq, result);
             }
@@ -521,6 +645,7 @@ unsafe fn run(cfg: Config, link: Option<Link>, handle: Arc<AtomicIsize>) -> anyh
                 base: cfg,
                 live: link,
                 probes: probe::ProbeHistory::default(),
+                first_run,
             };
             while let Ok(job) = requests.recv() {
                 match job {
@@ -540,37 +665,27 @@ unsafe fn run(cfg: Config, link: Option<Link>, handle: Arc<AtomicIsize>) -> anyh
             let mut value = PWSTR::null();
             args.WebMessageAsJson(&mut value)?;
             let text = CoTaskMemPWSTR::from(value).to_string();
-            if text.len() > 131072 {
-                return Ok(());
-            }
-            let Ok(data) = serde_json::from_str::<Value>(&text) else {
-                return Ok(());
-            };
-            if let Some(window) = data["window"].as_str() {
-                let op = match window {
-                    "close" => 0,
-                    "minimize" => 1,
-                    "full" => 2,
-                    "mini" => 3,
-                    "pin" => 4,
-                    "unpin" => 5,
-                    "escape" => 6,
-                    "resize" => 7,
-                    _ => return Ok(()),
-                };
-                let edge = data["edge"].as_u64().unwrap_or(8).clamp(1, 8);
-                let _ = PostMessageW(Some(h), WINDOW, WPARAM(op), LPARAM(edge as isize));
-                return Ok(());
-            }
-            let Some(seq) = data["seq"].as_u64() else {
-                return Ok(());
+            let (seq, data) = match protocol::decode(&text) {
+                Some(protocol::Message::Frame(op, edge)) => {
+                    let _ = PostMessageW(Some(h), WINDOW, WPARAM(op), LPARAM(edge));
+                    return Ok(());
+                }
+                Some(protocol::Message::Request { seq, data }) => (seq, data),
+                None => return Ok(()),
             };
             let queued = if data["action"] == "pause" && data["enabled"] == true && tray {
                 pause_tx
                     .try_send((seq, data["connection"].as_u64().unwrap_or_default()))
                     .is_ok()
-            } else if data["action"] == "updates" {
-                !pending.swap(true, Ordering::AcqRel) && updates.try_send(seq).is_ok()
+            } else if data["action"] == "updates" || data["action"] == "distribution" {
+                if pending.swap(true, Ordering::AcqRel) {
+                    false
+                } else if updates.try_send((seq, data)).is_ok() {
+                    true
+                } else {
+                    pending.store(false, Ordering::Release);
+                    false
+                }
             } else {
                 send.try_send(Work::Message(data)).is_ok()
             };
@@ -609,6 +724,9 @@ unsafe fn run(cfg: Config, link: Option<Link>, handle: Arc<AtomicIsize>) -> anyh
         DispatchMessageW(&msg);
     }
     let _ = web.remove_WebMessageReceived(token);
+    if let Some(api) = downloads {
+        let _ = api.remove_DownloadStarting(download_token);
+    }
     handle.store(-1, Ordering::Release);
     STATE.with_borrow_mut(|slot| {
         if let Some(state) = slot.as_mut() {
@@ -620,4 +738,21 @@ unsafe fn run(cfg: Config, link: Option<Link>, handle: Arc<AtomicIsize>) -> anyh
         let _ = emergency.join();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn downloads_require_local_blobs_and_expected_extensions() {
+        for ext in ["pdf", "json", "csv", "png"] {
+            assert!(valid_lab_export(
+                "blob:null/id",
+                &format!("Silune-Lab.{ext}")
+            ));
+        }
+        assert!(!valid_lab_export("blob:null/id", "Silune-Lab.csv.exe"));
+        assert!(!valid_lab_export("https://example.com", "Silune-Lab.png"));
+        assert!(!valid_lab_export("file:///data", "Silune-Lab.pdf"));
+    }
 }

@@ -1,10 +1,17 @@
 //! Trusted native side of Silune. Only whitelisted fields cross the local webview boundary.
+mod extensions;
+mod lab;
 mod native;
+mod performance;
 mod placement;
+mod preferences;
 mod probe;
+mod protocol;
 mod session;
+pub mod upgrade;
 use crate::{config::Config, control_center as editor};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use preferences::Preferences;
 use serde_json::{json, Value};
 pub(crate) use session::SessionOrder;
 use std::sync::{
@@ -69,7 +76,7 @@ impl Desktop {
         let handle = hwnd.clone();
         let thread = std::thread::Builder::new()
             .name("silune-ui".into())
-            .spawn(move || native::show(cfg, Some(Link { normal, stop }), handle))
+            .spawn(move || native::show(cfg, Some(Link { normal, stop }), handle, false))
             .map_err(|e| e.to_string())?;
         Ok(Self {
             commands,
@@ -94,7 +101,12 @@ impl Desktop {
 
 /// Standalone mode opens a diagnostic link only on explicit request.
 pub fn offline(cfg: Config) -> Result<(), String> {
-    native::show(cfg, None, Arc::new(AtomicIsize::new(0)))
+    native::show(cfg, None, Arc::new(AtomicIsize::new(0)), false)
+}
+
+/// First normal launch opens the offline editor before starting any device session.
+pub fn welcome(cfg: Config) -> Result<(), String> {
+    native::show(cfg, None, Arc::new(AtomicIsize::new(0)), true)
 }
 
 fn pictures() -> Value {
@@ -144,69 +156,24 @@ fn monitors() -> Vec<Value> {
             format!("Дисплей {}", index + 1)
         };
         result.push(
-            json!({"index":index+1,"name":label,"width":d.width(),"height":d.height(),"hz":hz}),
+            json!({"index":index+1,"name":label,"width":d.width(),"height":d.height(),"hz":hz,
+                "model":if model.is_empty() {None} else {Some(model.chars().take(80).collect::<String>())}}),
         );
     }
     if result.is_empty() {
         let (w, h) = crate::screen::screen_size();
-        result.push(json!({"index":1,"width":w,"height":h}));
+        result.push(
+            json!({"index":1,"name":"Дисплей 1","width":w,"height":h,"hz":null,"model":null}),
+        );
     }
     result
-}
-
-/// Window preferences are independent of the active device profile and its seal.
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
-struct Preferences {
-    still: bool,
-    opaque: bool,
-    #[serde(default, rename = "pauseWave")]
-    pause_wave: bool,
-    #[serde(default = "default_scale")]
-    scale: u8,
-}
-
-fn default_scale() -> u8 {
-    100
-}
-
-impl Preferences {
-    fn valid_scale(&self) -> bool {
-        matches!(self.scale, 90 | 100 | 110)
-    }
-}
-impl Preferences {
-    fn load(dir: &std::path::Path) -> Self {
-        let path = dir.join("silune-ui.json");
-        std::fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .filter(Self::valid_scale)
-            .unwrap_or(Self {
-                still: false,
-                opaque: false,
-                pause_wave: false,
-                scale: default_scale(),
-            })
-    }
-
-    fn save(dir: &std::path::Path, value: &Value) -> Result<Value, String> {
-        let prefs: Self =
-            serde_json::from_value(value.clone()).map_err(|_| "Проверьте параметры окна.")?;
-        if !prefs.valid_scale() {
-            return Err("Выберите масштаб 90, 100 или 110 %.".into());
-        }
-        let bytes = serde_json::to_vec(&prefs).map_err(|e| e.to_string())?;
-        crate::config::replace_file(&dir.join("silune-ui.json"), &bytes)
-            .map_err(|_| "Не удалось записать параметры окна.")?;
-        Ok(json!(prefs))
-    }
 }
 
 struct Backend {
     base: Config,
     live: Option<Link>,
     probes: probe::ProbeHistory,
+    first_run: bool,
 }
 impl Backend {
     fn command(&self, command: Command) -> Result<Value, String> {
@@ -233,10 +200,12 @@ impl Backend {
         match action {
             "init" => {
                 let monitors = monitors();
+                let prefs = Preferences::load(&crate::paths::app_data_dir());
+                let first_run = self.first_run && prefs.onboarded != Some(true);
                 Ok(
                     json!({"version":crate::VERSION,"schema":editor::editor_schema(), "values":editor::editor_values(&self.base),
                     "state":self.state()?, "monitors":monitors,"sound":self.base.get_bool("sound_enabled").unwrap_or(true),
-                    "prefs":Preferences::load(&crate::paths::app_data_dir()),
+                    "prefs":prefs.initial(), "firstRun":first_run,
                     "autostart":crate::autostart::is_enabled(),"pictures":pictures()}),
                 )
             }
@@ -250,6 +219,14 @@ impl Backend {
             }
             "preferences" => Preferences::save(&crate::paths::app_data_dir(), &data["prefs"]),
             "monitors" => Ok(json!({"monitors":monitors()})),
+            "devices" => {
+                let mice = crate::mouse_bench::direct_mice(Some(&self.base))
+                    .map_err(|_| "Не удалось получить список мышей. Повторите проверку.")?;
+                Ok(json!({"mice":mouse_list(&mice),"monitors":monitors()}))
+            }
+            "labLoad" => lab::load(&crate::paths::app_data_dir()),
+            "performanceSample" => Ok(performance::observe()),
+            "labSave" => lab::save(&crate::paths::app_data_dir(), &data["reports"]),
             "restorePoint" if data["confirmed"] == true => {
                 let id = crate::restore_point::create(&self.base.path)?;
                 Ok(json!({"id":id}))
@@ -345,9 +322,33 @@ impl Backend {
                     };
                 crate::doctor::dashboard_command(&self.base.path, &snapshot, data)
             }
-            _ => Err("Неизвестная команда.".into()),
+            _ => extensions::handle(&self.base, data),
         }
     }
+}
+
+/// Use ephemeral one-based choices for UI, without exposing raw input handles
+/// or filesystem/device paths. IDs are valid only until the next enumeration.
+fn mouse_list(mice: &[crate::mouse_bench::DirectMouse]) -> Vec<Value> {
+    mice.iter()
+        .take(64)
+        .enumerate()
+        .map(|(i, m)| {
+            let name: String = m
+                .name
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(80)
+                .collect();
+            let name = name.trim();
+            let label = if name.is_empty() || name.contains(['\\', '/']) {
+                "USB mouse"
+            } else {
+                name
+            };
+            json!({"index": i + 1, "name": label})
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -398,6 +399,7 @@ mod tests {
             base: Config::from_defaults("offline.json"),
             live: None,
             probes: probe::ProbeHistory::default(),
+            first_run: false,
         };
         for msg in [
             json!({"action":"flash","confirmed":true}),
@@ -410,5 +412,26 @@ mod tests {
         let visible = editor::editor_values(&b.base);
         assert_eq!(visible.len(), 36);
         assert!(!visible.contains_key("auth_key"));
+    }
+    #[test]
+    fn public_mouse_list_drops_paths_and_private_handles() {
+        use crate::mouse_bench::DirectMouse;
+        let mice = vec![
+            DirectMouse {
+                handle: 1024,
+                name: "USB mouse\n".into(),
+            },
+            DirectMouse {
+                handle: 8675,
+                name: r"\\?\hid#device".into(),
+            },
+        ];
+        assert_eq!(
+            mouse_list(&mice),
+            vec![
+                json!({"index":1,"name":"USB mouse"}),
+                json!({"index":2,"name":"USB mouse"}),
+            ]
+        );
     }
 }

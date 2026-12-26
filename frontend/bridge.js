@@ -37,7 +37,9 @@ host?.addEventListener(
 export function call(action, args = {}) {
   if (window.preview) return simulate(action, args);
   if (!host)
-    return Promise.reject(Error(tr("Откройте редактор через pupue.exe --silune")));
+    return Promise.reject(
+      Error(tr("Откройте редактор через pupue.exe --silune")),
+    );
   const seq = ++next;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -70,7 +72,7 @@ const simulated = {
   canFlash: false,
 };
 let values = window.preview?.values;
-const memory = new Map();
+const memory = new Map(Object.entries(window.preview?.workspace ?? {}));
 async function simulate(action, args) {
   switch (action) {
     case "init":
@@ -82,11 +84,20 @@ async function simulate(action, args) {
           { index: 1, name: tr("ZOWIE · 540 Гц"), width: 1920, height: 1080 },
         ],
       };
-    case "workspaceLoad": return memory.get(args.key) ?? null;
-    case "workspaceSave": memory.set(args.key,args.record);return {saved:true};
-    case "labLoad": return memory.get("reports") ?? [];
-    case "labSave": memory.set("reports",args.reports);return {saved:true};
-    case "devices": return { mice: [],monitors: [] };
+    case "workspaceLoad":
+      return memory.get(args.key) ?? null;
+    case "workspaceSave":
+      memory.set(args.key, args.record);
+      return { saved: true };
+    case "labLoad":
+      return memory.get("reports") ?? [];
+    case "labSave":
+      memory.set("reports", args.reports);
+      return { saved: args.reports.length };
+    case "sound":
+      return { enabled: args.enabled };
+    case "devices":
+      return { mice: [], monitors: [] };
     case "save":
       values = { ...values, ...args.edits };
       return {
@@ -102,7 +113,13 @@ async function simulate(action, args) {
       simulated.trigger = args.enabled;
       break;
     case "profiles":
-      return { presets: [], revisions: [], limit: 9 };
+      return {
+        presets: Object.keys(window.preview.presets ?? {}),
+        revisions: [],
+        limit: 9,
+      };
+    case "presetRead":
+      return { edits: window.preview.presets?.[args.name] ?? {}, skipped: [] };
     case "sessions":
       return { sessions: [] };
     case "doctor":
@@ -132,6 +149,7 @@ export const names = [
   "Диагностика",
   "Прошивка",
   "Настройки",
+  "Silune Lab",
 ];
 export const triggerGroups = [
   [

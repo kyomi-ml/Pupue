@@ -4,6 +4,11 @@
 //! comparison thresholds follow the Python 3.1.11 implementation so old
 //! reports remain readable and other tools can consume the new ones.
 
+mod session;
+use session::aim_metrics;
+pub use session::session_metrics;
+pub(crate) use session::{issue, measurements, session_issues};
+
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{Read, Write};
@@ -105,190 +110,6 @@ const FRAME_HEALTH_FIELDS: [&str; 13] = [
     "slow_ms",
     "slow_counts",
 ];
-
-/// Keep diagnostics machine-readable even for an older or untrusted journal.
-/// Copy only known scalar measurements. In particular, do not forward raw
-/// device errors, filenames, custom labels or nested values under familiar keys.
-pub(crate) fn measurements(source: &Value, fields: &[&str]) -> Map<String, Value> {
-    fields
-        .iter()
-        .filter_map(|&name| {
-            let value = source.get(name)?;
-            (value.is_number() || value.is_boolean() || value.is_null())
-                .then(|| (name.to_owned(), value.clone()))
-        })
-        .collect()
-}
-
-fn object_or_null(fields: Map<String, Value>) -> Value {
-    if fields.is_empty() {
-        Value::Null
-    } else {
-        Value::Object(fields)
-    }
-}
-
-pub(crate) fn aim_metrics(source: &Value) -> Value {
-    let mut fields = measurements(
-        source,
-        &[
-            "frames",
-            "targets",
-            "moves_sent",
-            "saturated",
-            "enabled",
-            "motion_armed",
-            "has_target",
-            "has_error",
-        ],
-    );
-    if let Some(error) = source.get("last_error") {
-        fields.insert(
-            "has_error".into(),
-            json!(error.as_str().is_some_and(|s| !s.is_empty())),
-        );
-    }
-    object_or_null(fields)
-}
-
-/// One diagnostics projection shared by the console, the UI and support export.
-pub fn session_metrics(source: &Value) -> Value {
-    let frame = &source["frame_health"];
-    let mut health = measurements(frame, &FRAME_HEALTH_FIELDS);
-    health.extend(measurements(
-        frame,
-        &[
-            "frames",
-            "errors",
-            "duration_s",
-            "fps_limit",
-            "frames_per_s",
-            "last_frame_ms",
-            "recent_gap_p99_ms",
-            "intervals",
-            "over_60hz_budget",
-            "over_120hz_budget",
-            "gap_p50_ms",
-            "gap_p95_ms",
-            "gap_p99_ms",
-            "ok",
-        ],
-    ));
-    if let Some(stage) = frame["slow_stage"]
-        .as_str()
-        .filter(|v| crate::trend::STAGES.contains(v))
-    {
-        health.insert("slow_stage".into(), json!(stage));
-    }
-    if let Some(diagnosis) = frame["diagnosis"].as_str().filter(|v| {
-        matches!(
-            *v,
-            "paused"
-                | "capture off"
-                | "reopening display"
-                | "healthy"
-                | "waiting for frame"
-                | "slow capture"
-                | "slow detector"
-                | "delay before capture"
-                | "delay between ticks"
-        )
-    }) {
-        health.insert("diagnosis".into(), json!(diagnosis));
-    }
-    if let Some("gdi") = frame["backend"].as_str() {
-        health.insert("backend".into(), json!("gdi"));
-    }
-    let slow = measurements(&frame["slow_counts"], &crate::trend::STAGES);
-    if !slow.is_empty() {
-        health.insert("slow_counts".into(), Value::Object(slow));
-    }
-    let mut quality = measurements(&source["quality"], &QUALITY_FIELDS);
-    // Older versions reported zero when the board was offline, even if it
-    // had never answered. Do not turn that sentinel into a fresh reply.
-    if !quality.is_empty()
-        && (source["conditions"]["topology"] == "capture-only"
-            || source["controller_tone"] == "warn"
-            || (source["quality"]["replies"] == 0
-                && source["quality"]["last_reply_age_s"].as_f64() == Some(0.0)))
-    {
-        quality.insert("last_reply_age_s".into(), Value::Null);
-    }
-    json!({
-        "frame_health": object_or_null(health),
-        "quality": object_or_null(quality),
-        "aim": aim_metrics(&source["aim"]),
-    })
-}
-
-/// Stable commands and codes are separate from translated UI strings.
-pub(crate) fn issue(code: &str, title: &str, severity: &str, action: &str, count: u64) -> Value {
-    let action_label = match action {
-        "restore_profile" => "Восстановить профиль",
-        "review_profile" => "Проверить настройки",
-        "check_installation" => "Проверить установку",
-        "view_sessions" => "Открыть сеансы",
-        "reconnect" => "Переподключить",
-        "check_connection" => "Проверить подключение",
-        "review_capture" => "Проверить захват",
-        _ => "Повторить",
-    };
-    json!({"code":code, "title":title, "severity":severity, "action":action,
-           "action_label":action_label, "count":count})
-}
-
-/// One entry per condition with the number of occurrences. Reconstruct the
-/// same notices from a previous journal entry after the toast has expired.
-pub(crate) fn session_issues(source: &Value, readings: &Value) -> Vec<Value> {
-    let mut issues = Vec::new();
-    for (field, problem, title, action) in [
-        (
-            "consecutive_misses",
-            "device.no_reply",
-            "Нет ответа платы",
-            "reconnect",
-        ),
-        (
-            "timeouts",
-            "device.timeouts",
-            "Превышено время ожидания ответа",
-            "check_connection",
-        ),
-        (
-            "io_errors",
-            "device.io_error",
-            "Ошибки связи с платой",
-            "check_connection",
-        ),
-    ] {
-        if let Some(count) = readings["quality"][field].as_u64().filter(|n| *n > 0) {
-            issues.push(issue(problem, title, "warning", action, count));
-        }
-    }
-    let errors = source["errors"]
-        .as_u64()
-        .or_else(|| readings["frame_health"]["errors"].as_u64())
-        .unwrap_or_default();
-    if errors > 0 {
-        issues.push(issue(
-            "capture.errors",
-            "Ошибки захвата экрана",
-            "warning",
-            "review_capture",
-            errors,
-        ));
-    }
-    if readings["aim"]["has_error"] == true {
-        issues.push(issue(
-            "aim.capture_error",
-            "Ошибка захвата области наведения",
-            "warning",
-            "review_capture",
-            1,
-        ));
-    }
-    issues
-}
 
 const BUNDLED_IMAGE_FIELDS: [&str; 7] = [
     "short_id",
@@ -728,8 +549,8 @@ impl Availability {
     }
 }
 
-fn optional_f64(value: Option<&Value>) -> Option<f64> {
-    value.and_then(Value::as_f64)
+fn optional_age(value: Option<&Value>) -> Option<f64> {
+    value.and_then(Value::as_f64).filter(|v| *v >= 0.0)
 }
 
 fn optional_bool(value: Option<&Value>) -> Option<bool> {
@@ -738,6 +559,10 @@ fn optional_bool(value: Option<&Value>) -> Option<bool> {
 
 /// Rows describing the last frame, board reply and mouse report.
 pub fn availability_rows(availability: &Value) -> Vec<Row> {
+    availability_rows_for(availability, false)
+}
+
+fn availability_rows_for(availability: &Value, capture_idle: bool) -> Vec<Row> {
     fn describe(
         age: Option<f64>,
         connected: Option<bool>,
@@ -760,12 +585,12 @@ pub fn availability_rows(availability: &Value) -> Vec<Row> {
         };
         (elapsed, tone)
     }
-    let frame_age = optional_f64(availability.get("frame_age_s"));
-    let board_age = optional_f64(availability.get("board_age_s"));
-    let mouse_age = optional_f64(availability.get("mouse_age_s"));
+    let frame_age = optional_age(availability.get("frame_age_s"));
+    let board_age = optional_age(availability.get("board_age_s"));
+    let mouse_age = optional_age(availability.get("mouse_age_s"));
     let board_connected = optional_bool(availability.get("board_connected"));
     let mouse_connected = optional_bool(availability.get("mouse_connected"));
-    let (frame_text, frame_tone) = describe(frame_age, None, false);
+    let (frame_text, frame_tone) = describe(frame_age, None, capture_idle);
     let (board_text, board_tone) = describe(board_age, board_connected, false);
     let (mouse_text, mouse_tone) = describe(mouse_age, mouse_connected, true);
     vec![
@@ -1712,11 +1537,7 @@ pub fn rows(snapshot: &Value, summary: &SummaryMap) -> Vec<Row> {
         ));
     }
     if let Some(quality) = snapshot.get("quality").filter(|value| truthy(Some(value))) {
-        let timeouts = quality.get("timeouts").and_then(Value::as_i64).unwrap_or(0)
-            + quality
-                .get("sync_timeouts")
-                .and_then(Value::as_i64)
-                .unwrap_or(0);
+        let timeouts = session::timeout_count(quality);
         let tone = if truthy(quality.get("consecutive_misses")) {
             Some("warn")
         } else {
@@ -1747,7 +1568,11 @@ pub fn rows(snapshot: &Value, summary: &SummaryMap) -> Vec<Row> {
         .get("availability")
         .filter(|value| value.is_object())
     {
-        info.extend(availability_rows(availability));
+        let capture_idle = matches!(
+            snapshot["frame_health"]["diagnosis"].as_str(),
+            Some("paused" | "capture off")
+        );
+        info.extend(availability_rows_for(availability, capture_idle));
     }
     info.extend(condition_rows(&normalize_conditions(
         snapshot.get("conditions"),
@@ -2252,7 +2077,8 @@ pub fn save_report_to(
     {
         document.insert("performance".into(), performance.clone());
     }
-    if let Some(quality) = snapshot.get("quality").filter(|value| truthy(Some(value))) {
+    if truthy(snapshot.get("quality")) {
+        let quality = session::quality_metrics(snapshot);
         let mut projected = Map::new();
         for field in QUALITY_FIELDS {
             projected.insert(
@@ -3223,6 +3049,26 @@ mod tests {
             &json!({"reports": 16, "dropped": 2, "mouse_ready": false, "physical_recent": true}),
         );
         assert_eq!(health.snapshot(10.0)["mouse_age_s"].as_f64(), Some(1.0));
+    }
+
+    #[test]
+    fn stale_frames_are_expected_while_paused_but_do_not_hide_a_disconnect() {
+        let mut data = snapshot();
+        data["availability"] = json!({
+            "frame_age_s":45.0,"board_age_s":4.0,"board_connected":false,"mouse_age_s":-1
+        });
+        for diagnosis in ["paused", "capture off", "healthy"] {
+            data["frame_health"] = json!({"diagnosis":diagnosis});
+            let result = rows(&data, &vec![]);
+            let expected = if diagnosis == "healthy" {
+                "warn"
+            } else {
+                "muted"
+            };
+            assert_eq!(tone_of(&result, "Last frame"), Some(expected));
+            assert_eq!(tone_of(&result, "Last board reply"), Some("warn"));
+            assert_eq!(by_label(&result)["Last mouse report"], "No sample yet");
+        }
     }
 
     #[test]

@@ -1,4 +1,6 @@
 import { tr } from "./locale.mjs";
+import { deviceTitle } from "./inspector";
+import { Box } from "lucide-react";
 import { Wave } from "./wave";
 import React, { useRef, useState } from "react";
 import {
@@ -80,7 +82,11 @@ export function PauseButton({ s, command, busy }) {
       onClick={() => command("pause", !s.paused)}
     >
       <Icon fill="currentColor" size={22} />
-      {s.standalone ? tr("Без платы") : s.paused ? tr("Продолжить") : tr("Пауза")}
+      {s.standalone
+        ? tr("Без платы")
+        : s.paused
+          ? tr("Продолжить")
+          : tr("Пауза")}
     </button>
   );
 }
@@ -97,20 +103,36 @@ export function Overview({ ui }) {
       <div className="hero">
         <Wave animate={animate && !ui.prefs.pauseWave} />
         <img src={pics.mouse} alt="Finalmouse ULX" draggable="false" />
+        <button
+          className="openModel glass"
+          aria-label="3D · Finalmouse ULX"
+          onClick={() => ui.inspect("mouse")}
+        >
+          <Box size={22} />
+          3D
+        </button>
         <div className="device">
-          <h1>Finalmouse ULX</h1>
-          <p>Arduino Leonardo</p>
+          <h1 title={deviceTitle(ui)}>{deviceTitle(ui)}</h1>
+          <p>
+            {s.connected || state.kind === "verified"
+              ? "Arduino Leonardo"
+              : ui.lang === "ru"
+                ? "Автономный редактор"
+                : "Offline editor"}
+          </p>
           <div className="status">
             <i>
-              {["verified","live","paused"].includes(state.kind) ? (
+              {["verified", "live", "paused"].includes(state.kind) ? (
                 <Check size={16} strokeWidth={4} />
               ) : (
                 <b>?</b>
               )}
             </i>
             {tr(state.text)}
-            {["offline","stale"].includes(state.kind) && (
-              <button onClick={() => command("reconnect")}>{tr("Повторить")}</button>
+            {["offline", "stale"].includes(state.kind) && (
+              <button onClick={() => command("reconnect")}>
+                {tr("Повторить")}
+              </button>
             )}
           </div>
         </div>
@@ -287,7 +309,17 @@ function Capture({ ui }) {
   }
   return (
     <div className="capture">
-      <h2>{tr("Область захвата")}</h2>
+      <h2 className="regionHeader">
+        {tr("Область захвата")}
+        <button
+          className="openModel glass"
+          aria-label="3D · ZOWIE"
+          onClick={() => ui.inspect("monitor")}
+        >
+          <Box size={22} />
+          3D
+        </button>
+      </h2>
       <div className="card glass zone">
         <div className="display">
           <img src={pics.monitor} draggable="false" alt="ZOWIE XL2586X" />
@@ -295,7 +327,9 @@ function Capture({ ui }) {
             ref={box}
             className="target"
             aria-label={tr("Выбрать центр зоны на мониторе")}
-            title={tr("Перетащите перекрестие. Двойной щелчок возвращает центр.")}
+            title={tr(
+              "Перетащите перекрестие. Двойной щелчок возвращает центр.",
+            )}
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId);
               move(e);
@@ -476,9 +510,11 @@ export function Editor({ ui }) {
       )}
       <footer>
         <Action onClick={ui.cancel} disabled={busy}>
-          {tr("Отменить")}</Action>
+          {tr("Отменить")}
+        </Action>
         <Action primary disabled={busy} onClick={() => ui.save()}>
-          {tr("Применить")}</Action>
+          {tr("Применить")}
+        </Action>
       </footer>
     </div>
   );

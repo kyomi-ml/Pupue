@@ -1,3 +1,8 @@
+import { Library, Changes } from "./library";
+import { updateLibrary } from "./draft.mjs";
+import { Performance } from "./performance";
+import { Distribution } from "./distribution";
+import { StudioPreferences } from "./studio";
 import { tr } from "./locale.mjs";
 import React, { useEffect, useState } from "react";
 import { Action, Card, Row, Switch, Select } from "./controls";
@@ -13,7 +18,8 @@ import {
   Plus,
 } from "lucide-react";
 
-const date = (value) => (value ? new Date(value).toLocaleString(document.documentElement.lang) : "—");
+const date = (value) =>
+  value ? new Date(value).toLocaleString(document.documentElement.lang) : "—";
 const confirmButtons = () => [
   [tr("Отменить"), false],
   [tr("Продолжить"), true],
@@ -21,13 +27,21 @@ const confirmButtons = () => [
 function Profiles({ ui }) {
   const [db, set] = useState({ presets: [], revisions: [] }),
     [name, type] = useState(""),
+    [labels, label] = useState([]),
     [preview, display] = useState(null),
     [content, write] = useState("");
+  async function writeLabels(record) {
+    await call("workspaceSave", { key: "library", record });
+    label(record);
+  }
   function run(action, args = {}) {
     return ui.perform(async () => {
       const r = await call(action, args);
       if (r.presets) {
         set(r);
+        const next = updateLibrary(labels, r.presets, action, args);
+        if (JSON.stringify(next) !== JSON.stringify(labels))
+          await writeLabels(next);
         type("");
         ui.notify(tr("Наборы обновлены"));
       }
@@ -36,7 +50,24 @@ function Profiles({ ui }) {
     });
   }
   useEffect(() => {
-    call("profiles").then(set).catch(ui.error);
+    let active = true;
+    Promise.all([
+      call("profiles"),
+      call("workspaceLoad", { key: "library" }).catch((e) => {
+        ui.error(e);
+        return [];
+      }),
+    ])
+      .then(([db, lib]) => {
+        if (active) {
+          set(db);
+          label(updateLibrary(lib ?? [], db.presets));
+        }
+      })
+      .catch(ui.error);
+    return () => {
+      active = false;
+    };
   }, []);
   async function remove(n) {
     if (
@@ -51,11 +82,12 @@ function Profiles({ ui }) {
     )
       run("presetDelete", { name: n });
   }
-  function merge() {
-    ui.patch(preview.edits);
+  function merge(edits) {
+    ui.patch(edits);
     display(null);
     ui.notify(tr("Изменения перенесены в черновик. Проверьте и примените их."));
-    ui.go(1);
+    const [page, tab] = route(Object.keys(edits)[0]);
+    ui.go(page, tab);
   }
   return (
     <>
@@ -65,7 +97,7 @@ function Profiles({ ui }) {
             placeholder={tr("Название")}
             aria-label={tr("Название набора")}
             className="name glass"
-            maxLength="64"
+            maxLength="24"
             value={name}
             onChange={(e) => type(e.target.value)}
           />
@@ -73,56 +105,30 @@ function Profiles({ ui }) {
             disabled={!name || ui.dirty}
             onClick={() => run("presetSave", { name })}
           >
-            {tr("Сохранить")}</Action>
+            {tr("Сохранить")}
+          </Action>
         </Row>
-        {db.presets.map((n) => (
-          <Row key={n} title={n} onOpen={() => run("presetRead", { name: n })}>
-            <Action
-              title={tr("Введите новое имя в поле выше")}
-              disabled={!name}
-              onClick={() => run("presetRename", { name: n, newName: name })}
-            >
-              {tr("Переименовать")}</Action>
-            <Action
-              disabled={!name}
-              title={tr("Дублировать под новым именем")}
-              onClick={() => run("presetDuplicate", { name: n, newName: name })}
-            >
-              <Copy />
-            </Action>
-            <Action
-              title={tr("Экспорт")}
-              onClick={() => run("presetExport", { name: n })}
-            >
-              <Download />
-            </Action>
-            <Action title={tr("Удалить")} onClick={() => remove(n)}>
-              <Trash2 />
-            </Action>
-          </Row>
-        ))}
+        {db.presets.length > 0 && (
+          <Library
+            ui={ui}
+            presets={db.presets}
+            {...{ labels, name, run, remove }}
+            write={writeLabels}
+          />
+        )}
       </Card>
       <p className="hint">
-        {tr("Набор сохраняет 23 параметра профиля на диске. Для переименования или копии введи новое имя в поле выше. Перед переносом можно проверить отличия.")}</p>
+        {tr(
+          "Набор сохраняет 23 параметра профиля на диске. Для переименования или копии введи новое имя в поле выше. Перед переносом можно проверить отличия.",
+        )}
+      </p>
       {preview && (
-        <dialog open className="inspection">
-          <h2>{tr("Проверка изменений")}</h2>
-          {preview.changes.map((c) => (
-            <Row key={c.key} title={ui.fields[c.key]?.label || c.key}>
-              {text(c.before)} → {text(c.after)}
-            </Row>
-          ))}
-          {!preview.changes.length && <p>{tr("Значения совпадают.")}</p>}
-          <p>
-            {Object.keys(preview.edits).length} {tr("полей редактора. Пропущено")}{" "}
-            {preview.skipped.length}.
-          </p>
-          <div className="actions">
-            <Action onClick={() => display(null)}>{tr("Отменить")}</Action>
-            <Action primary onClick={merge}>
-              {tr("В черновик")}</Action>
-          </div>
-        </dialog>
+        <Changes
+          ui={ui}
+          preview={preview}
+          merge={merge}
+          close={() => display(null)}
+        />
       )}
       <Card title={tr("Импорт и экспорт")}>
         <textarea
@@ -133,27 +139,34 @@ function Profiles({ ui }) {
           onChange={(e) => write(e.target.value)}
         />
         <div className="actions">
-          <Action onClick={() => run("presetExport")}>{tr("Экспортировать")}</Action>
+          <Action onClick={() => run("presetExport")}>
+            {tr("Экспортировать")}
+          </Action>
           <Action
             disabled={!content}
             onClick={() => run("presetImport", { content })}
           >
-            {tr("Проверить")}</Action>
+            {tr("Проверить")}
+          </Action>
           <Action
             disabled={!content || !name}
             onClick={() => run("presetImport", { name, content })}
           >
-            {tr("Импортировать")}</Action>
+            {tr("Импортировать")}
+          </Action>
         </div>
       </Card>
       <Card title={tr("История профиля")}>
         {!db.revisions.length ? (
-          <p>{tr("После первого изменения здесь появится предыдущая версия.")}</p>
+          <p>
+            {tr("После первого изменения здесь появится предыдущая версия.")}
+          </p>
         ) : (
           db.revisions.map((r) => (
             <Row key={r.id} title={date(r.stamp)}>
               <Action onClick={() => run("revisionRead", { id: r.id })}>
-                {tr("Сравнить")}</Action>
+                {tr("Сравнить")}
+              </Action>
             </Row>
           ))
         )}
@@ -225,14 +238,18 @@ function Diagnostics({ ui }) {
   return (
     <>
       <Card title={tr("Проверка состояния")}>
-        <Row
-          title={tr(ui.device.text)}
-        >
-          <Action disabled={ui.busy} onClick={() => perform(async () => {
-            if (ui.s.standalone) await ui.probe();
-            await refresh();
-          })}>
-            <RefreshCw size={20} /> {tr("Проверить")}</Action>
+        <Row title={tr(ui.device.text)}>
+          <Action
+            disabled={ui.busy}
+            onClick={() =>
+              perform(async () => {
+                if (ui.s.standalone) await ui.probe();
+                await refresh();
+              })
+            }
+          >
+            <RefreshCw size={20} /> {tr("Проверить")}
+          </Action>
         </Row>
         <Row title={tr("Частота захвата")}>
           {ui.s.fps == null ? tr("Нет данных") : ui.s.fps + " FPS"}
@@ -257,6 +274,7 @@ function Diagnostics({ ui }) {
           </details>
         )}
       </Card>
+      <Performance ui={ui} />
       <div id="history" />
       <Card title={tr("Сеансы")}>
         {!db.sessions.length && (
@@ -296,9 +314,14 @@ function Diagnostics({ ui }) {
                 <Row
                   key={k}
                   title={
-                    ["FPS", tr("Кадры"), tr("Ошибки"), tr("Версия"), tr("Дисплей"), tr("Область")][
-                      i
-                    ]
+                    [
+                      "FPS",
+                      tr("Кадры"),
+                      tr("Ошибки"),
+                      tr("Версия"),
+                      tr("Дисплей"),
+                      tr("Область"),
+                    ][i]
                   }
                 >
                   {text(compare.before[k])} → {text(compare.after[k])}
@@ -317,10 +340,13 @@ function Diagnostics({ ui }) {
               )
             }
           >
-            {tr("Проверить лимит 100 МиБ")}</Action>
+            {tr("Проверить лимит 100 МиБ")}
+          </Action>
         </Row>
         {retention && (
-          <Row title={tr("К удалению ") + retention.files.length + tr(" сеансов")}>
+          <Row
+            title={tr("К удалению ") + retention.files.length + tr(" сеансов")}
+          >
             <Action onClick={() => cleanup(null)}>{tr("Отмена")}</Action>
             <Action
               disabled={!retention.files.length}
@@ -332,7 +358,8 @@ function Diagnostics({ ui }) {
                 })
               }
             >
-              {tr("Подтвердить очистку")}</Action>
+              {tr("Подтвердить очистку")}
+            </Action>
           </Row>
         )}
       </Card>
@@ -343,11 +370,15 @@ function Diagnostics({ ui }) {
               perform(async () => show(await call("bundlePreview")))
             }
           >
-            {tr("Посмотреть")}</Action>
+            {tr("Посмотреть")}
+          </Action>
         </Row>
         {bundle && (
           <>
-            <p>{tr("Исключено файлов ·")}{bundle.skipped.length}</p>
+            <p>
+              {tr("Исключено файлов ·")}
+              {bundle.skipped.length}
+            </p>
             {bundle.files.map((file) => (
               <details key={file}>
                 <summary>{file}</summary>
@@ -366,7 +397,8 @@ function Diagnostics({ ui }) {
                   })
                 }
               >
-                {tr("Сохранить на ПК")}</Action>
+                {tr("Сохранить на ПК")}
+              </Action>
             </div>
           </>
         )}
@@ -383,7 +415,9 @@ function Firmware({ ui }) {
     if (
       !(await ui.confirm({
         title: tr("Открыть мастер прошивки?"),
-        body: tr("Сеанс будет остановлен. Продолжение потребует подтверждения в мастере и физического доступа к плате."),
+        body: tr(
+          "Сеанс будет остановлен. Продолжение потребует подтверждения в мастере и физического доступа к плате.",
+        ),
         buttons: confirmButtons(),
       }))
     )
@@ -423,41 +457,20 @@ function Firmware({ ui }) {
           disabled={!ui.s.canFlash || !info?.verified || ui.busy || ui.dirty}
           onClick={open}
         >
-          {tr("Открыть мастер")}</Action>
+          {tr("Открыть мастер")}
+        </Action>
       </div>
     </>
   );
 }
 function Settings({ ui }) {
   const [options, change] = useState({
-      sound: ui.data.sound,
-      autostart: ui.data.autostart,
-    }),
-    [checking, wait] = useState(false),
-    [version, update] = useState(null);
-  async function updates() {
-    wait(true);
-    try {
-      const result = await call("updates");
-      update(
-        result.version
-          ? tr("Доступна ") + result.version
-          : tr("Установлена последняя версия"),
-      );
-    } catch (e) {
-      ui.error(e);
-    } finally {
-      wait(false);
-    }
-  }
+    sound: ui.sound,
+    autostart: ui.data.autostart,
+  });
   return (
     <>
       <Card title={tr("Окно")}>
-        <Row title={ui.lang === "en" ? "Language" : "Язык"}>
-          <Select id="language" name="Language / Язык" value={ui.prefs.lang ?? "ru"}
-            options={[["ru","Русский"],["en","English"],["auto",ui.lang === "en" ? "System" : "Системный"]]}
-            change={v=>ui.preference("lang",v)} />
-        </Row>
         {Object.entries({
           still: tr("Уменьшить движение"),
           opaque: tr("Уменьшить прозрачность"),
@@ -489,6 +502,7 @@ function Settings({ ui }) {
           <Action onClick={ui.compact}>{tr("Открыть")}</Action>
         </Row>
       </Card>
+      <StudioPreferences ui={ui} />
       <Card title={tr("Приложение")}>
         {Object.entries({
           sound: tr("Звуки"),
@@ -503,18 +517,14 @@ function Settings({ ui }) {
                 ui.perform(async () => {
                   const r = await call(k, { enabled: v });
                   change({ ...options, [k]: r.enabled });
+                  if (k === "sound") ui.setSound(r.enabled);
                 })
               }
             />
           </Row>
         ))}
-        <Row title={"Silune · " + ui.data.version}>
-          <Action disabled={checking} onClick={updates}>
-            {checking ? tr("Проверка…") : tr("Проверить обновления")}
-          </Action>
-        </Row>
-        {version && <p>{version}</p>}
       </Card>
+      <Distribution ui={ui} />
       <Card title={tr("Восстановление")}>
         <Row title={tr("Файлы текущей поставки")}>
           <Action
@@ -526,7 +536,8 @@ function Settings({ ui }) {
               })
             }
           >
-            {tr("Проверить")}</Action>
+            {tr("Проверить")}
+          </Action>
         </Row>
         <Row title={tr("Точка восстановления")}>
           <Action
@@ -536,7 +547,9 @@ function Settings({ ui }) {
                 if (
                   await ui.confirm({
                     title: tr("Сохранить комплект восстановления?"),
-                    body: tr("Понадобятся проверенные файлы поставки, профиль и прошивка."),
+                    body: tr(
+                      "Понадобятся проверенные файлы поставки, профиль и прошивка.",
+                    ),
                     buttons: confirmButtons(),
                   })
                 ) {
@@ -546,7 +559,8 @@ function Settings({ ui }) {
               })
             }
           >
-            {tr("Создать")}</Action>
+            {tr("Создать")}
+          </Action>
         </Row>
       </Card>
       <Card title={tr("Клавиатура")}>

@@ -3,6 +3,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Home,
+  FlaskConical,
   MousePointer2,
   Eye,
   Crosshair,
@@ -21,9 +22,13 @@ import {
   MoveDiagonal,
 } from "lucide-react";
 import { describeDevice } from "./device-state.mjs";
-import { reconcileDraft } from "./draft.mjs";
+import { reconcileDraft, draftRecord, recover } from "./draft.mjs";
 import { GlassLens } from "./glass/glass-lens";
 import { Overview, Editor, PauseButton, Action } from "./controls";
+import { Lab } from "./lab";
+import { Inspector } from "./inspector";
+import { Welcome, Compact } from "./studio";
+import { play } from "./feedback";
 import { Tools } from "./tools";
 import { call, frame, names as ruNames, equal, route, text } from "./bridge";
 
@@ -36,6 +41,7 @@ const icons = [
   Activity,
   Cpu,
   Settings,
+  FlaskConical,
 ];
 const prefsStart = () => {
   try {
@@ -51,7 +57,8 @@ window.addEventListener("blur", () => surface.classList.add("inactive"));
 window.addEventListener("focus", () => surface.classList.remove("inactive"));
 visibility();
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
-const tabs = [0, 0, 0, 0, 0, 0, 0, 0];
+const tabs = Array(9).fill(0);
+const order = [0, 8, 1, 2, 3, 4, 5, 6, 7];
 const nav = [0];
 let userScale = 1;
 function resize() {
@@ -102,6 +109,25 @@ function App({ data }) {
     [menu, openMenu] = useState(false),
     [mini, compact] = useState(false),
     [pinned, pin] = useState(false);
+  const [welcome, showWelcome] = useState(
+    !!data.firstRun && !data.prefs?.onboarded,
+  );
+  const [inspect, view] = useState(null);
+  const [sound, setSound] = useState(data.sound !== false);
+  const [devices, setDevices] = useState({ mice: [], monitors: data.monitors });
+  useEffect(() => {
+    let active = true;
+    if (welcome || inspect || !window.preview) {
+      call("devices")
+        .then((d) => {
+          if (active) setDevices(d);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, [welcome, inspect]);
   const [monitors, displays] = useState(data.monitors);
   const [base, setBase] = useState(data.values),
     [f, setDraft] = useState(data.values),
@@ -116,7 +142,9 @@ function App({ data }) {
     [notice, show] = useState(""),
     [busy, lock] = useState(false);
   const [prefs, setPrefs] = useState(() => ({
-    still:false, opaque:false, ...(data.prefs ?? prefsStart())
+    still: false,
+    opaque: false,
+    ...(data.prefs ?? prefsStart()),
   }));
   useLayoutEffect(() => {
     userScale = [90, 110].includes(prefs.scale) ? prefs.scale / 100 : 1;
@@ -132,9 +160,14 @@ function App({ data }) {
     pending = useRef(false),
     dialogRef = useRef();
   const lang = language(prefs.lang ?? (data.firstRun ? "auto" : "ru"));
-  useLayoutEffect(() => { surface.lang = lang; }, [lang]);
+  useLayoutEffect(() => {
+    surface.lang = lang;
+  }, [lang]);
   const names = ruNames.map(tr);
-  const fields = React.useMemo(() => localFields(data.schema, lang), [data.schema, lang]);
+  const fields = React.useMemo(
+    () => localFields(data.schema, lang),
+    [data.schema, lang],
+  );
   const dirty = !equal(f, base);
   useEffect(() => {
     if (s.page != null && page !== s.page) go(s.page);
@@ -158,6 +191,82 @@ function App({ data }) {
   const animate = !prefs.still && !reduced;
   const confirm = (options) =>
     new Promise((resolve) => modal({ ...options, resolve }));
+  // Load before enabling writes, otherwise a clean startup erases a crash recovery.
+  const [recovery, setRecovery] = useState(undefined);
+  const draftTimer = useRef(),
+    draftSaved = useRef(false);
+  useEffect(() => {
+    let active = true;
+    call("workspaceLoad", { key: "draft" })
+      .then((record) => {
+        if (active) {
+          draftSaved.current = !!record;
+          setRecovery(record);
+        }
+      })
+      .catch(error);
+    return () => {
+      active = false;
+    };
+  }, []);
+  const dropDraft = async () => {
+    clearTimeout(draftTimer.current);
+    await call("workspaceSave", { key: "draft", record: null });
+    draftSaved.current = false;
+  };
+  useEffect(() => {
+    if (recovery === undefined || welcome || s.wizard || dialog || mini) return;
+    if (recovery) {
+      const { edits, conflicts } = recover(recovery, f);
+      const count = Object.keys(edits).length;
+      const ru = lang === "ru";
+      if (!count && !conflicts.length) {
+        setRecovery(null);
+        return;
+      }
+      confirm({
+        title: ru ? "Восстановить черновик?" : "Recover unsaved changes?",
+        body:
+          (ru
+            ? "Можно вернуть полей в редактор — "
+            : "Fields available for review — ") +
+          count +
+          (conflicts.length
+            ? (ru
+                ? ". Уже изменены и будут пропущены — "
+                : ". Already changed and skipped — ") +
+              conflicts.map((k) => fields[k]?.label || k).join(", ")
+            : ""),
+        buttons: [
+          [ru ? "Удалить черновик" : "Discard draft", false],
+          ...(count ? [[ru ? "Восстановить" : "Recover", true]] : []),
+        ],
+      }).then((restore) => {
+        if (restore === null) {
+          setRecovery(null);
+          draftSaved.current = false;
+          return;
+        }
+        if (restore) patch(edits);
+        setRecovery(null);
+      });
+    }
+  }, [recovery, welcome, s.wizard, dialog, mini]);
+  useEffect(() => {
+    if (recovery !== null) return;
+    if (!dirty) {
+      if (draftSaved.current) dropDraft().catch(error);
+      return;
+    }
+    draftTimer.current = setTimeout(() => {
+      draftSaved.current = true;
+      call("workspaceSave", {
+        key: "draft",
+        record: draftRecord(base, f),
+      }).catch(error);
+    }, 320);
+    return () => clearTimeout(draftTimer.current);
+  }, [f, base, dirty, recovery]);
   const choose = (result) => {
     dialog.resolve(result);
     modal(null);
@@ -170,9 +279,32 @@ function App({ data }) {
     motion.addEventListener("change", cb);
     return () => motion.removeEventListener("change", cb);
   }, []);
+  useEffect(() => {
+    if (!prefs.uiSounds || !sound) return;
+    function tap(event) {
+      if (!event.isTrusted || !event.detail) return;
+      const b = event.target.closest("button");
+      if (!b || b.disabled || b.closest(".personal")) return;
+      play(
+        b.closest("nav")
+          ? "navigate"
+          : b.getAttribute("role") === "switch"
+            ? "toggle"
+            : b.classList.contains("primary")
+              ? "complete"
+              : "tap",
+        prefs.soundVolume,
+      );
+    }
+    document.addEventListener("click", tap, true);
+    return () => document.removeEventListener("click", tap, true);
+  }, [prefs.uiSounds, sound, prefs.soundVolume]);
   const latestPrefs = useRef(prefs);
   function preference(k, v) {
-    const n = { ...latestPrefs.current, ...(typeof k === "string" ? { [k]: v } : k) };
+    const n = {
+      ...latestPrefs.current,
+      ...(typeof k === "string" ? { [k]: v } : k),
+    };
     latestPrefs.current = n;
     setPrefs(n);
     if (!window.preview) {
@@ -256,7 +388,9 @@ function App({ data }) {
     if (action === "reconnect" && s.standalone)
       return perform(async () => {
         const r = await probe();
-        notify(r.ok ? tr("Проверено · сеанс выключен") : tr("Нет ответа платы"));
+        notify(
+          r.ok ? tr("Проверено · сеанс выключен") : tr("Нет ответа платы"),
+        );
       });
     if (action === "pause" && enabled && pending.current) {
       if (pausing.current) return;
@@ -280,7 +414,11 @@ function App({ data }) {
       else if (action === "pause" && state.paused !== enabled)
         notify(tr("Не удалось изменить состояние паузы."));
       else if (action === "reconnect")
-        notify(state.connected ? tr("Плата подключена") : tr("Плата пока недоступна"));
+        notify(
+          state.connected
+            ? tr("Плата подключена")
+            : tr("Плата пока недоступна"),
+        );
     });
   }
   function position() {
@@ -320,6 +458,19 @@ function App({ data }) {
       ? pane.previousElementSibling?.querySelector("strong")
       : pane.querySelector(".capture h2, .fields h2");
     const dir = Math.sign(switched ? page - last.page : tab - last.tab);
+    if (
+      last.page !== page &&
+      pane.firstElementChild &&
+      !document.activeElement?.matches(":focus-visible")
+    ) {
+      pane.firstElementChild.animate(
+        [
+          { opacity: 0.75, transform: "translate3d(0,5px,0)" },
+          { opacity: 1, transform: "translate3d(0,0,0)" },
+        ],
+        { duration: 165, easing: "cubic-bezier(.23,1,.32,1)" },
+      );
+    }
     const effect = heading?.animate(
       [
         {
@@ -507,7 +658,13 @@ function App({ data }) {
     : [];
   useEffect(() => {
     function key(e) {
-      if (dialog || s.wizard) return;
+      if (
+        dialog ||
+        s.wizard ||
+        e.defaultPrevented ||
+        document.querySelector("dialog[open]")
+      )
+        return;
       if (e.key === "Escape") {
         if (query) search("");
         else if (menu) openMenu(false);
@@ -539,16 +696,27 @@ function App({ data }) {
     if (!s.standalone || !s.lastProbe) return;
     const remaining = s.lastProbe.atMs + 60001 - Date.now();
     if (remaining <= 0) return;
-    const id = setTimeout(() => recheck(x => x + 1), Math.min(remaining, 60001));
+    const id = setTimeout(
+      () => recheck((x) => x + 1),
+      Math.min(remaining, 60001),
+    );
     return () => clearTimeout(id);
   }, [s.lastProbe, s.standalone]);
   async function probe() {
     const result = await call("probe");
     if (result.state) setState(result.state);
+    if (prefs.uiSounds && sound)
+      play(result.ok ? "connect" : "disconnect", prefs.soundVolume);
     return result;
   }
   const ui = {
-    lang, call,
+    lang,
+    call,
+    devices,
+    sound,
+    setSound,
+    inspect: view,
+    welcome: () => showWelcome(true),
     device: describeDevice(s),
     probe,
     data: { ...data, monitors },
@@ -578,13 +746,15 @@ function App({ data }) {
     error,
     compact: () => {
       compact(!mini);
-      frame("mini");
+      frame("mini", prefs.compactSize);
     },
   };
   async function chooseConnection() {
     const check = await confirm({
       title: tr("Работа с платой"),
-      body: tr("Можно настроить профиль без устройства. Проверка прочитает версию платы и состояние мыши один раз. Для рабочего сеанса закрой редактор и запусти Pupue из меню «Пуск»."),
+      body: tr(
+        "Можно настроить профиль без устройства. Проверка прочитает версию платы и состояние мыши один раз. Для рабочего сеанса закрой редактор и запусти Pupue из меню «Пуск».",
+      ),
       buttons: [
         [tr("Открыть без платы"), false],
         [tr("Проверить подключение"), true],
@@ -598,7 +768,11 @@ function App({ data }) {
     await perform(async () => {
       const result = await probe();
       if (result.ok === false) {
-        notify(result.error === "not_found" ? tr("Плата не найдена. Проверьте USB.") : tr("Нет ответа платы"));
+        notify(
+          result.error === "not_found"
+            ? tr("Плата не найдена. Проверьте USB.")
+            : tr("Нет ответа платы"),
+        );
         return;
       }
       const mouse =
@@ -635,6 +809,14 @@ function App({ data }) {
       }))
     )
       return;
+    if (s.standalone && dirty) {
+      try {
+        await dropDraft();
+      } catch (e) {
+        error(e);
+        return;
+      }
+    }
     frame("close");
   }
   return (
@@ -646,6 +828,8 @@ function App({ data }) {
         (menu ? "drawer " : "") +
         (mini ? "mini" : "")
       }
+      data-widget={prefs.compactSize || "classic"}
+      data-section={page}
     >
       {!mini && (
         <aside inert={!!s.wizard}>
@@ -713,12 +897,14 @@ function App({ data }) {
               disabled={!animate}
               surface="liquid"
             />
-            {names.map((name, i) => {
+            {order.map((i) => {
+              const name = names[i];
               const Icon = icons[i];
               return (
                 <React.Fragment key={name}>
                   {i === 5 && <hr />}
                   <button
+                    data-section={i}
                     aria-current={page === i ? "page" : undefined}
                     onClick={() => go(i)}
                   >
@@ -736,27 +922,7 @@ function App({ data }) {
       )}
       <main inert={!!s.wizard}>
         {mini ? (
-          <div className="miniBody">
-            <div className="brand">
-              <img src={data.pictures.logo} alt="" />
-              Silune
-            </div>
-            <div>{s.connected ? "Arduino Leonardo" : tr("Без подключения")}</div>
-            <PauseButton {...ui} />
-            <button
-              aria-label={tr("Поверх окон")}
-              aria-pressed={pinned}
-              onClick={() => {
-                pin(!pinned);
-                frame(pinned ? "unpin" : "pin");
-              }}
-            >
-              <Pin />
-            </button>
-            <button aria-label={tr("Вернуться")} onClick={ui.compact}>
-              <Expand />
-            </button>
-          </div>
+          <Compact ui={ui} pinned={pinned} pin={pin} />
         ) : (
           <>
             <header>
@@ -804,7 +970,8 @@ function App({ data }) {
                   title={tr("Режим без платы и проверка подключения")}
                 >
                   <Cpu size={21} />
-                  {tr("Подключение")}</button>
+                  {tr("Подключение")}
+                </button>
               ) : (
                 <PauseButton {...ui} />
               )}
@@ -818,6 +985,8 @@ function App({ data }) {
             >
               {page === 0 ? (
                 <Overview ui={ui} />
+              ) : page === 8 ? (
+                <Lab ui={ui} />
               ) : page < 4 ? (
                 <Editor ui={ui} />
               ) : (
@@ -827,17 +996,36 @@ function App({ data }) {
           </>
         )}
       </main>
+      {inspect && !s.wizard && (
+        <Inspector ui={ui} kind={inspect} onClose={() => view(null)} />
+      )}
+      {welcome && !s.wizard && (
+        <Welcome
+          ui={ui}
+          done={(save, target) => {
+            if (save) preference({ onboarded: true, lang: prefs.lang ?? lang });
+            showWelcome(false);
+            if (target != null) go(target);
+          }}
+        />
+      )}
       {s.wizard && (
         <div className="wizard">
           <div className="card glass">
             <h2>{tr("Прошивка Leonardo")}</h2>
             <p>{s.wizard.message || tr("Подготовка…")}</p>
             {s.wizard.backup && s.wizard.stage !== "confirm" && (
-              <small>{tr("Резервная копия ·")}{s.wizard.backup}</small>
+              <small>
+                {tr("Резервная копия ·")}
+                {s.wizard.backup}
+              </small>
             )}
             {s.wizard.stage === "confirm" && (
               <p>
-                {tr("Записать новую прошивку на эту плату? После начала записи отключать USB нельзя.")}</p>
+                {tr(
+                  "Записать новую прошивку на эту плату? После начала записи отключать USB нельзя.",
+                )}
+              </p>
             )}
             <div className="actions">
               {s.wizard.canCancel && (
@@ -846,7 +1034,8 @@ function App({ data }) {
                     perform(async () => setState(await call("cancelWrite")))
                   }
                 >
-                  {tr("Отменить")}</Action>
+                  {tr("Отменить")}
+                </Action>
               )}
               {s.wizard.canConfirm && (
                 <Action
@@ -857,14 +1046,16 @@ function App({ data }) {
                     )
                   }
                 >
-                  {tr("Подтвердить запись")}</Action>
+                  {tr("Подтвердить запись")}
+                </Action>
               )}
               {s.wizard.finished && (
                 <Action
                   primary
                   onClick={() => perform(() => call("endWizard"))}
                 >
-                  {tr("Завершить и выйти")}</Action>
+                  {tr("Завершить и выйти")}
+                </Action>
               )}
             </div>
           </div>

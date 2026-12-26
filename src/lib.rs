@@ -17,6 +17,7 @@ pub mod console_input;
 pub mod control_center;
 pub mod detect;
 pub mod diagnostics;
+mod distribution;
 pub mod doctor;
 pub mod embedded;
 pub mod firmware_update;

@@ -1,0 +1,327 @@
+import type { LabReport } from "./lab";
+
+export type PreferenceLanguage =
+  | "auto"
+  | "ru"
+  | "en"
+  | "de"
+  | "fr"
+  | "es"
+  | "pt"
+  | "tr"
+  | "zh"
+  | "ja"
+  | "ko"
+  | "it";
+export interface Preferences {
+  still: boolean;
+  opaque: boolean;
+  pauseWave?: boolean;
+  scale?: 90 | 100 | 110;
+  onboarded?: boolean;
+  compactSize?: "nano" | "mini" | "compact";
+  mouseTheme?:
+    | "auto"
+    | "generic"
+    | "ulx"
+    | "superlight"
+    | "viper"
+    | "zowie"
+    | "pulsar"
+    | "lamzu"
+    | "rival";
+  lang?: PreferenceLanguage;
+  uiSounds?: boolean;
+  soundVolume?: number;
+}
+export interface Monitor {
+  index: number;
+  name: string;
+  width: number;
+  height: number;
+  model?: string | null;
+  hz?: number | null;
+}
+export interface Probe {
+  ok: boolean;
+  atMs: number;
+  firmware: number | null;
+  protocol: number | null;
+  mouse: boolean | null;
+  error: "not_found" | "no_reply" | null;
+}
+export type FieldValue = string | boolean | number | number[] | string[];
+export type Values = Record<string, FieldValue>;
+export interface Field {
+  key: string;
+  label: string;
+  hint: string;
+  kind:
+    | "int"
+    | "float"
+    | "bool"
+    | "choice"
+    | "int_choice"
+    | "rgb"
+    | "hsv"
+    | "text";
+  choices: (number | string)[];
+  min: number | null;
+  max: number | null;
+  default: FieldValue;
+  unit: string;
+  portable: boolean;
+}
+interface StateBase {
+  checked: boolean;
+  connected: boolean;
+  // During the firmware wizard the host omits the trigger flag.
+  trigger?: boolean;
+  paused: boolean;
+  page?: number;
+}
+export interface OfflineState extends StateBase {
+  standalone: true;
+  connected: false;
+  trigger: false;
+  paused: true;
+  lastProbe: Probe | null;
+}
+export interface LiveState extends StateBase {
+  standalone?: false;
+  revision?: number;
+  connection?: number;
+  firmware?: number | null;
+  protocol?: number | null;
+  stop?: boolean | null;
+  armed?: boolean;
+  blocked?: boolean;
+  capable?: boolean;
+  canFlash?: boolean;
+  values?: Values;
+  fps?: number;
+  frames?: number;
+  errors?: number;
+  wizard?: {
+    stage: string;
+    message: string;
+    backup: string | null;
+    canCancel: boolean;
+    canConfirm: boolean;
+    finished: boolean;
+    cancelled: boolean;
+  } | null;
+}
+export type State = OfflineState | LiveState;
+export interface Init {
+  version: string;
+  schema: Field[];
+  values: Values;
+  state: State;
+  monitors: Monitor[];
+  pictures: { logo: string; mouse: string; monitor: string };
+  prefs?: Preferences;
+  firstRun?: boolean;
+  sound?: boolean;
+  autostart?: boolean;
+}
+type Toggle = { enabled: boolean };
+type Confirmation = { confirmed: true };
+type Named = { name: string };
+type Renamed = Named & { newName: string };
+type PickId = { id: string };
+interface Resolution {
+  key: string;
+  disk: FieldValue;
+  use_draft: boolean;
+}
+interface Conflict {
+  key: string;
+  base: FieldValue;
+  disk: FieldValue;
+  draft: FieldValue;
+}
+type SaveResponse =
+  | { conflicts: Conflict[] }
+  | {
+      values: Values;
+      applied: { state?: State; status?: string; error?: string };
+    };
+type ProfileList = {
+  presets: string[];
+  limit: number;
+  revisions: (PickId & { stamp: string })[];
+};
+type ProfilePreview = {
+  edits: Values;
+  changes: { key: string; before: FieldValue; after: FieldValue }[];
+  skipped: string[];
+};
+interface PresetLabel {
+  name: string;
+  note?: string;
+  tags?: string;
+  icon?: number;
+  starred?: boolean;
+  archived?: boolean;
+}
+interface Draft {
+  base: Values;
+  edits: Values;
+}
+type WorkspaceRequest =
+  | { key: "library"; record: PresetLabel[] | null }
+  | { key: "draft"; record: Draft | null };
+interface Diagnosis {
+  issues: {
+    code: string;
+    title?: string;
+    action?: string;
+    action_label?: string;
+  }[];
+  quality: unknown;
+  frame_health: unknown;
+  rows: unknown[];
+  last_reply_age_s?: number | null;
+}
+type SessionList = {
+  sessions: (PickId & {
+    pinned: boolean;
+    fps_history?: number[];
+    [k: string]: unknown;
+  })[];
+};
+type Details = Record<string, unknown>;
+export interface ProcessSample {
+  atMs: number;
+  cpuMs: number | null;
+  processors: number | null;
+  workingMiB: number;
+  privateMiB: number;
+}
+export type DistributionRequest =
+  | { channel: "stable" | "preview" | "offline"; op: "check" }
+  | {
+      channel: "offline";
+      op: "stage";
+      version: string;
+      token: string;
+      confirmed: true;
+    }
+  | { channel: "offline"; op: "rollback"; version: string; confirmed: true };
+export type DistributionReply =
+  | { status: "newer" | "current"; version: string }
+  | {
+      status: "old" | "verified";
+      version: string;
+      token: string;
+      archives: string[];
+    }
+  | { status: "ready"; version: string; rollback: boolean; msi: boolean }
+  | {
+      status:
+        | "missing"
+        | "network"
+        | "invalid"
+        | "none"
+        | "storage"
+        | "exists"
+        | "changed";
+      archives?: string[];
+    };
+
+// Tuples are [payload, reply]. The bridge, never the caller, owns sequence
+// numbers and attaches the current connection epoch to requests.
+export interface BridgeActions {
+  init: [void, Init];
+  state: [void, State];
+  probe: [void, Probe & { state: OfflineState }];
+  monitors: [void, { monitors: Monitor[] }];
+  devices: [
+    void,
+    { mice: { index: number; name: string }[]; monitors: Monitor[] },
+  ];
+  labLoad: [void, LabReport[]];
+  performanceSample: [void, ProcessSample | null];
+  labSave: [{ reports: LabReport[] }, { saved: number }];
+  preferences: [{ prefs: Preferences }, Preferences];
+  autostart: [Toggle, Toggle];
+  sound: [Toggle, Toggle];
+  pause: [Toggle, LiveState];
+  trigger: [Toggle, LiveState];
+  reconnect: [void, LiveState];
+  firmwareInfo: [void, { verified: boolean; summary: string }];
+  confirmWrite: [Confirmation, LiveState];
+  cancelWrite: [void, LiveState];
+  endWizard: [void, LiveState];
+  flash: [Confirmation, LiveState];
+  save: [{ edits: Values; resolutions?: Resolution[] }, SaveResponse];
+  reload: [void, { values: Values }];
+  profiles: [void, ProfileList];
+  presetSave: [Named, ProfileList];
+  presetRename: [Renamed, ProfileList];
+  presetDuplicate: [Renamed, ProfileList];
+  presetDelete: [Named, ProfileList];
+  presetRead: [Named, ProfilePreview];
+  revisionRead: [PickId, ProfilePreview];
+  presetExport: [Named | undefined, { filename: string; content: string }];
+  presetImport: [
+    { name?: string; content: string },
+    ProfileList | ProfilePreview,
+  ];
+  workspaceLoad: [{ key: "library" | "draft" }, PresetLabel[] | Draft | null];
+  workspaceSave: [WorkspaceRequest, { saved: true }];
+  doctor: [void, Diagnosis];
+  sessions: [{ offset?: number } | undefined, SessionList];
+  sessionCompare: [
+    PickId & { other: string },
+    { before: Details; after: Details },
+  ];
+  sessionPin: [PickId & { pinned: boolean; offset?: number }, SessionList];
+  bundlePreview: [
+    void,
+    PickId & { contents: Record<string, string>; files: unknown[] },
+  ];
+  bundleSave: [
+    PickId,
+    { saved: true; folder: string | null; files: unknown[] },
+  ];
+  retentionPreview: [{ max_bytes: number }, PickId & { files: unknown[] }];
+  retentionApply: [PickId, { removed: number }];
+  restorePoint: [Confirmation, PickId];
+  checkLocal: [void, { version: string }];
+  updates: [void, { version: string | null }];
+  distribution: [DistributionRequest, DistributionReply];
+}
+export type Action = keyof BridgeActions;
+export type Reply<A extends Action> = BridgeActions[A][1];
+export type Payload<A extends Action> = BridgeActions[A][0];
+export type RequestArgs<A extends Action> = [Payload<A>] extends [void]
+  ? []
+  : undefined extends Payload<A>
+    ? [args?: Payload<A>]
+    : [args: Payload<A>];
+
+export function call<A extends Action>(
+  action: A,
+  ...args: RequestArgs<A>
+): Promise<Reply<A>>;
+export function frame(
+  action: "full" | "close" | "minimize" | "pin" | "unpin" | "escape",
+): void;
+export function frame(action: "mini", edge?: Preferences["compactSize"]): void;
+export function frame(
+  action: "compactSize",
+  edge: NonNullable<Preferences["compactSize"]>,
+): void;
+export function frame(
+  action: "resize",
+  edge: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8,
+): void;
+export function equal(a: unknown, b: unknown): boolean;
+export function text(value: unknown): string;
+export const names: string[];
+export const triggerGroups: string[][];
+export const aimGroups: string[][];
+export const recoil: string[];
+export function route(key: string): [page: number, tab: number];

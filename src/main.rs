@@ -31,6 +31,32 @@ fn load_quiet(path: &Path) -> config::Config {
     config::load(path, &mut |_| {})
 }
 
+/// This runs under the single-instance lock before the editor or tray can save
+/// anything. A missing backup must never lock a user out of their profile.
+fn preserve_settings(cfg: &config::Config, existing: bool) {
+    if existing
+        && cfg.path == paths::app_data_dir().join(paths::CONFIG_NAME)
+        && pupue::silune::upgrade::snapshot(cfg).is_err()
+    {
+        eprintln!("Could not preserve desktop settings. Silune will retry on the next launch.");
+    }
+}
+
+/// Decide before config_path seeds the initial profile. Preserve the existing
+/// tray-first flow for upgraded or recoverable installations and all CLI uses.
+fn clean_first_run(dir: &Path, no_arguments: bool) -> bool {
+    no_arguments
+        && [
+            paths::CONFIG_NAME,
+            "config.json.bak",
+            "config.json.last-good",
+            "onboarding-v1",
+            "onboarding-v2",
+        ]
+        .iter()
+        .all(|name| matches!(dir.join(name).try_exists(), Ok(false)))
+}
+
 #[cfg(windows)]
 struct InstanceLock {
     handle: windows_sys::Win32::Foundation::HANDLE,
@@ -356,6 +382,13 @@ fn run() -> i32 {
         return journal::show(Some(replay));
     }
 
+    let ordinary_launch = std::env::args_os().len() == 1;
+    let first_run =
+        !cfg!(debug_assertions) && clean_first_run(&paths::app_data_dir(), ordinary_launch);
+    let existing = !cfg!(debug_assertions)
+        && cli.config.is_none()
+        && (ordinary_launch || cli.silune || cli.control_center)
+        && paths::app_data_dir().join(paths::CONFIG_NAME).is_file();
     let profile = profile_path(&cli);
 
     // Direct mouse commands: they need a profile for exclusion rules only.
@@ -511,7 +544,7 @@ fn run() -> i32 {
         if let Some(path) = &cli.aim_preview {
             return pupue::aim_bench::preview(&cfg, path, cli.json);
         }
-        if cli.control_center || cli.silune {
+        if cli.control_center || cli.silune || first_run {
             if !cfg.source_ok {
                 eprintln!("No readable primary profile. Start Pupue once so it can create the default config, then use --control-center.");
                 return 1;
@@ -533,9 +566,15 @@ fn run() -> i32 {
                     return 1;
                 }
             };
-            if cli.silune {
+            preserve_settings(&cfg, existing);
+            if cli.silune || first_run {
                 pupue::screen::set_dpi_aware();
-                return match pupue::silune::offline(cfg) {
+                let result = if first_run {
+                    pupue::silune::welcome(cfg)
+                } else {
+                    pupue::silune::offline(cfg)
+                };
+                return match result {
                     Ok(()) => 0,
                     Err(error) => {
                         eprintln!("{error}");
@@ -671,6 +710,10 @@ fn run() -> i32 {
             return 1;
         }
     };
+
+    if ordinary_launch && !blocked_profile {
+        preserve_settings(&cfg, existing);
+    }
 
     if cli.flash {
         let bundle = firmware_update::bundle_status();
@@ -815,4 +858,29 @@ fn main() -> ExitCode {
     attach_console_for_cli();
     let code = run();
     ExitCode::from(code.clamp(0, 255) as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn welcome_is_only_for_an_empty_profile_and_no_arguments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        assert!(clean_first_run(dir, true));
+        assert!(!clean_first_run(dir, false));
+        for existing in [
+            "config.json",
+            "config.json.bak",
+            "config.json.last-good",
+            "onboarding-v1",
+            "onboarding-v2",
+        ] {
+            let file = dir.join(existing);
+            std::fs::write(&file, b"").unwrap();
+            assert!(!clean_first_run(dir, true));
+            std::fs::remove_file(file).unwrap();
+        }
+    }
 }

@@ -8,10 +8,12 @@ const output = await build({
   absWorkingDir: process.cwd(),
   entryPoints: ["app.jsx"],
   bundle: true,
+  loader: { ".wav": "dataurl" },
   jsx: "automatic",
   minify: true,
   write: false,
   legalComments: "inline",
+  charset: "utf8",
   target: "chrome110",
   define: { "process.env.NODE_ENV": '"production"' },
 });
@@ -35,13 +37,16 @@ const fonts = ["latin", "cyrillic"]
   })
   .join("");
 const html =
-  "<!doctype html><html lang=\"ru\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: blob:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'\"><title>Silune</title><style>" +
+  "<!doctype html><html lang=\"ru\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: blob:; media-src data: blob:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'\"><title>Silune</title><style>" +
   fonts +
   read("style.css") +
+  read("lab.css") +
+  read("studio.css") +
   '</style></head><body><div id="root"></div><script>' +
   js +
   "</script></body></html>\n";
-if (html.length > 1800000) throw Error("WebView2 document too large");
+if (Buffer.byteLength(html, "utf8") > 1800000)
+  throw Error("WebView2 document too large");
 fs.writeFileSync("silune.html", html);
 const notices = [
   "glass",
@@ -52,6 +57,7 @@ const notices = [
   "node_modules/react-dom",
   "node_modules/scheduler",
   "node_modules/lucide-react",
+  "node_modules/three",
 ].map(
   (p) => p.replace("node_modules/", "") + "\n" + read(p + "/LICENSE").trim(),
 );
@@ -60,7 +66,10 @@ const optics = read("glass/glass-surface.tsx").match(
 );
 if (!optics) throw Error("Missing glass material notice");
 notices.push(optics[0].replace(/^\/\/ */gm, ""));
-fs.writeFileSync("LICENSES.txt", notices.join("\n\n").replace(/[ \t]+$/gm,"") + "\n");
+fs.writeFileSync(
+  "LICENSES.txt",
+  notices.join("\n\n").replace(/[ \t]+$/gm, "") + "\n",
+);
 // The preview is optional and uses synthetic values only. It never contains a host bridge.
 if (process.argv[2] && process.argv[3]) {
   const data = JSON.parse(read(process.argv[2]));
