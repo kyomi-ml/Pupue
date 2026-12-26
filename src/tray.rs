@@ -29,8 +29,7 @@ pub fn menu_is_open() -> bool {
     MENU_OPEN.load(Ordering::SeqCst)
 }
 
-/// True while a tray command performs a short blocking network request (update
-/// check); the watchdog must not treat that as a stalled main loop.
+/// The fallback native editor still runs a modal loop.
 static UI_BLOCKED: AtomicBool = AtomicBool::new(false);
 
 pub fn ui_is_blocked() -> bool {
@@ -56,7 +55,6 @@ const TRAY_ID: u32 = 1;
 const CLASS_NAME: &str = "PupueTrayWindow";
 
 const MF_STRING: u32 = 0x0000;
-const MF_GRAYED: u32 = 0x0001;
 const MF_SEPARATOR: u32 = 0x0800;
 const TPM_RIGHTBUTTON: u32 = 0x0002;
 const TPM_RETURNCMD: u32 = 0x0100;
@@ -80,12 +78,56 @@ const ID_CHECK_UPDATES: u32 = 113;
 const ID_OPEN_RELEASES: u32 = 114;
 const ID_SOUND_TOGGLE: u32 = 115;
 const ID_AUTOSTART_TOGGLE: u32 = 116;
+const ID_RECONNECT: u32 = 117;
+const ID_CONTROL_CENTER: u32 = 118;
+const ID_AIM_TOGGLE: u32 = 119;
+const ID_RECOIL_TOGGLE: u32 = 120;
+const ID_AIM_PREVIEW: u32 = 121;
+
+// Cached runner state for check marks. Updated by Runner::sync_tray_state
+// before every render; the tray does not keep a second copy of session state.
+static MENU_STATE: AtomicU32 = AtomicU32::new(0);
+const MENU_PAUSED: u32 = 1 << 0;
+const MENU_TRIGGER_ON: u32 = 1 << 1;
+const MENU_AIM_ENABLED: u32 = 1 << 2;
+const MENU_RECOIL_ENABLED: u32 = 1 << 3;
+
+pub fn set_menu_state(paused: bool, trigger_on: bool, aim_enabled: bool, recoil_enabled: bool) {
+    let mut bits = 0u32;
+    if paused {
+        bits |= MENU_PAUSED;
+    }
+    if trigger_on {
+        bits |= MENU_TRIGGER_ON;
+    }
+    if aim_enabled {
+        bits |= MENU_AIM_ENABLED;
+    }
+    if recoil_enabled {
+        bits |= MENU_RECOIL_ENABLED;
+    }
+    MENU_STATE.store(bits, Ordering::SeqCst);
+}
+
+const fn checked_if(bits: u32, mask: u32) -> u32 {
+    MF_STRING
+        | if bits & mask != 0 {
+            windows_sys::Win32::UI::WindowsAndMessaging::MF_CHECKED
+        } else {
+            0
+        }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
     Pause,
     Trigger,
     NextGate,
+    Reconnect,
+    ControlCenter,
+    ToggleAim,
+    ToggleRecoil,
+    AimPreview,
     Report,
     Flash,
     Help,
@@ -217,7 +259,7 @@ impl Tray {
                 icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION as *const u16);
             }
             let icon = icon as isize;
-            let tooltip = format!("Pupue {} · запуск", crate::VERSION);
+            let tooltip = format!("Silune {} · запуск", crate::VERSION);
             let mut tray = Self {
                 hwnd,
                 icon,
@@ -326,13 +368,11 @@ impl Tray {
         let event = TRAY_EVENT.swap(0, Ordering::SeqCst);
         if matches!(
             event,
-            WM_RBUTTONUP
-                | WM_CONTEXTMENU
-                | WM_LBUTTONUP_EVENT
-                | WM_LBUTTONDBLCLK
-                | NIN_SELECT
-                | NIN_KEYSELECT
+            WM_LBUTTONUP_EVENT | WM_LBUTTONDBLCLK | NIN_SELECT | NIN_KEYSELECT
         ) {
+            return Some(TrayCommand::ControlCenter);
+        }
+        if matches!(event, WM_RBUTTONUP | WM_CONTEXTMENU) {
             let command = unsafe { self.show_menu() };
             // Clicks that landed inside the modal menu must not reopen it later.
             TRAY_EVENT.store(0, Ordering::SeqCst);
@@ -351,47 +391,81 @@ impl Tray {
         if menu.is_null() {
             return None;
         }
-        let header = format!(
-            "Pupue {} · {}",
-            crate::VERSION,
-            self.tooltip.lines().next().unwrap_or("")
-        );
-        Self::append(menu, MF_STRING | MF_GRAYED, 0, &header);
-        Self::append(menu, MF_SEPARATOR, 0, "");
-        Self::append(menu, MF_STRING, ID_PAUSE, "Пауза / Продолжить");
-        Self::append(menu, MF_STRING, ID_TRIGGER, "Триггер вкл / выкл");
-        Self::append(menu, MF_STRING, ID_NEXT_GATE, "Следующая кнопка-гейт");
-        Self::append(menu, MF_SEPARATOR, 0, "");
-        Self::append(menu, MF_STRING, ID_REPORT, "Диагностический отчёт");
-        Self::append(menu, MF_STRING, ID_CONFIG, "Открыть config.json");
-        Self::append(menu, MF_STRING, ID_REPORTS, "Открыть папку отчётов");
-        Self::append(menu, MF_STRING, ID_FLASH_LOG, "Открыть flash.log");
-        Self::append(menu, MF_STRING, ID_SUPPORT_BUNDLE, "Собрать support bundle");
-        Self::append(menu, MF_STRING, ID_FLASH, "Прошивка Leonardo…");
-        Self::append(menu, MF_SEPARATOR, 0, "");
-        Self::append(menu, MF_STRING, ID_STATUS, "Показать состояние");
-        Self::append(menu, MF_STRING, ID_HELP, "Как пользоваться");
-        Self::append(menu, MF_STRING, ID_CHECK_UPDATES, "Проверить обновления");
-        Self::append(menu, MF_STRING, ID_OPEN_RELEASES, "Открыть GitHub Releases");
-        let sound_flags = if crate::sounds::is_enabled() {
-            MF_STRING | windows_sys::Win32::UI::WindowsAndMessaging::MF_CHECKED
-        } else {
-            MF_STRING
-        };
-        Self::append(menu, sound_flags, ID_SOUND_TOGGLE, "Звуки: вкл / выкл");
-        let autostart_flags = if crate::autostart::is_enabled() {
-            MF_STRING | windows_sys::Win32::UI::WindowsAndMessaging::MF_CHECKED
-        } else {
-            MF_STRING
-        };
+        let menu_state = MENU_STATE.load(Ordering::SeqCst);
+        Self::append(menu, MF_STRING, ID_CONTROL_CENTER, "Silune");
         Self::append(
             menu,
-            autostart_flags,
-            ID_AUTOSTART_TOGGLE,
-            "Автозапуск: вкл / выкл",
+            checked_if(menu_state, MENU_PAUSED),
+            ID_PAUSE,
+            if menu_state & MENU_PAUSED != 0 {
+                "Продолжить"
+            } else {
+                "Пауза"
+            },
         );
         Self::append(menu, MF_SEPARATOR, 0, "");
-        Self::append(menu, MF_STRING, ID_EXIT, "Закрыть Pupue (STOP и выход)");
+        Self::append(
+            menu,
+            checked_if(menu_state, MENU_TRIGGER_ON),
+            ID_TRIGGER,
+            "Триггер",
+        );
+        Self::append(
+            menu,
+            checked_if(menu_state, MENU_AIM_ENABLED),
+            ID_AIM_TOGGLE,
+            "Наведение",
+        );
+        Self::append(
+            menu,
+            checked_if(menu_state, MENU_RECOIL_ENABLED),
+            ID_RECOIL_TOGGLE,
+            "Отдача",
+        );
+        Self::append(menu, MF_STRING, ID_RECONNECT, "Переподключить");
+        let extra = CreatePopupMenu();
+        if !extra.is_null() {
+            for (id, label) in [
+                (ID_AIM_PREVIEW, "Предпросмотр"),
+                (ID_NEXT_GATE, "Следующая кнопка"),
+                (ID_REPORT, "Отчёт"),
+                (ID_CONFIG, "Файл настроек"),
+                (ID_REPORTS, "Папка отчётов"),
+                (ID_FLASH_LOG, "Журнал прошивки"),
+                (ID_SUPPORT_BUNDLE, "Пакет поддержки"),
+                (ID_FLASH, "Прошивка"),
+                (ID_STATUS, "Состояние"),
+                (ID_HELP, "Справка"),
+                (ID_CHECK_UPDATES, "Обновления"),
+                (ID_OPEN_RELEASES, "GitHub Releases"),
+            ] {
+                Self::append(extra, MF_STRING, id, label);
+            }
+            Self::append(
+                extra,
+                checked_if(crate::sounds::is_enabled() as u32, 1),
+                ID_SOUND_TOGGLE,
+                "Звуки",
+            );
+            Self::append(
+                extra,
+                checked_if(crate::autostart::is_enabled() as u32, 1),
+                ID_AUTOSTART_TOGGLE,
+                "Автозапуск",
+            );
+            let label = wide("Ещё");
+            if AppendMenuW(
+                menu,
+                windows_sys::Win32::UI::WindowsAndMessaging::MF_POPUP,
+                extra as usize,
+                label.as_ptr(),
+            ) == 0
+            {
+                DestroyMenu(extra);
+            }
+        }
+        Self::append(menu, MF_SEPARATOR, 0, "");
+        Self::append(menu, MF_STRING, ID_EXIT, "STOP и выход");
 
         // Keep a check mark on pause/trigger for discoverability.
         let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
@@ -416,6 +490,11 @@ impl Tray {
             ID_PAUSE => Some(TrayCommand::Pause),
             ID_TRIGGER => Some(TrayCommand::Trigger),
             ID_NEXT_GATE => Some(TrayCommand::NextGate),
+            ID_RECONNECT => Some(TrayCommand::Reconnect),
+            ID_CONTROL_CENTER => Some(TrayCommand::ControlCenter),
+            ID_AIM_TOGGLE => Some(TrayCommand::ToggleAim),
+            ID_RECOIL_TOGGLE => Some(TrayCommand::ToggleRecoil),
+            ID_AIM_PREVIEW => Some(TrayCommand::AimPreview),
             ID_REPORT => Some(TrayCommand::Report),
             ID_CONFIG => Some(TrayCommand::OpenConfig),
             ID_REPORTS => Some(TrayCommand::OpenReports),
@@ -487,8 +566,7 @@ pub fn notify_global(title: &str, body: &str, level: &str) -> bool {
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) != 0 }
 }
 
-/// Open a local file or folder in the shell's default handler. Used by tray
-/// menu entries only; the app itself never opens a window.
+/// Open a local file or folder in the shell's default handler. Only called from trusted tray commands.
 pub fn shell_open(path: &Path) {
     let target = wide(&path.to_string_lossy());
     let verb = wide("open");

@@ -106,6 +106,190 @@ const FRAME_HEALTH_FIELDS: [&str; 13] = [
     "slow_counts",
 ];
 
+/// Keep diagnostics machine-readable even for an older or untrusted journal.
+/// Copy only known scalar measurements. In particular, do not forward raw
+/// device errors, filenames, custom labels or nested values under familiar keys.
+pub(crate) fn measurements(source: &Value, fields: &[&str]) -> Map<String, Value> {
+    fields
+        .iter()
+        .filter_map(|&name| {
+            let value = source.get(name)?;
+            (value.is_number() || value.is_boolean() || value.is_null())
+                .then(|| (name.to_owned(), value.clone()))
+        })
+        .collect()
+}
+
+fn object_or_null(fields: Map<String, Value>) -> Value {
+    if fields.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(fields)
+    }
+}
+
+pub(crate) fn aim_metrics(source: &Value) -> Value {
+    let mut fields = measurements(
+        source,
+        &[
+            "frames",
+            "targets",
+            "moves_sent",
+            "saturated",
+            "enabled",
+            "motion_armed",
+            "has_target",
+            "has_error",
+        ],
+    );
+    if let Some(error) = source.get("last_error") {
+        fields.insert(
+            "has_error".into(),
+            json!(error.as_str().is_some_and(|s| !s.is_empty())),
+        );
+    }
+    object_or_null(fields)
+}
+
+/// One diagnostics projection shared by the console, the UI and support export.
+pub fn session_metrics(source: &Value) -> Value {
+    let frame = &source["frame_health"];
+    let mut health = measurements(frame, &FRAME_HEALTH_FIELDS);
+    health.extend(measurements(
+        frame,
+        &[
+            "frames",
+            "errors",
+            "duration_s",
+            "fps_limit",
+            "frames_per_s",
+            "last_frame_ms",
+            "recent_gap_p99_ms",
+            "intervals",
+            "over_60hz_budget",
+            "over_120hz_budget",
+            "gap_p50_ms",
+            "gap_p95_ms",
+            "gap_p99_ms",
+            "ok",
+        ],
+    ));
+    if let Some(stage) = frame["slow_stage"]
+        .as_str()
+        .filter(|v| crate::trend::STAGES.contains(v))
+    {
+        health.insert("slow_stage".into(), json!(stage));
+    }
+    if let Some(diagnosis) = frame["diagnosis"].as_str().filter(|v| {
+        matches!(
+            *v,
+            "paused"
+                | "capture off"
+                | "reopening display"
+                | "healthy"
+                | "waiting for frame"
+                | "slow capture"
+                | "slow detector"
+                | "delay before capture"
+                | "delay between ticks"
+        )
+    }) {
+        health.insert("diagnosis".into(), json!(diagnosis));
+    }
+    if let Some("gdi") = frame["backend"].as_str() {
+        health.insert("backend".into(), json!("gdi"));
+    }
+    let slow = measurements(&frame["slow_counts"], &crate::trend::STAGES);
+    if !slow.is_empty() {
+        health.insert("slow_counts".into(), Value::Object(slow));
+    }
+    let mut quality = measurements(&source["quality"], &QUALITY_FIELDS);
+    // Older versions reported zero when the board was offline, even if it
+    // had never answered. Do not turn that sentinel into a fresh reply.
+    if !quality.is_empty()
+        && (source["conditions"]["topology"] == "capture-only"
+            || source["controller_tone"] == "warn"
+            || (source["quality"]["replies"] == 0
+                && source["quality"]["last_reply_age_s"].as_f64() == Some(0.0)))
+    {
+        quality.insert("last_reply_age_s".into(), Value::Null);
+    }
+    json!({
+        "frame_health": object_or_null(health),
+        "quality": object_or_null(quality),
+        "aim": aim_metrics(&source["aim"]),
+    })
+}
+
+/// Stable commands and codes are separate from translated UI strings.
+pub(crate) fn issue(code: &str, title: &str, severity: &str, action: &str, count: u64) -> Value {
+    let action_label = match action {
+        "restore_profile" => "Восстановить профиль",
+        "review_profile" => "Проверить настройки",
+        "check_installation" => "Проверить установку",
+        "view_sessions" => "Открыть сеансы",
+        "reconnect" => "Переподключить",
+        "check_connection" => "Проверить подключение",
+        "review_capture" => "Проверить захват",
+        _ => "Повторить",
+    };
+    json!({"code":code, "title":title, "severity":severity, "action":action,
+           "action_label":action_label, "count":count})
+}
+
+/// One entry per condition with the number of occurrences. Reconstruct the
+/// same notices from a previous journal entry after the toast has expired.
+pub(crate) fn session_issues(source: &Value, readings: &Value) -> Vec<Value> {
+    let mut issues = Vec::new();
+    for (field, problem, title, action) in [
+        (
+            "consecutive_misses",
+            "device.no_reply",
+            "Нет ответа платы",
+            "reconnect",
+        ),
+        (
+            "timeouts",
+            "device.timeouts",
+            "Превышено время ожидания ответа",
+            "check_connection",
+        ),
+        (
+            "io_errors",
+            "device.io_error",
+            "Ошибки связи с платой",
+            "check_connection",
+        ),
+    ] {
+        if let Some(count) = readings["quality"][field].as_u64().filter(|n| *n > 0) {
+            issues.push(issue(problem, title, "warning", action, count));
+        }
+    }
+    let errors = source["errors"]
+        .as_u64()
+        .or_else(|| readings["frame_health"]["errors"].as_u64())
+        .unwrap_or_default();
+    if errors > 0 {
+        issues.push(issue(
+            "capture.errors",
+            "Ошибки захвата экрана",
+            "warning",
+            "review_capture",
+            errors,
+        ));
+    }
+    if readings["aim"]["has_error"] == true {
+        issues.push(issue(
+            "aim.capture_error",
+            "Ошибка захвата области наведения",
+            "warning",
+            "review_capture",
+            1,
+        ));
+    }
+    issues
+}
+
 const BUNDLED_IMAGE_FIELDS: [&str; 7] = [
     "short_id",
     "application_sha256",
@@ -2035,6 +2219,9 @@ pub fn save_report_to(
     document.insert("saved_at".into(), json!(saved_at_full));
     document.insert("event_window_seconds".into(), json!(EVENT_WINDOW_S as i64));
     document.insert("measurements".into(), summary_json(summary));
+    if let Some(aim) = snapshot.get("aim") {
+        document.insert("aim".into(), aim_metrics(aim));
+    }
     let stage_names: Vec<&str> = STAGES.iter().map(|(_, label)| *label).collect();
     let mut status = Map::new();
     for (label, value, _tone) in &display_rows {

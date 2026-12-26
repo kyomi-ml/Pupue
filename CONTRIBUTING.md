@@ -19,14 +19,20 @@ cargo clippy --all-targets -- -D warnings
 cargo test --all-targets
 cargo check --all-targets
 cargo build --release
-node scripts\package_release.mjs                 # needs the signing seed for a signed dist
+node scripts\package_release.mjs                 # dist exe/sidecar/SBOM + payload-stage signed manifest (needs the signing seed)
 powershell -File scripts\build_msi.ps1            # per-user MSI via WiX 3.14.1
+# optional Authenticode: .\scripts\sign_pe.ps1 -Path .\dist\pupue-<version>-windows-x64.msi
+# then always refresh the sidecar: .\scripts\write_sha256.ps1 -Path .\dist\pupue-<version>-windows-x64.msi
 powershell -File scripts\package_portable.ps1   # release ZIP with install/uninstall scripts
+node scripts\finalize_release.mjs                # final signed manifest covering exe, MSI, ZIP and SBOM
+.\dist\pupue.exe --check-update dist
 ```
 
 In this repository a local helper sets a project `CARGO_HOME` and VS 2019/2022 Build Tools environment: `scripts\cargo.ps1 test --all-targets` and `scripts\cargo.ps1 build --release`. `scripts\stage_firmware_update.py` rebuilds the embedded firmware bundle and updates `MANIFEST_SHA256`; run it only when firmware sources/assets intentionally change.
 
-The installers are current-user PowerShell scripts: `install.ps1` copies the exe, metadata, docs and uninstallers to `%LOCALAPPDATA%\Programs\Pupue` by default, verifies `pupue.exe.sha256` when present, creates the Start Menu shortcut and the `HKCU\...\Uninstall\Pupue` entry. For an isolated test use `powershell -File scripts\install.ps1 -SourceDir dist -InstallDir "$env:TEMP\pupue-install-test" -NoRegistry -NoStartMenu -NoLaunch` and delete that temporary folder afterwards. `uninstall.ps1` never removes `%LOCALAPPDATA%\Pupue` data unless `-RemoveData` is passed. The MSI is built by `scripts\build_msi.ps1` from `packaging\msi\Pupue.wxs`; its default features and optional switches are documented there. There is no auto-update to maintain.
+`scripts\package_release.mjs` and `scripts\finalize_release.mjs` read the version from `Cargo.toml` and both validate the signing seed against the key pinned in `src/release.rs`. `package_release.mjs` signs the payload-stage manifest (exe, exe sidecar, SBOM) that is embedded in the MSI and ZIP; `finalize_release.mjs` must run after the MSI is signed/re-hashed and the ZIP is built, and writes the final `dist/pupue.release.json` covering exe, exe.sha256, SBOM, MSI, MSI.sha256, ZIP and ZIP.sha256. A container cannot contain a signed hash of itself, so only the final dist manifest covers the containers. `scripts\write_sha256.ps1` is the single sidecar writer: re-run it after any Authenticode signing, including the MSI.
+
+The installers are current-user PowerShell scripts: `install.ps1` copies the exe, metadata, GPL/MIT notices, docs and uninstallers to `%LOCALAPPDATA%\Programs\Pupue` by default and creates the Start Menu shortcut and the `HKCU\...\Uninstall\Pupue` entry. It requires `pupue.exe.sha256` and `pupue.release.json`, checks the exe hash against both, checks the sidecar hash against the manifest, and then runs the staged executable's `--check-update` for the pinned-key Ed25519 check as an additional step after the hashes. PowerShell does not reimplement Ed25519; Authenticode is the publisher-identity anchor when the exe is signed, and an unsigned development build only gets a warning. A present but invalid Authenticode signature is refused. For an isolated test use `powershell -File scripts\install.ps1 -SourceDir dist -InstallDir "$env:TEMP\pupue-install-test" -NoRegistry -NoStartMenu -NoLaunch` and delete that temporary folder afterwards. `uninstall.ps1` never removes `%LOCALAPPDATA%\Pupue` data unless `-RemoveData` is passed. The MSI is built by `scripts\build_msi.ps1` from `packaging\msi\Pupue.wxs`; its default features and optional switches are documented there. There is no auto-update to maintain.
 
 ## Coding rules
 
@@ -43,4 +49,4 @@ The installers are current-user PowerShell scripts: `install.ps1` copies the exe
 - Include tests or a manual verification section with commands and outputs.
 - If firmware is touched: attach `flash.log`-style evidence from a real board, or explicitly state "not flashed".
 - Do not update `assets/firmware_update` or the pinned manifest hash by hand: use `python scripts/stage_firmware_update.py`.
-- By contributing you agree your code is licensed under the repository MIT license.
+- By contributing you agree your code is licensed under the repository's GPL-3.0-or-later license (see `LICENSE`; the original Pupue MIT text is kept in `LICENSE-MIT-PUPUE.txt`).

@@ -1,6 +1,6 @@
 # Privacy
 
-Pupue is local-first. It has **no telemetry, analytics, accounts, cloud service or background network traffic**.
+Pupue 5.0.0 works locally without an account. It does not collect usage analytics or upload reports automatically.
 
 ## What is stored locally
 
@@ -9,23 +9,39 @@ Pupue is local-first. It has **no telemetry, analytics, accounts, cloud service 
 | `%LOCALAPPDATA%\Pupue\config.json` | Effective profile. Contains settings; `auth_key` is protected with Windows DPAPI when the profile is protected. |
 | `%LOCALAPPDATA%\Pupue\config.json.bak`, `.last-good` | Recovery copies; same protections/ACL as config. |
 | `%LOCALAPPDATA%\Pupue\.config.json.history\` | Optional profile history. |
-| `%LOCALAPPDATA%\Pupue\onboarding-v1` | Local marker written when the one-time first-launch balloon has been shown. It contains no personal data and is not sent anywhere. |
+| `%LOCALAPPDATA%\Pupue\onboarding-v1`, `onboarding-v2` | Local markers indicating that the introductory tray notification appeared. |
 | `%LOCALAPPDATA%\Pupue\firmware_update\` | Embedded firmware bundle unpacked for verification/flashing. |
 | `%LOCALAPPDATA%\Pupue\firmware-backups\` | Application/EEPROM readbacks saved before flashing (contain old firmware). |
-| `%LOCALAPPDATA%\Pupue\reports\` | User-requested diagnostics reports (TXT+JSON). Paths/tokens are redacted. |
-| `%LOCALAPPDATA%\Pupue\flash.log`, `pupue.log` | Local diagnostic logs; paths are redacted. |
-| `%LOCALAPPDATA%\Pupue\crash.log` | Local panic record: timestamp, panic description and backtrace. It can contain file paths or stack symbols; it is never uploaded; a sanitized tail is included in a support bundle. Review it before sharing. |
+| `%LOCALAPPDATA%\Pupue\reports\` | User-requested diagnostics reports (TXT+JSON), history and `aim-preview.bmp` (FOV/box + HSV mask screenshot of the aim capture). Paths/tokens in text reports are redacted; the BMP is a screenshot of the configured FOV and may contain screen content — review before sharing. |
+| `%LOCALAPPDATA%\Pupue\flash.log`, `pupue.log` and its `.1` and `.2` rotations | Diagnostic logs. Relative `log_file` names resolve in the data directory. An absolute path is respected. |
+| `%LOCALAPPDATA%\Pupue\crash.log` | Local panic records can include paths, timestamps and stack symbols. Support bundles omit the file and its contents. |
 | `%LOCALAPPDATA%\Pupue\restore-points\` | Optional local restore-point sets. |
-| `%LOCALAPPDATA%\Pupue\support\pupue-support-*\` | User-created support bundle; sanitized copies only. |
-| `%LOCALAPPDATA%\Programs\Pupue\` | Default program folder when installed with the MSI or `install.cmd`/`install.ps1`. Contains the exe, metadata, root docs and uninstall scripts. |
+| `%LOCALAPPDATA%\Pupue\support\pupue-support-*\` | A support folder created on request. Check the inventory and contents before sharing. |
+| `%LOCALAPPDATA%\Programs\Pupue\` | Default installation folder for the MSI and for `install.ps1`. The ZIP installer writes `.pupue-install.json` with the absolute installation path, a flag for directory creation and hashes of copied files. Keep this inventory local. |
 | Start Menu / optional Desktop and Startup shortcuts, Windows Installer registration, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pupue`, and optionally `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Pupue` when the tray Autostart toggle is enabled | Current-user shortcuts and the Settings → Apps entry written by the MSI, and by `install.ps1` (unless `-NoStartMenu`/`-NoRegistry` is used). |
 | `%LOCALAPPDATA%\Pupue\release-signing-key.hex` | Developer signing seed only, if the release builder stored one locally. **Users should never have this file; it is not part of a release.** |
 
-`--support-bundle` (also available from the tray menu) creates a folder containing doctor output, redacted config, latest session, recent reports, a `pupue.log` tail and sanitized tails of `flash.log` and `crash.log`. Review it before sharing; reports are aggregate diagnostics. No auth_key, board serial, or absolute user path is intentionally included.
+## Reviewing a support bundle
+
+Run `pupue.exe --support-bundle` or use the tray action to save a local folder. The export contains structured diagnostics in `doctor.json` and selected numeric or Boolean settings in `config.redacted.json`. When available, it includes measurements from the latest session and up to two recent structured reports. Exports retain diagnostic details such as timestamps, performance metrics and capture dimensions.
+
+The exporter skips raw logs and their tails, screenshots, free-form text reports, usernames, serial numbers, keys and private file paths. It builds new JSON objects from approved fields. Local data such as `crash.log`, `flash.log`, `pupue.log`, full profiles and raw reports can contain identifying details. Keep those originals private.
+
+Open `manifest.json` first. The `files` list names the files in the exported folder, including its manifest. The `skipped` list explains omissions such as unavailable data or unsupported formats. Review each included file before you choose what to share. Exporting does not transmit the folder.
+
+Silune stores scale, motion, transparency and background wave preferences in `silune-ui.json`. Moving or resizing the normal window saves its bounds and DPI in `silune-window.json` in the same data directory. Its local WebView2 browser profile lives in `SiluneWebView`. The app serves the editor, images and fonts from the executable. When opened from the tray, it communicates with the local session. The standalone `--silune` editor starts offline. Selecting «Подключение» followed by «Проверить подключение» opens a temporary connection for a one-time status check. The classic Control Center remains available through `--control-center`. The local `--aim-bench` command does not send HID commands. Preview images produced by `--aim-preview` may contain screen content. Keep those images private.
 
 ## Controlling data
 
-Use **Settings → Apps → Pupue** for the MSI (or ZIP install), or `uninstall.cmd`/`uninstall.ps1` in the portable ZIP install folder, to remove program files, shortcuts and the uninstall entry; add `-RemoveData` to the ZIP uninstaller to also delete `%LOCALAPPDATA%\Pupue` (the MSI leaves data for manual deletion). Deleting that data folder by hand removes all local profile, report, log and marker data. Use `--config PATH` to keep a specific profile elsewhere. Reports/logs are never uploaded automatically.
+Use **Settings → Apps → Pupue** to remove an MSI installation. MSI removal keeps the user data directory. For a script installation, use `uninstall.cmd` or `uninstall.ps1` in the installed folder. Version 4.1.1 checks the inventory and hashes before removing recorded files. A missing or invalid inventory prevents removal. If an older installation has no inventory, use a new installation directory to preserve it. Avoid running older uninstall scripts in a shared folder.
+
+The ZIP uninstaller keeps data by default. Passing `-RemoveData` also clears the following entries from the standard `%LOCALAPPDATA%\Pupue` directory.
+
+- `config.json`, `config.json.bak`, `config.json.last-good` and `.config.json.profiles.json`.
+- Recognized revisions in `.config.json.history` and `.config.json.bak.history` whose contents still match their recorded hashes.
+- `pupue.log`, `pupue.log.1`, `pupue.log.2`, `flash.log` and `crash.log`.
+
+Firmware backups, signing material, exported bundles, reports, onboarding markers, custom log names and unrelated files remain. The reset does not follow directory links or traverse an arbitrary `PUPUE_DATA_DIR`. Check the remaining files individually before removing any local copies.
 
 ## Network
 

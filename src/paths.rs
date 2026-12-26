@@ -226,19 +226,15 @@ pub fn update_profile_field(
     config::update_profile_field(&path, key, value)
 }
 
-/// Writable log path. An absolute setting wins; otherwise try the app folder
-/// and fall back to the per-user data directory (never an ephemeral bundle).
+/// Writable log path. An absolute setting wins; relative names always live in
+/// the per-user data directory so MSI upgrades/uninstalls cannot delete logs
+/// and privacy documentation matches reality. Never use an ephemeral bundle.
 pub fn log_path(name: &str) -> PathBuf {
     let path = Path::new(name);
     if path.is_absolute() {
         return path.to_path_buf();
     }
-    let target = app_dir().join(name);
-    if writable(&target) {
-        target
-    } else {
-        app_data_dir().join(name)
-    }
+    app_data_dir().join(name)
 }
 
 /// Resolve a path-looking config value (absolute stays absolute).
@@ -291,5 +287,12 @@ mod tests {
             path.parent().unwrap(),
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         );
+    }
+
+    #[test]
+    fn relative_logs_live_in_user_data_directory() {
+        assert_eq!(log_path("pupue.log"), app_data_dir().join("pupue.log"));
+        let absolute = PathBuf::from("C:\\logs\\custom.log");
+        assert_eq!(log_path("C:\\logs\\custom.log"), absolute);
     }
 }

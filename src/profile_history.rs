@@ -25,8 +25,10 @@ pub const PRIVATE_KEYS: [&str; 3] = ["auth_key", "hid_serial", "log_file"];
 
 // `(\d{8}T\d{12}Z)-([0-9a-f]{64})\.json` — Python's `%Y%m%dT%H%M%S%fZ` stamp
 // uses exactly six fractional digits (microseconds) and a lowercase sha256.
+// Early Rust builds inserted a decimal point before the fractional digits.
 static REVISION_NAME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(\d{8}T\d{12}Z)-([0-9a-f]{64})\.json$").expect("static revision regex")
+    Regex::new(r"^([0-9]{8}T[0-9]{6}\.?[0-9]{6}Z)-([0-9a-f]{64})\.json$")
+        .expect("static revision regex")
 });
 
 /// One archived profile revision. `id` is the file stem; `saved_at` is UTC.
@@ -212,6 +214,9 @@ fn parse_stamp(stamp: &str) -> Option<DateTime<Utc>> {
 /// Archived revisions of the profile, newest first. Broken names are ignored.
 pub fn revisions(path: &Path) -> Vec<Revision> {
     let directory = folder(path);
+    if crate::safeio::has_reparse_component(&directory) {
+        return Vec::new();
+    }
     let Ok(entries) = fs::read_dir(&directory) else {
         return Vec::new();
     };
@@ -231,7 +236,7 @@ pub fn revisions(path: &Path) -> Vec<Revision> {
         if kind.is_symlink() || !kind.is_file() {
             continue;
         }
-        let Some(saved_at) = parse_stamp(&captures[1]) else {
+        let Some(saved_at) = parse_stamp(&captures[1].replace('.', "")) else {
             continue;
         };
         let Some(id) = name.strip_suffix(".json") else {
@@ -243,7 +248,7 @@ pub fn revisions(path: &Path) -> Vec<Revision> {
             digest: captures[2].to_string(),
         });
     }
-    records.sort_by(|a, b| b.id.cmp(&a.id));
+    records.sort_by(|a, b| b.saved_at.cmp(&a.saved_at).then_with(|| b.id.cmp(&a.id)));
     records
 }
 
@@ -270,6 +275,11 @@ pub fn archive(path: &Path, content: &[u8]) -> Result<(), ConfigError> {
 pub fn archive_with_limit(path: &Path, content: &[u8], limit: usize) -> Result<(), ConfigError> {
     let _ = validated(content)?;
     let directory = folder(path);
+    if crate::safeio::has_reparse_component(&directory) {
+        return Err(ConfigError::Invalid(
+            "Invalid profile history directory.".into(),
+        ));
+    }
     fs::create_dir_all(&directory)?;
     let existing = revisions(path);
     let digest = hex::encode(Sha256::digest(content));
@@ -279,13 +289,17 @@ pub fn archive_with_limit(path: &Path, content: &[u8], limit: usize) -> Result<(
     {
         return Ok(());
     }
-    let stamp = Utc::now().format("%Y%m%dT%H%M%S%.6fZ").to_string();
+    let stamp = Utc::now().format("%Y%m%dT%H%M%S%6fZ").to_string();
     let filename = directory.join(format!("{stamp}-{digest}.json"));
     config::replace_file(&filename, content)?;
     // Keep `limit - 1` of the newest existing files, plus the one just written.
     let keep_existing = limit.saturating_sub(1);
     for old in existing.iter().skip(keep_existing) {
-        let _ = fs::remove_file(directory.join(format!("{}.json", old.id)));
+        // A filename alone does not establish ownership. Leave unrelated or
+        // damaged documents intact when rotating older history entries.
+        if selected(path, &old.id).is_ok() {
+            let _ = fs::remove_file(directory.join(format!("{}.json", old.id)));
+        }
     }
     Ok(())
 }
@@ -306,10 +320,7 @@ pub fn selected(
         ));
     };
     let file = folder(path).join(&name);
-    if fs::symlink_metadata(&file)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
-    {
+    if crate::safeio::has_reparse_component(&file) {
         return Err(ConfigError::Invalid(
             "The revision is outside the profile history.".to_string(),
         ));
@@ -409,6 +420,50 @@ mod tests {
             found[0].saved_at.to_rfc3339(),
             "2024-01-02T01:02:03.000001+00:00"
         );
+    }
+
+    #[test]
+    fn archive_reads_both_stamp_formats_and_rotates_new_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("config.json");
+        let folder = folder(&profile);
+        fs::create_dir_all(&folder).unwrap();
+        let raw = b"{}";
+        let digest = hex::encode(Sha256::digest(raw));
+        for stamp in ["20240101T010203000001Z", "20240101T010203.000002Z"] {
+            fs::write(folder.join(format!("{stamp}-{digest}.json")), raw).unwrap();
+        }
+        let old = revisions(&profile);
+        assert_eq!(old.len(), 2);
+        assert!(old[0].saved_at > old[1].saved_at);
+        assert_eq!(selected(&profile, &old[0].id).unwrap().0, raw);
+        for i in 0..=HISTORY_LIMIT {
+            let content = serde_json::to_vec(&json!({"zone": i + 1})).unwrap();
+            archive(&profile, &content).unwrap();
+        }
+        let found = revisions(&profile);
+        assert_eq!(found.len(), HISTORY_LIMIT);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), HISTORY_LIMIT);
+        assert!(found.iter().all(|r| !r.id.contains('.')));
+        assert_eq!(
+            selected(&profile, &found[0].id).unwrap().1["zone"],
+            HISTORY_LIMIT + 1
+        );
+    }
+
+    #[test]
+    fn rotation_ignores_forged_and_unrelated_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("config.json");
+        let folder = folder(&profile);
+        fs::create_dir_all(&folder).unwrap();
+        let forged = folder.join(format!("20240102T010203.000001Z-{}.json", "a".repeat(64)));
+        let other = folder.join("notes.txt");
+        fs::write(&forged, b"{}").unwrap();
+        fs::write(&other, b"test").unwrap();
+        archive_with_limit(&profile, b"{}", 1).unwrap();
+        assert_eq!(fs::read(forged).unwrap(), b"{}");
+        assert_eq!(fs::read(other).unwrap(), b"test");
     }
 
     #[test]

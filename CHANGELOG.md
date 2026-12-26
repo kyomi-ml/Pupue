@@ -2,6 +2,71 @@
 
 All notable changes to Pupue are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
+## [5.0.0] - 2026-12-26
+
+Silune is the new Windows editor. This release includes the work from the 4.1.x and 4.2 development builds below. The previous public version was 4.0.0.
+
+- Left-click the tray icon for eight sections, searchable settings and an editable draft. A standalone window supports one-time USB status checks without starting a session.
+- Select 90%, 100% or 110% under Settings. Choose reduced motion, reduced transparency or an independent pause for the background.
+- Windows packages carry the release inventory, license notices and upgrade checks. See [release notes](RELEASE_NOTES.md) and [verification](docs/engineering/QA-5.0.0.md).
+
+### Changes developed in 4.2.0
+
+### Changed
+- Silune remembers normal window placement, fits it to the current work area and falls back to the primary display when the saved monitor is missing. In Settings, “Остановить фоновую волну” pauses the background independently.
+- Navigation uses an interruptible indicator, a brief transition on the section title and a cached background. The frame, navigation, overview and capture view follow the compact and reference layouts.
+- Pause requests bypass the profile worker. The session checks connection changes, rejects outdated activation requests, checks for pause again after connection and writes reports on a separate worker. A failed STOP stays visible after disconnect.
+
+### Changes developed in 4.1.1
+
+### Added
+- Open Silune with a left click on the tray icon or the Silune menu entry. Right-click for quick actions. The new editor uses WebView2. Run `pupue.exe --silune` for offline profile editing without a board. The original Win32 editor remains available through `--control-center`.
+- The 888 × 576 default window, 385 × 240 compact view and eight-entry tray menu share the same session. Window preferences persist separately. The offline editor supports draft history, conflict resolution, presets, session diagnostics and a support archive preview.
+- The script installer records the installation directory, its creation status and the hash of each copied file. If an older installation lacks an inventory, choose a new directory to preserve the original.
+
+### Changed
+- The support bundle now exports selected settings and structured measurements. Check `manifest.json` for the file list and reasons for omissions. Logs, screenshots, text reports and usernames stay out of the bundle.
+- New profiles start with a v5 seal. Existing valid profiles remain readable.
+- The ZIP uninstaller preserves modified files, unrelated data and pre-existing directories. `-RemoveData` resets the standard profile, its recovery copies, presets, verified revisions and standard logs. Firmware backups, reports and signing material remain.
+
+### Fixed
+- Commands that require the controller now reject `--dry-run` and `--safe-mode` before opening the device.
+
+## [4.1.0] - 2026-12-25
+
+Experimental `feature/unibot-aim-assist` release. GPL-3.0-or-later; original Pupue 4.0.0 remains MIT.
+
+### Added
+- Unibot-style aim assist (`src/aim.rs`, `src/aim_runtime.rs`): OpenCV-compatible HSV, dilation ×5, 8-connected blobs, FOV-first nearest target, smoothing/speed/aim height, fractional remainder, recoil `move`/`offset`, seeked capture geometry. Upstream Unibot — Copyright (C) 2026 vike256, GPL-3.0-or-later; see `NOTICE-UNIBOT.md`.
+- Firmware v8: `CMD_AIM_MOVE 0x0F` (int16 LE dx,dy), `CAP_AIM_MOVE (1<<7)`; per-command ±512 clamp, shared pending/flush path, 400/s command cap with 16-bit counter. The colour trigger and button arbitration are unchanged.
+- Host does not accept v7 boards when aim **or** recoil is enabled; both require firmware v8 + `CAP_AIM_MOVE`. Aim and recoil are independent tray toggles (`A`/`J`); `F2` temporarily disables both. Recoil-only on v8 works and is rejected on v7 at startup.
+- Native Win32 **Control Center** (`N` / `--control-center`): 36 trigger/aim fields, board/firmware/capability status, validation warnings, save through v5 seal and immediate runtime refresh. `--aim-bench [--seconds N] [--json]` measures capture+detection; `--aim-preview PATH.bmp` writes a two-panel FOV/box + HSV-mask BMP. Tray `B` saves the preview under reports and opens it.
+- New tray menu: Aim/Recoil toggles with check marks, Aim preview, Reconnect (`C`), Control Center (`N`), state check marks for Pause/Trigger, aim/F2 state in the status line. Onboarding v2 (marker `onboarding-v2`).
+- **Seal v5**: HMAC-SHA256 over all 86 `config::DEFAULTS` keys (including every `aim_*`, `capture_fps`, safety fields). Old v2/v3/v4 seals and the legacy digest still verify; valid v4 profiles upgrade to v5 on save. `Config::save` remembers `seal_ok` and refuses to re-seal an invalid profile. `--seal-config` is the explicit repair; recovery accepts v5 candidates.
+- Live reload of a valid `config.json` while the tray runs (safe settings; `dry_run`, `hid_*`, `auth_key`, `expected_build`, `board_trigger` still require a restart). Single-writer guard: profile-mutating CLI commands return exit 3 while an instance holds the controller mutex.
+- Aim observability: `report_snapshot` now uses real `frame_health`/quality counters and adds an `aim` block (frames/targets/moves/saturated/enabled/motion_armed/has_target/last_error); `PUPUE_CAPTURE` includes aim counters too.
+- New/modified aim config validation: HSV arrays or `H,S,V` strings are normalised/clamped with warnings; unknown aim hotkeys and inverted HSV ranges produce warnings.
+
+### Changed
+- Aim target selection is FOV-first: the nearest contour outside the aim FOV no longer suppresses a valid target inside it (deliberate deviation from Unibot, documented in `AIMBOT.md`).
+- FOV centre now derives from the actual captured frame size after display clipping; invalid negative recoil offsets are clamped; host clamps `CMD_AIM_MOVE` to ±512 and counts saturated ticks; whole counts above the cap are not queued.
+- Recoil/aim runtime is rebuilt on settings changes; aim capture is reopened after display change/resume; remainder is cleared on lost target/inactivity and F2-off.
+- Pause is fail-closed: up to 3 STOP confirmations, otherwise the HID handle is closed, reconnection is unarmed; paused reconnect verifies STOP before arm is restored. `startup_failed` retries every 2 s with rate-limited logs; tray `R` now saves a report instead of retrying; `C` reconnects.
+- Release: final Ed25519 manifest **schema 2** covers exe, exe.sha256, SBOM, MSI, MSI.sha256, ZIP and ZIP.sha256; two-stage signing (payload manifest inside containers + final manifest next to dist). `.msi.sha256` is recomputed after Authenticode. `install.ps1` requires sidecar+manifest, verifies hashes and calls `--check-update`; a missing sidecar is now an error instead of a warning. Version is read from `Cargo.toml` (4.1.0).
+- GPL/MIT notice files (`LICENSE-MIT-PUPUE.txt`, `LICENSE-UNIBOT-GPL-3.0.txt`, `NOTICE-UNIBOT.md`) are included in MSI, ZIP and `install.ps1`; `CONTRIBUTING.md` now states outbound GPL-3.0-or-later. CI runs on all branches; release runs fmt+clippy. USB Host Shield 2.0 remains flagged GPL-2.0 `Open legal review` (not resolved).
+- Relative log names always resolve under `%LOCALAPPDATA%\Pupue` (absolute `log_file` still wins), matching privacy docs and surviving uninstall/update.
+
+### Fixed
+- Invalid sealed profile could be silently re-sealed by `--enable-aim` or an ordinary save; a manually edited `aim_enabled` was accepted. v5 and `seal_ok` close both paths.
+- Recoil bypassed the firmware v8 gate and F2; aim capture became stale after display/resume; negative recoil offset drifted; high aim speeds silently lost counts to the firmware clamp; capture health/quality reports contained hard-coded zeroes.
+- The tray menu had no aim/state visibility and CLI settings could be overwritten by a running instance; second-run and startup-failure feedback was missing.
+- Signed MSI hashing order (sidecar stale after Authenticode) and unsigned MSI/ZIP manifest gap.
+- Long modal UI blocks (Control Center, tray menu, update check, support bundle) were misread as a board failure: stale STATS age triggered `board status timeout`, and after the firmware's 3 s host-silence failsafe the trigger was disarmed. `Runner` now grants a STATS freshness grace around local loop gaps (without hiding real misses), and the watchdog sends an authenticated `CMD_NOISE` keepalive every ~1 s while a modal UI blocks the owner thread. Verified by a temporary debug simulation of a 5 s block on a live v8 board: no reconnect, `host_timeouts` unchanged, armed trigger survived; the hook was removed.
+
+### Known limitations
+- Firmware 8 was flashed on 2026-12-26 (`flash.log`: result ok, COM11) and read-only `--board-status` confirmed firmware 8/build 26969 and `CAP_AIM_MOVE`; real aim/recoil/F2/STOP-veto and soak were not run. Control Center live UI test is Win32 automation, not physical clicks. Authenticode was not tested with a real certificate. See `docs/engineering/QA-4.1.0.md`.
+- Control Center is not a full graph/dashboard editor; it does not force dark theme. A true one-pass capture pipeline, target hysteresis and richer SBOM remain future work.
+
 ## [4.0.0] - 2026-12-23
 
 ### Added

@@ -60,6 +60,8 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -73,6 +75,14 @@ jobs:
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        shell: pwsh
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        shell: pwsh
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Install PlatformIO
         shell: pwsh
@@ -111,24 +121,31 @@ jobs:
           PUPUE_WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
         run: .\scripts\sign_pe.ps1 -Path .\target\release\pupue.exe
 
-      - name: Package signed release manifest
+      - name: Prepare release payload and payload-stage manifest
         shell: pwsh
         env:
           PUPUE_RELEASE_SIGNING_KEY: ${{ secrets.PUPUE_RELEASE_SIGNING_KEY }}
         run: node scripts/package_release.mjs
 
-      - name: Verify release metadata matches the tag
+      - name: Verify prepared metadata matches the tag
         shell: pwsh
         run: |
           $version = $env:RELEASE_TAG.Substring(1)
           $manifest = Get-Content -LiteralPath .\dist\pupue.release.json -Raw | ConvertFrom-Json
           $sbom = Get-Content -LiteralPath .\dist\pupue.sbom.json -Raw | ConvertFrom-Json
-          if ($manifest.version -ne $version) { throw "pupue.release.json version '$($manifest.version)' does not match tag version '$version'; update scripts/package_release.mjs." }
-          if ($sbom.metadata.component.version -ne $version) { throw "pupue.sbom.json version '$($sbom.metadata.component.version)' does not match tag version '$version'; update scripts/package_release.mjs." }
+          if ([int]$manifest.schema_version -ne 2) { throw "pupue.release.json schema_version is '$($manifest.schema_version)', expected 2." }
+          if ($manifest.version -ne $version) { throw "pupue.release.json version '$($manifest.version)' does not match tag version '$version'; package_release.mjs reads Cargo.toml, so check that version." }
+          if ($sbom.metadata.component.version -ne $version) { throw "pupue.sbom.json version '$($sbom.metadata.component.version)' does not match tag version '$version'." }
           $manifestExe = [string]$manifest.files.'pupue.exe'
           $actualExe = (Get-FileHash -LiteralPath .\dist\pupue.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($manifestExe -ne $actualExe) { throw 'pupue.release.json exe hash does not match dist/pupue.exe.' }
-          Write-Host "Release metadata: version $version, exe hash $actualExe"
+          $manifestSidecar = [string]$manifest.files.'pupue.exe.sha256'
+          $actualSidecar = (Get-FileHash -LiteralPath .\dist\pupue.exe.sha256 -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($manifestSidecar -ne $actualSidecar) { throw 'pupue.release.json exe sidecar hash does not match dist/pupue.exe.sha256.' }
+          $manifestSbom = [string]$manifest.files.'pupue.sbom.json'
+          $actualSbom = (Get-FileHash -LiteralPath .\dist\pupue.sbom.json -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($manifestSbom -ne $actualSbom) { throw 'pupue.release.json SBOM hash does not match dist/pupue.sbom.json.' }
+          Write-Host "Prepared payload: version $version, exe hash $actualExe, sidecar+SBOM covered"
 
       - name: Build MSI installer
         shell: pwsh
@@ -149,9 +166,26 @@ jobs:
           if ($msi.Count -ne 1) { throw 'Expected exactly one built MSI.' }
           .\scripts\sign_pe.ps1 -Path $msi[0].FullName
 
+      - name: Recompute MSI checksum after Authenticode signing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = @(Get-ChildItem -Path .\dist\pupue-*-windows-x64.msi)
+          if ($msi.Count -ne 1) { throw 'Expected exactly one built MSI.' }
+          # sign_pe.ps1 changes the MSI bytes when a certificate is configured (and
+          # is a no-op without one, so the sidecar is refreshed in both cases).
+          & .\scripts\write_sha256.ps1 -Path $msi[0].FullName
+          if (-not (Test-Path -LiteralPath ($msi[0].FullName + '.sha256') -PathType Leaf)) { throw 'MSI .sha256 was not written after signing.' }
+
       - name: Package portable release archive
         shell: pwsh
         run: pwsh -NoProfile -File scripts/package_portable.ps1
+
+      - name: Finalize signed release manifest (exe, MSI, ZIP, SBOM)
+        shell: pwsh
+        env:
+          PUPUE_RELEASE_SIGNING_KEY: ${{ secrets.PUPUE_RELEASE_SIGNING_KEY }}
+        run: node scripts/finalize_release.mjs
 
       - name: Verify packaged release
         shell: pwsh
@@ -187,7 +221,7 @@ jobs:
           $zip = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
           try {
             $entries = @($zip.Entries.FullName)
-            foreach ($name in @('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json', 'THIRD_PARTY_NOTICES.md', 'LICENSE', 'install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd')) {
+            foreach ($name in @('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md', 'install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd')) {
               if ($entries -notcontains $name) { throw "Portable archive is missing $name" }
             }
           } finally { $zip.Dispose() }
@@ -201,6 +235,24 @@ jobs:
           $expectedMsi = ((Get-Content -LiteralPath $msiHashFile -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
           $actualMsi = (Get-FileHash -LiteralPath $msi.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($expectedMsi -ne $actualMsi) { throw 'MSI .sha256 does not match the MSI.' }
+
+          $manifest = Get-Content -LiteralPath .\dist\pupue.release.json -Raw | ConvertFrom-Json
+          if ([int]$manifest.schema_version -ne 2) { throw "Final manifest schema_version is '$($manifest.schema_version)', expected 2." }
+          if ($manifest.version -ne $env:RELEASE_TAG.Substring(1)) { throw "Final manifest version '$($manifest.version)' does not match the tag version '$($env:RELEASE_TAG.Substring(1))'." }
+          $expectedCovered = @('pupue.exe', 'pupue.exe.sha256', 'pupue.sbom.json', $msi.Name, $msi.Name + '.sha256', $archive.Name, $archive.Name + '.sha256')
+          $covered = @($manifest.files.PSObject.Properties | ForEach-Object { $_.Name })
+          foreach ($name in $expectedCovered) {
+            if ($covered -notcontains $name) { throw "Final manifest does not cover $name." }
+          }
+          $distPath = (Resolve-Path -LiteralPath '.\dist').Path
+          foreach ($property in $manifest.files.PSObject.Properties) {
+            $artifactPath = Join-Path $distPath $property.Name
+            if (-not (Test-Path -LiteralPath $artifactPath -PathType Leaf)) { throw "Final manifest lists missing artifact $($property.Name)." }
+            $actual = (Get-FileHash -LiteralPath $artifactPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne ([string]$property.Value).ToLowerInvariant()) { throw "Final manifest hash mismatch for $($property.Name)." }
+          }
+          Write-Host "Final manifest covers: $($expectedCovered -join ', ')"
+
           $msiSignature = Get-AuthenticodeSignature -FilePath $msi.FullName
           if ($env:PUPUE_SIGNED -eq '1' -and $msiSignature.Status -ne 'Valid') { throw "Expected a valid Authenticode signature for MSI, got $($msiSignature.Status)." }
           Write-Host "MSI: $($msi.Name) ($actualMsi), Authenticode=$($msiSignature.Status)"
@@ -221,14 +273,51 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $msi = @(Get-ChildItem -Path .\dist\pupue-*-windows-x64.msi)
           & .\scripts\test_msi.ps1 -MsiPath $msi[0].FullName
+          & .\scripts\test_msi_upgrade.ps1 -MsiPath $msi[0].FullName
+
+      - name: Smoke test portable install from ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archives = @(Get-ChildItem -Path .\dist\pupue-*-windows-x64.zip)
+          if ($archives.Count -ne 1) { throw 'Expected exactly one portable archive.' }
+          $root = Join-Path $env:RUNNER_TEMP 'pupue-portable-smoke'
+          $installDir = Join-Path $env:RUNNER_TEMP 'pupue-portable-install'
+          $checkOut = Join-Path $env:RUNNER_TEMP 'pupue-portable-check.out'
+          $checkErr = Join-Path $env:RUNNER_TEMP 'pupue-portable-check.err'
+          $env:PUPUE_DATA_DIR = Join-Path $env:RUNNER_TEMP 'pupue-portable-smoke-data'
+          foreach ($path in @($root, $installDir, $env:PUPUE_DATA_DIR)) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
+          try {
+            Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $root -Force
+            $exe = (Resolve-Path -LiteralPath (Join-Path $root 'pupue.exe')).Path
+            # The ZIP embeds the signed payload-stage manifest (a container cannot hash itself).
+            $p = Start-Process -FilePath $exe -ArgumentList @('--check-update', $root) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $checkOut -RedirectStandardError $checkErr
+            if (Test-Path -LiteralPath $checkOut) { Get-Content -LiteralPath $checkOut }
+            if ((Test-Path -LiteralPath $checkErr) -and (Get-Item -LiteralPath $checkErr).Length -gt 0) { Get-Content -LiteralPath $checkErr }
+            if ($p.ExitCode -ne 0) { throw "Portable payload manifest check failed with exit code $($p.ExitCode)." }
+            & (Join-Path $root 'install.ps1') -SourceDir $root -InstallDir $installDir -NoStartMenu -NoRegistry -NoLaunch
+            if ($LASTEXITCODE -ne 0) { throw "Portable install.ps1 failed with exit code $LASTEXITCODE." }
+            foreach ($name in @('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md')) {
+              if (-not (Test-Path -LiteralPath (Join-Path $installDir $name) -PathType Leaf)) { throw "Portable install is missing $name" }
+            }
+            Write-Host 'Portable install smoke: manifest check, install and GPL payload OK.'
+          } finally {
+            foreach ($path in @($root, $installDir, $env:PUPUE_DATA_DIR)) { if ($path -and (Test-Path -LiteralPath $path)) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue } }
+            Remove-Item -LiteralPath $checkOut, $checkErr -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/pupue.exe
+            dist/pupue.exe.sha256
+            dist/pupue.release.json
+            dist/pupue.sbom.json
             dist/pupue-*-windows-x64.msi
+            dist/pupue-*-windows-x64.msi.sha256
             dist/pupue-*-windows-x64.zip
+            dist/pupue-*-windows-x64.zip.sha256
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
@@ -243,5 +332,7 @@ jobs:
             dist/pupue-*-windows-x64.zip.sha256
             dist/pupue-*-windows-x64.msi
             dist/pupue-*-windows-x64.msi.sha256
-          body_path: CHANGELOG.md
+            assets/screenshots/silune.mp4
+          body_path: RELEASE_NOTES.md
+          name: Silune · Pupue ${{ github.ref_name }}
           fail_on_unmatched_files: true

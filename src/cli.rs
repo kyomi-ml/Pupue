@@ -45,6 +45,12 @@ pub const ACTION_ARGS: &[&str] = &[
     "licenses",
     "seal_config",
     "protect_profile",
+    "enable_aim",
+    "disable_aim",
+    "aim_bench",
+    "aim_preview",
+    "control_center",
+    "silune",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -62,6 +68,7 @@ pub enum MouseBenchMode {
     allow_external_subcommands = false,
     disable_help_subcommand = true,
     group = ArgGroup::new("action").multiple(false).args(ACTION_ARGS),
+    group = ArgGroup::new("json_report").args(["doctor", "aim_bench"]),
 )]
 pub struct Cli {
     /// Use a specific configuration file.
@@ -120,8 +127,8 @@ pub struct Cli {
     #[arg(long, requires = "selftest")]
     pub deep: bool,
 
-    /// Print machine-readable JSON (currently for --doctor).
-    #[arg(long, requires = "doctor")]
+    /// Print machine-readable JSON (for --doctor and --aim-bench).
+    #[arg(long, requires = "json_report")]
     pub json: bool,
 
     /// Create a sanitized support bundle directory (no keys or absolute paths).
@@ -236,6 +243,30 @@ pub struct Cli {
     #[arg(long)]
     pub protect_profile: bool,
 
+    /// Enable the Unibot-style aim assist and reseal the profile.
+    #[arg(long)]
+    pub enable_aim: bool,
+
+    /// Disable the Unibot-style aim assist and reseal the profile.
+    #[arg(long)]
+    pub disable_aim: bool,
+
+    /// Benchmark the aim detector on the current screen without touching the board.
+    #[arg(long)]
+    pub aim_bench: bool,
+
+    /// Save a side-by-side BMP of the aim FOV and its HSV mask.
+    #[arg(long, value_name = "BMP")]
+    pub aim_preview: Option<PathBuf>,
+
+    /// Open the native settings window (requires that no Pupue instance is running).
+    #[arg(long)]
+    pub control_center: bool,
+
+    /// Open the Silune desktop editor offline, without connecting to a board.
+    #[arg(long)]
+    pub silune: bool,
+
     /// Direct input number from --list-mice.
     #[arg(long, value_name = "DEVICE")]
     pub mouse_device: Option<i32>,
@@ -259,10 +290,43 @@ fn parse_seconds(value: &str) -> Result<f64, String> {
     Ok(duration)
 }
 
+impl Cli {
+    /// Controller access must be classified before dispatching any action.
+    pub fn requires_board(&self) -> bool {
+        self.board_status
+            || self.hardware_lab
+            || self.mouse_check
+            || self.mouse_test
+            || matches!(self.mouse_bench, Some(MouseBenchMode::Board))
+            || self.register_board
+            || self.record_board_health.is_some()
+            || self.flash
+            || self.rollback_firmware.is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn json_requires_one_supported_report() {
+        for report in ["--doctor", "--aim-bench"] {
+            let args = Cli::try_parse_from(["Pupue", report, "--json"]).unwrap();
+            assert!(args.json);
+        }
+        for args in [
+            vec!["--json"],
+            vec!["--json", "--selftest"],
+            vec!["--json", "--doctor", "--aim-bench"],
+        ] {
+            assert!(
+                Cli::try_parse_from(std::iter::once("Pupue").chain(args.iter().copied())).is_err(),
+                "unexpected success for {args:?}"
+            );
+        }
+    }
 
     #[test]
     fn accepts_the_documented_examples() {
@@ -283,6 +347,11 @@ mod tests {
             ],
             vec!["Pupue", "--licenses"],
             vec!["Pupue", "--check-release"],
+            vec!["Pupue", "--enable-aim"],
+            vec!["Pupue", "--disable-aim"],
+            vec!["Pupue", "--aim-bench", "--seconds", "1"],
+            vec!["Pupue", "--aim-preview", r"C:\temp\aim.bmp"],
+            vec!["Pupue", "--control-center"],
             vec!["Pupue", "--board-status"],
             vec!["Pupue", "--config", r"C:\path\to\config.json"],
         ] {

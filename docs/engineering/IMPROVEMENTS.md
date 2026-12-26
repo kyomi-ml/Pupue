@@ -1,3 +1,24 @@
+## Статус реализации — 4.1.0 (2026-12-25/26)
+
+Программа улучшений из аудита 4.1.0 реализована в ветке `feature/unibot-aim-assist` (см. `CHANGELOG.md`, `STATUS.md`, `QA-4.1.0.md`). Ниже — краткое соответствие; полный старый аудит/статус 4.0.0 оставлены как история.
+
+| Направление | Реализовано | Доказательство |
+| --- | --- | --- |
+| Печать профиля | v5 покрывает все 86 DEFAULTS (aim/safety/capture); old v2-v4 valid; `seal_ok`, save отказывает invalid, `--seal-config` repair; `--enable-aim` не лечит invalid | `src/integrity.rs`, `src/config.rs`, `tests/cli.rs`, `tests/release_manifest.rs`; manual tamper test |
+| Гонки CLI/трей | mutating CLI exit 3 при running instance; Control Center save; live reload safe subset; restart-only keys перечислены | `src/main.rs:another_instance_running`, `runner::maybe_reload_config`, live-reload smoke в QA |
+| Aim safety | v8/CAP гейт для aim+recoil, F2 — общий kill switch, recoil-only корректен, pause fail-closed, startup retry, R=report/C=reconnect | `runner.rs`, `aim_runtime.rs`, aim_runtime tests |
+| Aim числа/геометрия | ±512 clamp+счётчик насыщения (без integer carry), FOV-first, center от фактического кадра, negative recoil clamp, display reopen | `aim.rs`, `aim_runtime.rs`, тесты |
+| UX | Control Center (36 полей, status, validation, save через клон), onboarding v2, Aim/Recoil/Preview/Reconnect трей, галочки, aim/F2 status | `control_center.rs` (8 unit + live test), `tray.rs`, `terminal_panel.rs` |
+| Aim Calibration | `--aim-bench` (p50/p95/p99), `--aim-preview BMP` (frame+FOV/bbox / HSV mask), tray B → reports + open | `aim_bench.rs`, `aim_runtime::save_preview`, QA-4.1.0 |
+| Наблюдаемость | report_snapshot реальные frame_health/quality + `aim`; PUPUE_CAPTURE содержит `aim`; health test | `runner.rs`, `capture_report_json` |
+| Release/поставка | schema 2 manifest на 7 файлов, MSI rehash после Authenticode, обязательный install sidecar/manifest, GPL notice files, CI all branches + fmt/clippy release, version 4.1.0 | scripts/workflows, `tests/release_manifest.rs`; QA smoke |
+| Docs/QA | README RU/EN, CHANGELOG, AIMBOT, ARCHITECTURE, STATUS, SECURITY, RELEASE-SECURITY, SUPPORT, PERFORMANCE, PRIVACY; QA-4.1.0 с hardware matrix | current docs |
+| Осознанно не сделано | true single-capture/zero-alloc pipeline; tracking/hysteresis/multi-range HSV; full GUI/graphs; Authenticode с реальным сертификатом; hardware v8 flash/aim/soak; USB Host Shield GPL-2.0-only legal review | `STATUS.md`, `QA-4.1.0.md` |
+
+Особо: старые находки F-01..F-08/A-01..A-07 уже были закрыты в 4.0.0 или остаются вне объёма. В 4.1.0 новые находки аудита закрыты: seal не покрывал aim; save/`--enable-aim` self-heal; recoil bypass; capture не переоткрывался; FOV считался от запрошенного размера; hard-coded health zeros; signed MSI hash order; manifest не покрывал MSI/ZIP; GPL notices не были в поставке. Открытым остаётся USB Host Shield GPL-2.0-only compatibility (legal review), реальное железо и long-term perf/aim enhancements.
+
+---
+
 # Pupue — аудит и приоритизированные варианты улучшения
 
 > Полный текст независимого аудита ниже относится к baseline-коммиту `cdf793e` (Pupue 3.1.11 на Python/C++). Сначала — краткий статус того, что уже изменено в Pupue 4.0.0, затем исходные находки с доказательствами и критериями приёмки. Статус проекта — в [STATUS.md](STATUS.md), архитектура — в [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -12,7 +33,7 @@
 | F-08 unpin оставляет trusted bit | **Исправлено** | `learnedMask` отделён от pin; `setPinnedLen(0)` снимает pin-only trust и обнуляет голоса старой длины. |
 | A-01 nonce commit до PONG | **Исправлено** | `Codec::ping_packet` не меняет nonce; `handshake_timeout` коммитит его только после всех проверок PONG; регрессионный тест. |
 | A-03 pause в STATS | **Исправлено** | `pause_pct: Option<u8>` из байта 35, сериализуется в JSON статистики. |
-| F-07 clean checkout / source CLI | **Исправлено** | 226 герметичных Rust-теста; `--usb-info`/`--licenses` работают из source fallback; `scripts/stage_firmware_update.py` собирает проверенный bundle (5 ассетов, manifest SHA-256 `35edbc57…`) в `assets/firmware_update`; он вшит в единственный exe и распаковывается в AppData; `selftest --deep` → Firmware bundle OK. |
+| F-07 clean checkout / source CLI | **Исправлено** | 249 герметичных Rust-теста; `--usb-info`/`--licenses` работают из source fallback; `scripts/stage_firmware_update.py` собирает проверенный bundle (5 ассетов, manifest SHA-256 `35edbc57…`) в `assets/firmware_update`; он вшит в единственный exe и распаковывается в AppData; `selftest --deep` → Firmware bundle OK. |
 | A-05/A-07 и прочие | **Не исправлено** | Вне выбранного объёма; см. полный аудит ниже. |
 
 Выбранные пункты 1,3,4,5,9–14,16–20 реализованы: TTL-safe refresh; unpin trust; EEPROM v3; nonce-after-PONG; `FramePacer`/`CaptureMonitor` в рантайме; без аллокаций в hot path; waitable timer + QPC + p50/p95/p99; reconnect с ожиданием отпускания гейта; watchdog 2 с с CMD_TRIGGER_STOP; graceful shutdown по Ctrl/Break/close/logoff; redaction + native DACL + wipe; Ed25519-подпись манифеста и безопасный I/O; `--selftest --deep`, `--doctor --json`, `--support-bundle`, честный `BundleStatus` и блокировка `--flash`. Трей-режим заменил TUI.
@@ -23,7 +44,7 @@
 
 - **F-01, F-02, F-06** — исправлены в Rust-хосте: DPAPI-режим переживает fallback на `.bak`, PC-гейт перепроверяется после захвата, DPI awareness v2 включён.
 - **F-03, F-04, F-05, F-08, A-01, A-03** — исправлены в прошивке и клиенте: refresh ≤ TTL/2 с 20 мс floor, нижняя граница hold-интервала по worst-case lifecycle и счётчики принятых/отклонённых кликов, EEPROM v3 с pause%, снятие pin-trust при unpin, nonce только после PONG, pause% в STATS.
-- **F-07** — закрыт: 226 герметичных Rust-теста; `--usb-info`/`--licenses` работают из source fallback; `scripts/stage_firmware_update.py` собирает проверенный bundle (5 ассетов, manifest SHA-256 `35edbc57…`) в `assets/firmware_update`; он вшит в единственный exe и распаковывается в AppData; `selftest --deep` → Firmware bundle OK.
+- **F-07** — закрыт: 249 герметичных Rust-теста; `--usb-info`/`--licenses` работают из source fallback; `scripts/stage_firmware_update.py` собирает проверенный bundle (5 ассетов, manifest SHA-256 `35edbc57…`) в `assets/firmware_update`; он вшит в единственный exe и распаковывается в AppData; `selftest --deep` → Firmware bundle OK.
 - **A-02** — лог пишется в `%LOCALAPPDATA%\Pupue`, не в `_MEIPASS`; в release-сборке паника дописывает время и backtrace в `%LOCALAPPDATA%\Pupue\crash.log`.
 - **A-05, A-07 и прочие** — вне выбранного объёма; см. полный аудит ниже.
 
@@ -85,9 +106,9 @@ Baseline checks actually run on this machine:
 
 ### F-04 — Hold intervals below the click lifecycle are accepted but repeats are silently dropped (Medium / M)
 
-**Area:** timing / protocol/board contract. **Impact:** the UI/config allow `hold_click_interval_ms` from 0 to 60000 (`core/config.py:226`; editor help `core/ui/editor.py:82`). Client code rewrites a valid 0 to 150 ms (`core/simple.py:310`, truthiness `or 150`). Firmware clamps anything below 25 ms (`firmware/src/main.cpp:1572-1576`) and comments that the knob cannot lie, but a click takes delay + hold + cooldown: with defaults a click can occupy up to roughly 2 + 24 + 25 = 51 ms before the next can be accepted (configured bounds 3 + 25 + 25 = 53 ms). `triggerTick()` sets `trgNextAtMs = now + interval` before calling `requestClick()` (`:844-859`), and `requestClick()` silently returns when a click is pending/holding/in cooldown (`:814-828`). `rateAllows()` has already consumed its token (`:787-796`). Example: configuring 30 ms can yield a ~60 ms cadence with missing repeats; at 25 ms the request can miss while still holding/within cooldown.
+**Area:** timing / protocol/board contract. **Impact:** the UI/config allow `hold_click_interval_ms` from 0 to 60000 (`core/config.py:249`; editor help `core/ui/editor.py:82`). Client code rewrites a valid 0 to 150 ms (`core/simple.py:310`, truthiness `or 150`). Firmware clamps anything below 25 ms (`firmware/src/main.cpp:1572-1576`) and comments that the knob cannot lie, but a click takes delay + hold + cooldown: with defaults a click can occupy up to roughly 2 + 24 + 25 = 51 ms before the next can be accepted (configured bounds 3 + 25 + 25 = 53 ms). `triggerTick()` sets `trgNextAtMs = now + interval` before calling `requestClick()` (`:844-859`), and `requestClick()` silently returns when a click is pending/holding/in cooldown (`:814-828`). `rateAllows()` has already consumed its token (`:787-796`). Example: configuring 30 ms can yield a ~60 ms cadence with missing repeats; at 25 ms the request can miss while still holding/within cooldown.
 
-**Evidence:** `firmware/src/main.cpp:814-828, 844-859, 787-796, 1572-1576, 1628-1647`; client coercion `core/simple.py:310-311`; allowed range `core/config.py:226-227`; only `rateAllows` has a blocked counter, while `requestClick` drops are unaccounted (`trgBlocked` is not incremented there).
+**Evidence:** `firmware/src/main.cpp:814-828, 844-859, 787-796, 1572-1576, 1628-1647`; client coercion `core/simple.py:310-311`; allowed range `core/config.py:249-227`; only `rateAllows` has a blocked counter, while `requestClick` drops are unaccounted (`trgBlocked` is not incremented there).
 
 **Action:** have `requestClick` return whether it accepted and a next-free timestamp; advance the schedule only on acceptance or schedule at `max(desired, release+cooldown)`; count every refusal by reason in `trgBlocked`/diagnostics. Either validate/clamp the effective minimum in client and editor (with a visible warning) or implement an explicit phase-correct scheduler. Preserve the user's 0 value as a validation error rather than silently changing it to 150.
 
@@ -97,7 +118,7 @@ Baseline checks actually run on this machine:
 
 **Area:** config persistence / board contract. **Impact:** `click_pause_chance` is pushed live in `CMD_SET_GATE` (payload byte 9 -> `trgPausePct`, `firmware/src/main.cpp:1583-1584`), and stats report it at byte 35 (`:1288`). After `CMD_SAVE` (documented as persisting the current policy/timing at `firmware/src/main.cpp:34`; client `core/codec.py:422-424`), a reboot/`CMD_LOAD` restores timing, gate, hold mode, jitter, cap, TTL and pin length, but pause chance silently returns to 0. Note: current Python callers never invoke `save_policy`/`load_policy` (only definitions and tests exist), so today this is a latent contract defect; it becomes live as soon as persistence is wired or the Rust port implements it. If persistence is not intended, remove CMD_SAVE/CMD_LOAD from the supported contract instead. There is no room in the current 21-byte record: `buf[14]` is the high byte of TTL, and `applyPolicy()` never sets `trgPausePct` (`firmware/src/main.cpp:1113-1128`, `1150-1168`).
 
-**Evidence:** `savePolicyToEeprom()` at `:1150-1168` writes bytes 0-18 only; `applyPolicy()` at `:1113-1128`; `EE_VERSION` remains 2 at `:936-944`; tests `tests/firmware_safety.cpp:226-312` never set or assert pause on round-trip.
+**Evidence:** `savePolicyToEeprom()` at `:1150-1168` writes bytes 0-18 only; `applyPolicy()` at `:1113-1128`; `EE_VERSION` remains 2 at `:936-944`; tests `tests/firmware_safety.cpp:249-312` never set or assert pause on round-trip.
 
 **Action:** add a versioned field (bump `EE_VERSION`, keep v1/v2 readers) and a migration default of 0%; round-trip all `CMD_SET_GATE` fields. Also expose the persisted pause in stats parsing and diagnostics so the user can see that it survived.
 

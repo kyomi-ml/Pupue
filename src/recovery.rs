@@ -25,7 +25,9 @@ fn is_protected_valid(content: &[u8]) -> bool {
         return false;
     }
     match data.get(integrity::SEAL_FIELD).and_then(Value::as_str) {
-        Some(seal) if seal.starts_with("v3:") || seal.starts_with("v4:") => {
+        Some(seal)
+            if seal.starts_with("v3:") || seal.starts_with("v4:") || seal.starts_with("v5:") =>
+        {
             integrity::check(&data).0
         }
         _ => false,
@@ -282,4 +284,42 @@ pub fn inventory(profile: &Path, rollback: Option<&[String]>) -> i32 {
         serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into())
     );
     0
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::integrity;
+    use std::fs;
+
+    #[test]
+    fn protected_v5_profile_is_a_recovery_candidate() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        fs::write(&path, serde_json::to_vec(&config::defaults()).unwrap()).unwrap();
+        config::protect_profile(&path).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let data = config::decode_config(&bytes, false).unwrap();
+        let seal = data[integrity::SEAL_FIELD].as_str().unwrap();
+        assert!(
+            seal.starts_with("v5:"),
+            "protect_profile must seal v5: {seal}"
+        );
+        assert!(is_protected_valid(&bytes));
+        fs::write(format!("{}.bak", path.display()), &bytes).unwrap();
+        assert_eq!(candidate_content(&path), Some(bytes));
+    }
+
+    #[test]
+    fn protected_v4_profile_is_still_a_recovery_candidate() {
+        let mut data = config::defaults();
+        data.insert(
+            integrity::SEAL_FIELD.into(),
+            serde_json::json!(
+                "v4:cd36ca8d6fe5b205c717c955f05eeea3a0ef959bc08f7a1890841c1911df2a65"
+            ),
+        );
+        let bytes = config::encode_config(&data, true).unwrap();
+        assert!(is_protected_valid(&bytes));
+    }
 }

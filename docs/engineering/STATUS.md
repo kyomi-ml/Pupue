@@ -1,69 +1,13 @@
-# Состояние проекта Pupue 4.0.0
+# Состояние Pupue 5.0.0
 
-> ## Актуальное обновление — 22–23.12.2026
->
-> После первого релиза реализованы выбранные пункты 1, 3, 4, 5, 9–14, 16–20 (нумерация из списка идей в чате). Прежние строки матрицы про «компактный TUI», неподключённые pacing-модули и непроверяемую подпись **устарели** — актуальная картина ниже.
->
-> **Интерфейс:** интерактивный рантайм теперь **только системный трей** — иконка + контекстное меню + balloon-уведомления + tooltip; TUI не открывается. **Один билд:** `pupue.exe` — GUI-subsystem без консоли при обычном запуске (трей); с CLI-аргументами из терминала подключается к консоли родителя. Отдельный `pupue-tray.exe` удалён. Конфиг — `%LOCALAPPDATA%\Pupue\config.json`, дефолт вшит из `builds\config.json` (портируемая копия); firmware bundle вшит и распаковывается в AppData. Полный редактор настроек заменён `config.json` (открывается из меню); в меню есть пауза, триггер, смена гейта, отчёт, config.json, отчёты, flash.log, support bundle, прошивка, состояние, справка и выход. `--seconds N` — headless без трея/TUI.
->
-> **Реализовано в коде:**
-> - F-03: refresh ≤ TTL/2 (20 мс floor для TTL 50 мс) + firmware удерживает `trgWasPresent` через TTL-истечение; A-01: nonce коммитится только после валидного PONG.
-> - F-05: EEPROM **v3** с pause% (22-байтная запись, commit/CRC, миграция v1/v2, генерация); STATS byte 35 парсится как `pause_pct`. F-08: unpin снимает pin-trust и требует нового обучения; `learnedMask` отделён от `pinned`.
-> - **Иконка/тема:** `assets/app.ico` (из исходника `02-triggerbot.png`, 16–256 px) собрана в `assets/app.rc` и вшита `build.rs` (Win32 ICON + VERSIONINFO); трей грузит тот же ресурс 1. Контекстное меню тёмное через uxtheme `SetPreferredAppMode(ForceDark)`+`FlushMenuThemes`. Успешная сборка проверена: `VersionInfo` = Pupue 4.0.0.0, `ExtractIconEx` возвращает 1 иконку.
-> - **Ошибки прошивки:** время ожидания RESET увеличено до 90 с, уже открытый Caterina переиспользуется, при ошибке трей остаётся жив (можно повторить «Прошивка Leonardo…» или выбрать «Закрыть Pupue»), уведомления об ошибках локализованы для частых случаев; `flash.log` пишет шаги/ошибки. **Найденная причина ошибки «уведомление + закрытие»:** `scan_bootloaders()` считал исторические записи реестра Caterina (`VID_2341/PID_0036`) присутствующими и возвращал 2 старых COM-порта как два bootloader → «Multiple Leonardo bootloaders appeared». Теперь учитываются только живые `COMx` (`QueryDosDevice`); `wait_for_restart` ждёт живой порт. Проверено probe-запросом: `scan_bootloaders()` → 0 на машине с двумя историческими записями. **Второй регресс по логу пользователя:** после фильтрации `wait_for_restart` сразу принимал ещё живой COM как готовый, поэтому AVRDUDE запускался через 0.46 с после просьбы о втором RESET и падал с code 1 (`programming=true`). Исправлено: `wait_for_restart` снова требует исчезновение bootloader → его появление после RESET (опрос 50 мс); добавлены записи `waiting for restart (RESET #2)` / `bootloader reopened after RESET #2` / `run_avrdude` в `flash.log`.
-> - **Трей-клики:** callback обрабатывается в `WndProc` (а не только через `PeekMessage`), потому что Shell может доставлять его синхронно; меню открывается после диспатча сообщений. **Прошивка из трея:** вместо консольного `run_wizard` вызывается `run_wizard_tray` — прогресс через balloon-уведомления, физический RESET дважды, встроенный AVRDUDE, проверки board-id/бэкапа/после записи те же; трей-иконка остаётся живой на время мастера, затем приложение закрывается с уведомлением. `--flash` из терминала по-прежнему запускает текстовый мастер.
-> - F-04: **закрыт**. Прошивка поднимает `trgIntervalMs` до worst-case lifecycle (`clkDelayMax-1 + clkHoldMax-1 + 25 мс cooldown`), `jitteredInterval()` не опускается ниже этого floor; `requestClick()` при отказе увеличивает `trgBlocked` (STATS[27..28]), принятые запросы — `trgClicks` (STATS[25..26]); в tooltip/статусе выводятся «принято / отклонено». Валидатор предупреждает с тем же lifecycle. TTL<150 мс — отдельное предупреждение. Тесты протокола и сборка прошивки в `spoof` — OK; на железе не проверялось.
-> - `FramePacer` + `CaptureMonitor` подключены к `runner`: 30 Hz passive/dry-run, 16-read relief, retry/backoff, health-счётчики, p50/p95/p99 в `measurements`; `grab_into` переиспользует BGRA-буфер; `mac40`/padding не аллоцируют `Vec`.
-> - Waitable-timer высокого разрешения (per-thread), QPC/Instant-тайминги; watchdog: 2 с без heartbeat → отдельный поток шлёт CMD_TRIGGER_STOP, цикл выходит с ошибкой (время открытого трей-меню исключено); Ctrl+C/Break, закрытие консоли, logoff/shutdown → штатный STOP.
-> - Reconnect auto-resume: после переподключения плата сначала разоружается/проверяется `gate_held`, армируется только при наблюдаемом отпущенном гейте; повторные попытки с шагом 0.25 с.
-> - Приватность: отчёты/логи редактируют ключи и абсолютные пути, все строки санитизируются; DPAPI-буферы затираются volatile-zero; `config.json`, `.bak`, логи, restore-point index и support bundle получают DACL только текущего пользователя.
-> - Подпись: Ed25519 manifest (pinned key `pupue-release-1`) проверяется до SHA-256; старые self-signed манифесты отклоняются. `scripts/package_release.mjs` собирает dist и подписывает. См. [RELEASE-SECURITY.md](RELEASE-SECURITY.md).
-> - Safe I/O: лимиты размера, reparse/hardlink-проверки, `simple_name`, canonical-under-root для config/манифестов/bundle/backup/restore point; fuzz-устойчивость покрыта существующими тестами парсинга (отдельный фаззер не добавлен).
-> - `--selftest --deep` (DPAPI round-trip, подпись релиза, bundle), `--doctor --json`, `--support-bundle` (папка с очищенными doctor/config/session/логами; проверено: нет путей/ключей), `BundleStatus` (verified/missing/invalid) и preflight `--flash`. **Firmware bundle вшит в exe** (`assets/firmware_update`, 5 ассетов + manifest schema 2, protocol 5/firmware 7, SHA-256 `35edbc5790e06d6f8f581602b6c296e7f97eb5cc642c1589889a1fbbf5588d56`) и распаковывается в `%LOCALAPPDATA%\Pupue\firmware_update`; внешняя папка `dist/firmware_update` больше не нужна. `selftest --deep` → `Firmware bundle: OK`, `Flash: available`, `--usb-info` → verified.
->
-> **Проверка на финале (после tray flash):** `cargo fmt --check` OK; `cargo check --all-targets` — 0 ошибок; `cargo test --all-targets` — **221 модульных + 5 CLI = 226**, 0 failed; `cargo clippy --all-targets -- -D warnings` — 0 предупреждений; release `--selftest --deep` — OK (последний: DPAPI OK, «Release manifest: OK», `Firmware bundle: OK`, `Flash: available`); `--check-update dist` → current; `--doctor --json` → `ok=true`, 15 строк; `--dry-run --seconds 1` → 30 кадров, 0 ошибок; `--usb-info` → verified; `--licenses` → exit 0. Трей-меню закрывалось с exit 0 при доступном foreground; реальный флэш — ниже. release `--selftest --deep`: DPAPI OK, «Release manifest: OK (Ed25519 signature + SHA-256)», `Firmware bundle: OK (verified manifest and asset hashes)`, `Flash: available`, selftest OK; `--check-update dist` → current; `--dry-run --seconds 2` → 60 кадров, 0 ошибок, ~30 FPS, p50/p95/p99; `pupue.exe --dry-run` без seconds — резидентно в трее; симуляция «чистого ПК» (один exe в пустой папке + пустой `PUPUE_DATA_DIR`) — `--selftest --deep` OK, вшитый bundle и дефолтный конфиг развёрнуты в AppData; `--doctor --json` валиден; support bundle проверен на утечки. **Трей-меню проверено end-to-end:** Win32 callback открыл меню, пункт «Закрыть Pupue (STOP и выход)» выбран реальным кликом мыши — процесс завершился с кодом 0 (плюс `--seconds`/headless и прежние board-сессии). Прошивка: `pio run -e spoof` — 28068/28672 flash (97.9%), RAM 1109/2560; stage-сборка для bundle — 27846/28672 flash, RAM 1125/2560 (826 B flash reserve), `scripts/stage_firmware_update.py`; C++ safety-harness из legacy-архива **не запускался** (устарел); реальный флэш — ниже.
->
-> **Успешная прошивка пользователя (16:24:44):** лог `run_avrdude returned ok` → `verify_restart ok` → `result ok port=COM11`. Живой probe платы: handshake OK, proto 5, firmware 7, build 26969, key_match true; selftest: `ee_version=3`, `eeprom_ok=true`, `flash_bytes=27846`, `static_ram_bytes=1125` (совпадает со staged bundle), `usb_ready/rawhid/mouse_ready=true`, `eeprom_fault=false`; stats: `pause_pct=0`, `trigger_interval_ms=150`, `eeprom_source=1` (старая v1-политика, миграция в v3 произойдёт при сохранении политики). `board_id=None` — плата не регистрировалась (`--register-board` опционально). Бэкап перед прошивкой: `leonardo-20261226-162437-8b97347a.pupue-fw.json`.
->
-> **Что осталось:** полный журнал/health/trend/графики и расширенный редактор настроек (сейчас через `config.json`); Authenticode (PE всё ещё unsigned, Ed25519 защищает манифест/файлы); аппаратный soak/бенчмарки, C++ safety-harness и restore point на реальной подписи; Python `tools/` (кроме staging-скрипта); legacy-`TerminalPanel::open` используется только тестами, не рантаймом. Реальный флэш проверен 23.12.2026 (см. выше), `--flash` доступен.
+Silune — редактор профилей и устройства. Команды, имя исполняемого файла `pupue.exe`, каталог данных и схема профиля сохранены для перехода с 4.x. На Windows доступны версия с установщиком и портативный архив.
 
-## Итог
+| Материал | Где посмотреть |
+| --- | --- |
+| Замечания к выпуску | [5.0.0](../../RELEASE_NOTES.md) |
+| Проверки и границы поддержки | [QA](QA-5.0.0.md) |
+| Установка, обновление, возврат | [Руководство](../GUIDE.ru.md) |
+| Исходный план и исполнение | [Прогресс](../../planning/pupue-5/PROGRESS.md) |
+| Архив 4.1.0 | [Статус](STATUS-4.1.0.md) и [проверки](QA-4.1.0.md) |
 
-Хостовая часть перенесена на Rust и собирается как один нативный exe. Прошивка `firmware/` (C++/PlatformIO, ATmega32U4) — отдельный микроконтроллерный проект с контрактом protocol v5/firmware v7; в ходе переноса в неё внесены перечисленные выше исправления (EEPROM v3 и др.). Старый Python-хост и его тесты лежат в `legacy/python-3.1.11.zip` и не используются сборкой.
-
-Актуальные числа: **226 теста** (221 модульных + 5 CLI-интеграционных), `cargo test --all-targets` — 0 failed; `cargo fmt --check` OK; release-сборка проходит, `--selftest --deep` OK, `--check-update dist` → current. Подробные подтверждения — в блоке обновления выше и в README. В финальном раунде также добавлены `--board-status` (read-only HID handshake/SELFTEST/STATS), однократный onboarding с маркером `onboarding-v1`, `crash.log` (паника: время + backtrace), санитизированные хвосты `flash.log`/`crash.log` в support bundle и установщики `scripts/install.*`/`uninstall.*`.
-
-## Матрица переноса (актуально)
-
-| Python | Rust | Состояние |
-|---|---|---|
-| `core/codec.py` | `src/codec.rs` | Полный v5: все команды, MAC/nonce/seq, парсеры PONG/STATS/DIAG/SELFTEST, golden-векторы |
-| `core/config.py`, `integrity.py`, `profile_secrets.py` | `config.rs`, `integrity.rs`, `profile_secrets.rs` | defaults/validate/save/атомарная запись/печати v2–v4/DPAPI; F-01 исправлен. `ConfigWatch` присутствует в `config.rs`, но рантаймом не вызывается — живой перезагрузки конфига нет |
-| `paths.py` | `paths.rs` | Полный для native source/release; без PyInstaller `_MEIPASS` |
-| `profile_history.py`, `profiles/` | `profile_history.rs`, `profiles.rs`, `profiles_transfer.rs` | Presets, история 20 ревизий, snapshot/conflicts, portable export/import (библиотека; UI-меню не подключено) |
-| `detect.py` | `detect.rs` | Полный; строгие границы, тесты |
-| `screen.py` | `screen.rs` | GDI BitBlt вместо mss; мониторы, зона, CaptureEnvironment; DPI awareness v2 (F-06) |
-| `hidlink.py`, `winusb.py`, `image_info.py` | `hidlink.rs`, `win_hid.rs`, `winusb.rs`, `image_info.rs` | Протокол/перечисление/открытие/диагностика/метаданные; Win32 HID без native-зависимости |
-| `hotkeys.py`, `wintimer.py`, `runtime/priority.py` | `hotkeys.rs`, `wintimer.rs`, `priority.rs` | Полный; тесты |
-| `simple.py` | `simple.rs` + `runner.rs` | Политика перенесена; I/O-цикл: armed/pause/gate/STOP/reconnect/TTL/отчёты/настройки; подключены `FramePacer`, `CaptureMonitor`, watchdog и reconnect auto-resume. Интерактивный интерфейс — трей, не TUI |
-| `runtime/capture.py`, `pacing.py`, `trend.py` | `capture.rs`, `pacing.rs`, `trend.rs` | 16-read relief, retry/backoff, histogram/rollup; pacing/capture подключены в `runner` (30 Гц passive, armed до 240 FPS, relief 60/120) |
-| `runtime/journal.py`, `health.py`, `performance.py` | `journal.rs`, `health.rs`, `performance.rs` | Агрегатный журнал сессий + show/replay, health-счётчики, process sampler. Нет полного 90-секундного ring/rollup и графиков |
-| `diagnostics.py` | `diagnostics.rs` | Ядро + comparison/trends/conditions/rows/save/read; CLI `--compare-reports`, `--report-trends`; отчёты TXT+JSON |
-| `power_diagnostics.py` | `power_diagnostics.rs` | CSV-валидация, покрытие/периоды, compare, record_health — портированы, тесты |
-| `mouse_bench.py`, `mouse_check.py`, `hardware_lab.py` | одноимённые модули | Алгоритмы Raw Input/агрегации/состояний/Lab; тесты; реальные аппаратные прогоны не выполнялись |
-| `firmware_update.py` | `firmware_update.rs` | Manifest SHA/asset SHA, Intel HEX, backups, board-id, wizard, register_board, EEPROM v2→v3; реальный флэш проверен 23.12.2026 (COM11), бенчмарки — нет |
-| `release.py`, `recovery.py`, `restore_point.py`, `doctor.py` | одноимённые модули | Ed25519-манифест, архивы, inventory, restore points с DPAPI-индексом, doctor; проверка Authenticode через PowerShell не переносилась |
-| `logger.py` | `logger.rs` | Ротация файла (1 МиБ, 2 копии), plain/JSON; подключён к логу рантайма |
-| `terminal_panel.py`, `ui/*` | `terminal_panel.rs`, `tray.rs`, `ui/mod.rs` (+`ru_data.rs`), `runner.rs` | Интерактивный рантайм — Win32-трей; legacy TUI (`TerminalPanel::open`) остался только для тестов и рантаймом не открывается. Редактор настроек — `config.json` |
-| `console_input.py`, `gate_settings.py` | `console_input.rs`, `gate_settings.rs` | Ввод/обработка Ctrl+C и shutdown; гейт переключается из меню трея или через `config.json` |
-| `pupue.py` | `main.rs`, `cli.rs` | Все флаги argparse представлены; dispatch проверен smoke-тестами |
-| `tests/`, `tools/` | `legacy/python-3.1.11.zip`, `tests/cli.rs` + inline-тесты | Python-набор и build/release-скрипты в архиве; заменены 226 Rust-тестами. `scripts/stage_firmware_update.py`, `package_release.mjs`, `package_portable.ps1`, `install.*`/`uninstall.*` — новые инструменты |
-| `firmware/` | C++/PlatformIO | ATmega32U4; protocol v5/firmware v7; EEPROM v3 и исправления F-03/F-04/F-05/F-08/A-01 внесены. `leonardo_variant.py` — часть сборочного toolchain PlatformIO |
-
-## Ограничения и что осталось
-
-1. **Интерфейс:** интерактивный рантайм — только трей; полноценного графического редактора настроек и графиков нет, настройки меняются через `config.json` (применяются после перезапуска).
-2. **Журнал/health/trend:** агрегатный журнал и `--history`/`--replay`; нет полного набора 90-секундной истории и автоматических сводок оригинала.
-3. **Подпись и обновления:** Ed25519 работает; Authenticode остаётся опциональным (нужен сертификат владельца), одиночный exe без внешнего манифеста не проверяет подпись. Автообновления нет: `--check-update` сверяет локальный манифест и ничего не устанавливает; канал обновления — новый ZIP с `install.cmd`.
-4. **Железо:** реальный флэш и живой probe проверены 23.12.2026; аппаратные бенчмарки, `--hardware-lab`, mouse-bench/check/test, `--register-board`, soak, C++ safety-harness и restore point на реальной подписи не прогонялись.
-5. **Python-тулинг:** `tools/*.py` остался только в архиве; `firmware/leonardo_variant.py` — часть сборочного toolchain.
+Тест мыши на Leonardo v8 показал прохождение XButton 2 при подтверждённом STOP. Приоритет дальнейшей проверки — физическое отключение и восстановление связи с несколькими платами, подтверждение остановки программных движений, перенос между мониторами и доступность с экранным диктором.

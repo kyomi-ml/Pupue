@@ -3,6 +3,7 @@
 //! The seal is tamper *evidence* keyed with the auth key string. It reproduces
 //! the Python canonical JSON byte layout (sorted keys, default separators,
 //! ensure_ascii) so existing v2/v3/v4 profiles keep verifying after the rewrite.
+//! New seals are v5 and cover every key in `config::DEFAULTS`.
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -58,8 +59,8 @@ pub const CONFIG_FIELDS: [&str; 10] = [
     "schema_version",
 ];
 
-const PREFIX: &str = "v4:";
-const LEGACY_PREFIXES: [&str; 2] = ["v2:", "v3:"];
+const PREFIX: &str = "v5:";
+const LEGACY_PREFIXES: [&str; 3] = ["v2:", "v3:", "v4:"];
 
 /// HMAC-SHA256 (RFC 2104). The key is the literal auth_key string, not its
 /// four little-endian bytes.
@@ -308,14 +309,26 @@ pub fn digest(data: &Map<String, Value>) -> String {
 }
 
 fn signature(data: &Map<String, Value>, prefix: &str) -> String {
-    let mut fields: Vec<String> = SEALED_KEYS.iter().map(|s| s.to_string()).collect();
-    fields.extend(EXTRA_KEYS.iter().map(|s| s.to_string()));
-    if prefix == "v3:" {
-        fields.extend(data.keys().filter(|k| k.starts_with("ai_")).cloned());
-    }
-    if prefix == "v3:" || prefix == PREFIX {
-        fields.extend(CONFIG_FIELDS.iter().map(|s| s.to_string()));
-    }
+    let fields: Vec<String> = if prefix == PREFIX {
+        // v5 covers every shipped setting (including aim_*) so a new default
+        // cannot silently fall outside the seal. config_seal itself is
+        // deliberately excluded.
+        crate::config::DEFAULTS
+            .keys()
+            .filter(|name| name.as_str() != SEAL_FIELD)
+            .cloned()
+            .collect()
+    } else {
+        let mut fields: Vec<String> = SEALED_KEYS.iter().map(|s| s.to_string()).collect();
+        fields.extend(EXTRA_KEYS.iter().map(|s| s.to_string()));
+        if prefix == "v3:" {
+            fields.extend(data.keys().filter(|k| k.starts_with("ai_")).cloned());
+        }
+        if prefix == "v3:" || prefix == "v4:" {
+            fields.extend(CONFIG_FIELDS.iter().map(|s| s.to_string()));
+        }
+        fields
+    };
     let mut object = Map::new();
     for name in fields {
         object.insert(
@@ -329,7 +342,7 @@ fn signature(data: &Map<String, Value>, prefix: &str) -> String {
     format!("{prefix}{}", hex::encode(mac))
 }
 
-/// Return a new map with config_seal set; the input is not modified.
+/// Return a new map with a v5 config_seal set; the input is not modified.
 pub fn seal(data: &Map<String, Value>) -> Map<String, Value> {
     let mut out = data.clone();
     let value = signature(data, PREFIX);
@@ -376,6 +389,8 @@ mod tests {
     use super::*;
     use crate::config;
 
+    const V4_GOLDEN: &str = "v4:cd36ca8d6fe5b205c717c955f05eeea3a0ef959bc08f7a1890841c1911df2a65";
+
     #[test]
     fn python_reference_vectors() {
         let base = config::defaults();
@@ -383,10 +398,12 @@ mod tests {
         let mut legacy = base.clone();
         legacy.insert("color".into(), serde_json::json!([1, 2, 3]));
         assert_eq!(digest(&legacy), "9c60bcf2c333869696b81afa0836432b");
+        // The v4 golden vector is kept verbatim and still verifies.
+        assert_eq!(signature(&base, "v4:"), V4_GOLDEN);
         let sealed = seal(&base);
         assert_eq!(
             sealed.get(SEAL_FIELD).and_then(Value::as_str),
-            Some("v4:cd36ca8d6fe5b205c717c955f05eeea3a0ef959bc08f7a1890841c1911df2a65")
+            Some("v5:021c29e3cd3bdf6974ce8b0f817bb2ddfa0214bcea4a03df927ec3e39e43e51e")
         );
         assert!(check(&sealed).0);
         assert!(!base.contains_key(SEAL_FIELD));
@@ -396,9 +413,10 @@ mod tests {
         let (ok, reason) = check(&base);
         assert!(!ok);
         assert!(reason.contains("--seal-config"));
-        let mut cosmetic = sealed.clone();
-        cosmetic.insert("log_level".into(), serde_json::json!("DEBUG"));
-        assert!(check(&cosmetic).0);
+        // v5 covers log_level and every other default now.
+        let mut covered = sealed.clone();
+        covered.insert("log_level".into(), serde_json::json!("DEBUG"));
+        assert!(!check(&covered).0);
         for field in [
             "log_file",
             "disarm_on_resolution_change",
@@ -407,7 +425,76 @@ mod tests {
         ] {
             let mut changed = sealed.clone();
             changed.insert(field.into(), serde_json::json!("changed"));
-            assert!(!check(&changed).0, "field {field} must be covered by v4");
+            assert!(!check(&changed).0, "field {field} must be covered by v5");
+        }
+    }
+
+    #[test]
+    fn old_v4_profile_still_verifies_and_seals_to_v5() {
+        let base = config::defaults();
+        let mut v4 = base.clone();
+        v4.insert(SEAL_FIELD.into(), Value::String(V4_GOLDEN.into()));
+        assert!(check(&v4).0, "the golden v4 profile must stay valid");
+        // v4 never covered log_level; that legacy profile stays accepted.
+        let mut legacy_covered = v4.clone();
+        legacy_covered.insert("log_level".into(), serde_json::json!("DEBUG"));
+        assert!(check(&legacy_covered).0);
+        // Re-sealing the same data produces v5 and then log_level matters.
+        let upgraded = seal(&v4);
+        let stored = upgraded[SEAL_FIELD].as_str().unwrap();
+        assert!(stored.starts_with("v5:"), "{stored}");
+        assert!(check(&upgraded).0);
+        let mut changed = upgraded.clone();
+        changed.insert("log_level".into(), serde_json::json!("DEBUG"));
+        assert!(!check(&changed).0);
+    }
+
+    #[test]
+    fn v5_covers_every_default_key() {
+        let base = config::defaults();
+        let sealed = seal(&base);
+        assert!(check(&sealed).0);
+        let mut keys: Vec<&String> = config::DEFAULTS.keys().collect();
+        keys.sort();
+        assert!(keys.iter().any(|key| key.starts_with("aim_")));
+        assert!(!config::DEFAULTS.contains_key(SEAL_FIELD));
+        let mut with_stored_seal = base.clone();
+        with_stored_seal.insert(SEAL_FIELD.into(), serde_json::json!("stored"));
+        assert_eq!(
+            signature(&with_stored_seal, PREFIX),
+            signature(&base, PREFIX),
+            "config_seal must stay outside the v5 HMAC content"
+        );
+        for key in keys {
+            let original = config::DEFAULTS.get(key).unwrap();
+            let mut changed = sealed.clone();
+            changed.insert(key.clone(), mutated(original));
+            assert!(
+                !check(&changed).0,
+                "changing DEFAULTS key {key} must invalidate the v5 seal"
+            );
+        }
+    }
+
+    fn mutated(value: &Value) -> Value {
+        match value {
+            Value::Null => serde_json::json!("changed"),
+            Value::Bool(flag) => serde_json::json!(!flag),
+            Value::Number(number) => match number.as_i64() {
+                Some(integer) => serde_json::json!(integer + 1),
+                None => serde_json::json!(number.as_f64().unwrap_or(0.0) + 1.0),
+            },
+            Value::String(text) => serde_json::json!(format!("{text}-changed")),
+            Value::Array(items) => {
+                let mut items = items.clone();
+                items.push(serde_json::json!(true));
+                Value::Array(items)
+            }
+            Value::Object(map) => {
+                let mut map = map.clone();
+                map.insert("changed".into(), serde_json::json!(true));
+                Value::Object(map)
+            }
         }
     }
 

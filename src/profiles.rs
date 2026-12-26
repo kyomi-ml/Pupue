@@ -539,6 +539,39 @@ pub fn edit(
     Ok(items)
 }
 
+/// Rename or duplicate in one transaction. Two sequential edits could lose
+/// the source on failure and would prevent renaming the ninth preset.
+pub(crate) fn copy_named(
+    path: &Path,
+    source: &str,
+    target: &str,
+    rename: bool,
+) -> Result<Map<String, Value>, ConfigError> {
+    if !NAME.is_match(target) || target.trim() != target {
+        return Err(ConfigError::Invalid("Invalid preset name".into()));
+    }
+    let file = presets_path(path)?;
+    let _lock = config::ProfileLock::acquire(&file)?;
+    let mut items = presets(path)?;
+    let value = items
+        .get(source)
+        .cloned()
+        .ok_or_else(|| ConfigError::Invalid("No such preset".into()))?;
+    if rename {
+        if source == target {
+            return Ok(items);
+        }
+        items.remove(source);
+    }
+    let candidate = casefold(target);
+    if items.len() >= MAX_PRESETS || items.keys().any(|name| casefold(name) == candidate) {
+        return Err(ConfigError::Invalid("Preset name unavailable".into()));
+    }
+    items.insert(target.to_owned(), value);
+    config::replace_file(&file, &pretty_json(&items)?)?;
+    Ok(items)
+}
+
 /// Editable fields of an archived revision plus `profile_name` (after
 /// verifying the archived bytes, digest and seal).
 pub fn revision(path: &Path, revision_id: &str) -> Result<Map<String, Value>, ConfigError> {

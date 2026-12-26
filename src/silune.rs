@@ -1,0 +1,422 @@
+//! Trusted native side of Silune. Only whitelisted fields cross the local webview boundary.
+mod native;
+mod placement;
+mod session;
+use crate::{config::Config, control_center as editor};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::{json, Value};
+pub(crate) use session::SessionOrder;
+use std::sync::{
+    atomic::{AtomicIsize, Ordering},
+    mpsc, Arc,
+};
+use std::time::{Duration, Instant};
+
+pub(crate) enum Command {
+    Snapshot,
+    Report,
+    Pause(bool, u64, u64),
+    Trigger(bool, u64),
+    Reconnect,
+    Apply(Box<Config>, u64),
+    Flash(u64),
+    ConfirmWrite,
+    CancelWrite,
+    EndWizard,
+}
+pub(crate) struct Request {
+    pub command: Command,
+    pub result: mpsc::SyncSender<Result<Value, String>>,
+    pub deadline: Instant,
+}
+#[derive(Clone)]
+struct Link {
+    normal: mpsc::SyncSender<Request>,
+    stop: mpsc::SyncSender<Request>,
+}
+impl Link {
+    fn send(&self, command: Command) -> Result<Value, String> {
+        let (result, rx) = mpsc::sync_channel(1);
+        let timeout = Duration::from_secs(5);
+        let tx = if matches!(command, Command::Pause(true, ..)) {
+            &self.stop
+        } else {
+            &self.normal
+        };
+        tx.try_send(Request {
+            command,
+            result,
+            deadline: Instant::now() + timeout,
+        })
+        .map_err(|_| "Сеанс занят или уже закрыт.")?;
+        rx.recv_timeout(timeout)
+            .map_err(|_| "Сеанс не ответил вовремя. Проверьте состояние.")?
+    }
+}
+
+pub(crate) struct Desktop {
+    pub commands: mpsc::Receiver<Request>,
+    pub stops: mpsc::Receiver<Request>,
+    hwnd: Arc<AtomicIsize>,
+    thread: std::thread::JoinHandle<Result<(), String>>,
+}
+impl Desktop {
+    pub fn spawn(cfg: Config) -> Result<Self, String> {
+        let (normal, commands) = mpsc::sync_channel(16);
+        let (stop, stops) = mpsc::sync_channel(2);
+        let hwnd = Arc::new(AtomicIsize::new(0));
+        let handle = hwnd.clone();
+        let thread = std::thread::Builder::new()
+            .name("silune-ui".into())
+            .spawn(move || native::show(cfg, Some(Link { normal, stop }), handle))
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            commands,
+            stops,
+            hwnd,
+            thread,
+        })
+    }
+    pub fn finished(&self) -> bool {
+        self.thread.is_finished()
+    }
+    pub fn restore(&self) {
+        native::signal(self.hwnd.load(Ordering::Acquire), false)
+    }
+    pub fn finish(self) -> Result<(), String> {
+        self.thread.join().map_err(|_| "Ошибка потока окна.")?
+    }
+    pub fn shutdown(&self) {
+        native::signal(self.hwnd.swap(-1, Ordering::AcqRel), true)
+    }
+}
+
+/// Standalone mode never opens a controller.
+pub fn offline(cfg: Config) -> Result<(), String> {
+    native::show(cfg, None, Arc::new(AtomicIsize::new(0)))
+}
+
+fn pictures() -> Value {
+    let png = |bytes: &[u8]| format!("data:image/png;base64,{}", STANDARD.encode(bytes));
+    json!({"logo":format!("data:image/svg+xml;base64,{}", STANDARD.encode(include_bytes!("../assets/silune/mark.svg"))), "mouse":png(include_bytes!("../assets/silune/ulx.png")),
+           "monitor":png(include_bytes!("../assets/silune/zowie.png"))})
+}
+
+fn monitors() -> Vec<Value> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        EnumDisplayDevicesW, EnumDisplaySettingsW, DEVMODEW, DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS,
+    };
+    let records = crate::screen::display_layout()
+        .map(crate::screen::primary_first)
+        .unwrap_or_default();
+    let mut result = Vec::new();
+    for (index, d) in records.iter().enumerate() {
+        let name: Vec<u16> = d.name.encode_utf16().chain([0]).collect();
+        // Windows reports the active refresh mode, independent of capture FPS.
+        let mut mode = DEVMODEW {
+            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        let mut display = DISPLAY_DEVICEW {
+            cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        let hz = if unsafe { EnumDisplaySettingsW(name.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) }
+            != 0
+            && mode.dmDisplayFrequency > 1
+        {
+            Some(mode.dmDisplayFrequency)
+        } else {
+            None
+        };
+        let model = if unsafe { EnumDisplayDevicesW(name.as_ptr(), 0, &mut display, 0) } != 0 {
+            String::from_utf16_lossy(&display.DeviceString)
+                .trim_end_matches(char::from(0))
+                .to_uppercase()
+        } else {
+            String::new()
+        };
+        let label = if model.contains("ZOWIE") || model.contains("XL2586X") {
+            hz.map(|v| format!("ZOWIE · {v} Гц"))
+                .unwrap_or_else(|| "ZOWIE".into())
+        } else {
+            format!("Дисплей {}", index + 1)
+        };
+        result.push(
+            json!({"index":index+1,"name":label,"width":d.width(),"height":d.height(),"hz":hz}),
+        );
+    }
+    if result.is_empty() {
+        let (w, h) = crate::screen::screen_size();
+        result.push(json!({"index":1,"width":w,"height":h}));
+    }
+    result
+}
+
+/// Window preferences are independent of the active device profile and its seal.
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Preferences {
+    still: bool,
+    opaque: bool,
+    #[serde(default, rename = "pauseWave")]
+    pause_wave: bool,
+    #[serde(default = "default_scale")]
+    scale: u8,
+}
+
+fn default_scale() -> u8 {
+    100
+}
+
+impl Preferences {
+    fn valid_scale(&self) -> bool {
+        matches!(self.scale, 90 | 100 | 110)
+    }
+}
+impl Preferences {
+    fn load(dir: &std::path::Path) -> Self {
+        let path = dir.join("silune-ui.json");
+        std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .filter(Self::valid_scale)
+            .unwrap_or(Self {
+                still: false,
+                opaque: false,
+                pause_wave: false,
+                scale: default_scale(),
+            })
+    }
+
+    fn save(dir: &std::path::Path, value: &Value) -> Result<Value, String> {
+        let prefs: Self =
+            serde_json::from_value(value.clone()).map_err(|_| "Проверьте параметры окна.")?;
+        if !prefs.valid_scale() {
+            return Err("Выберите масштаб 90, 100 или 110 %.".into());
+        }
+        let bytes = serde_json::to_vec(&prefs).map_err(|e| e.to_string())?;
+        crate::config::replace_file(&dir.join("silune-ui.json"), &bytes)
+            .map_err(|_| "Не удалось записать параметры окна.")?;
+        Ok(json!(prefs))
+    }
+}
+
+struct Backend {
+    base: Config,
+    live: Option<Link>,
+}
+impl Backend {
+    fn command(&self, command: Command) -> Result<Value, String> {
+        self.live
+            .as_ref()
+            .ok_or("Редактор без подключения к плате.")?
+            .send(command)
+    }
+    fn state(&self) -> Result<Value, String> {
+        if self.live.is_none() {
+            return Ok(
+                json!({"standalone":true,"checked":false,"connected":false,"trigger":false,"paused":true}),
+            );
+        }
+        self.command(Command::Snapshot)
+    }
+    fn execute(&mut self, data: &Value) -> Result<Value, String> {
+        let epoch = || {
+            data["connection"]
+                .as_u64()
+                .ok_or("Сначала обновите состояние платы.")
+        };
+        let id = || data["seq"].as_u64().ok_or("Отсутствует номер команды.");
+        let enabled = || data["enabled"].as_bool().ok_or("Не задано состояние.");
+        let action = data["action"].as_str().ok_or("Нет команды.")?;
+        match action {
+            "init" => {
+                let monitors = monitors();
+                Ok(
+                    json!({"version":crate::VERSION,"schema":editor::editor_schema(), "values":editor::editor_values(&self.base),
+                    "state":self.state()?, "monitors":monitors,"sound":self.base.get_bool("sound_enabled").unwrap_or(true),
+                    "prefs":Preferences::load(&crate::paths::app_data_dir()),
+                    "autostart":crate::autostart::is_enabled(),"pictures":pictures()}),
+                )
+            }
+            "probe" if self.live.is_none() => {
+                // The offline editor owns the existing process mutex. This short-lived
+                // diagnostic link never activates a session or applies a policy.
+                let link = crate::hidlink::RawHidLink::new(&self.base);
+                if !link.connect() {
+                    return Err("Плата не найдена. Проверьте USB и повторите.".into());
+                }
+                let hello = link.handshake();
+                let stats = if hello.ok { link.read_stats(650) } else { None };
+                link.close();
+                let frame = stats
+                    .ok_or("Нет свежего ответа платы. Проверьте подключение.")?
+                    .frame;
+                Ok(
+                    json!({"firmware":frame.firmware,"protocol":frame.proto,"mouse":frame.mouse_ready}),
+                )
+            }
+            "preferences" => Preferences::save(&crate::paths::app_data_dir(), &data["prefs"]),
+            "monitors" => Ok(json!({"monitors":monitors()})),
+            "restorePoint" if data["confirmed"] == true => {
+                let id = crate::restore_point::create(&self.base.path)?;
+                Ok(json!({"id":id}))
+            }
+            "checkLocal" => {
+                let root = crate::paths::app_dir();
+                if !root.join("pupue.release.json").is_file() {
+                    return Err("В этой папке нет манифеста поставки. Проверка доступна в полном комплекте.".into());
+                }
+                let info = crate::release::verify_release(&root, Some(crate::VERSION), None)?;
+                Ok(json!({"version":info["version"]}))
+            }
+            "state" => self.state(),
+            "pause" => self.command(Command::Pause(enabled()?, id()?, epoch()?)),
+            "trigger" => self.command(Command::Trigger(enabled()?, epoch()?)),
+            "reconnect" => self.command(Command::Reconnect),
+            "firmwareInfo" => {
+                let info = crate::firmware_update::bundle_status();
+                Ok(json!({"verified":info.is_verified(),"summary":info.summary()}))
+            }
+            "confirmWrite" if data["confirmed"] == true => self.command(Command::ConfirmWrite),
+            "cancelWrite" => self.command(Command::CancelWrite),
+            "endWizard" => self.command(Command::EndWizard),
+            "flash" if data["confirmed"] == true => self.command(Command::Flash(epoch()?)),
+            "autostart" => {
+                crate::autostart::set_enabled(enabled()?)?;
+                Ok(json!({"enabled":crate::autostart::is_enabled()}))
+            }
+            "sound" => {
+                let on = enabled()?;
+                crate::config::update_profile_field(
+                    &self.base.path,
+                    "sound_enabled",
+                    Value::Bool(on),
+                )
+                .map_err(|e| e.to_string())?;
+                crate::sounds::set_enabled(on);
+                self.base.set("sound_enabled", Value::Bool(on));
+                Ok(json!({"enabled":on}))
+            }
+            "save" => {
+                let edits = data["edits"].as_object().ok_or("Не указаны изменения.")?;
+                let resolutions: Vec<editor::EditResolution> =
+                    serde_json::from_value(data.get("resolutions").cloned().unwrap_or(json!([])))
+                        .map_err(|_| "Некорректное разрешение конфликта.")?;
+                if self.live.is_some() {
+                    let state = self.command(Command::Pause(true, id()?, epoch()?))?;
+                    if state["connection"] != data["connection"] {
+                        return Err(
+                            "Подключение изменилось. Проверьте профиль и повторите сохранение."
+                                .into(),
+                        );
+                    }
+                    if state["paused"] != true || state["stop"] == false {
+                        return Err(
+                            "Пауза не подтверждена. Проверьте соединение и повторите.".into()
+                        );
+                    }
+                }
+                match editor::save_edits(&self.base, edits, &resolutions)? {
+                    editor::EditOutcome::Conflicts(list) => Ok(json!({"conflicts":list})),
+                    editor::EditOutcome::Saved(cfg) => {
+                        self.base = cfg;
+                        let applied = match &self.live {
+                            Some(link) => link
+                                .send(Command::Apply(Box::new(self.base.clone()), epoch()?))
+                                .unwrap_or_else(|e| json!({"error":e})),
+                            None => json!({"status":"Профиль сохранён. Плата не проверялась."}),
+                        };
+                        Ok(json!({"values":editor::editor_values(&self.base),"applied":applied}))
+                    }
+                }
+            }
+            "reload" => {
+                let cfg = crate::config::load(&self.base.path, &mut |_| {});
+                if !cfg.source_ok || !cfg.seal_ok {
+                    return Err("Проверка профиля не пройдена.".into());
+                }
+                self.base = cfg;
+                Ok(json!({"values":editor::editor_values(&self.base)}))
+            }
+            "profiles" | "presetSave" | "presetRename" | "presetDuplicate" | "presetDelete"
+            | "presetRead" | "revisionRead" | "presetExport" | "presetImport" => {
+                editor::profile_command(&self.base, data)
+            }
+            "doctor" | "sessions" | "sessionCompare" | "sessionPin" | "bundlePreview"
+            | "bundleSave" | "retentionPreview" | "retentionApply" => {
+                let snapshot =
+                    if self.live.is_some() && matches!(action, "doctor" | "bundlePreview") {
+                        self.command(Command::Report)?
+                    } else {
+                        Value::Null
+                    };
+                crate::doctor::dashboard_command(&self.base.path, &snapshot, data)
+            }
+            _ => Err("Неизвестная команда.".into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "writes a UI fixture only when SILUNE_TEST_SCHEMA is set"]
+    fn export_ui_fixture() {
+        let path = std::env::var_os("SILUNE_TEST_SCHEMA").expect("output file");
+        let fields = editor::editor_schema();
+        let data = crate::config::decode_config(crate::embedded::DEFAULT_CONFIG, false).unwrap();
+        let values = editor::editor_values(&Config::new("mock.json", data));
+        std::fs::write(
+            path,
+            serde_json::to_vec_pretty(
+                &json!({"schema":fields,"values":values,"version":crate::VERSION}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    }
+    #[test]
+    fn preferences_survive_reopening_and_reject_invalid_updates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        assert!(!Preferences::load(dir).opaque);
+        let prefs = json!({"still":false, "opaque":true});
+        Preferences::save(dir, &prefs).unwrap();
+        for invalid in [
+            json!({"opaque":"yes", "still":false}),
+            json!({"opaque":false,"still":false,"path":"extra"}),
+            json!({"opaque":true,"still":false,"scale":20}),
+        ] {
+            assert!(Preferences::save(dir, &invalid).is_err());
+        }
+        assert_eq!(
+            json!(Preferences::load(dir)),
+            json!({"opaque":true, "still":false, "pauseWave":false,"scale":100})
+        );
+        let updated = json!({"opaque":true, "still":false, "pauseWave":true,"scale":110});
+        Preferences::save(dir, &updated).unwrap();
+        assert_eq!(json!(Preferences::load(dir)), updated);
+        assert!(!dir.join("config.json").exists());
+    }
+    #[test]
+    fn offline_editor_refuses_runtime_commands_and_arbitrary_fields() {
+        let mut b = Backend {
+            base: Config::from_defaults("offline.json"),
+            live: None,
+        };
+        for msg in [
+            json!({"action":"flash","confirmed":true}),
+            json!({"action":"pause","enabled":false}),
+            json!({"action":"reconnect"}),
+            json!({"action":"save","edits":{"hid_vid":1}}),
+        ] {
+            assert!(b.execute(&msg).is_err());
+        }
+        let visible = editor::editor_values(&b.base);
+        assert_eq!(visible.len(), 36);
+        assert!(!visible.contains_key("auth_key"));
+    }
+}

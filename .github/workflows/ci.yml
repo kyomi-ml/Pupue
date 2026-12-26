@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master, main]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
 
@@ -29,6 +29,17 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
+      - name: Verify the embedded Silune editor
+        shell: pwsh
+        run: |
+          npm ci --prefix frontend
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend install failed' }
+          node --test frontend/draft.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Draft regression tests failed" }
+          npm run build --prefix frontend
+          if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
+          git diff --exit-code -- frontend/silune.html frontend/LICENSES.txt
+
       - name: Format
         shell: pwsh
         run: cargo fmt --all -- --check
@@ -45,6 +56,61 @@ jobs:
         shell: pwsh
         run: cargo build --release
 
+      - name: Test scripted install ownership and rollback
+        shell: powershell
+        run: .\scripts\test_install_ownership.ps1
+
+      - name: Test first launch and profile reuse with the release EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP ('pupue-first-run-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $env:PUPUE_DATA_DIR = Join-Path $work 'clean profile'
+          $exe = Join-Path $work 'pupue.exe'
+          Copy-Item -LiteralPath .\target\release\pupue.exe -Destination $exe
+          $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read package version.' }
+          $expected = ($metadata.packages | Where-Object name -eq 'pupue').version
+          function Invoke-PupueSmoke {
+            param([string]$Case, [string[]]$Arguments)
+            $stdout = Join-Path $work "$Case.out"
+            $stderr = Join-Path $work "$Case.err"
+            $process = Start-Process -FilePath $exe -ArgumentList $Arguments -Wait -PassThru -WindowStyle Hidden -WorkingDirectory $work -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            if ($process.ExitCode -ne 0) {
+              Get-Content -LiteralPath $stdout, $stderr | Write-Host
+              throw "Release EXE failed $Case with exit code $($process.ExitCode)."
+            }
+            return (Get-Content -LiteralPath $stdout -Raw)
+          }
+          $report = Invoke-PupueSmoke -Case first -Arguments '--selftest','--deep'
+          if ($report -notmatch 'Primary profile: OK' -or $report -notmatch 'Seal: OK' -or $report -notmatch 'selftest: OK') {
+            throw 'Cold-start self-test did not validate the bundled profile.'
+          }
+          $file = Join-Path $env:PUPUE_DATA_DIR 'config.json'
+          $profile = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+          if ($profile.schema_version -ne 1 -or $profile.config_seal -cnotmatch '^v5:[a-f0-9]{64}$') {
+            throw 'A new installation must start with schema 1 and a v5 seal.'
+          }
+          $before = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+          $version = Invoke-PupueSmoke -Case version -Arguments '--version'
+          if ($version.Trim() -ne "Pupue $expected") { throw 'Release EXE version mismatch.' }
+          $usage = Invoke-PupueSmoke -Case help -Arguments '--help'
+          if ($usage -notmatch '--selftest') { throw 'CLI help is incomplete.' }
+          Invoke-PupueSmoke -Case second -Arguments '--selftest' | Out-Null
+          if ($before -ne (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash) {
+            throw 'Reading the profile rewrote it.'
+          }
+
+      - name: Check Silune on an interactive Windows runner
+        shell: pwsh
+        run: |
+          if ([Environment]::UserInteractive -and (Get-Process -Id $PID).SessionId -ne 0) {
+            & .\scripts\test_silune.ps1
+          } else {
+            Write-Host 'No interactive desktop. Run scripts/test_silune.ps1 during Windows QA.'
+          }
+
       - name: Build MSI installer
         shell: pwsh
         run: |
@@ -60,14 +126,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $msi = @(Get-ChildItem -Path .\target\release\pupue-*-windows-x64.msi)
           & .\scripts\test_msi.ps1 -MsiPath $msi[0].FullName
-
-      - name: Smoke selftest
-        shell: pwsh
-        run: |
-          cargo run --quiet -- --version
-          if ($LASTEXITCODE -ne 0) { throw 'cargo run -- --version failed' }
-          cargo run --quiet -- --help
-          if ($LASTEXITCODE -ne 0) { throw 'cargo run -- --help failed' }
+          & .\scripts\test_msi_upgrade.ps1 -MsiPath $msi[0].FullName
 
   firmware:
     name: firmware

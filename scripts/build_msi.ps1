@@ -64,7 +64,10 @@ try {
         $src = Join-Path $DistDir $name
         if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage $name) -Force }
     }
-    foreach ($name in @('LICENSE', 'README.md', 'README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'PRIVACY.md', 'SUPPORT.md', 'CONTRIBUTING.md', 'PERFORMANCE.md', 'THIRD_PARTY_NOTICES.md')) {
+    foreach ($name in @('LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $root $name) -PathType Leaf)) { throw "Required license/notice file is missing: $name" }
+    }
+    foreach ($name in @('LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'README.md', 'README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'PRIVACY.md', 'SUPPORT.md', 'CONTRIBUTING.md', 'PERFORMANCE.md', 'THIRD_PARTY_NOTICES.md')) {
         $src = Join-Path $root $name
         if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage $name) -Force }
     }
@@ -80,7 +83,7 @@ try {
         $src = Join-Path $root ('assets\' + $name)
         if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage ('assets\' + $name)) -Force }
     }
-    foreach ($name in @('install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd')) {
+    foreach ($name in @('install.ps1', 'install.cmd', 'install_files.ps1', 'uninstall.ps1', 'uninstall.cmd')) {
         $src = Join-Path $PSScriptRoot $name
         if (Test-Path -LiteralPath $src) {
             New-Item -ItemType Directory -Path (Join-Path $stage 'scripts') -Force | Out-Null
@@ -105,11 +108,14 @@ try {
 
     $wixpdb = [IO.Path]::ChangeExtension($msi, '.wixpdb')
     if (Test-Path -LiteralPath $wixpdb) { Remove-Item -LiteralPath $wixpdb -Force -ErrorAction SilentlyContinue }
-    $sha = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant()
-    Set-Content -LiteralPath ($msi + '.sha256') -Value ($sha + '  ' + (Split-Path -Leaf $msi)) -Encoding ASCII
+    & (Join-Path $PSScriptRoot 'write_sha256.ps1') -Path $msi
+    if (-not (Test-Path -LiteralPath ($msi + '.sha256') -PathType Leaf)) { throw 'MSI .sha256 was not written.' }
     $size = (Get-Item -LiteralPath $msi).Length
     Write-Host "MSI built: $msi ($size bytes)"
-    Write-Host "SHA-256: $sha"
+    # Authenticode signing changes the MSI bytes. The release workflow runs
+    # scripts\write_sha256.ps1 again after scripts\sign_pe.ps1; do not reuse
+    # this sidecar for a signed MSI.
+    Write-Host 'Re-run scripts\write_sha256.ps1 after Authenticode signing to refresh .msi.sha256.'
 } finally {
     if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }
