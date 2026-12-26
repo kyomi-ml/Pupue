@@ -1,6 +1,7 @@
 //! Trusted native side of Silune. Only whitelisted fields cross the local webview boundary.
 mod native;
 mod placement;
+mod probe;
 mod session;
 use crate::{config::Config, control_center as editor};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -91,7 +92,7 @@ impl Desktop {
     }
 }
 
-/// Standalone mode never opens a controller.
+/// Standalone mode opens a diagnostic link only on explicit request.
 pub fn offline(cfg: Config) -> Result<(), String> {
     native::show(cfg, None, Arc::new(AtomicIsize::new(0)))
 }
@@ -205,6 +206,7 @@ impl Preferences {
 struct Backend {
     base: Config,
     live: Option<Link>,
+    probes: probe::ProbeHistory,
 }
 impl Backend {
     fn command(&self, command: Command) -> Result<Value, String> {
@@ -215,9 +217,7 @@ impl Backend {
     }
     fn state(&self) -> Result<Value, String> {
         if self.live.is_none() {
-            return Ok(
-                json!({"standalone":true,"checked":false,"connected":false,"trigger":false,"paused":true}),
-            );
+            return Ok(self.probes.snapshot());
         }
         self.command(Command::Snapshot)
     }
@@ -243,19 +243,10 @@ impl Backend {
             "probe" if self.live.is_none() => {
                 // The offline editor owns the existing process mutex. This short-lived
                 // diagnostic link never activates a session or applies a policy.
-                let link = crate::hidlink::RawHidLink::new(&self.base);
-                if !link.connect() {
-                    return Err("Плата не найдена. Проверьте USB и повторите.".into());
-                }
-                let hello = link.handshake();
-                let stats = if hello.ok { link.read_stats(650) } else { None };
-                link.close();
-                let frame = stats
-                    .ok_or("Нет свежего ответа платы. Проверьте подключение.")?
-                    .frame;
-                Ok(
-                    json!({"firmware":frame.firmware,"protocol":frame.proto,"mouse":frame.mouse_ready}),
-                )
+                let result = probe::observe(&self.base);
+                Ok(self
+                    .probes
+                    .record(result, chrono::Utc::now().timestamp_millis()))
             }
             "preferences" => Preferences::save(&crate::paths::app_data_dir(), &data["prefs"]),
             "monitors" => Ok(json!({"monitors":monitors()})),
@@ -326,7 +317,7 @@ impl Backend {
                             Some(link) => link
                                 .send(Command::Apply(Box::new(self.base.clone()), epoch()?))
                                 .unwrap_or_else(|e| json!({"error":e})),
-                            None => json!({"status":"Профиль сохранён. Плата не проверялась."}),
+                            None => json!({"status":"Профиль сохранён. Рабочий сеанс выключен."}),
                         };
                         Ok(json!({"values":editor::editor_values(&self.base),"applied":applied}))
                     }
@@ -406,6 +397,7 @@ mod tests {
         let mut b = Backend {
             base: Config::from_defaults("offline.json"),
             live: None,
+            probes: probe::ProbeHistory::default(),
         };
         for msg in [
             json!({"action":"flash","confirmed":true}),

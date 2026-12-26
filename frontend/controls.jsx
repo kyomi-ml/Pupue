@@ -90,16 +90,7 @@ const actions = [
 ];
 export function Overview({ ui }) {
   const { s, base, pics, go, command, quick, animate, busy } = ui;
-  const state =
-    s.standalone || !s.checked
-      ? "Плата не проверялась"
-      : s.stop === false
-        ? "STOP не подтверждён"
-        : !s.connected
-          ? "Нет ответа платы"
-          : s.paused
-            ? "На паузе"
-            : "Подключено";
+  const state = ui.device;
   return (
     <div className="overview">
       <div className="hero">
@@ -110,14 +101,14 @@ export function Overview({ ui }) {
           <p>Arduino Leonardo</p>
           <div className="status">
             <i>
-              {s.connected && s.stop !== false ? (
+              {["verified","live","paused"].includes(state.kind) ? (
                 <Check size={16} strokeWidth={4} />
               ) : (
                 <b>?</b>
               )}
             </i>
-            {state}
-            {!s.connected && s.checked && (
+            {state.text}
+            {["offline","stale"].includes(state.kind) && (
               <button onClick={() => command("reconnect")}>Повторить</button>
             )}
           </div>
@@ -142,10 +133,10 @@ export function Overview({ ui }) {
       </Card>
       <Card title="Устройство" className="hardware">
         <Row title="Прошивка">
-          {s.connected && s.firmware ? "v" + s.firmware : "—"}
+          {state.firmware ? "v" + state.firmware : "—"}
         </Row>
         <Row title="Протокол">
-          {s.connected && s.protocol ? "RawHID v" + s.protocol : "—"}
+          {state.protocol ? "RawHID v" + state.protocol : "—"}
         </Row>
         <Row title="Зона захвата">
           {base.zone_width} × {base.zone_height} px

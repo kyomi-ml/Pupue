@@ -520,6 +520,7 @@ unsafe fn run(cfg: Config, link: Option<Link>, handle: Arc<AtomicIsize>) -> anyh
             let mut backend = Backend {
                 base: cfg,
                 live: link,
+                probes: probe::ProbeHistory::default(),
             };
             while let Ok(job) = requests.recv() {
                 match job {

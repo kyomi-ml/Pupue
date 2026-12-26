@@ -19,6 +19,7 @@ import {
   X,
   MoveDiagonal,
 } from "lucide-react";
+import { describeDevice } from "./device-state.mjs";
 import { reconcileDraft } from "./draft.mjs";
 import { GlassLens } from "./glass/glass-lens";
 import { Overview, Editor, PauseButton, Action } from "./controls";
@@ -244,6 +245,11 @@ function App({ data }) {
   }
   const pausing = useRef(false);
   function command(action, enabled) {
+    if (action === "reconnect" && s.standalone)
+      return perform(async () => {
+        const r = await probe();
+        notify(r.ok ? "Проверено · сеанс выключен" : "Нет ответа платы");
+      });
     if (action === "pause" && enabled && pending.current) {
       if (pausing.current) return;
       pausing.current = true;
@@ -520,7 +526,22 @@ function App({ data }) {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
+  const [, recheck] = useState(0);
+  useEffect(() => {
+    if (!s.standalone || !s.lastProbe) return;
+    const remaining = s.lastProbe.atMs + 60001 - Date.now();
+    if (remaining <= 0) return;
+    const id = setTimeout(() => recheck(x => x + 1), Math.min(remaining, 60001));
+    return () => clearTimeout(id);
+  }, [s.lastProbe, s.standalone]);
+  async function probe() {
+    const result = await call("probe");
+    if (result.state) setState(result.state);
+    return result;
+  }
   const ui = {
+    device: describeDevice(s),
+    probe,
     data: { ...data, monitors },
     s,
     base,
@@ -566,7 +587,11 @@ function App({ data }) {
     }
     if (!check) return;
     await perform(async () => {
-      const result = await call("probe");
+      const result = await probe();
+      if (result.ok === false) {
+        notify(result.error === "not_found" ? "Плата не найдена. Проверьте USB." : "Нет ответа платы");
+        return;
+      }
       const mouse =
         result.mouse === true
           ? "Мышь подключена."

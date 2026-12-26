@@ -234,15 +234,12 @@ function Diagnostics({ ui }) {
     <>
       <Card title="Проверка состояния">
         <Row
-          title={
-            ui.s.connected
-              ? "Плата подключена"
-              : ui.s.checked
-                ? "Нет ответа платы"
-                : "Плата не проверялась"
-          }
+          title={ui.device.text}
         >
-          <Action disabled={ui.busy} onClick={() => perform(refresh)}>
+          <Action disabled={ui.busy} onClick={() => perform(async () => {
+            if (ui.s.standalone) await ui.probe();
+            await refresh();
+          })}>
             <RefreshCw size={20} /> Проверить
           </Action>
         </Row>

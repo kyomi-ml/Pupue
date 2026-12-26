@@ -1,6 +1,6 @@
 [package]
 name = "pupue"
-version = "5.0.0"
+version = "5.0.1"
 edition = "2021"
 rust-version = "1.85"
 description = "Pupue - tray-first Windows colour trigger and controller diagnostics for a Rival 3-based Leonardo board"
