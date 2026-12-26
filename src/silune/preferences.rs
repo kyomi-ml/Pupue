@@ -1,0 +1,166 @@
+//! Per-user presentation settings. Never written into the sealed controller profile.
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::Path;
+
+const FILE: &str = "silune-ui.json";
+const MAX_BYTES: u64 = 8192;
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Language {
+    Auto,
+    En,
+    Ru,
+    De,
+    Es,
+    Fr,
+    Pt,
+    It,
+    Zh,
+    Ko,
+    Ja,
+    Tr,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum MouseTheme {
+    Auto,
+    Generic,
+    Ulx,
+    Superlight,
+    Viper,
+    Zowie,
+    Pulsar,
+    Lamzu,
+    Rival,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum CompactSize {
+    Nano,
+    Mini,
+    Compact,
+}
+
+/// Optional keys are absent on upgrade, keeping old installations in their
+/// original language. Only the welcome flow opts into the Windows locale.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct Preferences {
+    still: bool,
+    pub(super) opaque: bool,
+    #[serde(default)]
+    pause_wave: bool,
+    #[serde(default = "default_scale")]
+    scale: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lang: Option<Language>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) onboarded: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compact_size: Option<CompactSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mouse_theme: Option<MouseTheme>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ui_sounds: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sound_volume: Option<u8>,
+}
+
+fn default_scale() -> u8 {
+    100
+}
+
+impl Preferences {
+    pub(super) fn initial(&self) -> Value {
+        let mut data = json!(self);
+        data["soundVolume"] = json!(self.sound_volume.unwrap_or(50));
+        data
+    }
+
+    pub(super) fn valid(&self) -> bool {
+        matches!(self.scale, 90 | 100 | 110) && self.sound_volume.is_none_or(|v| v <= 100)
+    }
+
+    fn read(path: &Path) -> Option<Self> {
+        let bytes = crate::safeio::read_limited(path, MAX_BYTES, false).ok()?;
+        serde_json::from_slice(&bytes).ok().filter(Self::valid)
+    }
+
+    pub(super) fn load(dir: &Path) -> Self {
+        Self::read(&dir.join(FILE)).unwrap_or(Self {
+            still: false,
+            opaque: false,
+            pause_wave: false,
+            scale: default_scale(),
+            lang: None,
+            onboarded: None,
+            compact_size: None,
+            mouse_theme: None,
+            ui_sounds: None,
+            sound_volume: None,
+        })
+    }
+
+    pub(super) fn save(dir: &Path, value: &Value) -> Result<Value, String> {
+        let prefs: Self =
+            serde_json::from_value(value.clone()).map_err(|_| "Проверьте параметры окна.")?;
+        if !prefs.valid() {
+            return Err("Проверьте масштаб и громкость.".into());
+        }
+        let bytes = serde_json::to_vec(&prefs).map_err(|_| "Проверьте параметры окна.")?;
+        crate::config::replace_file(&dir.join(FILE), &bytes)
+            .map_err(|_| "Не удалось записать параметры окна.")?;
+        Ok(json!(prefs))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_legacy_values_and_round_trips_new_preferences() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(FILE);
+        std::fs::write(&file, br#"{"still":true,"opaque":true,"scale":90}"#).unwrap();
+        let legacy = json!(Preferences::load(tmp.path()));
+        assert_eq!(Preferences::load(tmp.path()).initial()["soundVolume"], 50);
+        assert!(legacy.get("lang").is_none());
+        assert_eq!(legacy["still"], true);
+        assert_eq!(legacy["scale"], 90);
+        let mut prefs = legacy;
+        for language in [
+            "auto", "en", "ru", "de", "es", "fr", "pt", "it", "zh", "ko", "ja", "tr",
+        ] {
+            prefs["lang"] = json!(language);
+            Preferences::save(tmp.path(), &prefs).unwrap();
+            assert_eq!(json!(Preferences::load(tmp.path())), prefs);
+        }
+        prefs["lang"] = json!("en");
+        prefs["onboarded"] = json!(true);
+        prefs["uiSounds"] = json!(false);
+        prefs["soundVolume"] = json!(65);
+        prefs["mouseTheme"] = json!("ulx");
+        prefs["compactSize"] = json!("nano");
+        Preferences::save(tmp.path(), &prefs).unwrap();
+        for (key, bad) in [
+            ("lang", json!("unknown")),
+            ("soundVolume", json!(101)),
+            ("soundVolume", json!(-1)),
+            ("compactSize", json!("unknown")),
+            ("mouseTheme", json!("file:///local")),
+            ("uiSounds", json!(1)),
+        ] {
+            let mut candidate = prefs.clone();
+            candidate[key] = bad;
+            assert!(Preferences::save(tmp.path(), &candidate).is_err());
+        }
+        assert_eq!(json!(Preferences::load(tmp.path())), prefs);
+        std::fs::write(file, vec![b' '; (MAX_BYTES + 1) as usize]).unwrap();
+        assert_eq!(Preferences::load(tmp.path()).scale, 100);
+    }
+}

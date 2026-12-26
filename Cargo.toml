@@ -1,9 +1,9 @@
 [package]
 name = "pupue"
-version = "5.1.0"
+version = "5.4.0"
 edition = "2021"
 rust-version = "1.85"
-description = "Pupue - tray-first Windows colour trigger and controller diagnostics for a Rival 3-based Leonardo board"
+description = "Silune - Windows device diagnostics and profile editor for Leonardo controllers"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/kyomi-ml/Pupue"
 authors = ["DR1XX"]

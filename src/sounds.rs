@@ -1,4 +1,4 @@
-//! Embedded UI sounds from the supplied Event Horizon WAV library.
+//! Embedded original Silune interface sounds, mixed locally for short events.
 //!
 //! Playback is strictly optional (sound_enabled, default true) and local. No
 //! network, no external player, no new window: WAV bytes live in the exe and
