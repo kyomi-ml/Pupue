@@ -1,3 +1,4 @@
+import { tr, language, localFields } from "./locale.mjs";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -24,7 +25,7 @@ import { reconcileDraft } from "./draft.mjs";
 import { GlassLens } from "./glass/glass-lens";
 import { Overview, Editor, PauseButton, Action } from "./controls";
 import { Tools } from "./tools";
-import { call, frame, names, equal, route, text } from "./bridge";
+import { call, frame, names as ruNames, equal, route, text } from "./bridge";
 
 const icons = [
   Home,
@@ -114,7 +115,9 @@ function App({ data }) {
   const [dialog, modal] = useState(null),
     [notice, show] = useState(""),
     [busy, lock] = useState(false);
-  const [prefs, setPrefs] = useState(() => data.prefs ?? prefsStart());
+  const [prefs, setPrefs] = useState(() => ({
+    still:false, opaque:false, ...(data.prefs ?? prefsStart())
+  }));
   useLayoutEffect(() => {
     userScale = [90, 110].includes(prefs.scale) ? prefs.scale / 100 : 1;
     resize();
@@ -128,7 +131,10 @@ function App({ data }) {
     timer = useRef(),
     pending = useRef(false),
     dialogRef = useRef();
-  const fields = Object.fromEntries(data.schema.map((k) => [k.key, k]));
+  const lang = language(prefs.lang ?? (data.firstRun ? "auto" : "ru"));
+  useLayoutEffect(() => { surface.lang = lang; }, [lang]);
+  const names = ruNames.map(tr);
+  const fields = React.useMemo(() => localFields(data.schema, lang), [data.schema, lang]);
   const dirty = !equal(f, base);
   useEffect(() => {
     if (s.page != null && page !== s.page) go(s.page);
@@ -144,7 +150,7 @@ function App({ data }) {
     return () => window.removeEventListener("focus", refresh);
   }, [page]);
   const notify = (msg) => {
-    show(msg);
+    show(tr(msg));
     clearTimeout(timer.current);
     timer.current = setTimeout(() => show(""), 4600);
   };
@@ -164,8 +170,10 @@ function App({ data }) {
     motion.addEventListener("change", cb);
     return () => motion.removeEventListener("change", cb);
   }, []);
+  const latestPrefs = useRef(prefs);
   function preference(k, v) {
-    const n = { ...prefs, [k]: v };
+    const n = { ...latestPrefs.current, ...(typeof k === "string" ? { [k]: v } : k) };
+    latestPrefs.current = n;
     setPrefs(n);
     if (!window.preview) {
       call("preferences", { prefs: n }).catch(error);
@@ -174,7 +182,7 @@ function App({ data }) {
     try {
       localStorage.setItem("silune.prefs", JSON.stringify(n));
     } catch {
-      notify("Настройка действует до закрытия окна.");
+      notify(tr("Настройка действует до закрытия окна."));
     }
   }
   const refreshing = useRef(false);
@@ -248,7 +256,7 @@ function App({ data }) {
     if (action === "reconnect" && s.standalone)
       return perform(async () => {
         const r = await probe();
-        notify(r.ok ? "Проверено · сеанс выключен" : "Нет ответа платы");
+        notify(r.ok ? tr("Проверено · сеанс выключен") : tr("Нет ответа платы"));
       });
     if (action === "pause" && enabled && pending.current) {
       if (pausing.current) return;
@@ -257,7 +265,7 @@ function App({ data }) {
         .then((state) => {
           setState(state);
           if (state.stop === false)
-            notify("STOP не подтверждён. Проверьте подключение.");
+            notify(tr("STOP не подтверждён. Проверьте подключение."));
         })
         .catch(error)
         .finally(() => {
@@ -268,11 +276,11 @@ function App({ data }) {
       const state = await call(action, { enabled });
       setState(state);
       if (state.stop === false)
-        notify("STOP не подтверждён. Проверьте подключение.");
+        notify(tr("STOP не подтверждён. Проверьте подключение."));
       else if (action === "pause" && state.paused !== enabled)
-        notify("Не удалось изменить состояние паузы.");
+        notify(tr("Не удалось изменить состояние паузы."));
       else if (action === "reconnect")
-        notify(state.connected ? "Плата подключена" : "Плата пока недоступна");
+        notify(state.connected ? tr("Плата подключена") : tr("Плата пока недоступна"));
     });
   }
   function position() {
@@ -345,7 +353,7 @@ function App({ data }) {
     undo.current = [];
     redo.current = [];
     draft(base);
-    notify("Изменения отменены");
+    notify(tr("Изменения отменены"));
   }
   function jump(key) {
     const [p, t] = route(key);
@@ -358,14 +366,14 @@ function App({ data }) {
   }
   function validate(k, v) {
     const info = fields[k];
-    if (v === "" && info.kind !== "text") return "Введите значение";
+    if (v === "" && info.kind !== "text") return tr("Введите значение");
     if (
       (info.min != null && v < info.min) ||
       (info.max != null && v > info.max)
     )
-      return "Допустимо от " + info.min + " до " + info.max;
+      return tr("Допустимо от ") + info.min + tr(" до ") + info.max;
     if (info.kind === "int" && !Number.isInteger(v))
-      return "Введите целое число";
+      return tr("Введите целое число");
     if (
       Array.isArray(v) &&
       v.some(
@@ -375,7 +383,7 @@ function App({ data }) {
           x > (info.kind === "hsv" && !i ? 179 : 255),
       )
     )
-      return "Проверьте значения каналов цвета";
+      return tr("Проверьте значения каналов цвета");
   }
   function save(next = f) {
     return perform(async () => {
@@ -383,7 +391,7 @@ function App({ data }) {
         Object.entries(next).filter(([k, v]) => !equal(v, base[k])),
       );
       if (!Object.keys(edits).length) {
-        notify("Нет изменений");
+        notify(tr("Нет изменений"));
         return;
       }
       for (const [k, v] of Object.entries(edits)) {
@@ -406,7 +414,7 @@ function App({ data }) {
         const m = monitors.find((x) => x.index === next.monitor);
         if (!m) {
           jump("monitor");
-          notify("Дисплей недоступен. Выберите другой монитор.");
+          notify(tr("Дисплей недоступен. Выберите другой монитор."));
           return;
         }
         if (
@@ -414,7 +422,7 @@ function App({ data }) {
           next.zone_height + 2 * Math.abs(next.zone_offset_y) > m.height
         ) {
           jump("zone_width");
-          notify("Зона выходит за границы монитора. Проверьте смещение.");
+          notify(tr("Зона выходит за границы монитора. Проверьте смещение."));
           return;
         }
       }
@@ -426,16 +434,16 @@ function App({ data }) {
             const choice = await confirm({
               title: fields[c.key].label,
               body:
-                "Было " +
+                tr("Было ") +
                 text(c.base) +
-                " · На диске " +
+                tr(" · На диске ") +
                 text(c.disk) +
-                " · В окне " +
+                tr(" · В окне ") +
                 text(c.draft),
               buttons: [
-                ["Отменить", null],
-                ["С диска", 0],
-                ["Из окна", 1],
+                [tr("Отменить"), null],
+                [tr("С диска"), 0],
+                [tr("Из окна"), 1],
               ],
             });
             if (choice == null) return;
@@ -468,9 +476,9 @@ function App({ data }) {
         );
         notify(
           r.applied.error
-            ? "Сохранено. " + r.applied.error
+            ? tr("Сохранено. ") + r.applied.error
             : changed
-              ? "Профиль сохранён. Новые правки остались в черновике."
+              ? tr("Профиль сохранён. Новые правки остались в черновике.")
               : r.applied.status,
         );
         break;
@@ -479,7 +487,7 @@ function App({ data }) {
   }
   function quick(key, v) {
     if (dirty) {
-      notify("Сначала примените или отмените черновик.");
+      notify(tr("Сначала примените или отмените черновик."));
       return;
     }
     save({ ...base, [key]: v });
@@ -488,7 +496,7 @@ function App({ data }) {
   const hits = q
     ? [
         ...names.map((label, i) => ({ label, run: () => go(i) })),
-        ...data.schema.map((o) => ({ ...o, run: () => jump(o.key) })),
+        ...Object.values(fields).map((o) => ({ ...o, run: () => jump(o.key) })),
       ]
         .filter((o) =>
           (o.label + " " + (o.key || "") + " " + (o.hint || ""))
@@ -540,6 +548,7 @@ function App({ data }) {
     return result;
   }
   const ui = {
+    lang, call,
     device: describeDevice(s),
     probe,
     data: { ...data, monitors },
@@ -574,11 +583,11 @@ function App({ data }) {
   };
   async function chooseConnection() {
     const check = await confirm({
-      title: "Работа с платой",
-      body: "Можно настроить профиль без устройства. Проверка прочитает версию платы и состояние мыши один раз. Для рабочего сеанса закрой редактор и запусти Pupue из меню «Пуск».",
+      title: tr("Работа с платой"),
+      body: tr("Можно настроить профиль без устройства. Проверка прочитает версию платы и состояние мыши один раз. Для рабочего сеанса закрой редактор и запусти Pupue из меню «Пуск»."),
       buttons: [
-        ["Открыть без платы", false],
-        ["Проверить подключение", true],
+        [tr("Открыть без платы"), false],
+        [tr("Проверить подключение"), true],
       ],
     });
     if (check === false) {
@@ -589,26 +598,26 @@ function App({ data }) {
     await perform(async () => {
       const result = await probe();
       if (result.ok === false) {
-        notify(result.error === "not_found" ? "Плата не найдена. Проверьте USB." : "Нет ответа платы");
+        notify(result.error === "not_found" ? tr("Плата не найдена. Проверьте USB.") : tr("Нет ответа платы"));
         return;
       }
       const mouse =
         result.mouse === true
-          ? "Мышь подключена."
+          ? tr("Мышь подключена.")
           : result.mouse === false
-            ? "Проверь подключение мыши к плате."
-            : "Плата не сообщает состояние мыши.";
+            ? tr("Проверь подключение мыши к плате.")
+            : tr("Плата не сообщает состояние мыши.");
       await confirm({
-        title: "Плата отвечает",
+        title: tr("Плата отвечает"),
         body:
-          "Прошивка v" +
+          tr("Прошивка v") +
           result.firmware +
           " · RawHID v" +
           result.protocol +
           ". " +
           mouse +
-          " Проверка завершена. Рабочий сеанс выключен.",
-        buttons: [["Готово", true]],
+          tr(" Проверка завершена. Рабочий сеанс выключен."),
+        buttons: [[tr("Готово"), true]],
       });
     });
   }
@@ -617,11 +626,11 @@ function App({ data }) {
       s.standalone &&
       dirty &&
       !(await confirm({
-        title: "Закрыть без сохранения?",
-        body: "Изменения в черновике будут потеряны.",
+        title: tr("Закрыть без сохранения?"),
+        body: tr("Изменения в черновике будут потеряны."),
         buttons: [
-          ["Назад", false],
-          ["Закрыть", true],
+          [tr("Назад"), false],
+          [tr("Закрыть"), true],
         ],
       }))
     )
@@ -640,24 +649,24 @@ function App({ data }) {
     >
       {!mini && (
         <aside inert={!!s.wizard}>
-          <div className="traffic" aria-label="Управление окном">
+          <div className="traffic" aria-label={tr("Управление окном")}>
             <button
-              aria-label="Закрыть"
-              title={s.standalone ? "Закрыть" : "Закрыть в трей"}
+              aria-label={tr("Закрыть")}
+              title={s.standalone ? tr("Закрыть") : tr("Закрыть в трей")}
               onClick={close}
             >
               <X size={15} />
             </button>
             <button
-              aria-label="Свернуть"
-              title="Свернуть"
+              aria-label={tr("Свернуть")}
+              title={tr("Свернуть")}
               onClick={() => frame("minimize")}
             >
               <Minus size={16} />
             </button>
             <button
-              aria-label="На весь экран"
-              title="На весь экран"
+              aria-label={tr("На весь экран")}
+              title={tr("На весь экран")}
               onClick={() => frame("full")}
             >
               <svg width="13" height="13" viewBox="0 0 14 14">
@@ -672,14 +681,14 @@ function App({ data }) {
           <label className="search glass">
             <Search size={25} />
             <input
-              aria-label="Поиск"
+              aria-label={tr("Поиск")}
               ref={input}
               value={query}
               onChange={(e) => search(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") hits[0]?.run();
               }}
-              placeholder="Поиск"
+              placeholder={tr("Поиск")}
             />
             <kbd aria-hidden="true">Ctrl K</kbd>
           </label>
@@ -692,7 +701,7 @@ function App({ data }) {
                   </button>
                 ))
               ) : (
-                <span>Ничего не найдено</span>
+                <span>{tr("Ничего не найдено")}</span>
               )}
             </div>
           )}
@@ -732,10 +741,10 @@ function App({ data }) {
               <img src={data.pictures.logo} alt="" />
               Silune
             </div>
-            <div>{s.connected ? "Arduino Leonardo" : "Без подключения"}</div>
+            <div>{s.connected ? "Arduino Leonardo" : tr("Без подключения")}</div>
             <PauseButton {...ui} />
             <button
-              aria-label="Поверх окон"
+              aria-label={tr("Поверх окон")}
               aria-pressed={pinned}
               onClick={() => {
                 pin(!pinned);
@@ -744,7 +753,7 @@ function App({ data }) {
             >
               <Pin />
             </button>
-            <button aria-label="Вернуться" onClick={ui.compact}>
+            <button aria-label={tr("Вернуться")} onClick={ui.compact}>
               <Expand />
             </button>
           </div>
@@ -753,13 +762,13 @@ function App({ data }) {
             <header>
               <button
                 className="hamburger"
-                aria-label="Меню"
+                aria-label={tr("Меню")}
                 onClick={() => openMenu(!menu)}
               >
                 <Menu />
               </button>
               <button
-                aria-label="Назад"
+                aria-label={tr("Назад")}
                 className="arrow glass"
                 disabled={!idx}
                 onClick={() => go(nav[idx - 1], null, idx - 1)}
@@ -767,7 +776,7 @@ function App({ data }) {
                 <ChevronLeft />
               </button>
               <button
-                aria-label="Вперёд"
+                aria-label={tr("Вперёд")}
                 className="arrow glass"
                 disabled={idx === nav.length - 1}
                 onClick={() => go(nav[idx + 1], null, idx + 1)}
@@ -779,7 +788,7 @@ function App({ data }) {
                 {dirty && (
                   <button
                     className="dirty"
-                    title="Есть изменения. Сохранить"
+                    title={tr("Есть изменения. Сохранить")}
                     onClick={() => save()}
                   >
                     {" "}
@@ -792,11 +801,10 @@ function App({ data }) {
                   className="pause glass"
                   disabled={busy}
                   onClick={chooseConnection}
-                  title="Режим без платы и проверка подключения"
+                  title={tr("Режим без платы и проверка подключения")}
                 >
                   <Cpu size={21} />
-                  Подключение
-                </button>
+                  {tr("Подключение")}</button>
               ) : (
                 <PauseButton {...ui} />
               )}
@@ -822,16 +830,14 @@ function App({ data }) {
       {s.wizard && (
         <div className="wizard">
           <div className="card glass">
-            <h2>Прошивка Leonardo</h2>
-            <p>{s.wizard.message || "Подготовка…"}</p>
+            <h2>{tr("Прошивка Leonardo")}</h2>
+            <p>{s.wizard.message || tr("Подготовка…")}</p>
             {s.wizard.backup && s.wizard.stage !== "confirm" && (
-              <small>Резервная копия · {s.wizard.backup}</small>
+              <small>{tr("Резервная копия ·")}{s.wizard.backup}</small>
             )}
             {s.wizard.stage === "confirm" && (
               <p>
-                Записать новую прошивку на эту плату? После начала записи
-                отключать USB нельзя.
-              </p>
+                {tr("Записать новую прошивку на эту плату? После начала записи отключать USB нельзя.")}</p>
             )}
             <div className="actions">
               {s.wizard.canCancel && (
@@ -840,8 +846,7 @@ function App({ data }) {
                     perform(async () => setState(await call("cancelWrite")))
                   }
                 >
-                  Отменить
-                </Action>
+                  {tr("Отменить")}</Action>
               )}
               {s.wizard.canConfirm && (
                 <Action
@@ -852,16 +857,14 @@ function App({ data }) {
                     )
                   }
                 >
-                  Подтвердить запись
-                </Action>
+                  {tr("Подтвердить запись")}</Action>
               )}
               {s.wizard.finished && (
                 <Action
                   primary
                   onClick={() => perform(() => call("endWizard"))}
                 >
-                  Завершить и выйти
-                </Action>
+                  {tr("Завершить и выйти")}</Action>
               )}
             </div>
           </div>

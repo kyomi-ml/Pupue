@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL(".", import.meta.url)));
 const read = (p) => fs.readFileSync(p, "utf8");
 const output = await build({
+  absWorkingDir: process.cwd(),
   entryPoints: ["app.jsx"],
   bundle: true,
   jsx: "automatic",

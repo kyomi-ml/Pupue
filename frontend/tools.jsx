@@ -1,3 +1,4 @@
+import { tr } from "./locale.mjs";
 import React, { useEffect, useState } from "react";
 import { Action, Card, Row, Switch, Select } from "./controls";
 import { call, text, route } from "./bridge";
@@ -12,10 +13,10 @@ import {
   Plus,
 } from "lucide-react";
 
-const date = (value) => (value ? new Date(value).toLocaleString("ru-RU") : "—");
-const confirmButtons = [
-  ["Отменить", false],
-  ["Продолжить", true],
+const date = (value) => (value ? new Date(value).toLocaleString(document.documentElement.lang) : "—");
+const confirmButtons = () => [
+  [tr("Отменить"), false],
+  [tr("Продолжить"), true],
 ];
 function Profiles({ ui }) {
   const [db, set] = useState({ presets: [], revisions: [] }),
@@ -28,7 +29,7 @@ function Profiles({ ui }) {
       if (r.presets) {
         set(r);
         type("");
-        ui.notify("Наборы обновлены");
+        ui.notify(tr("Наборы обновлены"));
       }
       if (r.edits) display(r);
       if (r.content) write(r.content);
@@ -40,11 +41,11 @@ function Profiles({ ui }) {
   async function remove(n) {
     if (
       await ui.confirm({
-        title: "Удалить набор «" + n + "»?",
-        body: "Действующий профиль сохранится.",
+        title: tr("Удалить набор «") + n + "»?",
+        body: tr("Действующий профиль сохранится."),
         buttons: [
-          ["Отменить", false],
-          ["Удалить", true],
+          [tr("Отменить"), false],
+          [tr("Удалить"), true],
         ],
       })
     )
@@ -53,16 +54,16 @@ function Profiles({ ui }) {
   function merge() {
     ui.patch(preview.edits);
     display(null);
-    ui.notify("Изменения перенесены в черновик. Проверьте и примените их.");
+    ui.notify(tr("Изменения перенесены в черновик. Проверьте и примените их."));
     ui.go(1);
   }
   return (
     <>
-      <Card title="Наборы настроек">
-        <Row title={db.presets.length + " из " + (db.limit || 9)}>
+      <Card title={tr("Наборы настроек")}>
+        <Row title={db.presets.length + tr(" из ") + (db.limit || 9)}>
           <input
-            placeholder="Название"
-            aria-label="Название набора"
+            placeholder={tr("Название")}
+            aria-label={tr("Название набора")}
             className="name glass"
             maxLength="64"
             value={name}
@@ -72,96 +73,87 @@ function Profiles({ ui }) {
             disabled={!name || ui.dirty}
             onClick={() => run("presetSave", { name })}
           >
-            Сохранить
-          </Action>
+            {tr("Сохранить")}</Action>
         </Row>
         {db.presets.map((n) => (
           <Row key={n} title={n} onOpen={() => run("presetRead", { name: n })}>
             <Action
-              title="Введите новое имя в поле выше"
+              title={tr("Введите новое имя в поле выше")}
               disabled={!name}
               onClick={() => run("presetRename", { name: n, newName: name })}
             >
-              Переименовать
-            </Action>
+              {tr("Переименовать")}</Action>
             <Action
               disabled={!name}
-              title="Дублировать под новым именем"
+              title={tr("Дублировать под новым именем")}
               onClick={() => run("presetDuplicate", { name: n, newName: name })}
             >
               <Copy />
             </Action>
             <Action
-              title="Экспорт"
+              title={tr("Экспорт")}
               onClick={() => run("presetExport", { name: n })}
             >
               <Download />
             </Action>
-            <Action title="Удалить" onClick={() => remove(n)}>
+            <Action title={tr("Удалить")} onClick={() => remove(n)}>
               <Trash2 />
             </Action>
           </Row>
         ))}
       </Card>
       <p className="hint">
-        Набор сохраняет 23 параметра профиля на диске. Для переименования или
-        копии введи новое имя в поле выше. Перед переносом можно проверить
-        отличия.
-      </p>
+        {tr("Набор сохраняет 23 параметра профиля на диске. Для переименования или копии введи новое имя в поле выше. Перед переносом можно проверить отличия.")}</p>
       {preview && (
         <dialog open className="inspection">
-          <h2>Проверка изменений</h2>
+          <h2>{tr("Проверка изменений")}</h2>
           {preview.changes.map((c) => (
             <Row key={c.key} title={ui.fields[c.key]?.label || c.key}>
               {text(c.before)} → {text(c.after)}
             </Row>
           ))}
-          {!preview.changes.length && <p>Значения совпадают.</p>}
+          {!preview.changes.length && <p>{tr("Значения совпадают.")}</p>}
           <p>
-            {Object.keys(preview.edits).length} полей редактора. Пропущено{" "}
+            {Object.keys(preview.edits).length} {tr("полей редактора. Пропущено")}{" "}
             {preview.skipped.length}.
           </p>
           <div className="actions">
-            <Action onClick={() => display(null)}>Отменить</Action>
+            <Action onClick={() => display(null)}>{tr("Отменить")}</Action>
             <Action primary onClick={merge}>
-              В черновик
-            </Action>
+              {tr("В черновик")}</Action>
           </div>
         </dialog>
       )}
-      <Card title="Импорт и экспорт">
+      <Card title={tr("Импорт и экспорт")}>
         <textarea
           value={content}
           maxLength="16384"
-          aria-label="JSON набора"
-          placeholder="Вставь JSON набора или выгрузи текущие настройки"
+          aria-label={tr("JSON набора")}
+          placeholder={tr("Вставь JSON набора или выгрузи текущие настройки")}
           onChange={(e) => write(e.target.value)}
         />
         <div className="actions">
-          <Action onClick={() => run("presetExport")}>Экспортировать</Action>
+          <Action onClick={() => run("presetExport")}>{tr("Экспортировать")}</Action>
           <Action
             disabled={!content}
             onClick={() => run("presetImport", { content })}
           >
-            Проверить
-          </Action>
+            {tr("Проверить")}</Action>
           <Action
             disabled={!content || !name}
             onClick={() => run("presetImport", { name, content })}
           >
-            Импортировать
-          </Action>
+            {tr("Импортировать")}</Action>
         </div>
       </Card>
-      <Card title="История профиля">
+      <Card title={tr("История профиля")}>
         {!db.revisions.length ? (
-          <p>После первого изменения здесь появится предыдущая версия.</p>
+          <p>{tr("После первого изменения здесь появится предыдущая версия.")}</p>
         ) : (
           db.revisions.map((r) => (
             <Row key={r.id} title={date(r.stamp)}>
               <Action onClick={() => run("revisionRead", { id: r.id })}>
-                Сравнить
-              </Action>
+                {tr("Сравнить")}</Action>
             </Row>
           ))
         )}
@@ -176,7 +168,7 @@ function Chart({ frames }) {
     <svg
       className="chart"
       role="img"
-      aria-label={"История FPS, максимум " + top}
+      aria-label={tr("История FPS, максимум ") + top}
       viewBox="0 0 760 95"
       preserveAspectRatio="none"
     >
@@ -232,51 +224,50 @@ function Diagnostics({ ui }) {
   }
   return (
     <>
-      <Card title="Проверка состояния">
+      <Card title={tr("Проверка состояния")}>
         <Row
-          title={ui.device.text}
+          title={tr(ui.device.text)}
         >
           <Action disabled={ui.busy} onClick={() => perform(async () => {
             if (ui.s.standalone) await ui.probe();
             await refresh();
           })}>
-            <RefreshCw size={20} /> Проверить
-          </Action>
+            <RefreshCw size={20} /> {tr("Проверить")}</Action>
         </Row>
-        <Row title="Частота захвата">
-          {ui.s.fps == null ? "Нет данных" : ui.s.fps + " FPS"}
+        <Row title={tr("Частота захвата")}>
+          {ui.s.fps == null ? tr("Нет данных") : ui.s.fps + " FPS"}
         </Row>
-        <Row title="Последний ответ">
+        <Row title={tr("Последний ответ")}>
           {info?.last_reply_age_s == null
-            ? "Нет данных"
-            : Number(info.last_reply_age_s).toFixed(2) + " с"}
+            ? tr("Нет данных")
+            : Number(info.last_reply_age_s).toFixed(2) + tr(" с")}
         </Row>
-        <Row title="Захват и контроль сеанса">GDI · 2 000 мс</Row>
+        <Row title={tr("Захват и контроль сеанса")}>{tr("GDI · 2 000 мс")}</Row>
         {info?.issues?.map((x) => (
           <Row key={x.code} title={x.title || x.code}>
             <Action onClick={() => issue(x.action)}>
-              {x.action_label || "Повторить"}
+              {x.action_label || tr("Повторить")}
             </Action>
           </Row>
         ))}
         {info && (
           <details>
-            <summary>Отчёт</summary>
+            <summary>{tr("Отчёт")}</summary>
             <pre>{JSON.stringify(info.rows, null, 2)}</pre>
           </details>
         )}
       </Card>
       <div id="history" />
-      <Card title="Сеансы">
+      <Card title={tr("Сеансы")}>
         {!db.sessions.length && (
-          <p>Здесь появятся данные после завершения сеанса.</p>
+          <p>{tr("Здесь появятся данные после завершения сеанса.")}</p>
         )}
         {db.sessions.map((x) => (
           <div key={x.id}>
             <Row title={date(x.saved_at)}>
               <span>{text(x.fps)} FPS</span>
               <Action
-                aria-label="Закрепить"
+                aria-label={tr("Закрепить")}
                 primary={x.pinned}
                 onClick={() =>
                   perform(async () =>
@@ -292,7 +283,7 @@ function Diagnostics({ ui }) {
                 primary={picked.includes(x.id)}
                 onClick={() => perform(() => select(x.id))}
               >
-                {picked.includes(x.id) ? "Выбран" : "Сравнить"}
+                {picked.includes(x.id) ? tr("Выбран") : tr("Сравнить")}
               </Action>
             </Row>
             <Chart frames={x.fps_history} />
@@ -305,7 +296,7 @@ function Diagnostics({ ui }) {
                 <Row
                   key={k}
                   title={
-                    ["FPS", "Кадры", "Ошибки", "Версия", "Дисплей", "Область"][
+                    ["FPS", tr("Кадры"), tr("Ошибки"), tr("Версия"), tr("Дисплей"), tr("Область")][
                       i
                     ]
                   }
@@ -316,7 +307,7 @@ function Diagnostics({ ui }) {
             )}
           </div>
         )}
-        <Row title="Хранение журнала">
+        <Row title={tr("Хранение журнала")}>
           <Action
             onClick={() =>
               perform(async () =>
@@ -326,12 +317,11 @@ function Diagnostics({ ui }) {
               )
             }
           >
-            Проверить лимит 100 МиБ
-          </Action>
+            {tr("Проверить лимит 100 МиБ")}</Action>
         </Row>
         {retention && (
-          <Row title={"К удалению " + retention.files.length + " сеансов"}>
-            <Action onClick={() => cleanup(null)}>Отмена</Action>
+          <Row title={tr("К удалению ") + retention.files.length + tr(" сеансов")}>
+            <Action onClick={() => cleanup(null)}>{tr("Отмена")}</Action>
             <Action
               disabled={!retention.files.length}
               onClick={() =>
@@ -342,24 +332,22 @@ function Diagnostics({ ui }) {
                 })
               }
             >
-              Подтвердить очистку
-            </Action>
+              {tr("Подтвердить очистку")}</Action>
           </Row>
         )}
       </Card>
-      <Card title="Поддержка">
-        <Row title="Пакет без исходных журналов">
+      <Card title={tr("Поддержка")}>
+        <Row title={tr("Пакет без исходных журналов")}>
           <Action
             onClick={() =>
               perform(async () => show(await call("bundlePreview")))
             }
           >
-            Посмотреть
-          </Action>
+            {tr("Посмотреть")}</Action>
         </Row>
         {bundle && (
           <>
-            <p>Исключено файлов · {bundle.skipped.length}</p>
+            <p>{tr("Исключено файлов ·")}{bundle.skipped.length}</p>
             {bundle.files.map((file) => (
               <details key={file}>
                 <summary>{file}</summary>
@@ -367,19 +355,18 @@ function Diagnostics({ ui }) {
               </details>
             ))}
             <div className="actions">
-              <Action onClick={() => show(null)}>Отмена</Action>
+              <Action onClick={() => show(null)}>{tr("Отмена")}</Action>
               <Action
                 primary
                 onClick={() =>
                   perform(async () => {
                     const r = await call("bundleSave", { id: bundle.id });
-                    ui.notify("Сохранено локально · " + r.folder);
+                    ui.notify(tr("Сохранено локально · ") + r.folder);
                     show(null);
                   })
                 }
               >
-                Сохранить на ПК
-              </Action>
+                {tr("Сохранить на ПК")}</Action>
             </div>
           </>
         )}
@@ -395,9 +382,9 @@ function Firmware({ ui }) {
   async function open() {
     if (
       !(await ui.confirm({
-        title: "Открыть мастер прошивки?",
-        body: "Сеанс будет остановлен. Продолжение потребует подтверждения в мастере и физического доступа к плате.",
-        buttons: confirmButtons,
+        title: tr("Открыть мастер прошивки?"),
+        body: tr("Сеанс будет остановлен. Продолжение потребует подтверждения в мастере и физического доступа к плате."),
+        buttons: confirmButtons(),
       }))
     )
       return;
@@ -409,35 +396,34 @@ function Firmware({ ui }) {
   return (
     <>
       <Card title="Arduino Leonardo">
-        <Row title="Установленная версия">
-          {ui.s.connected ? "v" + ui.s.firmware : "Не проверялась"}
+        <Row title={tr("Установленная версия")}>
+          {ui.s.connected ? "v" + ui.s.firmware : tr("Не проверялась")}
         </Row>
-        <Row title="Комплект прошивки">
-          {info?.verified ? "Проверен" : info?.summary || "Проверка…"}
+        <Row title={tr("Комплект прошивки")}>
+          {info?.verified ? tr("Проверен") : info?.summary || tr("Проверка…")}
         </Row>
       </Card>
-      <Card title="Порядок обновления">
+      <Card title={tr("Порядок обновления")}>
         {[
-          "Проверить загрузчик и при необходимости нажать RESET",
-          "Сохранить резервную копию, если плата не пустая",
-          "Повторно нажать RESET по запросу мастера",
-          "Записать и проверить прошивку",
-          "Подключиться и проверить версию",
+          tr("Проверить загрузчик и при необходимости нажать RESET"),
+          tr("Сохранить резервную копию, если плата не пустая"),
+          tr("Повторно нажать RESET по запросу мастера"),
+          tr("Записать и проверить прошивку"),
+          tr("Подключиться и проверить версию"),
         ].map((x, i) => (
           <Row key={i} title={i + 1 + "　" + x} />
         ))}
       </Card>
       <div className="actions">
         {!ui.s.canFlash && (
-          <small>Откройте сеанс через трей для прошивки</small>
+          <small>{tr("Откройте сеанс через трей для прошивки")}</small>
         )}
         <Action
           primary
           disabled={!ui.s.canFlash || !info?.verified || ui.busy || ui.dirty}
           onClick={open}
         >
-          Открыть мастер
-        </Action>
+          {tr("Открыть мастер")}</Action>
       </div>
     </>
   );
@@ -455,8 +441,8 @@ function Settings({ ui }) {
       const result = await call("updates");
       update(
         result.version
-          ? "Доступна " + result.version
-          : "Установлена последняя версия",
+          ? tr("Доступна ") + result.version
+          : tr("Установлена последняя версия"),
       );
     } catch (e) {
       ui.error(e);
@@ -466,11 +452,16 @@ function Settings({ ui }) {
   }
   return (
     <>
-      <Card title="Окно">
+      <Card title={tr("Окно")}>
+        <Row title={ui.lang === "en" ? "Language" : "Язык"}>
+          <Select id="language" name="Language / Язык" value={ui.prefs.lang ?? "ru"}
+            options={[["ru","Русский"],["en","English"],["auto",ui.lang === "en" ? "System" : "Системный"]]}
+            change={v=>ui.preference("lang",v)} />
+        </Row>
         {Object.entries({
-          still: "Уменьшить движение",
-          opaque: "Уменьшить прозрачность",
-          pauseWave: "Остановить фоновую волну",
+          still: tr("Уменьшить движение"),
+          opaque: tr("Уменьшить прозрачность"),
+          pauseWave: tr("Остановить фоновую волну"),
         }).map(([k, label]) => (
           <Row key={k} title={label}>
             <Switch
@@ -480,10 +471,10 @@ function Settings({ ui }) {
             />
           </Row>
         ))}
-        <Row title="Масштаб интерфейса">
+        <Row title={tr("Масштаб интерфейса")}>
           <Select
             id="ui-scale"
-            name="Масштаб интерфейса"
+            name={tr("Масштаб интерфейса")}
             className="uiScale"
             value={ui.prefs.scale ?? 100}
             options={[
@@ -494,14 +485,14 @@ function Settings({ ui }) {
             change={(v) => ui.preference("scale", Number(v))}
           />
         </Row>
-        <Row title="Компактное окно">
-          <Action onClick={ui.compact}>Открыть</Action>
+        <Row title={tr("Компактное окно")}>
+          <Action onClick={ui.compact}>{tr("Открыть")}</Action>
         </Row>
       </Card>
-      <Card title="Приложение">
+      <Card title={tr("Приложение")}>
         {Object.entries({
-          sound: "Звуки",
-          autostart: "Запускать вместе с Windows",
+          sound: tr("Звуки"),
+          autostart: tr("Запускать вместе с Windows"),
         }).map(([k, label]) => (
           <Row key={k} title={label}>
             <Switch
@@ -519,52 +510,50 @@ function Settings({ ui }) {
         ))}
         <Row title={"Silune · " + ui.data.version}>
           <Action disabled={checking} onClick={updates}>
-            {checking ? "Проверка…" : "Проверить обновления"}
+            {checking ? tr("Проверка…") : tr("Проверить обновления")}
           </Action>
         </Row>
         {version && <p>{version}</p>}
       </Card>
-      <Card title="Восстановление">
-        <Row title="Файлы текущей поставки">
+      <Card title={tr("Восстановление")}>
+        <Row title={tr("Файлы текущей поставки")}>
           <Action
             disabled={ui.busy}
             onClick={() =>
               ui.perform(async () => {
                 const r = await call("checkLocal");
-                ui.notify("Проверена поставка " + r.version);
+                ui.notify(tr("Проверена поставка ") + r.version);
               })
             }
           >
-            Проверить
-          </Action>
+            {tr("Проверить")}</Action>
         </Row>
-        <Row title="Точка восстановления">
+        <Row title={tr("Точка восстановления")}>
           <Action
             disabled={ui.busy || ui.dirty}
             onClick={() =>
               ui.perform(async () => {
                 if (
                   await ui.confirm({
-                    title: "Сохранить комплект восстановления?",
-                    body: "Понадобятся проверенные файлы поставки, профиль и прошивка.",
-                    buttons: confirmButtons,
+                    title: tr("Сохранить комплект восстановления?"),
+                    body: tr("Понадобятся проверенные файлы поставки, профиль и прошивка."),
+                    buttons: confirmButtons(),
                   })
                 ) {
                   const r = await call("restorePoint", { confirmed: true });
-                  ui.notify("Создана копия · " + r.id);
+                  ui.notify(tr("Создана копия · ") + r.id);
                 }
               })
             }
           >
-            Создать
-          </Action>
+            {tr("Создать")}</Action>
         </Row>
       </Card>
-      <Card title="Клавиатура">
-        <Row title="Поиск">Ctrl + K</Row>
-        <Row title="Применить изменения">Ctrl + S</Row>
-        <Row title="Отменить / повторить">Ctrl + Z / Ctrl + Y</Row>
-        <Row title="Выйти из полноэкранного режима">Esc</Row>
+      <Card title={tr("Клавиатура")}>
+        <Row title={tr("Поиск")}>Ctrl + K</Row>
+        <Row title={tr("Применить изменения")}>Ctrl + S</Row>
+        <Row title={tr("Отменить / повторить")}>Ctrl + Z / Ctrl + Y</Row>
+        <Row title={tr("Выйти из полноэкранного режима")}>Esc</Row>
       </Card>
     </>
   );

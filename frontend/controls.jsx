@@ -1,3 +1,4 @@
+import { tr } from "./locale.mjs";
 import { Wave } from "./wave";
 import React, { useRef, useState } from "react";
 import {
@@ -75,18 +76,18 @@ export function PauseButton({ s, command, busy }) {
     <button
       className="pause glass"
       disabled={s.standalone || (busy && s.paused)}
-      title={s.standalone ? "Автономный редактор без платы" : undefined}
+      title={s.standalone ? tr("Автономный редактор без платы") : undefined}
       onClick={() => command("pause", !s.paused)}
     >
       <Icon fill="currentColor" size={22} />
-      {s.standalone ? "Без платы" : s.paused ? "Продолжить" : "Пауза"}
+      {s.standalone ? tr("Без платы") : s.paused ? tr("Продолжить") : tr("Пауза")}
     </button>
   );
 }
-const actions = [
-  ["Цветовой триггер", Zap],
-  ["Наведение", Eye],
-  ["Компенсация отдачи", Crosshair],
+const actions = () => [
+  [tr("Цветовой триггер"), Zap],
+  [tr("Наведение"), Eye],
+  [tr("Компенсация отдачи"), Crosshair],
 ];
 export function Overview({ ui }) {
   const { s, base, pics, go, command, quick, animate, busy } = ui;
@@ -107,17 +108,17 @@ export function Overview({ ui }) {
                 <b>?</b>
               )}
             </i>
-            {state.text}
+            {tr(state.text)}
             {["offline","stale"].includes(state.kind) && (
-              <button onClick={() => command("reconnect")}>Повторить</button>
+              <button onClick={() => command("reconnect")}>{tr("Повторить")}</button>
             )}
           </div>
         </div>
       </div>
-      <Card title="Управление" className="management">
-        {actions.map(([label, Icon], i) => (
+      <Card title={tr("Управление")} className="management">
+        {actions().map(([label, Icon], i) => (
           <Row key={label} title={label} icon={Icon} onOpen={() => go(i + 1)}>
-            {i !== 0 && s.blocked && <small>Выключено F2</small>}
+            {i !== 0 && s.blocked && <small>{tr("Выключено F2")}</small>}
             <Switch
               name={label}
               disabled={busy || (i === 0 && (s.standalone || !s.connected))}
@@ -131,14 +132,14 @@ export function Overview({ ui }) {
           </Row>
         ))}
       </Card>
-      <Card title="Устройство" className="hardware">
-        <Row title="Прошивка">
+      <Card title={tr("Устройство")} className="hardware">
+        <Row title={tr("Прошивка")}>
           {state.firmware ? "v" + state.firmware : "—"}
         </Row>
-        <Row title="Протокол">
+        <Row title={tr("Протокол")}>
           {state.protocol ? "RawHID v" + state.protocol : "—"}
         </Row>
-        <Row title="Зона захвата">
+        <Row title={tr("Зона захвата")}>
           {base.zone_width} × {base.zone_height} px
         </Row>
       </Card>
@@ -243,11 +244,11 @@ function Capture({ ui }) {
     [rgb, setRgb] = useState(false);
   const displays = data.monitors.map((x) => [
     x.index,
-    (x.name || "Дисплей " + x.index) +
-      (x.hz && !x.name?.includes("Гц") ? " · " + x.hz + " Гц" : ""),
+    (x.name || tr("Дисплей ") + x.index) +
+      (x.hz && !x.name?.includes("Гц") ? " · " + x.hz + tr(" Гц") : ""),
   ]);
   if (!displays.some((d) => d[0] === f.monitor))
-    displays.push([f.monitor, "Недоступен · " + f.monitor]);
+    displays.push([f.monitor, tr("Недоступен · ") + f.monitor]);
   const display = data.monitors.find((x) => x.index === f.monitor) || {
     width: 1920,
     height: 1080,
@@ -280,21 +281,21 @@ function Capture({ ui }) {
     } catch (e) {
       if (e.name !== "AbortError") {
         setRgb(true);
-        notify("Введите RGB вручную");
+        notify(tr("Введите RGB вручную"));
       }
     }
   }
   return (
     <div className="capture">
-      <h2>Область захвата</h2>
+      <h2>{tr("Область захвата")}</h2>
       <div className="card glass zone">
         <div className="display">
           <img src={pics.monitor} draggable="false" alt="ZOWIE XL2586X" />
           <button
             ref={box}
             className="target"
-            aria-label="Выбрать центр зоны на мониторе"
-            title="Перетащите перекрестие. Двойной щелчок возвращает центр."
+            aria-label={tr("Выбрать центр зоны на мониторе")}
+            title={tr("Перетащите перекрестие. Двойной щелчок возвращает центр.")}
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId);
               move(e);
@@ -335,34 +336,34 @@ function Capture({ ui }) {
           </button>
         </div>
         <div>
-          <Row title="Монитор">
+          <Row title={tr("Монитор")}>
             <Select
               id="monitor"
-              name="Монитор"
+              name={tr("Монитор")}
               value={f.monitor}
               options={displays}
               change={(v) => edit("monitor", v)}
             />
           </Row>
-          <Row title="Размер зоны">
+          <Row title={tr("Размер зоны")}>
             <Input k="zone_width" ui={ui} />×<Input k="zone_height" ui={ui} />
             px
           </Row>
-          <Row title="Смещение">
+          <Row title={tr("Смещение")}>
             <Input axis="X" k="zone_offset_x" ui={ui} />
             <Input axis="Y" k="zone_offset_y" ui={ui} />
           </Row>
         </div>
       </div>
-      <Card title="Параметры" className="params">
-        <Row title="Частота захвата">
+      <Card title={tr("Параметры")} className="params">
+        <Row title={tr("Частота захвата")}>
           <Field k="capture_fps" ui={ui} />
         </Row>
-        <Row title="Цвет цели">
+        <Row title={tr("Цвет цели")}>
           <button
             className="pick glass"
-            title="Пипетка"
-            aria-label="Пипетка"
+            title={tr("Пипетка")}
+            aria-label={tr("Пипетка")}
             onClick={pick}
           >
             <Pipette size={23} />
@@ -372,13 +373,13 @@ function Capture({ ui }) {
               {[0, 1, 2].map((n) => (
                 <Input key={n} k="color" slot={n} ui={ui} />
               ))}
-              <button onClick={() => setRgb(false)} aria-label="Готово">
+              <button onClick={() => setRgb(false)} aria-label={tr("Готово")}>
                 <Check />
               </button>
             </>
           ) : (
             <button
-              aria-label="Изменить RGB"
+              aria-label={tr("Изменить RGB")}
               id="color"
               onClick={() => setRgb(true)}
             >
@@ -386,9 +387,9 @@ function Capture({ ui }) {
             </button>
           )}
         </Row>
-        <Row title="Допуск цвета">
+        <Row title={tr("Допуск цвета")}>
           <input
-            aria-label="Допуск цвета, ползунок"
+            aria-label={tr("Допуск цвета, ползунок")}
             type="range"
             min="0"
             max={fields.color_tolerance.max}
@@ -407,13 +408,13 @@ function Capture({ ui }) {
 }
 export function Editor({ ui }) {
   const { page, tab, setTab, s, f, fields, command, edit, busy } = ui;
-  const [title, icon] = actions[page - 1];
+  const [title, icon] = actions()[page - 1];
   const key = page === 2 ? "aim_enabled" : "aim_recoil_enabled";
   const tabs =
     page === 1
-      ? ["Захват", "Срабатывание", "Тайминги"]
+      ? [tr("Захват"), tr("Срабатывание"), tr("Тайминги")]
       : page === 2
-        ? ["Основное", "Область", "Цвет", "Клавиши"]
+        ? [tr("Основное"), tr("Область"), tr("Цвет"), tr("Клавиши")]
         : [];
   const list =
     page === 1 ? triggerGroups[tab] : page === 2 ? aimGroups[tab] : recoil;
@@ -440,7 +441,7 @@ export function Editor({ ui }) {
           className={"tabs " + (tabs.length === 4 ? "four" : "")}
           surface="liquid"
           highlightClassName="lens"
-          aria-label="Группа параметров"
+          aria-label={tr("Группа параметров")}
           value={String(tab)}
           onValueChange={(v) => setTab(+v)}
           options={tabs.map((label, i) => ({ label, value: String(i) }))}
@@ -453,11 +454,11 @@ export function Editor({ ui }) {
           {page !== 1 && (s.blocked || (s.connected && !s.capable)) && (
             <p className="hint">
               {s.blocked
-                ? "Режим выключен клавишей F2."
-                : "Функция не поддерживается платой."}
+                ? tr("Режим выключен клавишей F2.")
+                : tr("Функция не поддерживается платой.")}
             </p>
           )}
-          <Card className="fields" title={tabs[tab] || "Параметры"}>
+          <Card className="fields" title={tabs[tab] || tr("Параметры")}>
             {list.map((k) => (
               <Row
                 key={k}
@@ -475,11 +476,9 @@ export function Editor({ ui }) {
       )}
       <footer>
         <Action onClick={ui.cancel} disabled={busy}>
-          Отменить
-        </Action>
+          {tr("Отменить")}</Action>
         <Action primary disabled={busy} onClick={() => ui.save()}>
-          Применить
-        </Action>
+          {tr("Применить")}</Action>
       </footer>
     </div>
   );

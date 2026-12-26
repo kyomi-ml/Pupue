@@ -1,3 +1,4 @@
+import { tr } from "./locale.mjs";
 const host = window.chrome?.webview;
 const pending = new Map();
 let next = 0;
@@ -36,13 +37,13 @@ host?.addEventListener(
 export function call(action, args = {}) {
   if (window.preview) return simulate(action, args);
   if (!host)
-    return Promise.reject(Error("Откройте редактор через pupue.exe --silune"));
+    return Promise.reject(Error(tr("Откройте редактор через pupue.exe --silune")));
   const seq = ++next;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(seq);
       reject(
-        Error("Нет ответа приложения. Проверьте состояние перед повтором."),
+        Error(tr("Нет ответа приложения. Проверьте состояние перед повтором.")),
       );
     }, 20000);
     pending.set(seq, { resolve, reject, timer });
@@ -69,22 +70,28 @@ const simulated = {
   canFlash: false,
 };
 let values = window.preview?.values;
+const memory = new Map();
 async function simulate(action, args) {
   switch (action) {
     case "init":
       return {
         ...window.preview,
         values,
-        state: simulated,
+        state: window.preview.state ?? simulated,
         monitors: [
-          { index: 1, name: "ZOWIE · 540 Гц", width: 1920, height: 1080 },
+          { index: 1, name: tr("ZOWIE · 540 Гц"), width: 1920, height: 1080 },
         ],
       };
+    case "workspaceLoad": return memory.get(args.key) ?? null;
+    case "workspaceSave": memory.set(args.key,args.record);return {saved:true};
+    case "labLoad": return memory.get("reports") ?? [];
+    case "labSave": memory.set("reports",args.reports);return {saved:true};
+    case "devices": return { mice: [],monitors: [] };
     case "save":
       values = { ...values, ...args.edits };
       return {
         values,
-        applied: { status: "Изменено в демонстрационной сессии" },
+        applied: { status: tr("Изменено в демонстрационной сессии") },
       };
     case "reload":
       return { values };
@@ -101,9 +108,9 @@ async function simulate(action, args) {
     case "doctor":
       return { issues: [], quality: {}, frame_health: {}, rows: [] };
     case "firmwareInfo":
-      return { verified: false, summary: "Демонстрационный режим" };
+      return { verified: false, summary: tr("Демонстрационный режим") };
     default:
-      throw Error("Это действие доступно в приложении Silune.");
+      throw Error(tr("Это действие доступно в приложении Silune."));
   }
   return { ...simulated };
 }
@@ -113,8 +120,8 @@ export const text = (v) =>
     ? v.join(", ")
     : typeof v === "boolean"
       ? v
-        ? "Включено"
-        : "Выключено"
+        ? tr("Включено")
+        : tr("Выключено")
       : String(v ?? "—");
 export const names = [
   "Обзор",

@@ -16,7 +16,7 @@ if (Test-Path -LiteralPath $shaFile -PathType Leaf) {
 
 $install = Join-Path $env:TEMP ('pupue-msi-smoke-' + [guid]::NewGuid().ToString('N'))
 $programs = [Environment]::GetFolderPath('Programs')
-$startMenuLink = Join-Path $programs 'Pupue\Pupue.lnk'
+$startMenuLink = Join-Path $programs 'Pupue\Silune.lnk'
 if (Test-Path -LiteralPath $startMenuLink) { throw "Refusing to test: Start Menu shortcut already exists at $startMenuLink" }
 $dataMarker = Join-Path $env:LOCALAPPDATA 'Pupue\config.json'
 $dataBefore = Test-Path -LiteralPath $dataMarker

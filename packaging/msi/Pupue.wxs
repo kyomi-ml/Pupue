@@ -1,25 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*"
-           Name="Pupue"
+           Name="Silune"
            Language="1033"
            Codepage="1252"
            Version="$(var.Version)"
-           Manufacturer="DR1XX"
+           Manufacturer="Kyomi-ml"
            UpgradeCode="B97E52BE-1CD1-4628-B15D-E2CC99918075">
     <Package InstallerVersion="500"
              Compressed="yes"
              InstallScope="perUser"
              InstallPrivileges="limited"
              Platform="x64"
-             Description="Pupue - tray-first screen colour trigger controller for SteelSeries Rival 3" />
+             Description="Silune - Mouse lab and device profiles for Windows" />
     <MediaTemplate EmbedCab="yes" />
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Pupue is already installed. Uninstall it first."
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Silune is already installed. Uninstall it first."
                   AllowSameVersionUpgrades="yes" />
     <Icon Id="PupueAppIcon" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="PupueAppIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/kyomi-ml/Pupue" />
-    <Property Id="ARPCOMMENTS" Value="Tray-first screen colour trigger controller for SteelSeries Rival 3" />
+    <Property Id="ARPCOMMENTS" Value="Local mouse tests, profiles and hardware diagnostics" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="both" />
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
 
@@ -32,7 +32,7 @@
       <Directory Id="ProgramMenuFolder">
         <Directory Id="PupueProgramMenuFolder" Name="Pupue">
           <Component Id="StartMenuShortcutComponent" Guid="313B3D49-BB87-4769-9675-3C67051D3823" Win64="yes">
-            <Shortcut Id="StartMenuShortcutLink" Name="Pupue"
+            <Shortcut Id="StartMenuShortcutLink" Name="Silune"
                       Description="Pupue - tray-first colour trigger controller"
                       Target="[INSTALLFOLDER]pupue.exe" WorkingDirectory="INSTALLFOLDER"
                       Icon="PupueAppIcon" />
@@ -43,7 +43,7 @@
       </Directory>
       <Directory Id="DesktopFolder">
         <Component Id="DesktopShortcutComponent" Guid="67384C0D-75E0-46D7-A5AF-5A7155E54E0F" Win64="yes">
-          <Shortcut Id="DesktopShortcutLink" Name="Pupue"
+          <Shortcut Id="DesktopShortcutLink" Name="Silune"
                     Description="Pupue - tray-first colour trigger controller"
                     Target="[INSTALLFOLDER]pupue.exe" WorkingDirectory="INSTALLFOLDER"
                     Icon="PupueAppIcon" />
@@ -65,11 +65,11 @@
              Level="1" Absent="disallow" AllowAdvertise="no" InstallDefault="local">
       <ComponentGroupRef Id="PayloadFiles" />
     </Feature>
-    <Feature Id="StartMenuShortcutFeature" Title="Start Menu shortcut" Description="Add Pupue to the Start Menu."
+    <Feature Id="StartMenuShortcutFeature" Title="Start Menu shortcut" Description="Add Silune to the Start Menu."
              Level="1" AllowAdvertise="no" InstallDefault="local">
       <ComponentRef Id="StartMenuShortcutComponent" />
     </Feature>
-    <Feature Id="DesktopShortcutFeature" Title="Desktop shortcut" Description="Add a Pupue shortcut to the Desktop."
+    <Feature Id="DesktopShortcutFeature" Title="Desktop shortcut" Description="Add a Silune shortcut to the Desktop."
              Level="0" AllowAdvertise="no">
       <ComponentRef Id="DesktopShortcutComponent" />
     </Feature>
