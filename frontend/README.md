@@ -4,6 +4,7 @@ Run these commands from the repository root in PowerShell.
 
 ```powershell
 npm ci --prefix frontend
+node --test frontend/draft.test.mjs
 npm run build --prefix frontend
 cargo build --release --locked --bin pupue
 pwsh -NoProfile -File scripts/test_silune.ps1

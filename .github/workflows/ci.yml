@@ -34,6 +34,8 @@ jobs:
         run: |
           npm ci --prefix frontend
           if ($LASTEXITCODE -ne 0) { throw 'Frontend install failed' }
+          node --test frontend/draft.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Draft regression tests failed" }
           npm run build --prefix frontend
           if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
           git diff --exit-code -- frontend/silune.html frontend/LICENSES.txt

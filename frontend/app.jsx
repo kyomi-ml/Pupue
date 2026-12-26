@@ -19,6 +19,7 @@ import {
   X,
   MoveDiagonal,
 } from "lucide-react";
+import { reconcileDraft } from "./draft.mjs";
 import { GlassLens } from "./glass/glass-lens";
 import { Overview, Editor, PauseButton, Action } from "./controls";
 import { Tools } from "./tools";
@@ -101,8 +102,13 @@ function App({ data }) {
     [pinned, pin] = useState(false);
   const [monitors, displays] = useState(data.monitors);
   const [base, setBase] = useState(data.values),
-    [f, draft] = useState(data.values),
+    [f, setDraft] = useState(data.values),
     [s, setState] = useState(data.state);
+  const latestDraft = useRef(data.values);
+  function draft(next) {
+    latestDraft.current = next;
+    setDraft(next);
+  }
   const previous = useRef({ page, tab });
   const [dialog, modal] = useState(null),
     [notice, show] = useState(""),
@@ -432,10 +438,20 @@ function App({ data }) {
           }
           continue;
         }
+        // The user can keep typing while the session confirms STOP or saves.
+        // Rebase those edits on the acknowledged revision, including undo steps.
+        const merged = reconcileDraft(r.values, f, latestDraft.current);
+        const changed = !equal(merged, r.values);
+        const start = undo.current.lastIndexOf(f);
+        const rebase = (entry) => reconcileDraft(r.values, f, entry);
+        undo.current = !changed
+          ? []
+          : start < 0
+            ? [r.values]
+            : undo.current.slice(start).map(rebase);
+        redo.current = changed ? redo.current.map(rebase) : [];
         setBase(r.values);
-        draft(r.values);
-        undo.current = [];
-        redo.current = [];
+        draft(merged);
         setState(
           (old) =>
             r.applied.state ?? {
@@ -445,7 +461,11 @@ function App({ data }) {
             },
         );
         notify(
-          r.applied.error ? "Сохранено. " + r.applied.error : r.applied.status,
+          r.applied.error
+            ? "Сохранено. " + r.applied.error
+            : changed
+              ? "Профиль сохранён. Новые правки остались в черновике."
+              : r.applied.status,
         );
         break;
       }

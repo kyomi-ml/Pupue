@@ -68,6 +68,7 @@ pub enum MouseBenchMode {
     allow_external_subcommands = false,
     disable_help_subcommand = true,
     group = ArgGroup::new("action").multiple(false).args(ACTION_ARGS),
+    group = ArgGroup::new("json_report").args(["doctor", "aim_bench"]),
 )]
 pub struct Cli {
     /// Use a specific configuration file.
@@ -127,7 +128,7 @@ pub struct Cli {
     pub deep: bool,
 
     /// Print machine-readable JSON (for --doctor and --aim-bench).
-    #[arg(long, requires = "doctor")]
+    #[arg(long, requires = "json_report")]
     pub json: bool,
 
     /// Create a sanitized support bundle directory (no keys or absolute paths).
@@ -308,6 +309,24 @@ impl Cli {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn json_requires_one_supported_report() {
+        for report in ["--doctor", "--aim-bench"] {
+            let args = Cli::try_parse_from(["Pupue", report, "--json"]).unwrap();
+            assert!(args.json);
+        }
+        for args in [
+            vec!["--json"],
+            vec!["--json", "--selftest"],
+            vec!["--json", "--doctor", "--aim-bench"],
+        ] {
+            assert!(
+                Cli::try_parse_from(std::iter::once("Pupue").chain(args.iter().copied())).is_err(),
+                "unexpected success for {args:?}"
+            );
+        }
+    }
 
     #[test]
     fn accepts_the_documented_examples() {
