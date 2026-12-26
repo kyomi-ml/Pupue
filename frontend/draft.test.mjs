@@ -20,3 +20,40 @@ test("a later colour edit coexists with an acknowledged quick switch", () => {
     rgb: [5, 6, 7],
   });
 });
+
+import {
+  draftRecord,
+  recover,
+  selectedChanges,
+  updateLibrary,
+} from "./draft.mjs";
+test("draft recovery skips resolved fields and detects external edits", () => {
+  const base = { a: 1, b: 2, c: 3, d: [1, 2] },
+    edits = { a: 2, b: 4, c: 5 };
+  const record = draftRecord(base, { ...edits, d: [1, 2], unrelated: 42 });
+  assert.deepEqual(record, { base: { a: 1, b: 2, c: 3 }, edits });
+  assert.deepEqual(recover(record, { ...base, b: 6, c: 5 }), {
+    edits: { a: 2 },
+    conflicts: ["b"],
+  });
+  assert.equal(draftRecord(base, base), null);
+  assert.deepEqual(recover(null, base), { edits: {}, conflicts: [] });
+  assert.deepEqual(
+    selectedChanges({ a: 2, b: 3, missing: 1 }, { a: 2, b: 1 }),
+    [{ key: "b", before: 1, after: 3 }],
+  );
+});
+test("notes survive rename and duplication, deleted sets do not reappear", () => {
+  const A = { name: "A", tags: "b", starred: true };
+  const B = { ...A, name: "B" };
+  for (const [op, names, expected] of [
+    ["presetRename", ["B"], [B]],
+    ["presetDuplicate", ["A", "B"], [A, B]],
+    ["presetDelete", [], []],
+  ]) {
+    assert.deepEqual(
+      updateLibrary([A], names, op, { name: "A", newName: "B" }),
+      expected,
+    );
+  }
+});

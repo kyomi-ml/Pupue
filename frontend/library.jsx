@@ -1,0 +1,247 @@
+import React, { useState } from "react";
+import {
+  Archive,
+  ArchiveRestore,
+  Copy,
+  Download,
+  Star,
+  Trash2,
+  Tag,
+  Pencil,
+  Layers,
+  Circle,
+  Diamond,
+  Square,
+  Triangle,
+  Hexagon,
+} from "lucide-react";
+import { Action, Row, Select } from "./controls";
+import { ModelDialog } from "./studio";
+import { text } from "./bridge";
+import { selectedChanges } from "./draft.mjs";
+import { tr } from "./locale.mjs";
+import { studioText } from "./studio-i18n.mjs";
+const marks = [Layers, Circle, Diamond, Square, Triangle, Hexagon];
+
+export function Library({ ui, labels, write, presets, name, run, remove }) {
+  const [query, filter] = useState(""),
+    [view, change] = useState("all"),
+    [item, edit] = useState(null);
+  const t = (key) => studioText(ui.lang, key);
+  const entries = presets.map(
+    (name) => labels.find((x) => x.name === name) ?? { name },
+  );
+  const matches = entries
+    .filter(
+      (x) =>
+        !!x.archived === (view === "archived") &&
+        (view !== "stars" || x.starred) &&
+        [x.name, x.tags, x.note]
+          .join(" ")
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+    )
+    .sort((a, b) => Number(!!b.starred) - Number(!!a.starred));
+  const save = (entry) =>
+    ui.perform(async () => {
+      await write([...labels.filter((x) => x.name !== entry.name), entry]);
+      edit(null);
+    });
+  const placeholder = t("search");
+  const star = t("stars"),
+    tags = t("tags"),
+    notes = t("note"),
+    archive = t("archive");
+  return (
+    <>
+      <Row
+        title={
+          <input
+            className="glass tagQuery"
+            placeholder={placeholder}
+            aria-label={placeholder}
+            value={query}
+            onChange={(e) => filter(e.target.value)}
+          />
+        }
+      >
+        <Select
+          id="library-view"
+          name={t("filter")}
+          value={view}
+          change={change}
+          options={[
+            ["all", t("active")],
+            ["stars", star],
+            ["archived", archive],
+          ]}
+        />
+      </Row>
+      {!matches.length && <p className="hint">{t("empty")}</p>}
+      {matches.map((x) => {
+        const n = x.name;
+        const Icon = marks[x.icon ?? 0];
+        const Store = x.archived ? ArchiveRestore : Archive;
+        return (
+          <Row
+            key={n}
+            icon={Icon}
+            title={
+              <span className="presetText">
+                {n}
+                <small>{x.tags || x.note}</small>
+              </span>
+            }
+            onOpen={() => run("presetRead", { name: n })}
+          >
+            <Action
+              title={star}
+              aria-label={star + " · " + n}
+              aria-pressed={!!x.starred}
+              onClick={() => save({ ...x, starred: !x.starred })}
+            >
+              <Star fill={x.starred ? "currentColor" : "none"} />
+            </Action>
+            <Action
+              title={tags}
+              aria-label={tags + " · " + n}
+              onClick={() => edit(x)}
+            >
+              <Tag />
+            </Action>
+            <Action
+              title={x.archived ? t("restore") : archive}
+              onClick={() => save({ ...x, archived: !x.archived })}
+            >
+              <Store />
+            </Action>
+            <Action
+              disabled={!name}
+              title={
+                tr("Переименовать") +
+                " · " +
+                tr("Введите новое имя в поле выше")
+              }
+              onClick={() => run("presetRename", { name: n, newName: name })}
+            >
+              <Pencil />
+            </Action>
+            <Action
+              disabled={!name}
+              title={tr("Дублировать под новым именем")}
+              onClick={() => run("presetDuplicate", { name: n, newName: name })}
+            >
+              <Copy />
+            </Action>
+            <Action
+              title={tr("Экспорт")}
+              onClick={() => run("presetExport", { name: n })}
+            >
+              <Download />
+            </Action>
+            <Action title={tr("Удалить")} onClick={() => remove(n)}>
+              <Trash2 />
+            </Action>
+          </Row>
+        );
+      })}
+      {item && (
+        <ModelDialog
+          title={item.name}
+          className="labelEditor"
+          onClose={() => edit(null)}
+        >
+          <h2>{item.name}</h2>
+          <div className="actions">
+            {marks.map((Mark, i) => (
+              <Action
+                key={i}
+                aria-pressed={(item.icon ?? 0) === i}
+                aria-label={t("icon") + " " + (i + 1)}
+                onClick={() => edit({ ...item, icon: i })}
+              >
+                <Mark />
+              </Action>
+            ))}
+          </div>
+          <label>
+            {tags}
+            <input
+              className="glass"
+              maxLength={120}
+              value={item.tags ?? ""}
+              onChange={(e) => edit({ ...item, tags: e.target.value })}
+            />
+          </label>
+          <label>
+            {notes}
+            <textarea
+              maxLength={256}
+              value={item.note ?? ""}
+              onChange={(e) => edit({ ...item, note: e.target.value })}
+            />
+          </label>
+          <div className="actions">
+            <Action onClick={() => edit(null)}>{tr("Отменить")}</Action>
+            <Action primary disabled={ui.busy} onClick={() => save(item)}>
+              {tr("Сохранить")}
+            </Action>
+          </div>
+        </ModelDialog>
+      )}
+    </>
+  );
+}
+
+export function Changes({ ui, preview, merge, close }) {
+  const changes = selectedChanges(preview.edits, ui.f);
+  const [selected, set] = useState(() => new Set(changes.map((c) => c.key)));
+  const checked = changes.filter((c) => selected.has(c.key));
+  const title = tr("Проверка изменений");
+  return (
+    <ModelDialog
+      title={title}
+      className="labelEditor compareDraft"
+      onClose={close}
+    >
+      <h2>{title}</h2>
+      <div className="diffList">
+        {changes.map((c) => (
+          <label key={c.key}>
+            <input
+              type="checkbox"
+              checked={selected.has(c.key)}
+              onChange={(e) => {
+                const next = new Set(selected);
+                if (e.target.checked) next.add(c.key);
+                else next.delete(c.key);
+                set(next);
+              }}
+            />
+            <span>{ui.fields[c.key]?.label ?? c.key}</span>
+            <code>
+              {text(c.before)} → {text(c.after)}
+            </code>
+          </label>
+        ))}
+        {!changes.length && <p>{tr("Значения совпадают.")}</p>}
+      </div>
+      <p>
+        {checked.length} / {changes.length} {tr("полей редактора. Пропущено")}{" "}
+        {preview.skipped.length}.
+      </p>
+      <div className="actions">
+        <Action onClick={close}>{tr("Отменить")}</Action>
+        <Action
+          primary
+          disabled={!checked.length}
+          onClick={() =>
+            merge(Object.fromEntries(checked.map((c) => [c.key, c.after])))
+          }
+        >
+          {tr("В черновик")}
+        </Action>
+      </div>
+    </ModelDialog>
+  );
+}
