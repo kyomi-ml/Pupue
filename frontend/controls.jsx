@@ -1,6 +1,4 @@
 import { tr } from "./locale.mjs";
-import { deviceTitle } from "./inspector";
-import { Box } from "lucide-react";
 import { Wave } from "./wave";
 import React, { useRef, useState } from "react";
 import {
@@ -95,24 +93,25 @@ const actions = () => [
   [tr("Наведение"), Eye],
   [tr("Компенсация отдачи"), Crosshair],
 ];
+function deviceTitle(ui) {
+  if (window.preview) return "Finalmouse ULX";
+  const single = ui.devices.mice?.length === 1 ? ui.devices.mice[0].name : "";
+  if (!ui.s.standalone || ui.s.lastProbe?.mouse)
+    return ui.lang === "ru" ? "Мышь через плату" : "Controller mouse";
+  return single || (ui.lang === "ru" ? "Устройства ввода" : "Input devices");
+}
+
 export function Overview({ ui }) {
   const { s, base, pics, go, command, quick, animate, busy } = ui;
   const state = ui.device;
+  const title = deviceTitle(ui);
   return (
     <div className="overview">
       <div className="hero">
         <Wave animate={animate && !ui.prefs.pauseWave} />
         <img src={pics.mouse} alt="Finalmouse ULX" draggable="false" />
-        <button
-          className="openModel glass"
-          aria-label="3D · Finalmouse ULX"
-          onClick={() => ui.inspect("mouse")}
-        >
-          <Box size={22} />
-          3D
-        </button>
         <div className="device">
-          <h1 title={deviceTitle(ui)}>{deviceTitle(ui)}</h1>
+          <h1 title={title}>{title}</h1>
           <p>
             {s.connected || state.kind === "verified"
               ? "Arduino Leonardo"
@@ -309,17 +308,7 @@ function Capture({ ui }) {
   }
   return (
     <div className="capture">
-      <h2 className="regionHeader">
-        {tr("Область захвата")}
-        <button
-          className="openModel glass"
-          aria-label="3D · ZOWIE"
-          onClick={() => ui.inspect("monitor")}
-        >
-          <Box size={22} />
-          3D
-        </button>
-      </h2>
+      <h2>{tr("Область захвата")}</h2>
       <div className="card glass zone">
         <div className="display">
           <img src={pics.monitor} draggable="false" alt="ZOWIE XL2586X" />

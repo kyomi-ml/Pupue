@@ -10,13 +10,13 @@
 | Choose a version | Where to get it | What you can do |
 | --- | --- | --- |
 | **5.0.0 · stable** | [MSI, ZIP and checksums](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) | Install the app, edit a profile offline or open a tray session |
-| **6.0.0 · candidate** | [Build from source](#development) · [Test locally](docs/SILUNE-6.md#en) | Try Silune Lab, interactive models, widgets and personalisation. The candidate has no public release yet |
+| **6.0.0 · candidate** | [Build from source](#development) · [Test locally](docs/SILUNE-6.md#en) | Try Silune Lab, widgets and personalisation. The candidate has no public release yet |
 
 **Silune** runs in the Windows notification area. The PC reads a configured region of the screen and communicates with a Leonardo over RawHID. The firmware handles physical mouse input and device timing. The profile editor and Silune Lab work without a controller or an account.
 
 In 6.0.0, the app, installer and Start menu shortcut all use the **Silune** name. The executable is `Silune.exe`. Your profile remains in `%LOCALAPPDATA%\Pupue` so the editor can use existing settings after an upgrade from 5.0.0.
 
-The preview uses sample values. The 6.0.0 editor reconstructs [Finalmouse ULX Lion / Medium](docs/ULX.md) and [ZOWIE XL2586X](docs/ZOWIE.md) from dimensions without manufacturer CAD files. Windows reports the actual display mode. The project's hardware baseline is a SteelSeries Rival 3, Arduino Leonardo and USB Host Shield 2.0. [Review the evidence by device](docs/DEVICES.md).
+The preview uses sample values. The Finalmouse ULX and ZOWIE XL2586X images are illustrations. Windows reports the actual display mode. The project's hardware baseline is a SteelSeries Rival 3, Arduino Leonardo and USB Host Shield 2.0. [Review the evidence by device](docs/DEVICES.md).
 
 ## Try 6.0.0 without a controller
 
@@ -24,7 +24,7 @@ Quit any active tray session with **STOP и выход**. Open PowerShell in the
 
 1. Select **Silune Lab → Mouse**, start a 15-second run and move, press buttons and scroll inside the test area. Compare two runs in Reports, then export a JSON, CSV, PNG or PDF summary. The rate measures events arriving at the window. USB polling requires a separate measurement.
 2. Try solid colours, the gradient and the moving bar under **Silune Lab → Display**. Press `Esc` to exit the expanded view.
-3. In **Settings**, choose a language, a widget size and interface sounds. Open the 3D mouse model and drag to rotate, or use the arrow keys. Press `Home` to reset the view.
+3. In **Settings**, choose a language, a widget size and interface sounds. Open the compact window to try the selected size.
 
 ## Download stable 5.0.0
 

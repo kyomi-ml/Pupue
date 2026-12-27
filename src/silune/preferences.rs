@@ -23,9 +23,10 @@ enum Language {
     Tr,
 }
 
+// Accepted only from existing preference files, for rollback to older builds.
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum MouseTheme {
+enum LegacyMouseTheme {
     Auto,
     Generic,
     Ulx,
@@ -63,7 +64,7 @@ pub(super) struct Preferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     compact_size: Option<CompactSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    mouse_theme: Option<MouseTheme>,
+    mouse_theme: Option<LegacyMouseTheme>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ui_sounds: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,8 +76,16 @@ fn default_scale() -> u8 {
 }
 
 impl Preferences {
-    pub(super) fn initial(&self) -> Value {
+    fn for_editor(&self) -> Value {
         let mut data = json!(self);
+        if let Some(fields) = data.as_object_mut() {
+            fields.remove("mouseTheme");
+        }
+        data
+    }
+
+    pub(super) fn initial(&self) -> Value {
+        let mut data = self.for_editor();
         data["soundVolume"] = json!(self.sound_volume.unwrap_or(50));
         data
     }
@@ -106,21 +115,46 @@ impl Preferences {
     }
 
     pub(super) fn save(dir: &Path, value: &Value) -> Result<Value, String> {
-        let prefs: Self =
+        let mut prefs: Self =
             serde_json::from_value(value.clone()).map_err(|_| "Проверьте параметры окна.")?;
+        if value.get("mouseTheme").is_some() {
+            return Err("Проверьте параметры окна.".into());
+        }
         if !prefs.valid() {
             return Err("Проверьте масштаб и громкость.".into());
         }
+        // The retired preference stays on disk only when it was already there.
+        prefs.mouse_theme = Self::read(&dir.join(FILE)).and_then(|saved| saved.mouse_theme);
         let bytes = serde_json::to_vec(&prefs).map_err(|_| "Проверьте параметры окна.")?;
         crate::config::replace_file(&dir.join(FILE), &bytes)
             .map_err(|_| "Не удалось записать параметры окна.")?;
-        Ok(json!(prefs))
+        Ok(prefs.for_editor())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retired_viewer_setting_is_private_to_the_legacy_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(FILE);
+        let legacy = br#"{"still":true,"opaque":true,"scale":90,"mouseTheme":"ulx","lang":"fr"}"#;
+        std::fs::write(&file, legacy).unwrap();
+        let mut ui = Preferences::load(tmp.path()).initial();
+        assert_eq!(std::fs::read(&file).unwrap(), legacy);
+        assert_eq!(ui["lang"], "fr");
+        assert_eq!(ui["scale"], 90);
+        assert!(ui.get("mouseTheme").is_none());
+        ui["soundVolume"] = json!(32);
+        assert_eq!(Preferences::save(tmp.path(), &ui).unwrap(), ui);
+        ui["mouseTheme"] = json!("viper");
+        assert!(Preferences::save(tmp.path(), &ui).is_err());
+        let saved = json!(Preferences::load(tmp.path()));
+        assert_eq!(saved["mouseTheme"], "ulx");
+        assert_eq!(saved["soundVolume"], 32);
+    }
 
     #[test]
     fn keeps_legacy_values_and_round_trips_new_preferences() {
@@ -144,7 +178,6 @@ mod tests {
         prefs["onboarded"] = json!(true);
         prefs["uiSounds"] = json!(false);
         prefs["soundVolume"] = json!(65);
-        prefs["mouseTheme"] = json!("ulx");
         prefs["compactSize"] = json!("nano");
         Preferences::save(tmp.path(), &prefs).unwrap();
         for (key, bad) in [

@@ -10,8 +10,7 @@
     "@ui-sdk/react": "0.1.0-beta.13",
     "lucide-react": "0.539.0",
     "react": "19.2.4",
-    "react-dom": "19.2.4",
-    "three": "0.188.0"
+    "react-dom": "19.2.4"
   },
   "devDependencies": {
     "esbuild": "0.25.12"

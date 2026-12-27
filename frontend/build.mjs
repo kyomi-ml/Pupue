@@ -61,7 +61,6 @@ const notices = [
   "node_modules/react-dom",
   "node_modules/scheduler",
   "node_modules/lucide-react",
-  "node_modules/three",
 ].map(
   (p) => p.replace("node_modules/", "") + "\n" + read(p + "/LICENSE").trim(),
 );

@@ -102,7 +102,7 @@ nav button[data-section="8"] svg {
     color 0.13s ease,
     background-color 0.16s ease;
 }
-.shell:not(.still) dialog:not(.inspection)[open],
+.shell:not(.still) dialog[open],
 .shell:not(.still) .notice {
   animation: popIn 0.2s var(--ease-out) both;
 }
@@ -430,24 +430,6 @@ nav button[data-section="8"] svg {
   }
 }
 
-.openModel {
-  font-size: 18px;
-  gap: 8px;
-  padding: 7px 14px;
-  letter-spacing: 0;
-  border-radius: 20px;
-}
-.hero .openModel {
-  position: absolute;
-  bottom: 30px;
-  right: 4%;
-  z-index: 2;
-}
-.regionHeader {
-  display: flex;
-  align-items: center;
-  gap: 17px;
-}
 .device {
   max-width: 45%;
   pointer-events: none;
@@ -467,100 +449,6 @@ nav button[data-section="8"] svg {
 .hero {
   container-type: inline-size;
 }
-.inspect3d[open] {
-  display: flex;
-  flex-direction: column;
-  background: radial-gradient(
-    ellipse at 50% 30%,
-    #41444b,
-    #191a1d 56%,
-    #101113
-  );
-}
-.modelTools {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 24px 36px;
-}
-.modelTools button {
-  gap: 12px;
-  font-size: 21px;
-  padding: 12px 20px;
-  opacity: 0.73;
-  border-radius: 25px;
-}
-.modelTools button[aria-pressed="true"] {
-  background: #ffffff1a;
-  box-shadow: var(--hairline);
-  opacity: 1;
-}
-.stage3d {
-  position: relative;
-  min-height: 0;
-  flex: 1;
-}
-.stage3d::before {
-  content: "";
-  position: absolute;
-  left: 15%;
-  bottom: 4%;
-  width: 70%;
-  height: 13%;
-  background: radial-gradient(ellipse, #0008, transparent 71%);
-}
-.stage3d canvas,
-.stage3d img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  touch-action: none;
-  cursor: grab;
-}
-.stage3d canvas:active {
-  cursor: grabbing;
-}
-.stage3d .button {
-  position: absolute;
-  bottom: 25px;
-  right: 32px;
-}
-.hint3d {
-  position: absolute;
-  display: flex;
-  gap: 12px;
-  bottom: 18px;
-  left: 36px;
-  font-size: 18px;
-  color: #c6c8ce;
-  pointer-events: none;
-}
-.modelFoot {
-  min-height: 114px;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  justify-content: space-between;
-  padding: 18px 34px;
-  border-top: 1px solid #fff2;
-}
-.modelFoot h2 {
-  margin: 0 0 7px;
-  font-size: 28px;
-}
-.modelFoot p {
-  color: var(--muted);
-  font-size: 18px;
-}
-.modelFoot span {
-  font-size: 20px;
-}
-.modelFoot .select {
-  max-width: 49%;
-}
-
 .tagQuery,
 .labelEditor input.glass {
   border-radius: 14px;
@@ -641,28 +529,4 @@ nav button[data-section="8"] svg {
   accent-color: #eee;
   width: 24px;
   height: 24px;
-}
-
-.projections {
-  display: flex;
-  gap: 3px;
-  margin-left: auto;
-  margin-right: 55px;
-}
-.projections button {
-  font-size: 19px;
-  padding: 12px 14px;
-}
-.modelTools button:hover {
-  opacity: 1;
-  background: #ffffff0b;
-}
-@media (max-width: 740px) {
-  .projections button {
-    font-size: 16px;
-    padding: 10px 6px;
-  }
-  .modelTools {
-    padding: 18px;
-  }
 }

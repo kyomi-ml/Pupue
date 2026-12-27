@@ -20,16 +20,6 @@ export interface Preferences {
   scale?: 90 | 100 | 110;
   onboarded?: boolean;
   compactSize?: "nano" | "mini" | "compact";
-  mouseTheme?:
-    | "auto"
-    | "generic"
-    | "ulx"
-    | "superlight"
-    | "viper"
-    | "zowie"
-    | "pulsar"
-    | "lamzu"
-    | "rival";
   lang?: PreferenceLanguage;
   uiSounds?: boolean;
   soundVolume?: number;

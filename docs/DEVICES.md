@@ -12,7 +12,7 @@
 
 A product photo cannot identify attached hardware. A display refresh rate, a screen capture rate and the number of pointer events delivered by a browser are different measurements.
 
-The desktop candidate reconstructs a [Finalmouse ULX Lion / Medium](ULX.md) measuring 121.3 mm long, 62 mm wide and 37 mm high with a 56.8 mm grip width. The [ZOWIE XL2586X](ZOWIE.md) viewer depicts the 540 Hz monitor. Both models use published dimensions without manufacturer CAD files. See the [6.0.0 preview](../media/silune-6.mp4).
+The editor uses static illustrations. Windows reports the active display mode. Archived references include the dimensions and sources for the [Finalmouse ULX Lion / Medium](ULX.md) and [ZOWIE XL2586X](ZOWIE.md).
 
 ## Choose the right test
 
@@ -22,7 +22,7 @@ The desktop candidate reconstructs a [Finalmouse ULX Lion / Medium](ULX.md) meas
 | Does the controller report a connected mouse? | Open the [5.0.0 offline editor](../README.en.md#choose-a-setup) and select **Подключение → Проверить подключение**. | Board model, firmware, protocol and reported mouse state |
 | Does the display show a visible issue? | Try solid colours, the gradient or moving bar in the local 6.0.0 Lab window. | Display model, resolution, refresh rate reported by Windows and visual observation |
 
-Use the same connection type when comparing runs. Keep direct USB, wireless receivers and board-mediated input in separate reports. The website's browser grid is a quick event check. A successful browser run cannot establish controller compatibility. The 3D viewer's model selector changes the illustration only.
+Use the same connection type when comparing runs. Keep direct USB, wireless receivers and board-mediated input in separate reports. The website's browser grid is a quick event check. A successful browser run cannot establish controller compatibility.
 
 ## Submit a result
 
@@ -40,7 +40,7 @@ To propose a catalogue change, edit `site/catalog.mjs` and add a unique lower-ca
 - **Базовая конфигурация** — проект описывает сочетание устройств. Совместимость всех ревизий требует отдельных проверок.
 - **Только иллюстрация** — изображение в интерфейсе. По нему нельзя определить подключённую модель или подтвердить её совместимость.
 
-Модель [Finalmouse ULX Lion / Medium](ULX.md) имеет длину 121,3 мм, максимальную ширину 62 мм, высоту 37 мм и ширину хвата 56,8 мм. Для экрана выбран [ZOWIE XL2586X](ZOWIE.md) на 540 Гц. Обе модели в настольном редакторе воссозданы по опубликованным размерам без заводских CAD-файлов. [Посмотреть 6.0.0](../media/silune-6.mp4)
+В редакторе используются статичные иллюстрации. Текущий режим экрана сообщает Windows. В архиве сохранены размеры и источники для [Finalmouse ULX Lion / Medium](ULX.md) и [ZOWIE XL2586X](ZOWIE.md).
 
 Для отчёта укажите одну модель, тип подключения, версию Windows и приложения. Если есть плата, добавьте версию прошивки. Опишите шаги, ожидаемый результат и то, что произошло. Сообщайте и о неудачных проверках. Не смешивайте частоту обновления монитора, частоту захвата и число событий браузера.
 
@@ -52,7 +52,7 @@ To propose a catalogue change, edit `site/catalog.mjs` and add a unique lower-ca
 | Видит ли плата подключённую мышь | В [автономном редакторе 5.0.0](GUIDE.ru.md#два-режима) откройте **Подключение → Проверить подключение** | Модель платы, прошивку, протокол и состояние мыши |
 | Видны ли дефекты изображения | В локальной версии 6.0.0 откройте **Silune Lab → Экран** и выберите заливку, градиент или движущуюся полосу | Модель монитора, разрешение, частоту по данным Windows и наблюдаемый эффект |
 
-Прямое USB-подключение, беспроводной приёмник и подключение через плату описывайте отдельно. Сетка на сайте помогает увидеть события браузера. Для подтверждения совместимости с платой нужна отдельная проверка. Выбор модели в 3D-просмотре меняет только иллюстрацию.
+Прямое USB-подключение, беспроводной приёмник и подключение через плату описывайте отдельно. Сетка на сайте помогает увидеть события браузера. Для подтверждения совместимости с платой нужна отдельная проверка.
 
 Уберите серийные номера, ключи, персональные пути, полные профили и сырые журналы. Проверьте снимки экрана. Черновик на странице сообщества формируется в браузере. В [форму GitHub](https://github.com/kyomi-ml/Silune/issues/new?template=device.yml) данные переносит сам автор. Уязвимости отправляйте [приватно](../SECURITY.md).
 

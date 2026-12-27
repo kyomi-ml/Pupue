@@ -26,7 +26,6 @@ import { reconcileDraft, draftRecord, recover } from "./draft.mjs";
 import { GlassLens } from "./glass/glass-lens";
 import { Overview, Editor, PauseButton, Action } from "./controls";
 import { Lab } from "./lab";
-import { Inspector } from "./inspector";
 import { Welcome, Compact } from "./studio";
 import { play } from "./feedback";
 import { Tools } from "./tools";
@@ -112,12 +111,11 @@ function App({ data }) {
   const [welcome, showWelcome] = useState(
     !!data.firstRun && !data.prefs?.onboarded,
   );
-  const [inspect, view] = useState(null);
   const [sound, setSound] = useState(data.sound !== false);
   const [devices, setDevices] = useState({ mice: [], monitors: data.monitors });
   useEffect(() => {
     let active = true;
-    if (welcome || inspect || !window.preview) {
+    if (welcome || !window.preview) {
       call("devices")
         .then((d) => {
           if (active) setDevices(d);
@@ -127,7 +125,7 @@ function App({ data }) {
     return () => {
       active = false;
     };
-  }, [welcome, inspect]);
+  }, [welcome]);
   const [monitors, displays] = useState(data.monitors);
   const [base, setBase] = useState(data.values),
     [f, setDraft] = useState(data.values),
@@ -466,8 +464,8 @@ function App({ data }) {
     ) {
       pane.firstElementChild.animate(
         [
-          { opacity: 0.75, transform: "translate3d(0,5px,0)" },
-          { opacity: 1, transform: "translate3d(0,0,0)" },
+          { opacity: 0.75, transform: "translateY(5px)" },
+          { opacity: 1, transform: "translateY(0)" },
         ],
         { duration: 165, easing: "cubic-bezier(.23,1,.32,1)" },
       );
@@ -716,7 +714,6 @@ function App({ data }) {
     devices,
     sound,
     setSound,
-    inspect: view,
     welcome: () => showWelcome(true),
     device: describeDevice(s),
     probe,
@@ -997,9 +994,6 @@ function App({ data }) {
           </>
         )}
       </main>
-      {inspect && !s.wizard && (
-        <Inspector ui={ui} kind={inspect} onClose={() => view(null)} />
-      )}
       {welcome && !s.wizard && (
         <Welcome
           ui={ui}

@@ -116,6 +116,21 @@ try {
         [SiluneWindowTest]::CheckCorners($h, $size.Width, $size.Height, $FullScreen)
         Write-Host "Window mask OK $($size.Width) x $($size.Height)"
      }
+     function Assert-No3DButtons([string]$page, [string]$readyControl) {
+        # Wait for the page content, since the navigation stays visible during a switch.
+        [void](Find-SiluneControl $readyControl)
+        $condition = [System.Windows.Automation.PropertyCondition]::new(
+          [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+          [System.Windows.Automation.ControlType]::Button)
+        $current = [System.Windows.Automation.AutomationElement]::FromHandle($h)
+        $buttons = $current.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+        if (!$buttons.Count) { throw "No accessible buttons on $page" }
+        foreach ($button in $buttons) {
+          if ($button.Current.Name -match '\b3D\b') {
+            throw "Unexpected 3D button on $page ($($button.Current.Name))"
+          }
+        }
+     }
      [void](Find-SiluneControl 'Триггер')
      $bounds = $root.Current.BoundingRectangle
      $scale = [SiluneWindowTest]::GetDpiForWindow($h) / 96.0
@@ -130,13 +145,9 @@ try {
      [void](Find-SiluneControl 'Начать')
      Write-Host "Lab ready without device access"
      Invoke-SiluneClick 'Обзор'
-     Invoke-SiluneClick '3D · Finalmouse ULX'
-     [void](Find-SiluneControl 'Сверху')
-     Invoke-SiluneClick 'Монитор'
-     [void](Find-SiluneControl 'ZOWIE XL2586X')
-     Invoke-SiluneClick 'Закрыть'
-     Write-Host "Model viewer switches between both devices"
+     Assert-No3DButtons 'Обзор' 'Цветовой триггер'
      Invoke-SiluneClick 'Триггер'
+     Assert-No3DButtons 'Триггер / Захват' 'Выбрать центр зоны на мониторе'
      $i=Find-SiluneControl 'Применить'
      Write-Host "Apply button $($i.Current.Name)"
      $spin=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) |Where-Object {$_.Current.Name -eq 'Допуск цвета' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Spinner'}|Select-Object -First 1

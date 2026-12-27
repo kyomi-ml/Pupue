@@ -25,18 +25,6 @@ const messages = {
     "위젯 크기",
     "ウィジェットのサイズ",
   ],
-  model: [
-    "Модель для просмотра",
-    "Model viewer",
-    "Modellansicht",
-    "Aperçu du modèle",
-    "Visor de modelos",
-    "Visualizar modelo",
-    "Model görünümü",
-    "模型预览",
-    "모델 보기",
-    "モデル表示",
-  ],
   personalise: [
     "Персонализация",
     "Personalisation",

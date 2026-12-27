@@ -15,11 +15,11 @@ export function CompactLens({ value, orientation }) {
     let suppressClick = false;
     function move(x, y, stretch = 1) {
       lens.style.transform =
-        "translate3d(" +
+        "translate(" +
         x +
         "px," +
         y +
-        "px,0) " +
+        "px) " +
         (vertical ? "scaleY(" : "scaleX(") +
         stretch +
         ")";

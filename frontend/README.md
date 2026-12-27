@@ -22,7 +22,7 @@ cargo test --locked --lib export_ui_fixture -- --ignored
 node frontend/build.mjs $env:SILUNE_TEST_SCHEMA (Join-Path $env:TEMP 'Silune-preview.html')
 ```
 
-The HTML preview uses sample values. The native app reads state and display modes from Rust. In particular, the ZOWIE illustration does not override the active Windows refresh rate.
+The HTML preview uses sample values. The native app reads state and display modes from Rust. The mouse and monitor artwork uses static images. Windows supplies the active refresh rate.
 
 ## Components and input
 

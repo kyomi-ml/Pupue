@@ -8,7 +8,6 @@ import {
   Expand,
   ArrowLeft,
   Volume2,
-  Box,
   FlaskConical,
   ShieldCheck,
   RefreshCw,
@@ -21,17 +20,6 @@ import { tr } from "./locale.mjs";
 import { studioText } from "./studio-i18n.mjs";
 import { frame } from "./bridge";
 import { play } from "./feedback";
-export const themes = [
-  ["auto", "Auto"],
-  ["ulx", "Finalmouse ULX"],
-  ["superlight", "G Pro X Superlight"],
-  ["viper", "Viper V3 Pro"],
-  ["zowie", "ZOWIE U2"],
-  ["pulsar", "Pulsar X2"],
-  ["lamzu", "Lamzu Atlantis"],
-  ["rival", "SteelSeries Rival 3"],
-  ["generic", "USB Mouse"],
-];
 const sizes = [
   ["nano", "Nano · 220 × 48"],
   ["mini", "Mini · 320 × 112"],
@@ -66,7 +54,6 @@ export function StudioPreferences({ ui }) {
   const [vol, volume] = useState(ui.prefs.soundVolume ?? 50);
   const fx = t("sounds");
   const size = t("widget");
-  const image = t("model");
   return (
     <Card title={t("personalise")} className="personal">
       <Row title={t("language")}>
@@ -80,18 +67,6 @@ export function StudioPreferences({ ui }) {
           value={ui.prefs.compactSize ?? ""}
           change={(v) => ui.preference("compactSize", v || undefined)}
         />
-      </Row>
-      <Row title={image}>
-        <Select
-          id="mouse-style"
-          name={image}
-          options={themes}
-          value={ui.prefs.mouseTheme ?? "auto"}
-          change={(v) => ui.preference("mouseTheme", v)}
-        />
-        <Action title="3D" onClick={() => ui.inspect("mouse")}>
-          <Box />
-        </Action>
       </Row>
       <Row title={fx}>
         <Action
@@ -132,7 +107,7 @@ export function StudioPreferences({ ui }) {
     </Card>
   );
 }
-export function ModelDialog({ children, onClose, title, className = "" }) {
+export function StudioDialog({ children, onClose, title, className = "" }) {
   const ref = useRef(null);
   useEffect(() => {
     const el = ref.current,
@@ -178,7 +153,7 @@ export function Welcome({ ui, done }) {
   const probe = ui.s.lastProbe;
   const next = () => stage((v) => Math.min(4, v + 1));
   return (
-    <ModelDialog onClose={() => done(false)} title="Silune" className="welcome">
+    <StudioDialog onClose={() => done(false)} title="Silune" className="welcome">
       <div className="welcomeArt">
         <img src={ui.pics.logo} alt="" />
         <div>Silune</div>
@@ -301,7 +276,7 @@ export function Welcome({ ui, done }) {
           </Action>
         </div>
       </div>
-    </ModelDialog>
+    </StudioDialog>
   );
 }
 export function Compact({ ui, pinned, pin }) {

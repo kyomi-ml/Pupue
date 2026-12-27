@@ -21,11 +21,11 @@ try {
   page.setDefaultTimeout(12000);
   page.setDefaultNavigationTimeout(30000);
   await go(page, "en", "home");
-  const angle = page.getByLabel("Rotation", {exact: true});
-  await angle.press("End");
-  assert.equal(await angle.inputValue(), "30");
+  const zoom = page.getByLabel("Zoom", {exact: true});
+  await zoom.press("End");
+  assert.equal(await zoom.inputValue(), "125");
   await page.getByRole("button", { name: "Reset demo" }).click();
-  assert.equal(await angle.inputValue(), "0");
+  assert.equal(await zoom.inputValue(), "100");
   await page.evaluate(async () => {
     await document.fonts.ready;
     await Promise.all(document.querySelector(".app-frame").getAnimations().map((a) => a.finished));
@@ -35,7 +35,10 @@ try {
   await page.mouse.down();
   await page.mouse.move(stage.x + 135, stage.y + 120, {steps: 5});
   await page.mouse.up();
-  assert.equal(await angle.inputValue(), "15");
+  assert.equal(await zoom.inputValue(), "115");
+  const scale = await page.locator(".silhouette[aria-hidden=false]").evaluate((image) =>
+    new DOMMatrix(getComputedStyle(image).transform).a);
+  assert.equal(scale, 1.15);
   const display = page.getByRole("radio", {name: "Display"});
   const mouse = page.getByRole("radio", {name: "Mouse"});
   await mouse.scrollIntoViewIfNeeded();

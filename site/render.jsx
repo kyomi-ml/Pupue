@@ -175,8 +175,8 @@ export function render({ lang, id }) {
   function Features() {
     return <div className="wrap page">
       <h1>{t("The Silune editor", "Редактор Silune")}</h1>
-      <p className="intro">{t("Preview the artwork with a mouse or trackpad. Drag to rotate it, change the lighting or open Profile. These controls affect only this page.",
-        "Потяните мышью или трекпадом, чтобы повернуть иллюстрацию. Измените освещение или откройте профиль. Изменения видны только на странице.")}</p>
+      <p className="intro">{t("Drag left or right to resize the illustration, adjust the lighting or open Profile. These controls affect only this page.",
+        "Потяните иллюстрацию влево или вправо, чтобы изменить её масштаб. Настройте освещение или откройте профиль. Изменения видны только на странице.")}</p>
       <Widget name="Showcase" />
       <div className="reading">
         <h2>{t("The Windows app", "Возможности Windows-версии")}</h2>

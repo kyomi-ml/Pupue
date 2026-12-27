@@ -247,7 +247,7 @@ a,button { display: inline-flex; align-items: center; justify-content: center; g
   background: radial-gradient(ellipse closest-side, #dae7ff42, #c2d5ee0e 70%, transparent);
   opacity: var(--intensity);
 }
-.stage::before { inset: -34% -22% 0; transform: translate3d(var(--hx), var(--hy), 0) }
+.stage::before { inset: -34% -22% 0; transform: translate(var(--hx), var(--hy)) }
 .stage::after {
   background: radial-gradient(ellipse 36% 7% at center 85%,#000a,transparent 95%);
   z-index: -1;
@@ -263,7 +263,7 @@ a,button { display: inline-flex; align-items: center; justify-content: center; g
   margin: auto;
   height: 85%;
   object-fit: contain;
-  transform: translateX(calc(var(--drift) * .22)) rotate(var(--pitch));
+  transform: translateX(calc(var(--drift) * .22)) scale(var(--zoom));
   filter: brightness(calc(.62 + var(--intensity) * .84));
   pointer-events: none;
 }

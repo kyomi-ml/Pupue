@@ -48,7 +48,7 @@ $env:PUPUE_DATA_DIR = (New-Item -ItemType Directory -Path $testDir -ErrorAction 
 
 ### Что попробовать
 
-[Фильм со звуком · 48 секунд](../media/silune-6.mp4) · [Обзор](../media/overview-6.png) · [Silune Lab](../media/lab-6.png) · [Размеры ULX Lion / Medium](ULX.md) · [Монитор ZOWIE](ZOWIE.md)
+[Фильм со звуком · 48 секунд](../media/silune-6.mp4) · [Обзор](../media/overview-6.png) · [Silune Lab](../media/lab-6.png) · [Проверенные устройства](DEVICES.md)
 
 Для [проверки сайта](../site/README.md) выполните `node site/build.mjs` из корня проекта. Русская версия откроется из `site/dist/ru/index.html`. Оба ролика доступны в `site/dist/ru/features/index.html`, исходный фильм 6.0.0 находится в `media/silune-6.mp4`.
 
@@ -58,7 +58,6 @@ $env:PUPUE_DATA_DIR = (New-Item -ItemType Directory -Path $testDir -ErrorAction 
 | Silune Lab → Мышь | Выбрать 15 секунд и нажать «Начать». Двигать мышь в поле, нажать кнопки, прокрутить колесо | Видны траектория и счётчики. Клавиша `Esc` или потеря фокуса завершает измерение. |
 | Silune Lab → Отчёты | Сохранить результат, повторить тест при тех же условиях, сравнить и экспортировать сводку | Видны интервалы, пропуски и статистика кнопок. Можно посмотреть запись движения. |
 | Silune Lab → Экран | Переключать заливки, градиент и движущуюся полосу. Нажать `Esc` для выхода из развёрнутого режима | Заливки помогают заметить пиксели, градиент показывает переходы, полоса помогает увидеть рывки. |
-| Настройки → Модель для просмотра | Открыть 3D, перетащить модель или нажать стрелки. Нажать `Home` для сброса | Можно переключаться между мышью и экраном. Без WebGL остаётся статичная иллюстрация. |
 | Настройки → Размер виджета | Выбрать размер и открыть «Компактное окно». Попробовать закрепление и возврат | Доступны Nano, Mini, Compact и классический размер. |
 | Настройки → Звуки интерфейса | Включить звуки приложения и интерфейса, отрегулировать громкость, прослушать пример | После повторного запуска в том же профиле проверьте свои предпочтения, масштаб и уменьшение движения. |
 
@@ -124,7 +123,7 @@ The script checks versions, builds unsigned MSI and ZIP packages, verifies their
 
 ### Try these workflows
 
-[Film with sound · 48 seconds](../media/silune-6.mp4) · [Overview](../media/overview-6.png) · [Silune Lab](../media/lab-6.png) · [ULX Lion / Medium dimensions](ULX.md) · [ZOWIE display](ZOWIE.md)
+[Film with sound · 48 seconds](../media/silune-6.mp4) · [Overview](../media/overview-6.png) · [Silune Lab](../media/lab-6.png) · [Device test records](DEVICES.md)
 
 To [preview the website](../site/README.md), run `node site/build.mjs` from the repository root and open `site/dist/index.html`. Both videos are available in `site/dist/features/index.html`. The source film is `media/silune-6.mp4`.
 
@@ -134,7 +133,6 @@ To [preview the website](../site/README.md), run `node site/build.mjs` from the 
 | Silune Lab → Mouse | Select 15 seconds and press Start. Move inside the test area, press buttons and scroll | Watch the trace and counters. `Esc` or a loss of window focus ends the test. |
 | Silune Lab → Reports | Save the result, repeat under the same conditions, compare and export a summary | Inspect intervals, pauses and button statistics. Replay the sampled movement. |
 | Silune Lab → Display | Cycle through solid colours, the gradient and the moving bar. Press `Esc` to exit the expanded view | Inspect individual pixels, visible banding and uneven motion. |
-| Settings → Model viewer | Open 3D, drag the model or use the arrow keys. Press `Home` to reset | Switch between the mouse and display. A static illustration is available if WebGL fails. |
 | Settings → Widget size | Pick a size and open the compact window. Try pinning it and returning to the editor | Nano, Mini, Compact and the classic size are available. |
 | Settings → Interface sounds | Enable app and interface sounds, adjust the level and play a sample | Reopen the same test profile and check your preferences, scaling and reduced motion. |
 

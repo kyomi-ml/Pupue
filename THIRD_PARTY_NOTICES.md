@@ -1,31 +1,31 @@
 # Third-party notices
 
-Pupue 5.0.0 contains a GPL-3.0-or-later port of Unibot's aim-assist core, so the application is licensed GPL-3.0-or-later. See [LICENSE](LICENSE), [NOTICE-UNIBOT.md](NOTICE-UNIBOT.md) and `LICENSE-MIT-PUPUE.txt` for the original MIT Pupue text.
+Silune 6.0.0 contains a GPL-3.0-or-later port of Unibot's aim-assist core, so the application is licensed GPL-3.0-or-later. See [LICENSE](LICENSE), [NOTICE-UNIBOT.md](NOTICE-UNIBOT.md) and `LICENSE-MIT-PUPUE.txt` for the original MIT Pupue text.
 
 The MSI payload, the portable ZIP and installing with `install.ps1` include `LICENSE`, `LICENSE-MIT-PUPUE.txt`, `LICENSE-UNIBOT-GPL-3.0.txt`, `NOTICE-UNIBOT.md` and this file so the notices travel with every distributed form.
 
-This file covers the third-party components redistributed with Pupue for Windows x64:
+This file covers the third-party components redistributed with Silune for Windows x64:
 
-- the Rust crates pinned in `Cargo.lock` and linked into `pupue.exe`;
-- the firmware update bundle embedded in `pupue.exe` and staged in `assets/firmware_update/`: AVRDUDE, the libraries built into its executable, the Arduino AVR core, HID-Project and USB Host Shield 2.0;
-- the notices for the embedded firmware bundle, which `pupue.exe --licenses` prints;
+- the Rust crates pinned in `Cargo.lock` and linked into `Silune.exe`;
+- the firmware update bundle embedded in `Silune.exe` and staged in `assets/firmware_update/`: AVRDUDE, the libraries built into its executable, the Arduino AVR core, HID-Project and USB Host Shield 2.0;
+- the notices for the embedded firmware bundle, which `Silune.exe --licenses` prints;
 - the Unibot aim-assist port (`src/aim.rs`, `src/aim_runtime.rs`) and its GPL-3.0-or-later notice (see `NOTICE-UNIBOT.md`).
 
 `dist/pupue.sbom.json` (CycloneDX 1.5) is the machine-readable inventory of the Rust dependency graph. Full license texts are reproduced under [License texts](#3-license-texts); the links point at the upstream projects.
 
 ### Silune desktop editor
 
-The editor bundles React, React DOM, Scheduler, Lucide, Inter, Three.js, UI SDK and the
+The editor bundles React, React DOM, Scheduler, Lucide, Inter, UI SDK and the
 [Liquid Glass components](https://github.com/bilalgursen/liquid-glass/tree/2107a389cc0afecacc98e94c3ebb935123eea4d9).
 The compact renderer adapts GlassTabs and GlassLens to the zoomed WebView2 window.
 The lockfile is in `frontend/package-lock.json`. The build collects the upstream
 license texts, including the glass materials notice, in `frontend/LICENSES.txt`.
-Run `pupue.exe --licenses` to read those notices in the executable.
+Run `Silune.exe --licenses` to read those notices in the executable.
 The WebView2 Runtime is supplied by the operating system or installed separately.
 
 ## 1. Firmware update bundle
 
-The firmware bundle is embedded in `pupue.exe` and extracted to `%LOCALAPPDATA%\Pupue\firmware_update` when needed. Its own notices are `assets/firmware_update/THIRD-PARTY-NOTICES.txt` (source: `packaging/firmware_update_notices.txt`) and `assets/firmware_update/LICENSE.avrdude.txt`; `pupue.exe --licenses` prints both.
+The firmware bundle is embedded in `Silune.exe` and extracted to `%LOCALAPPDATA%\Pupue\firmware_update` when needed. Its own notices are `assets/firmware_update/THIRD-PARTY-NOTICES.txt` (source: `packaging/firmware_update_notices.txt`) and `assets/firmware_update/LICENSE.avrdude.txt`; `Silune.exe --licenses` prints both.
 
 | Component | Version / pin | License | Source |
 | --- | --- | --- | --- |
@@ -47,15 +47,15 @@ The pinned `avrdude.exe` (from AVRDUDE 8.1) is a static Windows build that also 
 | libftdi1 | 1.4 | LGPL-2.1-or-later | <https://www.intra2net.com/en/developer/libftdi/> |
 | libelf | 0.8.13 | LGPL-2.1-or-later | <https://sourceforge.net/projects/libelf/> |
 
-**Corresponding source.** The firmware image is built from the Pupue sources in this repository at the release tag (`firmware/`, `packaging/firmware_update.ini`, `scripts/stage_firmware_update.py`) and from the pinned Arduino AVR core, HID-Project and USB Host Shield commits listed above. AVRDUDE 8.1 and the libraries embedded in it are available from the upstream sources linked above. If you redistribute `pupue.exe` or the portable archive, keep the applicable source and license texts available; the embedded firmware notice states the same requirement.
+**Corresponding source.** The firmware image is built from the Pupue sources in this repository at the release tag (`firmware/`, `packaging/firmware_update.ini`, `scripts/stage_firmware_update.py`) and from the pinned Arduino AVR core, HID-Project and USB Host Shield commits listed above. AVRDUDE 8.1 and the libraries embedded in it are available from the upstream sources linked above. If you redistribute `Silune.exe` or the portable archive, keep the applicable source and license texts available; the embedded firmware notice states the same requirement.
 
-The separate Caterina bootloader already on the board is not distributed with Pupue and is not changed by the firmware update.
+The separate Caterina bootloader already on the board is not distributed with Silune and is not changed by the firmware update.
 
 ## 2. Rust dependencies
 
-The host executable links the crates pinned in `Cargo.lock`. `dist/pupue.sbom.json` lists the same 151 third-party packages. The lock file also pins packages for other targets (WASM, Android, Redox, UEFI and non-MSVC Windows targets); those are listed for completeness but are not compiled into the Windows x64 `pupue.exe`.
+The host executable links the crates pinned in `Cargo.lock`. `dist/pupue.sbom.json` lists the same 151 third-party packages. The lock file also pins packages for other targets (WASM, Android, Redox, UEFI and non-MSVC Windows targets); those are listed for completeness but are not compiled into the Windows x64 `Silune.exe`.
 
-The **Declared license** column copies the SPDX expression from each crate's `Cargo.toml`. Where a crate offers a choice, Pupue relies on the MIT license, except `ryu`, which is used under the Boost Software License 1.0. The three BSD-3-Clause-only crates are used under BSD-3-Clause, `foldhash` under the Zlib License, and `unicode-ident` under MIT **and** the Unicode License v3. The **Used under** column records that choice; each license text is reproduced in section 3.
+The **Declared license** column copies the SPDX expression from each crate's `Cargo.toml`. Where a crate offers a choice, Silune relies on the MIT license, except `ryu`, which is used under the Boost Software License 1.0. The three BSD-3-Clause-only crates are used under BSD-3-Clause, `foldhash` under the Zlib License, and `unicode-ident` under MIT **and** the Unicode License v3. The **Used under** column records that choice; each license text is reproduced in section 3.
 
 | Crate | Version | Declared license | Used under | Upstream |
 | --- | --- | --- | --- | --- |

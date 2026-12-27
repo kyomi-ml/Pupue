@@ -16,7 +16,7 @@ import {
   Hexagon,
 } from "lucide-react";
 import { Action, Row, Select } from "./controls";
-import { ModelDialog } from "./studio";
+import { StudioDialog } from "./studio";
 import { text } from "./bridge";
 import { selectedChanges } from "./draft.mjs";
 import { tr } from "./locale.mjs";
@@ -146,7 +146,7 @@ export function Library({ ui, labels, write, presets, name, run, remove }) {
         );
       })}
       {item && (
-        <ModelDialog
+        <StudioDialog
           title={item.name}
           className="labelEditor"
           onClose={() => edit(null)}
@@ -187,7 +187,7 @@ export function Library({ ui, labels, write, presets, name, run, remove }) {
               {tr("Сохранить")}
             </Action>
           </div>
-        </ModelDialog>
+        </StudioDialog>
       )}
     </>
   );
@@ -199,7 +199,7 @@ export function Changes({ ui, preview, merge, close }) {
   const checked = changes.filter((c) => selected.has(c.key));
   const title = tr("Проверка изменений");
   return (
-    <ModelDialog
+    <StudioDialog
       title={title}
       className="labelEditor compareDraft"
       onClose={close}
@@ -242,6 +242,6 @@ export function Changes({ ui, preview, merge, close }) {
           {tr("В черновик")}
         </Action>
       </div>
-    </ModelDialog>
+    </StudioDialog>
   );
 }

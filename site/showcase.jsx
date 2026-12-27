@@ -49,7 +49,7 @@ export function Showcase({ lang, id }) {
   const { asset, link } = links(lang, id);
   const [tab, change] = useState("mouse");
   const [light, illuminate] = useState(70);
-  const [angle, rotate] = useState(0);
+  const [zoom, setZoom] = useState(100);
   const [wave, toggle] = useState(true);
   const [opaque, solid] = useState(false);
   const [motion, animate] = useState(true);
@@ -75,7 +75,7 @@ export function Showcase({ lang, id }) {
   };
   function reset() {
     illuminate(70);
-    rotate(0);
+    setZoom(100);
     solid(false);
     toggle(true);
     animate(true);
@@ -99,18 +99,18 @@ export function Showcase({ lang, id }) {
       <span className="bar-title">{t("Web demo", "Веб-демо")}</span>
     </div>
     <div className="instrument">
-      <div className="stage" ref={target} style={{ "--intensity": light / 100, "--pitch": angle + "deg" }}
+      <div className="stage" ref={target} style={{ "--intensity": light / 100, "--zoom": zoom / 100 }}
         onPointerMove={(e) => {
           if (!calm) moveLight(e.clientX, e.clientY);
           const held = drag.current;
           if (held?.pointer === e.pointerId) {
-            rotate(Math.max(-30, Math.min(30, Math.round(held.angle + (e.clientX - held.x) * .15))));
+            setZoom(Math.max(75, Math.min(125, Math.round(held.zoom + (e.clientX - held.x) * .15))));
           }
         }}
         onPointerDown={(e) => {
           if (!e.isPrimary || e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = { pointer: e.pointerId, angle, x: e.clientX };
+          drag.current = { pointer: e.pointerId, zoom, x: e.clientX };
         }}
         onLostPointerCapture={() => { drag.current = null; }}
         onPointerLeave={() => moveLight(null)}>
@@ -141,9 +141,9 @@ export function Showcase({ lang, id }) {
             <label>{t("Lighting", "Освещение")}<span>{light}%</span>
               <input aria-label={t("Lighting", "Освещение")} type="range" min="0" max="100" value={light}
                 onChange={(e) => illuminate(e.target.valueAsNumber)} /></label>
-            <label>{t("Rotation", "Поворот")}<span>{angle}°</span>
-              <input aria-label={t("Rotation", "Поворот")} type="range" min="-30" max="30" value={angle}
-                onChange={(e) => rotate(e.target.valueAsNumber)} /></label>
+            <label>{t("Zoom", "Масштаб")}<span>{zoom}%</span>
+              <input aria-label={t("Zoom", "Масштаб")} type="range" min="75" max="125" value={zoom}
+                onChange={(e) => setZoom(e.target.valueAsNumber)} /></label>
           </div>}
         <a className="studio-link text-link" href={link(tab === "profile" ? "features" : "devices/" + (mouse ? "ulx" : "xl2586x"))}>
           {tab === "profile" ? t("See editor features", "Возможности редактора") : t("Check device status", "Статус устройства")} <ArrowUpRight />

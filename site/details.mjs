@@ -44,8 +44,8 @@ export const information = {
     ],
     rows: [
       [["Silune 6.0 · development", "Silune 6.0 · в разработке"],
-       ["The local candidate adds Silune Lab, a model viewer, compact widgets and a language picker. You can try the browser input test here.",
-        "В локальном кандидате появились Silune Lab, просмотр моделей, виджеты и выбор языка. Проверку ввода можно попробовать прямо в браузере."]],
+       ["The local candidate adds Silune Lab, compact widgets and a language picker. You can try the browser input test here.",
+        "В локальном кандидате появились Silune Lab, виджеты и выбор языка. Проверку ввода можно попробовать прямо в браузере."]],
       [["Silune 5.0.0 · 26 Dec 2026", "Silune 5.0.0 · 26 декабря 2026"],
        ["The editor gained eight sections, profile drafts, a compact view and a one-time connection check for Arduino Leonardo.",
         "В редакторе появились восемь разделов, черновики профилей, компактный режим и разовая проверка подключения Arduino Leonardo."]],

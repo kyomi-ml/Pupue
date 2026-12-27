@@ -612,12 +612,12 @@ article:has(.overview) {
     transform: scaleX(1.002);
   }
   to {
-    transform: translate3d(-5px, 3px, 0) scale(1.017, 0.948);
+    transform: translate(-5px, 3px) scale(1.017, 0.948);
   }
 }
 @keyframes glint {
   to {
-    transform: translate3d(-15px, -7px, 0) scaleY(1.1);
+    transform: translate(-15px, -7px) scaleY(1.1);
     opacity: 0.74;
   }
 }
@@ -1164,14 +1164,6 @@ dialog {
 dialog::backdrop {
   background: #08090aa1;
   backdrop-filter: blur(8px);
-}
-.inspection {
-  position: fixed;
-  top: 50%;
-  transform: translateY(-50%);
-  max-height: 80vh;
-  overflow: auto;
-  z-index: 32;
 }
 .opaque :is(.card, aside, .input, .select, .tabs) {
   background: #191a1d;
