@@ -15,7 +15,11 @@ function acceptSnapshot(state) {
 }
 host?.addEventListener(
   "message",
-  ({ data: { seq, data, error, fullscreen } }) => {
+  ({ data: { seq, data, error, fullscreen, labDisplayClosed } }) => {
+    if (labDisplayClosed) {
+      window.dispatchEvent(new Event("silune-lab-close"));
+      return;
+    }
     if (typeof fullscreen === "boolean") {
       document.documentElement.classList.toggle("fullscreen", fullscreen);
       return;

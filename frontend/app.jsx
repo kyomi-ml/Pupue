@@ -22,7 +22,7 @@ import {
   MoveDiagonal,
 } from "lucide-react";
 import { describeDevice } from "./device-state.mjs";
-import { reconcileDraft, draftRecord, recover } from "./draft.mjs";
+import { reconcileDraft, draftRecord, recover, rebaseHistory } from "./draft.mjs";
 import { GlassLens } from "./glass/glass-lens";
 import { Overview, Editor, PauseButton, Action, DraftActions } from "./controls";
 import { useMeasurement } from "./performance";
@@ -31,7 +31,9 @@ import { Welcome, Compact } from "./studio";
 import { play } from "./feedback";
 import { Tools } from "./tools";
 import { Changes } from "./library";
-import { call, frame, names as ruNames, equal, route, text } from "./bridge";
+import { ConflictDialog } from "./diff";
+import { recentCommands, searchCommands } from "./palette.mjs";
+import { call, frame, names as ruNames, equal, route } from "./bridge";
 
 const icons = [
   Home,
@@ -61,6 +63,7 @@ const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const tabs = Array(9).fill(0);
 const order = [0, 8, 1, 2, 3, 4, 5, 6, 7];
 const nav = [0];
+const noResults = { presets: [], labels: [], reports: [] };
 let userScale = 1;
 function resize() {
   const preview = document.body.classList.contains("preview");
@@ -104,11 +107,18 @@ document.addEventListener("fullscreenchange", resize);
 resize();
 function App({ data }) {
   const measurement = useMeasurement(call);
-  const [page, setPage] = useState(data.state.page ?? 0),
+  const sections = order.filter((i) => i !== 6 || !data.desktopOnly);
+  const [page, setPage] = useState(sections.includes(data.state.page) ? data.state.page : 0),
     [tab, assignTab] = useState(0),
     [idx, setIdx] = useState(0);
   const [query, search] = useState(""),
     [hit, highlight] = useState(0),
+    [palette, showPalette] = useState(false),
+    [resources, setResources] = useState(noResults),
+    [startLabQuick, labQuick] = useState(false),
+    [labReport, setLabReport] = useState(),
+    [createBackup, requestBackup] = useState(false),
+    [preset, setPreset] = useState(),
     [menu, openMenu] = useState(false),
     [mini, compact] = useState(false),
     [pinned, pin] = useState(false);
@@ -116,6 +126,20 @@ function App({ data }) {
     !!data.firstRun && !data.prefs?.onboarded,
   );
   const [devices, setDevices] = useState({ mice: [], monitors: data.monitors });
+  useEffect(() => {
+    if (!palette) return;
+    let active = true;
+    Promise.allSettled([
+      call("profiles"), call("workspaceLoad", { key: "library" }), call("labLoad"),
+    ]).then(([db, library, reports]) => {
+      if (active) setResources({
+        presets: db.value?.presets ?? [],
+        labels: library.value ?? [],
+        reports: reports.value ?? [],
+      });
+    });
+    return () => { active = false; };
+  }, [palette]);
   useEffect(() => {
     let active = true;
     if (welcome || !window.preview) {
@@ -130,6 +154,7 @@ function App({ data }) {
     };
   }, [welcome]);
   const [monitors, displays] = useState(data.monitors);
+  const [profileName, setProfileName] = useState(data.profileName);
   const [base, setBase] = useState(data.values),
     [f, setDraft] = useState(data.values),
     [s, replaceState] = useState(() => ({
@@ -137,8 +162,13 @@ function App({ data }) {
       sound: data.state.sound ?? data.sound ?? true,
       autostart: data.state.autostart ?? data.autostart ?? false,
     }));
+  const [lastRead, setLastRead] = useState(() => data.state.standalone
+    ? (data.state.lastProbe?.ok ? data.state.lastProbe.atMs : null)
+    : data.state.checked && data.state.connected && !window.preview ? Date.now() : null);
   const { sound } = s;
   function setState(next) {
+    if (next?.standalone && next.lastProbe?.ok) setLastRead(next.lastProbe.atMs);
+    if (!window.preview && next?.connected && next.checked) setLastRead(Date.now());
     replaceState((old) => {
       const state = typeof next === "function" ? next(old) : next;
       return {
@@ -285,7 +315,7 @@ function App({ data }) {
     modal(null);
   };
   useEffect(() => {
-    if (dialog && !dialogRef.current.open) dialogRef.current.showModal();
+    if (dialogRef.current && !dialogRef.current.open) dialogRef.current.showModal();
   }, [dialog]);
   useEffect(() => {
     const cb = (e) => setReduced(e.matches);
@@ -316,6 +346,7 @@ function App({ data }) {
   function preference(k, v) {
     const n = {
       ...latestPrefs.current,
+      lang: languageMode(latestPrefs.current.lang, data.firstRun),
       ...(typeof k === "string" ? { [k]: v } : k),
     };
     latestPrefs.current = n;
@@ -388,8 +419,11 @@ function App({ data }) {
       // Only a reload accepted here may replace the original values sent to save.
       let valid = true;
       call("reload")
-        .then(({ values }) => {
-          if (valid) {
+        .then(({ values, profileName }) => {
+          if (valid && !pending.current && equal(latestDraft.current, base)) {
+            undo.current = rebaseHistory(undo.current, base, values);
+            redo.current = rebaseHistory(redo.current, base, values);
+            setProfileName(profileName);
             setBase(values);
             draft(values);
           }
@@ -400,14 +434,14 @@ function App({ data }) {
       };
     }
   }, [s.values, busy, dirty]);
-  async function perform(task) {
+  async function perform(task, onError = error) {
     if (pending.current) return;
     pending.current = true;
     lock(true);
     try {
       return await task();
     } catch (e) {
-      error(e);
+      onError(e);
     } finally {
       pending.current = false;
       lock(false);
@@ -455,6 +489,7 @@ function App({ data }) {
     positions.current[page + "-" + tab] = scroller.current?.scrollTop || 0;
   }
   function go(next, t, where) {
+    if (!sections.includes(next)) return;
     if (next > 0 && next < 4 && !s.standalone && !s.paused && !window.preview)
       command("pause", true);
     position();
@@ -466,8 +501,13 @@ function App({ data }) {
     }
     if (where != null) setIdx(where);
     if (t != null) tabs[next] = t;
-    search("");
+    closePalette();
     openMenu(false);
+    if (next !== 4) {
+      setPreset(undefined);
+      requestBackup(false);
+    }
+    if (next !== 8) { labQuick(false); setLabReport(undefined); }
     setPage(next);
     assignTab(tabs[next]);
   }
@@ -496,9 +536,18 @@ function App({ data }) {
     return () => fade.cancel();
   }, [page, tab, animate]);
   function patch(obj) {
-    undo.current = [...undo.current.slice(-79), f];
+    const current = latestDraft.current;
+    undo.current = [...undo.current.slice(-79), current];
     redo.current = [];
-    draft({ ...f, ...obj });
+    draft({ ...current, ...obj });
+  }
+  function applyDraft(edits) {
+    const entries = Object.entries(edits).filter(([key, value]) =>
+      Object.hasOwn(fields, key) && !equal(latestDraft.current[key], value));
+    if (!entries.length) return;
+    patch(Object.fromEntries(entries));
+    notify(tr("Изменения перенесены в черновик. Проверьте и примените их."));
+    go(...route(entries[0][0]));
   }
   function edit(k, v) {
     patch({ [k]: v });
@@ -548,6 +597,7 @@ function App({ data }) {
   }
   function save(next = f) {
     return perform(async () => {
+      review(false);
       const edits = Object.fromEntries(
         Object.entries(next).filter(([k, v]) => !equal(v, base[k])),
       );
@@ -591,26 +641,10 @@ function App({ data }) {
       for (;;) {
         const r = await call("save", { original: base, edits, resolutions });
         if (r.conflicts) {
-          for (const c of r.conflicts) {
-            const choice = await confirm({
-              title: fields[c.key].label,
-              body:
-                tr("Было ") +
-                text(c.base) +
-                tr(" · На диске ") +
-                text(c.disk) +
-                tr(" · В окне ") +
-                text(c.draft),
-              buttons: [
-                [tr("Отменить"), null],
-                [tr("С диска"), 0],
-                [tr("Из окна"), 1],
-              ],
-            });
-            if (choice == null) return;
-            resolutions = resolutions.filter((x) => x.key !== c.key);
-            resolutions.push({ key: c.key, disk: c.disk, use_draft: !!choice });
-          }
+          const choices = await confirm({ conflicts: r.conflicts });
+          if (!choices) return;
+          const replaced = new Set(choices.map((item) => item.key));
+          resolutions = [...resolutions.filter((item) => !replaced.has(item.key)), ...choices];
           continue;
         }
         // The user can keep typing while the session confirms STOP or saves.
@@ -625,6 +659,7 @@ function App({ data }) {
             ? [r.values]
             : undo.current.slice(start).map(rebase);
         redo.current = changed ? redo.current.map(rebase) : [];
+        setProfileName(r.profileName);
         setBase(r.values);
         draft(merged);
         setState(
@@ -653,19 +688,62 @@ function App({ data }) {
     }
     save({ ...base, [key]: v });
   }
-  const q = query.trim().toLowerCase();
-  const hits = q
-    ? [
-        ...names.map((label, i) => ({ label, run: () => go(i) })),
-        ...Object.values(fields).map((o) => ({ ...o, run: () => jump(o.key) })),
-      ]
-        .filter((o) =>
-          (o.label + " " + (o.key || "") + " " + (o.hint || ""))
-            .toLowerCase()
-            .includes(q),
-        )
-        .slice(0, 12)
-    : [];
+  function closePalette() {
+    showPalette(false);
+    search("");
+    highlight(0);
+    setResources(noResults);
+  }
+  function visit(section, id) {
+    go(section);
+    requestAnimationFrame(() => {
+      const target = document.getElementById(id);
+      target?.scrollIntoView({ block: "center" });
+      target?.focus({ preventScroll: true });
+    });
+  }
+  function quickTest() {
+    labQuick(true);
+    go(8);
+  }
+  const hits = palette ? searchCommands([
+    { id: "quick", label: tr("Проверить мышь за 15 с"), group: "Silune Lab", run: quickTest },
+    ...(!busy && !window.preview ? [{
+      id: "backup", label: tr("Создать резервную копию"), group: names[4],
+      run: () => { requestBackup(true); go(4); },
+    }] : []),
+    { id: "diagnosis", label: tr("Проверка состояния"), group: names[5],
+      run: () => visit(5, "check-connection") },
+    ...(dirty && !busy ? [
+      { id: "review", label: tr("Проверка изменений"), run: () => review(true) },
+      { id: "apply", label: tr("Применить изменения"), group: "Ctrl S", run: () => save() },
+    ] : []),
+    ...(undo.current.length ? [{ id: "undo", label: tr("Отменить"), group: "Ctrl Z", run: () => history(true) }] : []),
+    ...(redo.current.length ? [{ id: "redo", label: tr("Повторить"), group: "Ctrl Y", run: () => history(false) }] : []),
+    ...sections.map((i) => ({ id: "page-" + i, label: names[i], run: () => go(i) })),
+    ...resources.presets.map((label) => {
+      const info = resources.labels.find((item) => item.name === label);
+      return {
+        label, group: tr("Наборы настроек"), hint: [info?.folder, info?.tags, info?.note].join(" "),
+        run: () => { setPreset(label); go(4); },
+      };
+    }),
+    ...resources.reports.map(({ created }) => ({
+      label: tr("Отчёт") + " · " + new Date(created).toLocaleString(lang),
+      group: "Silune Lab", run: () => { setLabReport(created); go(8); },
+    })),
+    ...Object.values(fields).map((o) => ({
+      ...o, id: "field-" + o.key, group: names[route(o.key)[0]], run: () => jump(o.key),
+    })),
+  ], query, prefs.recentCommands) : [];
+  function execute(item) {
+    if (!item) return;
+    if (item.id) preference("recentCommands", recentCommands(prefs.recentCommands, item.id));
+    closePalette();
+    openMenu(false);
+    input.current?.blur();
+    item.run();
+  }
   useEffect(() => {
     function key(e) {
       if (
@@ -676,14 +754,18 @@ function App({ data }) {
       )
         return;
       if (e.key === "Escape") {
-        if (query) search("");
+        if (palette) {
+          closePalette();
+          input.current?.blur();
+        }
         else if (menu) openMenu(false);
         else frame("escape");
       }
       if (e.ctrlKey && e.code === "KeyK") {
         e.preventDefault();
         openMenu(true);
-        setTimeout(() => input.current?.focus(), 20);
+        showPalette(true);
+        requestAnimationFrame(() => { input.current?.focus(); input.current?.select(); });
       }
       if (
         e.ctrlKey &&
@@ -725,17 +807,30 @@ function App({ data }) {
     languageMode: mode,
     call,
     devices,
+    lastRead,
+    startLabQuick,
+    quickTest,
+    consumeLabQuick: () => { labQuick(false); return startLabQuick; },
+    labReport,
+    consumeLabReport: () => setLabReport(undefined),
+    preset,
+    consumePreset: () => setPreset(undefined),
+    createBackup,
+    consumeBackup: () => requestBackup(false),
+    diagnostics: () => visit(5, "check-connection"),
     sound,
     toggleSetting,
     welcome: () => showWelcome(true),
     device: describeDevice(s),
     probe,
-    data: { ...data, monitors },
+    data: { ...data, monitors, profileName },
+    setProfileName,
     s,
     base,
     f,
     edit,
     patch,
+    applyDraft,
     fields,
     go,
     tab,
@@ -836,11 +931,13 @@ function App({ data }) {
       className={
         "shell " +
         (prefs.opaque ? "opaque " : "") +
+        (prefs.highContrast ? "contrast " : "") +
         (!animate ? "still " : "") +
         (menu ? "drawer " : "") +
         (mini ? "mini" : "")
       }
       data-widget={prefs.compactSize || "classic"}
+      style={{ "--transparency": (prefs.opaque || prefs.highContrast ? 0 : (prefs.transparency ?? 100)) / 100 }}
       data-section={page}
     >
       {!mini && (
@@ -881,19 +978,22 @@ function App({ data }) {
               aria-label={tr("Поиск")}
               aria-keyshortcuts="Control+K"
               aria-autocomplete="list"
-              aria-expanded={!!q}
-              aria-controls={q ? "search-hits" : undefined}
+              aria-expanded={palette}
+              aria-controls={palette ? "search-hits" : undefined}
               aria-activedescendant={hits[hit] ? "search-hit-" + hit : undefined}
               ref={input}
               value={query}
+              onFocus={() => showPalette(true)}
+              onBlur={closePalette}
               onChange={(e) => {
+                showPalette(true);
                 search(e.target.value);
                 highlight(0);
               }}
               onKeyDown={(e) => {
                 if (!hits.length || e.nativeEvent.isComposing) return;
-                if (e.key === "Enter") hits[hit]?.run();
-                if (e.key === "Tab") search("");
+                if (e.key === "Enter") execute(hits[hit]);
+                if (e.key === "Tab") closePalette();
                 if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
                 e.preventDefault();
                 const delta = e.key === "ArrowDown" ? 1 : -1;
@@ -905,20 +1005,22 @@ function App({ data }) {
             />
             <kbd aria-hidden="true">Ctrl K</kbd>
           </label>
-          {q && (
+          {palette && (
             <div className="hits" role="listbox" id="search-hits" aria-label={tr("Поиск")}>
               {hits.length ? (
                 hits.map((x, i) => (
                   <button
-                    key={x.key || x.label}
+                    key={x.id ?? x.label + i}
                     role="option"
                     id={"search-hit-" + i}
                     aria-selected={i === hit}
                     tabIndex={-1}
                     onPointerMove={() => highlight(i)}
-                    onClick={x.run}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => execute(x)}
                   >
                     {x.label}
+                    {x.group && <small>{x.group}</small>}
                   </button>
                 ))
               ) : (
@@ -934,7 +1036,7 @@ function App({ data }) {
               disabled={!animate}
               surface="liquid"
             />
-            {order.map((i) => {
+            {sections.map((i) => {
               const name = names[i];
               const Icon = icons[i];
               return (
@@ -1007,7 +1109,7 @@ function App({ data }) {
               aria-labelledby="section-title"
               ref={scroller}
               onClick={() => {
-                search("");
+                closePalette();
                 openMenu(false);
               }}
             >
@@ -1030,6 +1132,7 @@ function App({ data }) {
           ui={ui}
           done={(save, target) => {
             if (save) preference({ onboarded: true, lang: mode });
+            else if (!prefs.lang) preference("lang", mode);
             showWelcome(false);
             if (target != null) go(target);
           }}
@@ -1042,7 +1145,7 @@ function App({ data }) {
           close={() => review(false)}
         />
       )}
-      {s.wizard && (
+      {s.wizard && !data.desktopOnly && (
         <div className="wizard">
           <div className="card glass">
             <h2>{tr("Прошивка Leonardo")}</h2>
@@ -1099,7 +1202,8 @@ function App({ data }) {
           {notice}
         </div>
       )}
-      {dialog && (
+      {dialog?.conflicts && <ConflictDialog ui={ui} conflicts={dialog.conflicts} choose={choose} />}
+      {dialog && !dialog.conflicts && (
         <dialog
           ref={dialogRef}
           onCancel={(e) => {

@@ -3,13 +3,17 @@ import test from "node:test";
 import {
   MAX_HISTORY,
   MouseRun,
+  comparison,
   hasInput,
   motionProfile,
+  quality,
+  repeats,
+  sampleCount,
   serialize,
   validateHistory,
   validReport,
 } from "./lab-core.mjs";
-import { imagePdf } from "./lab-export.mjs";
+import { imagePdf, setupText } from "./lab-export.mjs";
 import { labLocales, labMessages } from "./lab-i18n.mjs";
 
 test("each Lab catalog provides all labels and ordered chart dimensions", () => {
@@ -193,4 +197,92 @@ test("movement speed and acceleration use normalized deltas and skip pauses", ()
       [1100, 1, null],
     ],
   );
+});
+
+function measured(overrides = {}) {
+  const run = new MouseRun(1890000000000);
+  for (let t = 0; t <= 15000; t += 10) run.move(t, t / 15000, 0.1);
+  return run.snapshot(15000, true, {
+    slot: 1, target: 15000, screen: [3840, 2160], viewport: [1200, 800],
+    scale: 150, zoom: 84, full: false, ended: "timeout", ...overrides,
+  });
+}
+
+test("sample quality and comparison use active time, event count, duration and setup", () => {
+  const a = measured();
+  const b = measured({ slot: 2 });
+  assert.equal(quality(a), 4);
+  assert.equal(sampleCount(a), 1500);
+  assert.deepEqual(comparison(a, b), { changed: ["slot"], comparable: true });
+  for (const [field, value] of Object.entries({
+    target: 30000, scale: 125, zoom: 90, full: true, screen: [1920, 1080], viewport: [1300, 800],
+  })) {
+    const report = measured({ [field]: value, ...(field === "target" && { ended: "focus" }) });
+    assert.ok(validReport(report));
+    assert.deepEqual(comparison(a, report), { changed: [field], comparable: false });
+  }
+  const short = measured({ ended: "changed" });
+  assert.equal(quality(short), 2);
+  assert.equal(comparison(a, short).comparable, false);
+  assert.equal(comparison(a, { ...b, moves: a.moves * 2 + 1 }).comparable, false);
+  assert.equal(quality({ ...a, tied: 151 }), 3);
+  assert.equal(quality({ ...a, conditions: { ...a.conditions, activeMs: 3749 } }), 3);
+  const legacy = new MouseRun().snapshot(1000, true);
+  assert.equal(quality(legacy), 0);
+  assert.equal(comparison(legacy, b).comparable, false);
+  assert.equal(quality(new MouseRun().snapshot(15000, true, a.conditions)), 1);
+});
+
+test("only distinct presses following release are counted at the 40 ms boundary", () => {
+  const run = new MouseRun();
+  for (const t of [0, 40, 81]) {
+    run.button(t, 3, true);
+    run.button(t + 10, 3, true);
+    run.button(t + 20, 3, false);
+  }
+  run.leave(102);
+  run.button(103, 3, true);
+  const r = run.snapshot(15000, true, measured().conditions);
+  assert.ok(validReport(r));
+  assert.equal(repeats(r), 1);
+  assert.deepEqual(r.conditions.repeats, [0, 0, 0, 1, 0]);
+  assert.equal(r.buttons[3][1], 2);
+  assert.equal(JSON.parse(serialize([r], "json")).rows[0].x1_pairs_40_ms, 1);
+});
+
+test("setup is validated at storage and export boundaries, private mode omits identifiers", () => {
+  const r = measured();
+  const en = labMessages("en");
+  assert.match(setupText(r, en, true), /3840×2160 px/);
+  for (const invalid of [
+    { slot: 0 }, { target: 13000 }, { scale: 0 }, { zoom: 1400 },
+    { screen: [null, 1080] }, { viewport: [-1, 0] }, { ended: "path" },
+    { full: 1 }, { activeMs: 16000 }, { serial: "private" }, { repeats: [1, 0, 0, 0, 0] },
+  ]) {
+    const value = { ...r, conditions: { ...r.conditions, ...invalid } };
+    assert.throws(() => validateHistory([value]));
+    assert.throws(() => serialize([value], "csv", false));
+  }
+  for (const format of ["json", "csv"]) {
+    assert.doesNotMatch(serialize([r], format), /started_unix|mouse_slot|display_width|viewport|1890000000000|trace/);
+    const local = serialize([r], format, false);
+    assert.match(local, /1890000000000/);
+    assert.match(local, /3840/);
+    assert.doesNotMatch(local, /trace/);
+  }
+});
+
+test("largest timestamp and trace shapes fit a 128 KiB labSave bridge message twice", () => {
+  const r = measured();
+  const reports = Array.from({ length: 12 }, (_, i) => ({
+    ...r, created: 8640000000000000 - i, duration: 60000,
+    conditions: { ...r.conditions, target: 60000, repeats: Array(5).fill(1000000) },
+    trace: Array(240).fill([60000, 1000, 1000]),
+    buttons: Array(5).fill([1000000, 1000000, 60000, 60000]),
+    moves: 1000000, tied: 1000000, gaps: 1000000, bins: Array(7).fill(1000000),
+    wheel: Array(4).fill(1000000),
+  }));
+  validateHistory(reports);
+  const message = { seq: 1, connection: 1, action: "labSave", reports, expected: reports };
+  assert.ok(Buffer.byteLength(JSON.stringify(message)) < 128 * 1024);
 });

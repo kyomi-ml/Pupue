@@ -40,6 +40,7 @@ fn list(base: &Config, items: &Map<String, Value>) -> Value {
         .map(|r| json!({"id": r.id, "stamp": r.saved_at.to_rfc3339()}))
         .collect();
     json!({
+        "profileName":profiles::matching_name(base),
         "presets": items.keys().collect::<Vec<_>>(),
         "revisions": revisions,
         "limit": profiles::MAX_PRESETS,

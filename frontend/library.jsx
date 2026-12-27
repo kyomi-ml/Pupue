@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -17,8 +17,8 @@ import {
 } from "lucide-react";
 import { Action, Row, Select } from "./controls";
 import { StudioDialog } from "./studio";
-import { text } from "./bridge";
-import { selectedChanges } from "./draft.mjs";
+import { presetChanges } from "./draft.mjs";
+import { DiffTable } from "./diff";
 import { tr } from "./locale.mjs";
 import { studioText } from "./studio-i18n.mjs";
 const marks = [Layers, Circle, Diamond, Square, Triangle, Hexagon];
@@ -26,22 +26,29 @@ const marks = [Layers, Circle, Diamond, Square, Triangle, Hexagon];
 export function Library({ ui, labels, write, presets, name, run, remove }) {
   const [query, filter] = useState(""),
     [view, change] = useState("all"),
+    [folder, selectFolder] = useState(""),
     [item, edit] = useState(null);
   const t = (key) => studioText(ui.lang, key);
   const entries = presets.map(
     (name) => labels.find((x) => x.name === name) ?? { name },
   );
+  const folders = [...new Set(entries.map((x) => x.folder).filter(Boolean))].sort();
+  const active = folders.includes(folder) ? folder : "";
   const matches = entries
     .filter(
       (x) =>
         !!x.archived === (view === "archived") &&
         (view !== "stars" || x.starred) &&
-        [x.name, x.tags, x.note]
+        (view !== "recent" || x.usedAt) &&
+        (!active || active === x.folder) &&
+        [x.name, x.tags, x.note, x.folder]
           .join(" ")
           .toLowerCase()
           .includes(query.trim().toLowerCase()),
     )
-    .sort((a, b) => Number(!!b.starred) - Number(!!a.starred));
+    .sort((a, b) => view === "recent"
+      ? b.usedAt - a.usedAt
+      : Number(!!b.starred) - Number(!!a.starred));
   const save = (entry) =>
     ui.perform(async () => {
       await write([...labels.filter((x) => x.name !== entry.name), entry]);
@@ -73,10 +80,22 @@ export function Library({ ui, labels, write, presets, name, run, remove }) {
           options={[
             ["all", t("active")],
             ["stars", star],
+            ["recent", tr("Недавние")],
             ["archived", archive],
           ]}
         />
       </Row>
+      {folders.length > 0 && (
+        <Row title={tr("Папка")}>
+          <Select
+            id="library-folder"
+            name={tr("Папка")}
+            options={[["", tr("Все папки")], ...folders.map((f) => [f, f])]}
+            value={active}
+            change={selectFolder}
+          />
+        </Row>
+      )}
       {!matches.length && <p className="hint">{t("empty")}</p>}
       {matches.map((x) => {
         const n = x.name;
@@ -88,8 +107,10 @@ export function Library({ ui, labels, write, presets, name, run, remove }) {
             icon={Icon}
             title={
               <span className="presetText">
-                {n}
-                <small>{x.tags || x.note}</small>
+                <span>{n}</span>
+                <small>{view === "recent"
+                  ? new Date(x.usedAt).toLocaleString(ui.lang) + " · ×" + x.uses
+                  : [x.folder, x.tags || x.note].filter(Boolean).join(" · ")}</small>
               </span>
             }
             onOpen={() => run("presetRead", { name: n })}
@@ -165,6 +186,19 @@ export function Library({ ui, labels, write, presets, name, run, remove }) {
             ))}
           </div>
           <label>
+            {tr("Папка")}
+            <input
+              className="glass"
+              maxLength={48}
+              list="folder-options"
+              value={item.folder ?? ""}
+              onChange={(e) => edit({ ...item, folder: e.target.value })}
+            />
+            <datalist id="folder-options">
+              {folders.map((f) => <option value={f} key={f} />)}
+            </datalist>
+          </label>
+          <label>
             {tags}
             <input
               className="glass"
@@ -183,7 +217,7 @@ export function Library({ ui, labels, write, presets, name, run, remove }) {
           </label>
           <div className="actions">
             <Action onClick={() => edit(null)}>{tr("Отменить")}</Action>
-            <Action primary disabled={ui.busy} onClick={() => save(item)}>
+            <Action primary disabled={ui.busy} onClick={() => save({ ...item, folder: item.folder?.trim() })}>
               {tr("Сохранить")}
             </Action>
           </div>
@@ -195,88 +229,79 @@ export function Library({ ui, labels, write, presets, name, run, remove }) {
 
 export function Changes({ ui, preview, merge, savePreset, close }) {
   const importing = preview.importArgs;
-  const selectable = !importing && !preview.compareTo;
-  const changes = selectedChanges(preview.edits, preview.compareTo ?? ui.f);
-  const [selected, set] = useState(() => new Set(changes.map((c) => c.key)));
-  const checked = changes.filter((c) => selected.has(c.key));
-  const title = preview.pair ? tr("Сравнение наборов") : tr("Проверка изменений");
-  const [before, after] = preview.pair ?? [tr("Было"), tr("Станет")];
+  const [name, rename] = useState(importing?.name ?? "");
+  const input = useRef();
+  const [error, fail] = useState("");
+  const changes = presetChanges(preview, ui.f);
+  const [selected, set] = useState(() => new Set(
+    changes.filter((c) => !c.locked).map((c) => c.key),
+  ));
+  const checked = changes.filter((c) => !c.locked && selected.has(c.key));
+  const title = preview.revision ? tr("История профиля")
+    : preview.pair ? tr("Сравнение наборов") : tr("Проверка изменений");
+  const source = preview.pair?.[1] ?? preview.source;
+  const dismiss = () => { if (!ui.busy || !importing) close(); };
+  function submit() {
+    savePreset(name.trim(), (e) => {
+      fail(tr(e.message));
+      requestAnimationFrame(() => {
+        input.current?.focus();
+        input.current?.select();
+      });
+    });
+  }
   return (
     <StudioDialog
       title={title}
       className="labelEditor compareDraft"
-      onClose={close}
+      onClose={dismiss}
     >
       <h2>{title}</h2>
+      {source && <p><strong>{source}</strong> → {tr("В черновик")}</p>}
       {importing && (
-        <p>
-          <strong>{importing.name}</strong>
-          {" · "}
-          {tr("Будет сохранён весь набор. Активный профиль останется прежним.")}
-        </p>
-      )}
-      {changes.length > 0 && (
-        <div className="diffHead">
-          <span>{tr("Параметры")}</span>
-          <span>{before}</span>
-          <span>{after}</span>
-        </div>
-      )}
-      <div className="diffList" tabIndex={0} role="group" aria-label={title}>
-        {changes.map((c) => (
-          <label key={c.key}>
-            <span>
-              {selectable && (
-                <input
-                  type="checkbox"
-                  checked={selected.has(c.key)}
-                  onChange={(e) => {
-                    const next = new Set(selected);
-                    if (e.target.checked) next.add(c.key);
-                    else next.delete(c.key);
-                    set(next);
-                  }}
-                />
-              )}
-              {ui.fields[c.key]?.label ?? c.key}
-            </span>
-            <code aria-label={before + " " + text(c.before)}>{text(c.before)}</code>
-            <code aria-label={after + " " + text(c.after)}>{text(c.after)}</code>
+        <>
+          <label>
+            {tr("Название набора")}
+            <input ref={input} className="glass" maxLength="24"
+              value={name} disabled={ui.busy}
+              aria-invalid={!!error}
+              aria-describedby={error ? "import-error" : undefined}
+              onChange={(e) => { rename(e.target.value); fail(""); }}
+            />
           </label>
-        ))}
-        {!changes.length && <p>{tr("Значения полей редактора совпадают.")}</p>}
-      </div>
-      {selectable && changes.length > 0 && (
-        <div className="diffSelection">
-          <button onClick={() => set(new Set(
-            checked.length === changes.length ? [] : changes.map((item) => item.key),
-          ))}>
-            {checked.length === changes.length ? tr("Снять выбор") : tr("Выбрать всё")}
-          </button>
-          <span role="status">{tr("Выбрано")} · {checked.length} / {changes.length}</span>
-        </div>
+          {error && <p id="import-error" role="alert">{error}</p>}
+          <p>{tr("В черновик попадут отмеченные поля. «Сохранить набор» сохранит весь набор отдельно.")}</p>
+        </>
       )}
-      {!!preview.skipped.length && (
+      <DiffTable
+        ui={ui}
+        changes={changes}
+        headings={preview.pair ? [tr("Текущее"), ...preview.pair] : undefined}
+        selected={merge ? selected : undefined}
+        onChange={merge ? set : undefined}
+      />
+      {!!preview.skipped?.length && (
         <details>
           <summary>{tr("Поля вне редактора")} · {preview.skipped.length}</summary>
           <code>{preview.skipped.join(", ")}</code>
         </details>
       )}
       <div className="actions">
-        <Action onClick={close}>{selectable || importing ? tr("Отменить") : tr("Готово")}</Action>
-        {importing ? (
-          <Action primary disabled={ui.busy} onClick={savePreset}>
-            {tr("Сохранить набор")}
-          </Action>
-        ) : selectable && (
+        <Action disabled={ui.busy && !!importing} onClick={dismiss}>
+          {merge ? tr("Отменить") : tr("Готово")}
+        </Action>
+        {merge && (
           <Action
-            primary
-            disabled={!checked.length}
-            onClick={() =>
-              merge(Object.fromEntries(checked.map((c) => [c.key, c.after])))
-            }
+            primary={!importing}
+            disabled={ui.busy || !checked.length}
+            onClick={() => merge(Object.fromEntries(checked.map((c) => [c.key, c.after])))}
           >
             {tr("В черновик")}
+          </Action>
+        )}
+        {importing && (
+          <Action primary disabled={ui.busy || !name.trim()} onClick={submit}>
+            {tr("Сохранить набор")}
           </Action>
         )}
       </div>

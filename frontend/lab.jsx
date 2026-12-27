@@ -9,24 +9,30 @@ import {
   Check,
   CircleStop,
   Download,
-  Maximize,
   Mouse,
   Play,
   RotateCcw,
   Save,
   Trash2,
-  X,
 } from "lucide-react";
 import { GlassTabs } from "./glass/glass-tabs";
 import {
   BIN_LABELS,
   MAX_HISTORY,
   MouseRun,
+  comparison,
+  differences,
+  endings,
+  fields,
   hasInput,
   motionProfile,
+  quality,
+  repeats,
+  sampleCount,
   validateHistory,
 } from "./lab-core.mjs";
-import { download, makeExport } from "./lab-export.mjs";
+import { download, makeExport, setupText } from "./lab-export.mjs";
+import { Display } from "./lab-display";
 
 const storageKey = "silune.lab.history.1";
 // The editor remounts sections on navigation. Retain the last unsaved
@@ -67,9 +73,14 @@ function useReports(ui) {
       try {
         validateHistory(values);
         if (native) {
-          const ack = await call("labSave", { reports: values });
+          const ack = await call("labSave", { reports: values, expected: reports });
           if (ack.saved !== values.length) throw Error("Incomplete write");
-        } else localStorage.setItem(storageKey, JSON.stringify(values));
+        } else {
+          const current = JSON.parse(localStorage.getItem(storageKey) || "[]");
+          if (JSON.stringify(current) !== JSON.stringify(reports))
+            throw Error("Lab history changed");
+          localStorage.setItem(storageKey, JSON.stringify(values));
+        }
         setReports(values);
         setStatus("ready");
         return true;
@@ -93,6 +104,32 @@ function useReports(ui) {
 
 function readout(value) {
   return value == null ? "—" : String(value);
+}
+
+function conditions(slot, target) {
+  const scale = window.devicePixelRatio || 1;
+  const zoom = parseFloat(document.documentElement.style.getPropertyValue("--scale")) || 1;
+  return {
+    slot, target,
+    screen: [Math.round(screen.width * scale), Math.round(screen.height * scale)],
+    viewport: [innerWidth, innerHeight],
+    scale: Math.round(scale * 100),
+    zoom: Math.round(zoom * 100),
+    full: !!document.fullscreenElement || document.documentElement.classList.contains("fullscreen"),
+  };
+}
+
+function Grade({ report, t }) {
+  const c = report.conditions;
+  const grade = quality(report);
+  return (
+    <div className="lab-grade">
+      <strong>{t.quality[grade]}</strong>
+      <span>{sampleCount(report)} · {t.samples}</span>
+      {c && c.ended !== "timeout" && <span>{t.endings[endings.indexOf(c.ended)]}</span>}
+      {!!repeats(report) && <span>{t.repeats} · {repeats(report)}</span>}
+    </div>
+  );
 }
 
 function Trace({ rows, end = Infinity }) {
@@ -183,6 +220,11 @@ function Measurement({
   result,
   review,
   saved,
+  persist,
+  status,
+  ui,
+  slot,
+  setSlot,
 }) {
   const pad = useRef(null);
   const run = useRef(null);
@@ -193,10 +235,12 @@ function Measurement({
   const [replace, setReplace] = useState(false);
   const report = active ? current : result;
   const elapsed = () => performance.now() - run.current.start;
-  const finish = (unmount = false) => {
+  const finish = (ended = "stopped", unmount = false) => {
     if (!run.current) return;
-    const { data, limit, timer, tick } = run.current;
-    const value = data.snapshot(Math.min(limit, elapsed()), true);
+    const { data, limit, timer, tick, setup } = run.current;
+    const duration = Math.min(limit, elapsed());
+    if (differences(setup, conditions(setup.slot, limit)).length) ended = "changed";
+    const value = data.snapshot(ended === "timeout" ? limit : duration, true, { ...setup, ended });
     run.current = null;
     clearTimeout(timer);
     clearInterval(tick);
@@ -217,7 +261,12 @@ function Measurement({
         run.current.data.scroll(event.deltaX, event.deltaY);
     }
     function blur() {
-      stop.current?.();
+      stop.current?.("focus");
+    }
+    function resize() {
+      const current = run.current;
+      if (current && differences(current.setup, conditions(current.setup.slot, current.limit)).length)
+        stop.current?.("changed");
     }
     function escape(event) {
       if (event.key === "Escape" && run.current) {
@@ -228,18 +277,28 @@ function Measurement({
     }
     node.addEventListener("wheel", wheel, { passive: false });
     window.addEventListener("blur", blur);
+    window.addEventListener("resize", resize);
     window.addEventListener("keydown", escape, true);
     document.addEventListener("visibilitychange", blur);
     return () => {
       node.removeEventListener("wheel", wheel);
       window.removeEventListener("blur", blur);
+      window.removeEventListener("resize", resize);
       window.removeEventListener("keydown", escape, true);
       document.removeEventListener("visibilitychange", blur);
-      stop.current?.(true);
+      stop.current?.("switch", true);
       stop.current = null;
     };
   }, [stop]);
-  function start() {
+  useEffect(() => {
+    if (!ui.startLabQuick || status === "saving" || (result && status === "loading")) return;
+    if (ui.consumeLabQuick?.() && !run.current) {
+      setSeconds(15);
+      if (result && !saved) setReplace(true);
+      else start(15);
+    }
+  }, [ui.startLabQuick, status]);
+  function start(duration = seconds) {
     if (run.current) return;
     if (result && !saved && !replace) {
       setReplace(true);
@@ -250,12 +309,13 @@ function Measurement({
     const data = new MouseRun();
     setCurrent(data.snapshot(0));
     setActive(true);
-    const limit = seconds * 1000;
+    const limit = duration * 1000;
     run.current = {
       data,
       limit,
+      setup: conditions(slot, limit),
       start: performance.now(),
-      timer: setTimeout(() => stop.current?.(), limit),
+      timer: setTimeout(() => stop.current?.("timeout"), limit),
       tick: setInterval(() => {
         if (run.current) setCurrent(data.snapshot(Math.min(limit, elapsed())));
       }, 50),
@@ -295,8 +355,8 @@ function Measurement({
   function button(event, held) {
     if (!run.current || !event.isTrusted) return;
     event.preventDefault();
-    const time = elapsed();
-    if (time >= run.current.limit) return;
+    const time = event.timeStamp - run.current.start;
+    if (time < 0 || time >= run.current.limit) return;
     run.current.data.button(time, event.button, held);
     pressed(run.current.data.buttons.map((b) => b.start != null));
     setCurrent(run.current.data.snapshot(time));
@@ -318,6 +378,18 @@ function Measurement({
             <Mouse size={28} />
             {t.mouseTitle}
           </h2>
+          <select
+            className="lab-btn"
+            aria-label={t.fields[0]}
+            title={t.slotHint}
+            value={slot}
+            disabled={active}
+            onChange={(e) => setSlot(+e.target.value)}
+          >
+            {Array.from({ length: 8 }, (_, i) =>
+              <option key={i} value={i + 1}>{t.fields[0]} {i + 1}</option>
+            )}
+          </select>
           {active ? (
             <b className="lab-clock">
               {Math.max(0, seconds - current.duration / 1000).toFixed(1)}{" "}
@@ -339,8 +411,8 @@ function Measurement({
           )}
           <button
             className="lab-btn lab-primary"
-            disabled={replace}
-            onClick={active ? () => finish() : start}
+            disabled={replace || status === "saving"}
+            onClick={active ? () => finish() : () => start()}
           >
             {active ? <CircleStop size={22} /> : <Play size={22} />}
             {active ? t.stop : t.start}
@@ -352,7 +424,7 @@ function Measurement({
             <button className="lab-btn" onClick={() => setReplace(false)}>
               {t.back}
             </button>
-            <button className="lab-btn" onClick={start}>
+            <button className="lab-btn" onClick={() => start()}>
               {t.replace}
             </button>
           </div>
@@ -377,16 +449,16 @@ function Measurement({
             <div className="lab-guide">
               {active ? (
                 <Activity size={38} />
-              ) : report ? (
+              ) : report && !empty ? (
                 <Check size={38} />
               ) : (
                 <Mouse size={40} />
               )}
-              <strong>
-                {active ? t.moveHere : report ? t.complete : t.ready}
+              <strong role="status">
+                {active ? t.moveHere : empty ? t.empty : report ? t.complete : t.ready}
               </strong>
               <span>
-                {active ? t.escape : report ? t.resultBelow : t.tryButtons}
+                {active ? t.escape : empty && report ? t.previous : report ? t.resultBelow : t.tryButtons}
               </span>
             </div>
           )}
@@ -394,21 +466,25 @@ function Measurement({
         <Keys report={report} down={down} t={t} />
         <Wheel report={report} t={t} />
       </div>
-      {empty && !active && (
-        <p className="lab-note" role="status">
-          {t.empty}
-        </p>
-      )}
-      <Metrics report={report} t={t} />
       {result && !active && (
-        <div className="lab-row">
-          <p>{saved ? t.stored : t.pending}</p>
-          <button className="lab-btn lab-primary" onClick={review}>
-            {t.fullReport}
-          </button>
+        <div className="lab-row" role="status">
+          <div className="lab-result">
+            <Grade report={result} t={t} />
+            <span className="lab-note">
+              {result.conditions && t.fields[0] + " " + result.conditions.slot + " · "}
+              {saved ? t.stored : t.pending}
+            </span>
+          </div>
+          {!saved && (
+            <button className="lab-btn lab-primary" disabled={status !== "ready"} onClick={persist}>
+              <Save size={20} /> {t.saveLatest}
+            </button>
+          )}
+          <button className="lab-btn" onClick={review}>{t.fullReport}</button>
         </div>
       )}
-      <p className="lab-note">{t.rateHelp}</p>
+      <Metrics report={report} t={t} />
+      <p className="lab-note">{t.slotHint} {t.rateHelp}</p>
     </>
   );
 }
@@ -610,11 +686,13 @@ function Histogram({ rows, t }) {
 
 function Report({ rows, t, notify }) {
   const [pending, setPending] = useState(false);
+  const [privateMode, redact] = useState(true);
+  const pair = comparison(...rows);
   async function exportAs(ext) {
     if (pending) return;
     setPending(true);
     try {
-      const blob = await makeExport(rows, ext, t);
+      const blob = await makeExport(rows, ext, t, privateMode);
       download(blob, ext);
       notify(t.downloadStarted);
     } catch {
@@ -627,6 +705,9 @@ function Report({ rows, t, notify }) {
     [t.duration, (r) => r.duration / 1000],
     [t.frequency, (r) => r.hz],
     [t.movements, (r) => r.moves],
+    [t.samples, sampleCount],
+    [t.active, (r) => r.conditions && r.conditions.activeMs / 1000],
+    [t.repeats, repeats],
     [t.gaps, (r) => r.gaps],
     [t.tied, (r) => r.tied],
     ...["P50", "P95", "P99", t.highPercentile].map((p, i) => [
@@ -636,6 +717,27 @@ function Report({ rows, t, notify }) {
   ];
   return (
     <>
+      <div className="lab-panel">
+        <h2>{t.sampleTitle}</h2>
+        <div className="lab-grades">
+          {rows.map((r, i) => (
+            <section key={i}>
+              <b>{i ? "B" : "A"}</b>
+              <Grade report={r} t={t} />
+              <p className="lab-note">{setupText(r, t)}</p>
+            </section>
+          ))}
+        </div>
+        {pair && (
+          <div className="lab-warning" role="status">
+            <strong>{pair.comparable ? t.comparable : t.caution}</strong>
+            {!!pair.changed.length && (
+              <p className="lab-note">{t.different} · {pair.changed.map((k) => t.fields[fields.indexOf(k)]).join(", ")}</p>
+            )}
+          </div>
+        )}
+        <p className="lab-note">{t.qualityHint}</p>
+      </div>
       <div className="lab-panel">
         <div className="lab-row">
           <h2>
@@ -653,7 +755,17 @@ function Report({ rows, t, notify }) {
             </button>
           ))}
         </div>
-        <p className="lab-note">{t.privacy}</p>
+        <button className="lab-btn" role="switch" aria-checked={privateMode}
+          disabled={pending} onClick={() => redact(!privateMode)}>
+          <i className="lab-switch" />{t.privateMode}
+        </button>
+        <p className="lab-note">{privateMode ? t.privacy : t.includeSetup}</p>
+        <details className="lab-preview">
+          <summary>{privateMode ? t.excluded : t.included}</summary>
+          {rows.map((r, i) => (
+            <p key={i}>{i ? "B" : "A"} · {setupText(r, t, true)}</p>
+          ))}
+        </details>
       </div>
       <div className="lab-panel">
         <table>
@@ -663,6 +775,7 @@ function Report({ rows, t, notify }) {
               {rows.map((r, i) => (
                 <th key={i}>{i ? "B" : "A"}</th>
               ))}
+              {pair && <th>Δ B − A</th>}
             </tr>
           </thead>
           <tbody>
@@ -672,6 +785,11 @@ function Report({ rows, t, notify }) {
                 {rows.map((r, i) => (
                   <td key={i}>{readout(fn(r))}</td>
                 ))}
+                {pair && (
+                  <td>{fn(rows[0]) == null || fn(rows[1]) == null
+                    ? "—"
+                    : Number((fn(rows[1]) - fn(rows[0])).toFixed(3))}</td>
+                )}
               </tr>
             ))}
           </tbody>
@@ -692,6 +810,7 @@ function Report({ rows, t, notify }) {
                 {t.buttonHeadings.map((label) => (
                   <th key={label}>{label}</th>
                 ))}
+                <th>≤40{t.milliseconds.replace(/^,/, "")}</th>
               </tr>
             </thead>
             <tbody>
@@ -701,134 +820,16 @@ function Report({ rows, t, notify }) {
                   {b.map((v, k) => (
                     <td key={k}>{v}</td>
                   ))}
+                  <td>{readout(r.conditions?.repeats[j])}</td>
                 </tr>
               ))}
             </tbody>
           </table>
           <Wheel report={r} t={t} />
-          <p className="lab-note">{t.clickHelp}</p>
+          <p className="lab-note">{t.clickHelp} {t.repeatHint}</p>
         </div>
       ))}
     </>
-  );
-}
-
-function Display({ t, ui }) {
-  const [pattern, change] = useState(0);
-  const [open, show] = useState(false);
-  const dialog = useRef(null);
-  const [moving, play] = useState(false);
-  const labels = t.patterns;
-  const colors = [
-    "linear-gradient(90deg,black,white)",
-    "#18191e",
-    "#fff",
-    "#000",
-    "#f00",
-    "#0f0",
-    "#00f",
-    "#808080",
-  ];
-  useEffect(() => {
-    function pause() {
-      if (document.hidden) play(false);
-    }
-    document.addEventListener("visibilitychange", pause);
-    return () => document.removeEventListener("visibilitychange", pause);
-  }, []);
-  const motion = pattern === 1;
-  const autoplay = ui.animate && !ui.prefs?.pauseWave;
-  useEffect(() => {
-    if (!autoplay) play(false);
-  }, [autoplay]);
-  function select(index) {
-    change(index);
-    play(index === 1 && autoplay && !document.hidden);
-  }
-  function next() {
-    select((pattern + 1) % labels.length);
-  }
-  function view(full) {
-    return (
-      <div
-        className="lab-swatch"
-        style={{ background: colors[pattern] }}
-        aria-label={labels[pattern]}
-        role="img"
-      >
-        {motion && (
-          <i className={moving && open === full ? "lab-moving" : ""} />
-        )}
-      </div>
-    );
-  }
-  return (
-    <div className="lab-panel">
-      <div className="lab-row">
-        <h2>{labels[pattern]}</h2>
-        {motion && (
-          <button
-            className="lab-btn"
-            aria-pressed={moving}
-            onClick={() => play(!moving)}
-          >
-            {moving ? t.pause : t.play}
-          </button>
-        )}
-        <button
-          className="lab-btn"
-          onClick={() => {
-            dialog.current.showModal();
-            show(true);
-          }}
-        >
-          <Maximize size={21} />
-          {t.fill}
-        </button>
-      </div>
-      {view(false)}
-      <div className="lab-patterns">
-        {labels.map((label, i) => (
-          <button
-            key={label}
-            aria-pressed={i === pattern}
-            className="lab-btn"
-            onClick={() => select(i)}
-          >
-            <i style={{ background: colors[i] }} />
-            {label}
-          </button>
-        ))}
-      </div>
-      <p className="lab-note">{t.displayHelp}</p>
-      <dialog
-        ref={dialog}
-        className="lab-screen"
-        aria-label={labels[pattern]}
-        onClose={() => show(false)}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === "ArrowRight") next();
-          if (e.key === "ArrowLeft")
-            select((pattern + labels.length - 1) % labels.length);
-          if (e.key === " " && motion) {
-            e.preventDefault();
-            play(!moving);
-          }
-        }}
-      >
-        <button aria-label={t.nextPattern} onClick={next}>
-          {view(true)}
-        </button>
-        <button
-          className="lab-screen-exit"
-          aria-label={t.close}
-          onClick={() => dialog.current.close()}
-        >
-          <X size={25} />
-        </button>
-      </dialog>
-    </div>
   );
 }
 
@@ -839,23 +840,44 @@ export function Lab({ ui }) {
   const [result, setResult] = useState(latest);
   const [primary, pick] = useState(null);
   const [other, compare] = useState(null);
+  const [slot, setSlot] = useState(latest?.conditions?.slot ?? 1);
   const { reports, save, status, reload } = useReports(ui);
   const stop = useRef(null);
   const saved = !!result && reports.some((r) => r.created === result.created);
-  const selected =
-    reports.find((r) => r.created === primary) ?? result ?? reports[0];
-  const second = reports.find((r) => r.created === other && r !== selected);
+  const unsaved = !!result && !saved;
+  const options = unsaved ? [result, ...reports] : reports;
+  const selected = options.find((r) => r.created === primary) ?? result ?? reports[0];
+  const second = options.find((r) => r.created === other && r.created !== selected?.created);
   const labels = t.tabs;
   const date = (r) =>
+    (r.conditions ? t.fields[0] + " " + r.conditions.slot + " · " : "") +
     new Date(r.created).toLocaleString(t.locale) +
     "  ·  " +
     (r.duration / 1000).toFixed(1) +
     t.durationSuffix;
   function navigate(i) {
     if (tab === i) return;
-    if (active) stop.current?.();
+    if (active) stop.current?.("switch");
     show(i);
   }
+  useEffect(() => {
+    if (ui.startLabQuick) navigate(0);
+  }, [ui.startLabQuick]);
+  useEffect(() => {
+    if (ui.labReport == null || status === "loading" || status === "saving") return;
+    navigate(2);
+    if (options.some((r) => r.created === ui.labReport)) {
+      pick(ui.labReport);
+      compare(null);
+    } else ui.notify(t.notFound);
+    ui.consumeLabReport?.();
+  }, [ui.labReport, status]);
+  useEffect(() => {
+    if (status === "ready" && primary != null && !options.some((r) => r.created === primary)) {
+      pick(null);
+      compare(null);
+    }
+  }, [status, reports]);
   function measured(r) {
     setResult(r);
     pick(null);
@@ -876,7 +898,6 @@ export function Lab({ ui }) {
     )
       return;
     if (await save([result, ...reports].slice(0, MAX_HISTORY))) {
-      pick(result.created);
       ui.notify(t.saved);
     }
   }
@@ -903,8 +924,6 @@ export function Lab({ ui }) {
       compare(null);
     }
   }
-  const unsaved = !!result && !saved;
-  const options = unsaved ? [result, ...reports] : reports;
   return (
     <div className="silune-lab">
       <GlassTabs
@@ -920,7 +939,7 @@ export function Lab({ ui }) {
       />
       {tab === 0 && (
         <Measurement
-          {...{ t, active, setActive, result, stop, saved }}
+          {...{ t, active, setActive, result, stop, saved, persist, status, ui, slot, setSlot }}
           onResult={measured}
           review={() => {
             pick(null);
@@ -928,6 +947,12 @@ export function Lab({ ui }) {
             navigate(2);
           }}
         />
+      )}
+      {tab === 0 && !active && status === "unavailable" && (
+        <div className="lab-row">
+          <p role="alert">{t.offline}</p>
+          <button className="lab-btn" onClick={reload}>{t.retry}</button>
+        </div>
       )}
       {tab === 1 && <Display t={t} ui={ui} />}
       {tab === 2 && (
@@ -961,7 +986,7 @@ export function Lab({ ui }) {
               <>
                 <div className="lab-row">
                   <label>
-                    A
+                    A · {t.before}
                     <select
                       value={selected.created}
                       onChange={(e) => {
@@ -990,10 +1015,10 @@ export function Lab({ ui }) {
                 </div>
                 <div className="lab-row">
                   <label>
-                    B
+                    B · {t.after}
                     <select
                       value={second?.created ?? ""}
-                      disabled={reports.every(
+                      disabled={options.every(
                         (r) => r.created === selected.created,
                       )}
                       onChange={(e) =>
@@ -1001,15 +1026,22 @@ export function Lab({ ui }) {
                       }
                     >
                       <option value="">{t.compare}</option>
-                      {reports
+                      {options
                         .filter((r) => r.created !== selected.created)
                         .map((r) => (
                           <option key={r.created} value={r.created}>
+                            {r === result && unsaved ? t.unsaved + " · " : ""}
                             {date(r)}
                           </option>
                         ))}
                     </select>
                   </label>
+                  {second && (
+                    <button className="lab-btn" onClick={() => {
+                      pick(second.created);
+                      compare(selected.created);
+                    }}>{t.swap}</button>
+                  )}
                 </div>
                 <p className="lab-note">{t.localHint}</p>
               </>
@@ -1026,6 +1058,7 @@ export function Lab({ ui }) {
           </div>
           {selected && (
             <Report
+              key={selected.created + "/" + second?.created}
               rows={second ? [selected, second] : [selected]}
               t={t}
               notify={ui.notify}

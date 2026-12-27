@@ -58,12 +58,25 @@ export function measure({ sample, signal, clock = globalThis }) {
     }
     let done = false,
       frameId,
-      timer;
+      timer,
+      observingInput = false;
+    const latency = [], waiting = [];
+    function input(event) {
+      if (event.isTrusted && !event.repeat && latency.length + waiting.length < 512)
+        waiting.push(event.timeStamp);
+    }
+    function stopInput() {
+      if (!observingInput) return;
+      observingInput = false;
+      clock.removeEventListener("pointerdown", input, true);
+      clock.removeEventListener("keydown", input, true);
+    }
     function finish(value) {
       if (done) return;
       done = true;
       clock.cancelAnimationFrame(frameId);
       clock.clearTimeout(timer);
+      stopInput();
       signal.removeEventListener("abort", cancel);
       resolve(value);
     }
@@ -81,10 +94,23 @@ export function measure({ sample, signal, clock = globalThis }) {
     }
     read().then((first) => {
       if (done) return;
+      if (clock.addEventListener && clock.performance) {
+        observingInput = true;
+        clock.addEventListener("pointerdown", input, true);
+        clock.addEventListener("keydown", input, true);
+      }
       const intervals = [];
       let start, previous;
       function frame(at) {
         if (done) return;
+        if (waiting.length) {
+          const now = clock.performance.now();
+          for (const event of waiting) {
+            const delay = now - event;
+            if (Number.isFinite(delay) && delay >= 0) latency.push(delay);
+          }
+          waiting.length = 0;
+        }
         if (start === undefined) start = at;
         if (previous !== undefined && at > previous)
           intervals.push(at - previous);
@@ -94,13 +120,18 @@ export function measure({ sample, signal, clock = globalThis }) {
           return;
         }
         const frames = summarizeFrames(intervals);
+        stopInput();
         if (!frames) {
           cancel();
           return;
         }
-        read().then((last) =>
-          finish({ frames, host: summarizeProcess(first, last) }),
-        );
+        const sorted = latency.sort((a, b) => a - b);
+        const input = sorted.length ? {
+          count: sorted.length,
+          p95: sorted[Math.ceil(sorted.length * .95) - 1],
+          max: sorted.at(-1),
+        } : null;
+        read().then((last) => finish({ frames, input, host: summarizeProcess(first, last) }));
       }
       frameId = clock.requestAnimationFrame(frame);
     });

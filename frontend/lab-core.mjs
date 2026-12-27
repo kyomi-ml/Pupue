@@ -10,6 +10,7 @@ const ms = (x) => clamp(x, MAX_MS);
 const freshButton = () => ({
   count: 0,
   pairs: 0,
+  repeats: 0,
   sum: 0,
   max: 0,
   start: null,
@@ -91,8 +92,10 @@ export class MouseRun {
     if (!b) return;
     if (down && b.start === null && b.count < COUNT_LIMIT) {
       b.count++;
-      if (b.prev !== null && time - b.prev >= 0 && time - b.prev <= 250)
+      if (b.prev !== null && time - b.prev >= 0 && time - b.prev <= 250) {
         b.pairs++;
+        if (time - b.prev <= 40) b.repeats++;
+      }
       b.start = b.prev = time;
     } else if (!down && b.start !== null) {
       const hold = Math.max(0, time - b.start);
@@ -116,10 +119,11 @@ export class MouseRun {
     });
   }
 
-  snapshot(time, final = false) {
+  snapshot(time, final = false, conditions) {
+    const duration = Math.max(1, ms(time));
     return {
       created: this.created,
-      duration: Math.max(1, ms(time)),
+      duration,
       moves: this.moves,
       tied: this.tied,
       gaps: this.bins[6],
@@ -141,6 +145,13 @@ export class MouseRun {
       }),
       wheel: this.wheel.slice(),
       trace: this.trace.slice(),
+      ...(final && conditions && {
+        conditions: {
+          ...conditions,
+          activeMs: clamp(this.totalUs / 1000, duration),
+          repeats: this.buttons.map((b) => b.repeats),
+        },
+      }),
     };
   }
 }
@@ -191,11 +202,34 @@ const count = (n) => bounded(n, COUNT_LIMIT);
 const interval = (n) => n === null || (Number.isFinite(n) && n > 0 && n <= 50);
 const keys =
   "bins,buttons,created,duration,gaps,hz,intervals,moves,tied,trace,wheel";
+const newKeys = keys.replace("created", "conditions,created");
+export const endings = ["timeout", "stopped", "focus", "switch", "changed"];
+const positive = (n) => bounded(n, 100000) && n > 0;
+const percent = (n) => bounded(n, 1000) && n > 0;
+
+function validConditions({ conditions: c, duration, buttons }) {
+  return (
+    !!c &&
+    Object.keys(c).sort().join(",") ===
+      "activeMs,ended,full,repeats,scale,screen,slot,target,viewport,zoom" &&
+    bounded(c.slot, 8) && c.slot > 0 &&
+    [10000, 15000, 30000, 60000].includes(c.target) &&
+    c.target >= duration &&
+    endings.includes(c.ended) &&
+    (c.ended !== "timeout" || c.target === duration) &&
+    bounded(c.activeMs, duration) &&
+    vector(c.screen, 2, positive) &&
+    vector(c.viewport, 2, positive) &&
+    percent(c.scale) && percent(c.zoom) &&
+    typeof c.full === "boolean" &&
+    vector(c.repeats, 5, (n, i) => bounded(n, buttons[i][1]))
+  );
+}
 
 export function validReport(r) {
   return (
     !!r &&
-    Object.keys(r).sort().join(",") === keys &&
+    Object.keys(r).sort().join(",") === (Object.hasOwn(r, "conditions") ? newKeys : keys) &&
     bounded(r.created, 8_640_000_000_000_000) &&
     bounded(r.duration, MAX_MS) &&
     r.duration > 0 &&
@@ -211,6 +245,7 @@ export function validReport(r) {
     vector(r.buttons, 5, (b) =>
       vector(b, 4, (x, i) => (i < 2 ? count(x) : bounded(x, MAX_MS))),
     ) &&
+    (!Object.hasOwn(r, "conditions") || validConditions(r)) &&
     Array.isArray(r.trace) &&
     r.trace.length <= 240 &&
     r.trace.every(
@@ -232,8 +267,41 @@ export function validateHistory(values) {
   return values;
 }
 
-// Public reports deliberately omit dates, UI state and the pointer trajectory.
-export function summaries(reports) {
+export const sampleCount = (r) => r.bins.slice(0, 6).reduce((a, b) => a + b, 0);
+export const repeats = (r) => r.conditions?.repeats.reduce((a, b) => a + b, 0) ?? null;
+export const grades = ["legacy", "no_intervals", "interrupted", "limited", "complete"];
+
+// These are reproducibility hints, not a sensor health or USB rate estimate.
+export function quality(r) {
+  const c = r.conditions;
+  const samples = sampleCount(r);
+  if (!c) return 0;
+  if (!samples) return 1;
+  if (c.ended !== "timeout") return 2;
+  if (samples < 100 || c.activeMs * 4 < c.target || r.tied * 10 > r.moves) return 3;
+  return 4;
+}
+
+export const fields = ["slot", "target", "screen", "scale", "viewport", "zoom", "full"];
+export function differences(a, b) {
+  if (!a || !b) return [];
+  return fields.filter((key) => String(a[key]) !== String(b[key]));
+}
+
+export function comparison(a, b) {
+  if (!b) return null;
+  const changed = differences(a.conditions, b.conditions);
+  // The slot represents a manual choice. Comparing two mice is intentional.
+  const comparable = quality(a) === 4 && quality(b) === 4 &&
+    changed.every((k) => k === "slot") &&
+    Math.min(a.moves, b.moves) * 2 >= Math.max(a.moves, b.moves);
+  return { changed, comparable };
+}
+
+// Exports are allowlisted. Sharing the setup is opt-in. Coordinates, names,
+// paths and OS identifiers have no representation in the output.
+export function summaries(reports, privateMode = true) {
+  const pair = comparison(...reports);
   return reports.map((r) => {
     const row = {
       duration_ms: r.duration,
@@ -241,6 +309,12 @@ export function summaries(reports) {
       active_events_per_second: r.hz,
       same_or_earlier_timestamp: r.tied,
       gaps_over_50_ms: r.gaps,
+      valid_intervals: sampleCount(r),
+      sample_quality: grades[quality(r)],
+      comparable: pair?.comparable ?? null,
+      active_ms: r.conditions?.activeMs ?? null,
+      target_ms: r.conditions?.target ?? null,
+      ended: r.conditions?.ended ?? null,
     };
     ["p50", "p95", "p99", "p999"].forEach((name, i) => {
       row[name + "_ms"] = r.intervals[i];
@@ -254,18 +328,33 @@ export function summaries(reports) {
           row[name + "_" + field] = r.buttons[i][j];
         },
       );
+      row[name + "_pairs_40_ms"] = r.conditions?.repeats[i] ?? null;
     });
     ["up", "down", "left", "right"].forEach((name, i) => {
       row["wheel_" + name] = r.wheel[i];
     });
+    if (!privateMode) {
+      const c = r.conditions;
+      Object.assign(row, {
+        started_unix_ms: r.created,
+        mouse_slot: c?.slot ?? null,
+        display_width_px: c?.screen[0] ?? null,
+        display_height_px: c?.screen[1] ?? null,
+        scale_pct: c?.scale ?? null,
+        viewport_width_css: c?.viewport[0] ?? null,
+        viewport_height_css: c?.viewport[1] ?? null,
+        editor_zoom_pct: c?.zoom ?? null,
+        fullscreen: c?.full ?? null,
+      });
+    }
     return row;
   });
 }
 
-export function serialize(reports, format) {
+export function serialize(reports, format, privateMode = true) {
   if (!reports.length || reports.length > 2 || !reports.every(validReport))
     throw Error("Invalid report");
-  const rows = summaries(reports);
+  const rows = summaries(reports, privateMode);
   if (format === "json")
     return JSON.stringify(
       { schema: "silune.lab/1", source: "webview-pointer-events", rows },

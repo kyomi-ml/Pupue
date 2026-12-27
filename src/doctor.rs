@@ -202,7 +202,7 @@ fn collect(profile: &Path, live: Option<&Value>, human: bool) -> Snapshot {
         ));
     }
     let image = crate::image_info::bundled();
-    let image_missing = image.is_err();
+    let image_missing = !cfg!(feature = "desktop-only") && image.is_err();
     match image {
         Ok(image) => rows.push((
             "Образ в Silune".to_string(),
@@ -211,7 +211,12 @@ fn collect(profile: &Path, live: Option<&Value>, human: bool) -> Snapshot {
         )),
         Err(_) => rows.push((
             "Образ в Silune".to_string(),
-            "проверенный комплект прошивки не найден".to_string(),
+            if cfg!(feature = "desktop-only") {
+                "не входит в версию для Windows"
+            } else {
+                "проверенный комплект прошивки не найден"
+            }
+            .to_string(),
             Some("muted"),
         )),
     }

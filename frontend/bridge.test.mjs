@@ -26,7 +26,8 @@ async function setup(t, preview) {
   const oldWindow = globalThis.window;
   const oldDocument = globalThis.document;
   const toggles = [];
-  globalThis.window = { chrome: { webview }, preview };
+  const events = [];
+  globalThis.window = { chrome: { webview }, preview, dispatchEvent: (e) => events.push(e.type) };
   globalThis.document = {
     documentElement: {
       classList: {
@@ -43,7 +44,7 @@ async function setup(t, preview) {
     else globalThis.document = oldDocument;
   });
   const bridge = await import(moduleUrl + "#" + encodeURIComponent(t.name));
-  return { ...bridge, messages, toggles, deliver: (data) => receive({ data }) };
+  return { ...bridge, messages, toggles, events, deliver: (data) => receive({ data }) };
 }
 
 test("init supplies the epoch for all calls and stale state replies cannot regress it", async (t) => {
@@ -84,19 +85,22 @@ test("init supplies the epoch for all calls and stale state replies cannot regre
 });
 
 test("unsolicited events, duplicate replies and errors do not resolve another request", async (t) => {
-  const { call, frame, messages, deliver, toggles } = await setup(t);
+  const { call, frame, messages, deliver, toggles, events } = await setup(t);
   const run = new MouseRun(10000);
   run.button(10, 4, true);
   const reports = [run.snapshot(55, true)];
   const read = call("labLoad");
-  const save = call("labSave", { reports });
+  const save = call("labSave", { reports, expected: [] });
   assert.deepEqual(messages[1], {
     action: "labSave",
     reports,
+    expected: [],
     seq: 2,
     connection: undefined,
   });
   deliver({ seq: 2, fullscreen: true });
+  deliver({ seq: 2, labDisplayClosed: true });
+  assert.deepEqual(events, ["silune-lab-close"]);
   assert.deepEqual(toggles, [["fullscreen", true]]);
   deliver({ seq: 999, data: { connection: 47, revision: 5 } });
   deliver({ seq: 2, data: { saved: 1 } });

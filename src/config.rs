@@ -310,6 +310,8 @@ pub struct Config {
     pub seal_ok: bool,
     /// Distinguish an unsaved profile from one deleted while the editor was open.
     persisted: bool,
+    /// Fingerprint of the bytes actually observed, even for an invalid primary.
+    observed: Option<[u8; 32]>,
 }
 
 /// Unsealed profiles are allowed, and a seal counts as valid only when it
@@ -329,6 +331,7 @@ impl Config {
             protected: false,
             seal_ok,
             persisted: false,
+            observed: None,
         }
     }
 
@@ -552,8 +555,32 @@ impl Config {
 
     /// Save while preserving the integrity seal and DPAPI protection.
     pub fn save(&mut self) -> Result<Option<PathBuf>, ConfigError> {
+        self.save_checked(false)
+    }
+
+    /// The only path permitted to repair a readable, invalid seal. Recheck
+    /// ownership of the exact source revision while holding the writer lock.
+    pub fn reseal(&mut self) -> Result<Option<PathBuf>, ConfigError> {
+        if !self.source_ok || !self.persisted {
+            return Err(ConfigError::Invalid(
+                "Review the current profile before sealing.".into(),
+            ));
+        }
+        self.save_checked(true)
+    }
+
+    fn save_checked(&mut self, reseal: bool) -> Result<Option<PathBuf>, ConfigError> {
         let lock = ProfileLock::acquire(&self.path)?;
-        let previous = match read_existing(&self.path)? {
+        let current = read_existing(&self.path)?;
+        let digest = current
+            .as_ref()
+            .map(|raw| <[u8; 32]>::from(Sha256::digest(raw)));
+        if self.persisted && self.observed != digest {
+            return Err(ConfigError::Invalid(
+                "Profile changed on disk. Reload before saving.".into(),
+            ));
+        }
+        let previous = match current {
             Some(bytes) if decode_config(&bytes, false).is_err() => {
                 if is_protected(&bytes) {
                     return Err(ConfigError::Invalid(
@@ -563,8 +590,21 @@ impl Config {
                 crate::recovery::archive_damaged(&self.path, &bytes)?;
                 None
             }
+            Some(bytes) if crate::profile_history::validated(&bytes).is_err() => {
+                if !reseal {
+                    return Err(ConfigError::Invalid(
+                        "Invalid profile on disk. Review before --seal-config.".into(),
+                    ));
+                }
+                crate::recovery::archive_damaged(&self.path, &bytes)?;
+                None
+            }
             previous => previous,
         };
+        if reseal {
+            self.data = integrity::seal(&self.data);
+            self.seal_ok = true;
+        }
         self.save_locked(&lock, previous.as_deref())
     }
 
@@ -592,6 +632,7 @@ impl Config {
         self.protected = protected;
         self.seal_ok = true;
         self.persisted = true;
+        self.observed = Some(Sha256::digest(&content).into());
         Ok(previous.map(|_| self.backup_path()))
     }
 }
@@ -1396,12 +1437,14 @@ static FALLBACK_LOCK: Mutex<()> = Mutex::new(());
 
 impl ProfileLock {
     pub fn acquire(path: &Path) -> Result<Self, ConfigError> {
+        Self::acquire_for(path, 10_000)
+    }
+
+    fn acquire_for(path: &Path, wait_ms: u32) -> Result<Self, ConfigError> {
         #[cfg(windows)]
         {
             use windows_sys::Win32::Foundation::CloseHandle;
-            use windows_sys::Win32::System::Threading::{
-                CreateMutexW, ReleaseMutex, WaitForSingleObject,
-            };
+            use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
             let key = normalized_profile_path(path);
             let digest = hex::encode(Sha256::digest(key.as_bytes()));
             let name: Vec<u16> = format!("Global\\pupue-config-{digest}")
@@ -1415,10 +1458,9 @@ impl ProfileLock {
                     path.display()
                 )));
             }
-            let result = unsafe { WaitForSingleObject(handle, 10_000) };
+            let result = unsafe { WaitForSingleObject(handle, wait_ms) };
             if result == 0x102 {
                 unsafe {
-                    ReleaseMutex(handle);
                     CloseHandle(handle);
                 }
                 return Err(ConfigError::Lock(format!(
@@ -1439,7 +1481,7 @@ impl ProfileLock {
         }
         #[cfg(not(windows))]
         {
-            let _ = path;
+            let _ = (path, wait_ms);
             Ok(Self { _marker: () })
         }
     }
@@ -1459,6 +1501,14 @@ impl Drop for ProfileLock {
 
 /// Atomically replace a file after fsyncing a same-directory temporary file.
 pub fn replace_file(path: &Path, content: &[u8]) -> Result<(), ConfigError> {
+    write_atomic(path, content, false)
+}
+
+pub(crate) fn replace_private(path: &Path, content: &[u8]) -> Result<(), ConfigError> {
+    write_atomic(path, content, true)
+}
+
+fn write_atomic(path: &Path, content: &[u8], private: bool) -> Result<(), ConfigError> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let parent = path
@@ -1479,6 +1529,9 @@ pub fn replace_file(path: &Path, content: &[u8]) -> Result<(), ConfigError> {
             .write(true)
             .create_new(true)
             .open(&temp)?;
+        if private {
+            crate::privacy::restrict_acl(&temp).map_err(ConfigError::Permission)?;
+        }
         file.write_all(content)?;
         file.sync_all()?;
         drop(file);
@@ -1509,18 +1562,12 @@ pub fn write_profile(
     previous: Option<&[u8]>,
 ) -> Result<(), ConfigError> {
     if let Some(previous) = previous {
-        replace_file(&with_suffix(path, ".bak"), previous)?;
+        replace_private(&with_suffix(path, ".bak"), previous)?;
         if previous != content {
             let _ = crate::profile_history::archive(path, previous);
         }
     }
-    let result = replace_file(path, content);
-    if result.is_ok() {
-        // Profiles/backups can hold the DPAPI blob and sealed controller key.
-        let _ = crate::privacy::restrict_acl(path);
-        let _ = crate::privacy::restrict_acl(&with_suffix(path, ".bak"));
-    }
-    result
+    replace_private(path, content)
 }
 
 /// A short-lived transaction for a settings editor. Never hold one across a
@@ -1573,6 +1620,7 @@ impl ProfileEdit {
         current.data = data;
         current.protected = protected;
         current.persisted = true;
+        current.observed = Some(Sha256::digest(&previous).into());
         Ok(Self {
             lock,
             previous: Some(previous),
@@ -1612,13 +1660,35 @@ impl ProfileEdit {
 
 /// Merge a partial edit with the current revision under one writer lock.
 pub fn update_profile_fields(path: &Path, fields: &Map<String, Value>) -> Result<(), ConfigError> {
+    update_checked(path, fields, None)
+}
+
+pub(crate) fn save_sound(
+    path: &Path,
+    on: bool,
+    deadline: std::time::Instant,
+) -> Result<(), ConfigError> {
+    let mut fields = Map::new();
+    fields.insert("sound_enabled".into(), json!(on));
+    update_checked(path, &fields, Some(deadline))
+}
+
+fn update_checked(
+    path: &Path,
+    fields: &Map<String, Value>,
+    deadline: Option<std::time::Instant>,
+) -> Result<(), ConfigError> {
     if fields
         .keys()
         .any(|k| k == "schema_version" || !DEFAULTS.contains_key(k))
     {
         return Err(ConfigError::Invalid("Unsupported profile setting.".into()));
     }
-    let _lock = ProfileLock::acquire(path)?;
+    let _lock = if deadline.is_some() {
+        ProfileLock::acquire_for(path, 250)?
+    } else {
+        ProfileLock::acquire(path)?
+    };
     let previous = read_file(path)?;
     let stored = decode_config(&previous, false)?;
     let mut updated = stored.clone();
@@ -1646,6 +1716,12 @@ pub fn update_profile_fields(path: &Path, fields: &Map<String, Value>) -> Result
     }
     let protected = is_protected(&previous);
     let content = encode_config(&updated, protected)?;
+    if deadline.is_some_and(|end| std::time::Instant::now() + Duration::from_millis(400) >= end) {
+        return Err(ConfigError::Lock("Срок сохранения истёк.".into()));
+    }
+    if read_file(path)? != previous {
+        return Err(ConfigError::Invalid("Profile changed during edit.".into()));
+    }
     write_profile(path, &content, Some(&previous))
 }
 
@@ -1733,6 +1809,10 @@ pub fn load(path: &Path, warn_cb: &mut dyn FnMut(&str)) -> Config {
         protected,
         seal_ok: false,
         persisted: true,
+        observed: primary
+            .as_ref()
+            .ok()
+            .map(|bytes| Sha256::digest(bytes).into()),
     };
     for warning in cfg.normalize() {
         warn_cb(&warning);
@@ -2106,6 +2186,38 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&on_disk).unwrap()).unwrap();
         let reloaded = decode_config(&fs::read(&path).unwrap(), false).unwrap();
         assert!(!integrity::check(&reloaded).0);
+    }
+
+    #[test]
+    fn expired_sound_save_never_changes_the_profile_or_its_backup() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let mut cfg = Config::new(&path, integrity::seal(&defaults()));
+        cfg.save().unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(save_sound(&path, false, std::time::Instant::now()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(!cfg.backup_path().exists());
+    }
+
+    #[test]
+    fn stale_save_preserves_current_file_and_known_backup() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let mut cfg = Config::new(&path, integrity::seal(&defaults()));
+        cfg.save().unwrap();
+        let good = fs::read(&path).unwrap();
+        fs::write(cfg.backup_path(), &good).unwrap();
+        let mut changed = cfg.data.clone();
+        changed.insert("monitor".to_owned(), json!(2));
+        for disk in [&changed, &integrity::seal(&changed)] {
+            let raw = encode_config(disk, false).unwrap();
+            fs::write(&path, &raw).unwrap();
+            cfg.set("sound_enabled", json!(false));
+            assert!(cfg.save().is_err());
+            assert_eq!(fs::read(cfg.backup_path()).unwrap(), good);
+            assert_eq!(fs::read(&path).unwrap(), raw);
+        }
     }
 
     #[test]

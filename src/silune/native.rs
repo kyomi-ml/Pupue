@@ -40,6 +40,8 @@ struct WindowState {
     tray: bool,
     original: Option<RECT>,
     compact: Option<(RECT, Option<CompactSize>)>,
+    lab_restore: Option<RECT>,
+    lab_moving: bool,
     clip: Option<(i32, i32, i32)>,
 }
 thread_local! {static STATE: RefCell<Option<WindowState>> =const { RefCell::new(None) };}
@@ -68,7 +70,7 @@ unsafe fn clip_frame(h: HWND, width: i32, height: i32) {
     let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96) as i32;
     let Some((radius, changed_mode, web)) = STATE.with_borrow_mut(|state| {
         let s = state.as_mut()?;
-        let full = s.original.is_some() && s.compact.is_none();
+        let full = (s.original.is_some() || s.lab_restore.is_some()) && s.compact.is_none();
         let radius = if full { 0 } else { corner_radius(width, dpi) };
         let next = (width, height, radius);
         if s.clip == Some(next) {
@@ -200,6 +202,97 @@ unsafe fn presentation(h: HWND, change: Presentation) {
         );
     }
 }
+// A Lab pattern temporarily covers one physical screen. Preserve the editor's
+// own full-screen restore rectangle and never persist the temporary position.
+unsafe fn lab_window(h: HWND, request: Option<&Value>) -> Result<Value, String> {
+    const FAILED: &str = "Не удалось показать образец на выбранном экране.";
+    let active = request.is_some();
+    let target = if let Some(data) = request {
+        let displays = crate::screen::primary_first(crate::screen::display_layout().ok_or(FAILED)?);
+        let target = lab::display_target(data, &displays).ok_or(FAILED)?;
+        let mut current = RECT::default();
+        GetWindowRect(h, &mut current).map_err(|_| FAILED)?;
+        STATE
+            .with_borrow_mut(|slot| {
+                let state = slot.as_mut()?;
+                if state.compact.is_some() || state.lab_restore.is_some() {
+                    return None;
+                }
+                state.lab_restore = Some(current);
+                Some(())
+            })
+            .ok_or(FAILED)?;
+        target
+    } else {
+        let Some(saved) = STATE.with_borrow_mut(|slot| slot.as_mut()?.lab_restore.take()) else {
+            return Ok(json!({"active":false}));
+        };
+        if MonitorFromRect(&saved, MONITOR_DEFAULTTONULL).is_invalid() {
+            // The original monitor may have been unplugged during a test.
+            let mut monitor = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(
+                MonitorFromRect(&saved, MONITOR_DEFAULTTONEAREST),
+                &mut monitor,
+            )
+            .as_bool()
+            {
+                STATE.with_borrow_mut(|slot| {
+                    if let Some(state) = slot {
+                        state.original = None;
+                    }
+                });
+                monitor.rcWork
+            } else {
+                saved
+            }
+        } else {
+            saved
+        }
+    };
+    // SetWindowPos may synchronously dispatch WM_DPICHANGED. The target is
+    // already in physical pixels, so do not apply a second suggested resize.
+    STATE
+        .with_borrow_mut(|slot| {
+            slot.as_mut()?.lab_moving = true;
+            Some(())
+        })
+        .ok_or(FAILED)?;
+    let moved = SetWindowPos(
+        h,
+        None,
+        target.left,
+        target.top,
+        target.right - target.left,
+        target.bottom - target.top,
+        SWP_NOZORDER | SWP_NOACTIVATE,
+    );
+    STATE.with_borrow_mut(|slot| {
+        if let Some(state) = slot {
+            state.lab_moving = false;
+            if moved.is_err() {
+                state.lab_restore = (!active).then_some(target);
+            }
+        }
+    });
+    resize(h);
+    moved.map_err(|_| FAILED)?;
+    Ok(json!({"active":active}))
+}
+
+unsafe fn cancel_lab_window(h: HWND) {
+    let web = STATE.with_borrow(|slot| {
+        let s = slot.as_ref()?;
+        s.lab_restore.map(|_| s.web.clone())
+    });
+    if let Some(web) = web {
+        let _ = lab_window(h, None);
+        let _ = web.PostWebMessageAsJson(&HSTRING::from(r#"{"labDisplayClosed":true}"#));
+    }
+}
+
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         // The entire window is our client area. Prevent the system from
@@ -222,6 +315,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             resize(h);
         }
         WM_DPICHANGED if lp.0 != 0 => {
+            if STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.lab_moving)) {
+                return LRESULT(0);
+            }
             let r = *(lp.0 as *const RECT);
             if STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.compact.is_some())) {
                 presentation(
@@ -245,6 +341,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             return LRESULT(0);
         }
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE if !IsIconic(h).as_bool() => {
+            if msg == WM_DISPLAYCHANGE {
+                cancel_lab_window(h);
+            }
             if STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.compact.is_some())) {
                 presentation(
                     h,
@@ -274,7 +373,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 );
                 STATE.with_borrow(|slot| {
                     let Some(state) = slot else { return };
-                    if state.original.is_none() && state.compact.is_none() {
+                    if state.original.is_none()
+                        && state.compact.is_none()
+                        && state.lab_restore.is_none()
+                    {
                         if let Some(tx) = &state.storage {
                             let _ = tx.try_send(Work::Placement(position));
                         }
@@ -283,6 +385,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
         }
         WM_CLOSE => {
+            cancel_lab_window(h);
             let tray = STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.tray));
             if tray {
                 let _ = ShowWindow(h, SW_HIDE);
@@ -323,6 +426,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             return LRESULT(0);
         }
         WINDOW => {
+            if wp.0 != 0
+                && STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.lab_restore.is_some()))
+            {
+                return LRESULT(0);
+            }
             match wp.0 {
                 1 => {
                     let _ = ShowWindow(h, SW_MINIMIZE);
@@ -709,6 +817,11 @@ unsafe fn run(
                 Some(protocol::Message::Request { seq, data }) => (seq, data),
                 None => return Ok(()),
             };
+            if data["action"] == "labDisplay" || data["action"] == "labRestore" {
+                let request = (data["action"] == "labDisplay").then_some(&data);
+                answer(&respond, id, seq, lab_window(h, request));
+                return Ok(());
+            }
             let queued = if data["action"] == "pause" && data["enabled"] == true && tray {
                 pause_tx
                     .try_send((seq, data["connection"].as_u64().unwrap_or_default()))
@@ -747,6 +860,8 @@ unsafe fn run(
             tray,
             original: None,
             compact: None,
+            lab_restore: None,
+            lab_moving: false,
             clip: None,
         })
     });

@@ -46,6 +46,7 @@ const html =
   read("style.css") +
   read("lab.css") +
   read("studio.css") +
+  read("vault.css") +
   '</style></head><body><div id="root"></div><script>' +
   js +
   "</script></body></html>\n";

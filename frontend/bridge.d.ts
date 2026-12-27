@@ -16,6 +16,9 @@ export type PreferenceLanguage =
 export interface Preferences {
   still: boolean;
   opaque: boolean;
+  highContrast?: boolean;
+  transparency?: number;
+  recentCommands?: string[];
   pauseWave?: boolean;
   scale?: 90 | 100 | 110;
   onboarded?: boolean;
@@ -106,6 +109,8 @@ export interface LiveState extends StateBase {
 }
 export type State = OfflineState | LiveState;
 export interface Init {
+  desktopOnly?: boolean;
+  profileName?: string | null;
   version: string;
   schema: Field[];
   values: Values;
@@ -136,10 +141,12 @@ interface Conflict {
 type SaveResponse =
   | { conflicts: Conflict[] }
   | {
+      profileName?: string | null;
       values: Values;
       applied: { state?: State; status?: string; error?: string };
     };
 type ProfileList = {
+  profileName?: string | null;
   presets: string[];
   limit: number;
   revisions: (PickId & { stamp: string })[];
@@ -151,6 +158,9 @@ type ProfilePreview = {
 };
 interface PresetLabel {
   name: string;
+  folder?: string;
+  usedAt?: number;
+  uses?: number;
   note?: string;
   tags?: string;
   icon?: number;
@@ -170,13 +180,37 @@ interface Diagnosis {
     title?: string;
     action?: string;
     action_label?: string;
+    count?: number;
   }[];
   quality: unknown;
   frame_health: unknown;
-  rows: unknown[];
+  rows: { label: string; value: string; tone?: string | null }[];
   last_reply_age_s?: number | null;
 }
+export type VaultRequest =
+  | { operation: "list" | "export" }
+  | { operation: "create"; confirmed: true }
+  | { operation: "restore"; id: string; confirmed: true }
+  | { operation: "preview"; content: string }
+  | { operation: "import"; content: string; names: string[]; confirmed: true };
+export interface VaultCopy {
+  id: string;
+  time: string | null;
+  files: string[];
+  bytes: number;
+  presets: number | null;
+  status: "legacy" | "verified" | "invalid";
+}
+export type VaultResponse =
+  | { copies: VaultCopy[] }
+  | { content: string; names: string[] }
+  | { folder: string; edits: Values }
+  | { names: string[]; conflicts: string[]; room: number; fields: Record<string, Values> }
+  | { imported: number };
 type SessionList = {
+  offset: number;
+  total: number;
+  skipped: number;
   sessions: (PickId & {
     pinned: boolean;
     fps_history?: number[];
@@ -235,7 +269,9 @@ export interface BridgeActions {
   ];
   labLoad: [void, LabReport[]];
   performanceSample: [void, ProcessSample | null];
-  labSave: [{ reports: LabReport[] }, { saved: number }];
+  labSave: [{ reports: LabReport[]; expected: LabReport[] }, { saved: number }];
+  labDisplay: [{ index: number; width: number; height: number }, { active: boolean }];
+  labRestore: [void, { active: boolean }];
   preferences: [{ prefs: Preferences }, Preferences];
   autostart: [Toggle, Toggle];
   sound: [Toggle, Toggle];
@@ -251,8 +287,9 @@ export interface BridgeActions {
     { original: Values; edits: Values; resolutions?: Resolution[] },
     SaveResponse,
   ];
-  reload: [void, { values: Values }];
+  reload: [void, { values: Values; profileName?: string | null }];
   profiles: [void, ProfileList];
+  vault: [VaultRequest, VaultResponse];
   presetSave: [Named, ProfileList];
   presetRename: [Renamed, ProfileList];
   presetDuplicate: [Renamed, ProfileList];

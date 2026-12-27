@@ -4,9 +4,9 @@ Run these commands from the repository root in PowerShell.
 
 ```powershell
 npm ci --prefix frontend
-node --test frontend/draft.test.mjs
+node --test (Get-ChildItem -Path frontend -Filter *.test.mjs -File).FullName
 npm run build --prefix frontend
-cargo build --release --locked --bin pupue
+cargo build --release --locked --bin pupue --features desktop-only
 pwsh -NoProfile -File scripts/test_silune.ps1
 ```
 
@@ -24,7 +24,7 @@ node frontend/build.mjs $env:SILUNE_TEST_SCHEMA (Join-Path $env:TEMP 'Silune-pre
 
 The HTML preview uses sample values. The native app reads state and display modes from Rust. The mouse and monitor artwork uses static images. Windows supplies the active refresh rate.
 
-With the same exported fixture and an existing Playwright installation, run `node frontend/browser-test.mjs $env:SILUNE_TEST_SCHEMA` after rebuilding the editor. Set `SILUNE_CHROME` to an installed Chromium executable and `SILUNE_PLAYWRIGHT` to the Playwright package directory if needed. The test uses an offline browser with a simulated WebView bridge. It checks language selection, sound and startup preferences, manual display motion, diagnostics, preset comparison, import confirmation and saving after a delayed reload. It leaves the actual Windows profile and device settings untouched.
+With the same exported fixture and an existing Playwright installation, run `node frontend/browser-test.mjs $env:SILUNE_TEST_SCHEMA` after rebuilding the editor. Set `SILUNE_CHROME` to an installed Chromium executable and `SILUNE_PLAYWRIGHT` to the Playwright package directory if needed. The test uses an offline browser with a simulated WebView bridge. It covers the welcome screen and diagnostics across ten languages, desktop-only navigation, search, appearance preferences, paging, preset and revision comparisons, duplicate import names, undo after an external update, slow replies and conflict resolution. The browser test leaves the Windows profile and device settings untouched.
 
 Run `node frontend/motion-test.mjs (Join-Path $env:TEMP 'Silune-preview.html')` with that preview to measure rapid navigation, tab reversals, a drag and one second after the highlight settles. The script reports frame callback intervals and the delay from pointer down to the next animation callback at 888 × 575 (DPR 1) and 1100 × 740 (DPR 1.5). These measurements describe the local Chromium run. For WebView2 timings use **Diagnostics → Interface performance → Measure** in the application, switch sections for three seconds and return to Diagnostics. Neither test measures the physical display’s response time.
 
@@ -33,6 +33,10 @@ Run `node frontend/motion-test.mjs (Join-Path $env:TEMP 'Silune-preview.html')` 
 - `src/silune.rs` validates commands and exposes only editable profile fields. The runner owns live controller operations.
 - `src/silune/native.rs` handles window shape, sizing, WebView2 and the command queue. The window region clips WebView2 once. The CSS frame shares the same radius. A standalone HTML preview clips the surface in CSS. The WebView2 instance requests CPU rasterization to reduce first-use GPU raster stalls while retaining compositor animations. Recheck timings on new runtimes and high-DPI displays.
 - `app.jsx` owns navigation, drafts, conflict decisions and the controller snapshot. `controls.jsx` and `tools.jsx` render the individual views.
+- `diff.jsx` renders typed field changes. In pair comparisons, the columns show the current draft and both sources. Choose a different source on the right to reverse the transfer. Applying the selected fields edits the draft. Saving a full imported preset writes a separate named preset.
+- Ctrl+K searches built-in commands, fields, local preset metadata and Lab reports. Only built-in command IDs are retained in recent commands. Folder labels and last-use counters stay in the local library. Preset archives omit the labels, notes and usage history.
+- Desktop-only builds hide the firmware wizard and its shortcuts. `vault.jsx` creates desktop checkpoints, previews collections and restores verified checkpoints into new folders. Restored settings use the regular draft review path.
+- [Editor performance](../docs/PERFORMANCE-7.md) describes the repeatable 6.0.0 comparison and the input and opening timings available in Diagnostics.
 - `glass/` contains the MIT [Liquid Glass source](https://github.com/bilalgursen/liquid-glass/tree/2107a389cc0afecacc98e94c3ebb935123eea4d9). The local `compact` option in GlassTabs and GlassLens selects a single movable highlight behind live text in zoomed windows. `compact-lens.jsx` uses layout coordinates, including when dragging. Reduced motion keeps a static highlight.
 - The ULX illustration is an original generated asset based on the [top](https://ecommerce.datablitz.com.ph/products/finalmouse-ultralightx-wireless-gaming-mouse-guardian-lion-m) and [side](https://stockx.com/finalmouse-ultralightx-phantom-wireless-mouse-126-x-59mm-black-blue) views. It uses silver trim to match the interface.
 

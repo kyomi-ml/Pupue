@@ -29,7 +29,7 @@ use crate::pacing::{capture_rate, FramePacer};
 use crate::priority::ProcessPriority;
 use crate::screen::{CaptureEnvironment, EnvEvent, ScreenCapture};
 use crate::simple::{self, ColorTracker, DisarmReason, GatePolicy, SessionState};
-use crate::terminal_panel::{self, Row, TerminalPanel};
+use crate::terminal_panel::{Row, TerminalPanel};
 use crate::wintimer;
 
 pub const EXIT_OK: i32 = 0;
@@ -360,6 +360,13 @@ impl Drop for StallWatchdog {
     }
 }
 
+type SoundReply = std::sync::mpsc::SyncSender<Result<Value, String>>;
+struct SoundJob {
+    job: JoinHandle<Result<(), String>>,
+    next: bool,
+    reply: Option<SoundReply>,
+}
+
 struct Runner<'a> {
     cfg: &'a mut Config,
     config_watch: ConfigWatch,
@@ -373,6 +380,7 @@ struct Runner<'a> {
     next_tray_render: f64,
     desktop_page: Option<u8>,
     order: crate::silune::SessionOrder,
+    sound_job: Option<SoundJob>,
     report_job: Option<JoinHandle<Result<std::path::PathBuf, String>>>,
     detector: Detector,
     gate: GatePolicy,
@@ -605,6 +613,7 @@ impl<'a> Runner<'a> {
             return;
         }
         if next.data == self.cfg.data {
+            *self.cfg = next;
             return;
         }
         for warning in warnings.iter().take(3) {
@@ -692,10 +701,7 @@ impl<'a> Runner<'a> {
                 }
                 return Ok(state);
             }
-            Command::SetSound(on) => {
-                self.store_sound(on)?;
-                return Ok(json!({"enabled":on}));
-            }
+            Command::SetSound(_) => return Err("Для звука требуется отдельная очередь.".into()),
             Command::Report => return Ok(self.report_snapshot(self.now())),
             Command::Pause(on, ..) => {
                 if self.session.paused != on {
@@ -751,6 +757,10 @@ impl<'a> Runner<'a> {
 
     fn reply_to_desktop(&mut self, request: crate::silune::Request) {
         if Instant::now() < request.deadline {
+            if let crate::silune::Command::SetSound(next) = request.command {
+                self.schedule_sound(next, request.deadline, Some(request.result));
+                return;
+            }
             let result = self.desktop_command(request.command);
             let _ = request.result.try_send(result);
         }
@@ -1817,7 +1827,7 @@ impl<'a> Runner<'a> {
             Row::new("Q / Ctrl+C", "выход с подтверждённым STOP для платы"),
             Row::new("ESC", "возврат из диагностики / справки / настроек"),
         ];
-        rows.push(Row::new("CLI", "--help, --selftest, --doctor, --compare-reports, --report-trends, --mouse-bench, --flash, --profile-history"));
+        rows.push(Row::new("CLI", "--help, --selftest, --doctor, --compare-reports, --report-trends, --mouse-bench, --profile-history, --restore-desktop"));
         rows.push(Row::new("Подсказка", "Изменения, требующие перезапуска (клавиши управления), применяются при следующем запуске."));
         rows
     }
@@ -2165,45 +2175,79 @@ impl<'a> Runner<'a> {
         });
     }
 
-    fn store_sound(&mut self, next: bool) -> Result<(), String> {
-        crate::config::update_profile_field(&self.cfg.path, "sound_enabled", json!(next))
-            .map_err(|e| e.to_string())?;
-        self.cfg.set("sound_enabled", json!(next));
-        crate::sounds::set_enabled(next);
-        Ok(())
+    fn schedule_sound(&mut self, next: bool, deadline: Instant, reply: Option<SoundReply>) {
+        let path = self.cfg.path.clone();
+        let launch = if self.sound_job.is_some() {
+            Err("Изменение звука уже сохраняется.".to_owned())
+        } else {
+            std::thread::Builder::new()
+                .name("profile-sound".into())
+                .spawn(move || {
+                    crate::config::save_sound(&path, next, deadline).map_err(|e| e.to_string())
+                })
+                .map_err(|e| e.to_string())
+        };
+        match launch {
+            Ok(job) => self.sound_job = Some(SoundJob { job, next, reply }),
+            Err(err) => {
+                if let Some(tx) = reply {
+                    let _ = tx.try_send(Err(err));
+                } else {
+                    self.log("WARN", err);
+                }
+            }
+        }
+    }
+
+    fn finish_sound(&mut self, wait: bool) {
+        if self
+            .sound_job
+            .as_ref()
+            .is_some_and(|s| !wait && !s.job.is_finished())
+        {
+            return;
+        }
+        let Some(SoundJob { job, next, reply }) = self.sound_job.take() else {
+            return;
+        };
+        let result = job
+            .join()
+            .unwrap_or_else(|_| Err("Запись настройки прервана.".into()));
+        if result.is_ok() {
+            if !next && reply.is_none() {
+                crate::sounds::play(crate::sounds::Sound::Mute);
+            }
+            crate::sounds::set_enabled(next);
+            self.cfg.set("sound_enabled", json!(next));
+            self.next_config_check = 0.0;
+            if reply.is_none() {
+                if next {
+                    crate::sounds::play(crate::sounds::Sound::Unmute);
+                }
+                let text = if next {
+                    "Звуки включены."
+                } else {
+                    "Звуки выключены."
+                };
+                self.log("INFO", text);
+                crate::tray::notify_global("Silune — звуки", text, "INFO");
+            }
+        } else if let Err(message) = &result {
+            self.log(
+                "WARN",
+                format!("Не удалось сохранить настройку звука: {message}"),
+            );
+        }
+        if let Some(tx) = reply {
+            let _ = tx.try_send(result.map(|_| json!({"enabled":next})));
+        }
     }
 
     fn toggle_sound(&mut self) {
-        let next = !self.cfg.get_bool("sound_enabled").unwrap_or(true);
-        if !next {
-            crate::sounds::play(crate::sounds::Sound::Mute);
-        }
-        if let Err(error) = self.store_sound(next) {
-            self.log(
-                "WARN",
-                format!("Не удалось сохранить настройку звука: {error}"),
-            );
-            return;
-        }
-        if next {
-            crate::sounds::play(crate::sounds::Sound::Unmute);
-        }
-        self.log(
-            "INFO",
-            if next {
-                "Звуки включены."
-            } else {
-                "Звуки выключены."
-            },
-        );
-        crate::tray::notify_global(
-            "Silune — звуки",
-            if next {
-                "Звуки включены."
-            } else {
-                "Звуки выключены."
-            },
-            "INFO",
+        self.schedule_sound(
+            !self.cfg.get_bool("sound_enabled").unwrap_or(true),
+            Instant::now() + Duration::from_secs(4),
+            None,
         );
     }
 
@@ -2422,6 +2466,7 @@ impl<'a> Runner<'a> {
             }
             self.note_loop_progress(now);
             self.finish_report(false);
+            self.finish_sound(false);
             self.poll_desktop();
             if !self.session.running {
                 break;
@@ -2702,6 +2747,7 @@ impl<'a> Runner<'a> {
             aim.reset_motion();
         }
         self.capture.close();
+        self.finish_sound(true);
         self.finish_report(true);
         if self.timer_started {
             wintimer::end();
@@ -2850,6 +2896,7 @@ pub fn run_simple(
         next_tray_render: 0.0,
         desktop_page: None,
         order: crate::silune::SessionOrder::default(),
+        sound_job: None,
         report_job: None,
         detector,
         gate,
@@ -2883,7 +2930,7 @@ pub fn run_simple(
         settings_index: 0,
         settings_snapshot: None,
         seconds,
-        allow_flash,
+        allow_flash: allow_flash && !cfg!(feature = "desktop-only"),
         flash_requested: false,
         zone_dirty: false,
         exit_code: EXIT_OK,
@@ -2970,12 +3017,14 @@ pub fn run_simple(
     let total_errors = runner.errors;
     let was_interactive = runner.panel.is_interactive();
     let was_tray = runner.panel.is_tray();
+    #[cfg(not(feature = "desktop-only"))]
     let flash_requested = runner.flash_requested;
     let startup_failed = runner.startup_failed;
     let last_error = runner.last_error.clone();
 
     runner.cleanup();
     if let Some(ui) = runner.desktop.take() {
+        #[cfg(not(feature = "desktop-only"))]
         if flash_requested && was_tray && !ui.finished() {
             let code = desktop_firmware(&mut runner, &ui);
             ui.shutdown();
@@ -2987,6 +3036,7 @@ pub fn run_simple(
 
     // Tray mode: keep the icon alive during the notification-driven wizard.
     // run_wizard() expects a console, so it must not be used for tray clicks.
+    #[cfg(not(feature = "desktop-only"))]
     if flash_requested && was_tray {
         let mut flash_code = firmware_update::run_wizard_tray(&*runner.cfg);
         // On failure keep the tray icon and its error notification alive so the
@@ -2995,7 +3045,7 @@ pub fn run_simple(
         while flash_code != EXIT_OK {
             while let Some(key) = runner.panel.poll_key().unwrap_or(None) {
                 let plain = key.modifiers.is_empty();
-                if terminal_panel::key_ctrl_c(key)
+                if crate::terminal_panel::key_ctrl_c(key)
                     || (plain
                         && matches!(
                             key.code,
@@ -3034,6 +3084,7 @@ pub fn run_simple(
     }
     runner.panel.close();
 
+    #[cfg(not(feature = "desktop-only"))]
     if flash_requested {
         return firmware_update::run_wizard(Some(&*runner.cfg), None);
     }
@@ -3057,6 +3108,7 @@ pub fn run_simple(
 
 /// The runtime and its HID connection have stopped before this function.
 /// The only commands accepted during programming are progress and window actions.
+#[cfg(not(feature = "desktop-only"))]
 fn desktop_firmware(runner: &mut Runner<'_>, ui: &crate::silune::Desktop) -> i32 {
     use crate::silune::Command;
     let progress = firmware_update::Progress::default();

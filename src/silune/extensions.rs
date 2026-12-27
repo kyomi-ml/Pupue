@@ -22,6 +22,12 @@ struct Label {
     archived: bool,
     #[serde(default)]
     icon: u8,
+    #[serde(default)]
+    folder: String,
+    #[serde(default)]
+    used_at: u64,
+    #[serde(default)]
+    uses: u32,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -48,6 +54,9 @@ pub(super) fn validated(cfg: &Config, key: &str, record: &Value) -> Result<Value
                         || e.name.chars().count() > 64
                         || e.tags.chars().count() > 120
                         || e.note.chars().count() > 256
+                        || e.folder.chars().count() > 48
+                        || e.folder.chars().any(char::is_control)
+                        || e.used_at > 8_640_000_000_000_000
                         || e.icon > 5
                 })
             {

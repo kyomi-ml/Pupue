@@ -1,6 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reconcileDraft } from "./draft.mjs";
+import { rebaseHistory, reconcileDraft } from "./draft.mjs";
+
+test("idle reload preserves undo/redo only for unchanged fields, in order", () => {
+  const initial = { monitor: 1, width: 5, rgb: [1, 2, 3], old: true };
+  const next = { monitor: 2, width: 5, rgb: [4, 5, 6], added: false };
+  const history = [
+    { ...initial, width: 7 },
+    { ...initial, width: 6, monitor: 3 },
+    { ...initial, width: 6 },
+    { ...initial, rgb: [0, 0, 0] },
+  ];
+  const rebased = rebaseHistory(history, initial, next);
+  assert.deepEqual(rebased, [{ ...next, width: 7 }, { ...next, width: 6 }]);
+  assert.deepEqual(rebaseHistory(rebased, next, { ...next, width: 8 }), []);
+  assert.equal(history[1].monitor, 3);
+});
 
 test("the pending draft survives a slow save and external changes", () => {
   const submitted = { tolerance: 69, rgb: [250, 100, 250], display: 1 };

@@ -8,7 +8,7 @@
   --lab-control: #ffffff0a;
 }
 .silune-lab > * + * {
-  margin-top: 21px;
+  margin-top: 17px;
 }
 .silune-lab .lab-tabs {
   margin: 2px auto 24px;
@@ -18,11 +18,11 @@
 .silune-lab .lab-panel {
   background: linear-gradient(160deg, #212226, #18191c);
   border-radius: 27px;
-  padding: 24px 28px;
+  padding: 22px 24px;
   box-shadow: var(--hairline), var(--edge);
 }
 .lab-panel > * + * {
-  margin-top: 21px;
+  margin-top: 17px;
 }
 .silune-lab h2 {
   display: flex;
@@ -70,6 +70,7 @@
   color: #eeeef1;
 }
 .lab-row select {
+  min-width: 0;
   max-width: 100%;
   flex: 1;
   text-overflow: ellipsis;
@@ -101,6 +102,73 @@
   font-size: 26px;
   font-weight: 560;
 }
+.lab-grade {
+  display: flex;
+  align-items: baseline;
+  gap: 5px 16px;
+  flex-wrap: wrap;
+}
+.lab-grade span,
+.lab-preview {
+  color: #c6c7cf;
+  font-size: 19px;
+}
+.lab-preview summary {
+  cursor: pointer;
+  display: list-item;
+  width: fit-content;
+}
+.lab-preview p {
+  margin-top: 8px;
+}
+.lab-result {
+  flex: 1 1 220px;
+}
+.lab-result > span {
+  font-size: 18px;
+  display: block;
+  margin-top: 6px;
+}
+.lab-grades {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 20px;
+}
+.lab-grades section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lab-grades section > b {
+  float: left;
+  margin-right: 13px;
+}
+.lab-grades .lab-note {
+  margin-top: 9px;
+  font-size: 18px;
+}
+.lab-switch {
+  display: inline-flex;
+  align-items: center;
+  width: 43px;
+  height: 25px;
+  padding: 3px;
+  background: #63656d;
+  border-radius: 20px;
+}
+.lab-switch::after {
+  content: "";
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: #fff;
+}
+[aria-checked="true"] > .lab-switch {
+  background: #eeeeef;
+  justify-content: flex-end;
+}
+[aria-checked="true"] > .lab-switch::after {
+  background: #222328;
+}
 .lab-pad,
 .lab-swatch {
   position: relative;
@@ -122,6 +190,10 @@
   box-shadow:
     inset 0 0 0 2px #c2c4cd88,
     inset 0 7px 28px #0003;
+}
+.lab-pad[tabindex]:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
 }
 .lab-guide {
   display: grid;
@@ -242,7 +314,8 @@
   font-size: 21px;
 }
 .silune-lab :is(th, td) {
-  padding: 13px 0;
+  padding: 12px 4px;
+  overflow-wrap: anywhere;
   font-weight: 510;
 }
 .silune-lab th {
@@ -328,11 +401,15 @@
 }
 .lab-patterns .lab-btn {
   padding-inline: 8px;
+  font-size: 19px;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
 }
 .lab-patterns .lab-btn[aria-pressed="true"] {
   box-shadow: inset 0 0 0 2px #fbfbfd;
 }
 .lab-patterns i {
+  flex-shrink: 0;
   display: inline-block;
   width: 20px;
   height: 20px;
@@ -345,22 +422,20 @@
 }
 .lab-swatch > i {
   position: absolute;
+  left: 0;
   top: 24%;
   bottom: 24%;
   width: 6%;
-  left: 47%;
   background: white;
 }
-.lab-swatch > i.lab-moving {
-  left: 0;
-  /* The display test is explicitly started by the user in reduced motion.
-     Its moving bar is test content. All decorative motion stays disabled. */
-  animation: silune-lab-sweep 1.7s linear infinite alternate !important;
+.lab-swatch > i.lab-stripe {
+  transform: translateX(783.333%);
 }
-@keyframes silune-lab-sweep {
-  to {
-    transform: translateX(1566.66%);
-  }
+.lab-swatch > i.lab-tile {
+  top: 0;
+  width: 12.5%;
+  height: 25%;
+  box-shadow: inset 0 0 0 3px #141414;
 }
 dialog.lab-screen {
   position: fixed;
@@ -402,6 +477,15 @@ dialog.lab-screen {
 .lab-screen .lab-screen-exit:is(:hover, :focus-visible) {
   opacity: 1;
 }
+.lab-screen[data-idle] button:first-child {
+  cursor: none;
+}
+.lab-screen[data-idle] .lab-screen-exit:not(:focus-visible):not(:hover) {
+  opacity: 0;
+}
+.lab-screen button:first-child:focus-visible {
+  outline: none;
+}
 @container (max-width: 815px) {
   .lab-patterns,
   .lab-metrics {
@@ -416,6 +500,7 @@ dialog.lab-screen {
   .lab-keys span {
     flex-direction: column;
     font-size: 18px;
+    overflow-wrap: anywhere;
   }
   .silune-lab .lab-panel {
     padding: 20px;
@@ -437,6 +522,10 @@ dialog.lab-screen {
   }
   .silune-lab .lab-row h2 {
     flex-basis: 100%;
+  }
+  .lab-bars {
+    font-size: 14px;
+    overflow-wrap: anywhere;
   }
   .lab-keys {
     grid-template-columns: repeat(3, minmax(0, 1fr));

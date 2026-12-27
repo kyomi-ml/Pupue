@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { testModes } from "./browser-modes.mjs";
 
 const { chromium } = createRequire(import.meta.url)(
   process.env.SILUNE_PLAYWRIGHT || "playwright",
@@ -65,10 +66,21 @@ try {
             state.revision++;
             return reply(state);
           case "labLoad": return reply([]);
-          case "workspaceLoad": return reply(null);
-          case "profiles": return reply({ presets: ["Alpha", "Beta"], revisions: [], limit: 9 });
+          case "workspaceLoad": return reply(host[req.key] ?? null);
+          case "workspaceSave":
+            host[req.key] = req.record;
+            return reply({ saved: true });
+          case "profiles": return reply({ presets: ["Alpha", "Beta"], revisions: [
+            { id: "latest", stamp: "2026-03-01T10:00:00Z" },
+            { id: "previous", stamp: "2026-02-28T10:00:00Z" },
+          ], limit: 9 });
+          case "revisionRead": return reply({ edits: { zone_width: req.id === "latest" ? 7 : 6 }, skipped: [] });
+          case "vault":
+            if (req.operation === "list") return setTimeout(() => reply({ copies: [] }), 200);
+            if (req.operation === "create") host.created = (host.created ?? 0) + 1;
+            return reply({ copies: [] });
           case "presetRead":
-            return reply({ edits: { monitor: req.name === "Alpha" ? 1 : 2 }, skipped: [] });
+            return reply({ edits: req.name === "Alpha" ? { monitor: 1, zone_width: 5 } : { monitor: 2, zone_width: 8 }, skipped: [] });
           case "doctor":
             return reply({ issues: [], rows: [], source: "journal", last_reply_age_s: 0.25 });
           case "performanceSample": return reply(null);
@@ -78,18 +90,48 @@ try {
               queueMicrotask(() => listen({ data: { seq: req.seq, error: "offline" } }));
               return;
             }
-            return reply({ sessions: [] });
+            if (host.pages) {
+              const offset = req.offset ?? 0;
+              host.offset = offset;
+              return reply({
+                offset, total: 101, skipped: offset ? 0 : 1,
+                sessions: Array.from({ length: offset ? 1 : 99 }, (_, i) => ({ id: String(i + offset) })),
+              });
+            }
+            return reply({ sessions: [], offset: 0, skipped: 0, total: 0 });
           case "presetImport":
             if (!req.name)
-              return reply({ edits: { monitor: 2 }, changes: [], skipped: ["ui_theme"] });
+              return reply({ edits: { monitor: 2, zone_width: 9 }, changes: [], skipped: ["ui_theme"] });
+            if (req.name === "Alpha") {
+              queueMicrotask(() => listen({ data: { seq: req.seq, error:
+                "Название уже занято, набор изменился или достигнут лимит в 9 наборов." } }));
+              return;
+            }
             host.imports.push(req);
             return reply({ presets: [req.name], revisions: [], limit: 9 });
           case "reload":
-            host.resume = () => reply({ values: state.values });
+            host.resume = () => {
+              delete host.resume;
+              reply({ values: state.values });
+            };
             return;
           case "save":
             host.save = req;
-            return reply({ values: { ...fixture.values, ...req.edits }, applied: { status: "OK" } });
+            if (host.delaySave) {
+              host.delaySave = false;
+              host.finishSave = () => {
+                state.values = { ...req.original, ...req.edits };
+                reply({ values: state.values, applied: { status: "OK" } });
+              };
+              return;
+            }
+            if (host.conflict && !req.resolutions.length)
+              return reply({ conflicts: [
+                { key: "zone_width", base: 6, disk: 10, draft: 9 },
+                { key: "zone_height", base: 5, disk: 11, draft: 12 },
+              ] });
+            state.values = { ...state.values, ...req.original, ...req.edits };
+            return reply({ values: state.values, applied: { status: "OK" } });
           default: return reply({});
         }
       },
@@ -113,8 +155,28 @@ try {
   await search.fill("Настройки");
   await search.press("Enter");
   await page.locator('nav [data-section="7"][aria-current="page"]').waitFor();
+  await page.keyboard.press("Control+k");
+  assert.equal(await page.locator("#search-hit-0").textContent(), "Настройки");
+  await search.fill("Beta");
+  await page.locator("#search-hit-0").filter({ hasText: "Beta" }).click();
+  await page.locator("dialog[open] .diffList").waitFor();
+  assert.equal(await page.evaluate(() => JSON.stringify(window.testHost.prefs).includes("Beta")), false);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await search.fill("zone_width");
+  await search.press("Enter");
+  await page.waitForFunction(() => document.activeElement.id === "zone_width");
   await nav(0);
   await nav(7);
+  await toggle("Высокая контрастность", false).click();
+  const transparency = page.getByRole("slider", { name: "Прозрачность", exact: true });
+  assert.equal(await transparency.isDisabled(), true);
+  await toggle("Высокая контрастность", true).click();
+  await transparency.press("ArrowLeft");
+  await page.waitForFunction(() => window.testHost.prefs.transparency === 95);
+  await nav(0);
+  await nav(7);
+  assert.equal(await transparency.inputValue(), "95");
   const startup = "Запускать вместе с Windows";
   await toggle(startup, false).click();
   await toggle(startup, true).waitFor();
@@ -169,28 +231,60 @@ try {
   await page.locator(".diagnosisFailure button").click();
   await page.locator(".diagnosisFailure").waitFor({ state: "detached" });
   await page.waitForFunction(() => document.querySelector(".healthMetrics div:last-child dd")?.innerText === "0");
+  await page.evaluate(() => { window.testHost.pages = true; });
+  await page.locator("#check-connection").click();
+  await page.locator(".healthMetrics").getByText("99", { exact: true }).waitFor();
+  await page.locator(".healthMetrics").getByText(/Всего файлов · 101 · Пропущено · 1/).waitFor();
+  await page.locator(".tools").getByRole("button", { name: "Вперёд" }).click();
+  await page.waitForFunction(() => window.testHost.offset === 100);
+  await page.locator(".healthMetrics").getByText("1", { exact: true }).waitFor();
+  await page.evaluate(() => { window.testHost.pages = false; });
   await button("Измерить").click();
   await nav(0);
   await nav(5);
   await page.locator(".performance").getByText(/P50/).waitFor({ timeout: 8000 });
+  await page.locator(".performance").getByText(/Ввод → rAF · [1-9]/).waitFor();
+  await page.locator(".performance").getByText("Открытие → rAF 1 / 2").waitFor();
   console.log("Independent diagnostic retry and measurement across pages OK");
 
-  await nav(4);
+  await page.keyboard.press("Control+k");
+  await search.fill("Создать резервную копию");
+  await search.press("Enter");
+  await page.waitForFunction(() => window.testHost.created === 1);
   const modal = page.locator("dialog[open]");
-  await page.locator(".presetCompare button").click();
+  await page.locator(".revisionCompare button").click();
+  await modal.getByRole("checkbox").waitFor();
+  assert.deepEqual(await modal.locator(".diffList code").allTextContents(), ["5", "7", "6"]);
+  await page.keyboard.press("Escape");
+  await page.locator(".tools .row").filter({ hasText: "Beta" }).getByRole("button", { name: /Теги/ }).click();
+  await modal.getByLabel("Папка").fill("Studio");
+  await modal.locator("textarea").fill("Curated sample");
+  await modal.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await page.locator("#library-folder").selectOption("Studio");
+  assert.equal(await page.locator(".presetText").count(), 1);
+  await page.locator(".tagQuery").fill("curated");
+  assert.equal(await page.locator(".presetText").count(), 1);
+  await page.locator(".presetCompare:not(.revisionCompare) button").click();
   await modal.locator(".diffHead").getByText("Alpha").waitFor();
   await modal.locator(".diffHead").getByText("Beta").waitFor();
-  assert.deepEqual(await modal.locator(".diffList code").allTextContents(), ["1", "2"]);
-  assert.equal(await modal.getByRole("checkbox").count(), 0);
-  await page.keyboard.press("Escape");
+  assert.deepEqual(await modal.locator(".diffList code").allTextContents(), ["1", "1", "2", "5", "5", "8"]);
+  assert.equal(await modal.getByRole("checkbox").count(), 2);
+  await modal.getByRole("checkbox").last().uncheck();
+  await button("В черновик").click();
+  assert.equal(await page.locator("#monitor").inputValue(), "2");
+  assert.equal(await page.locator("#zone_width").inputValue(), "5");
+  assert.equal(await page.evaluate(() => window.testHost.library[0].uses), 1);
+  assert.equal(await page.evaluate(() => window.testHost.library[0].folder), "Studio");
+  await button("Отменить").click();
+  await nav(4);
   await page.locator(".rowlink").getByText("Beta", { exact: true }).click();
   await button("Снять выбор").click();
   assert.equal(await button("В черновик").isDisabled(), true);
   await button("Выбрать всё").click();
   assert.equal(await button("В черновик").isEnabled(), true);
   await page.keyboard.press("Escape");
-  console.log("Read-only profile comparison and selective application OK");
-  await page.getByLabel("Название набора").fill("Test");
+  console.log("Profile comparison and selective application OK");
+  await page.getByLabel("Название набора").fill("Alpha");
   await page.getByLabel("JSON набора").fill("{}");
   await button("Импортировать").click();
   await page.locator("dialog[open]").getByText("Поля вне редактора").click();
@@ -198,6 +292,21 @@ try {
   await page.keyboard.press("Escape");
   assert.equal(await page.evaluate(() => window.testHost.imports.length), 0);
   await button("Импортировать").click();
+  await modal.getByRole("checkbox").first().uncheck();
+  await button("В черновик").click();
+  assert.equal(await page.locator("#monitor").inputValue(), "1");
+  assert.equal(await page.locator("#zone_width").inputValue(), "9");
+  await button("Отменить").click();
+  await nav(4);
+  await page.getByLabel("Название набора").fill("Alpha");
+  await page.getByLabel("JSON набора").fill("{}");
+  await button("Импортировать").click();
+  await modal.getByRole("checkbox").last().uncheck();
+  await button("Сохранить набор").click();
+  await modal.getByRole("alert").filter({ hasText: /Название уже занято/ }).waitFor();
+  await page.waitForFunction(() => document.activeElement.getAttribute("aria-describedby") === "import-error");
+  assert.equal(await modal.getByRole("checkbox").last().isChecked(), false);
+  await modal.getByLabel("Название набора").fill("Test");
   await button("Сохранить набор").click();
   await page.waitForFunction(() => window.testHost.imports.length === 1);
   assert.equal(await page.evaluate(() => window.testHost.imports[0].name), "Test");
@@ -206,8 +315,33 @@ try {
   await nav(1);
   const select = page.locator("#monitor");
   assert.equal(await select.inputValue(), "1");
+  await page.locator("#zone_width").fill("6");
+  await nav(0);
+  await page.keyboard.press("Control+z");
+  await page.locator("button.dirty").waitFor({ state: "detached" });
   await page.evaluate((values) => {
     window.testHost.state.values = { ...values, monitor: 2 };
+  }, fixture.values);
+  await page.waitForFunction(() => !!window.testHost.resume);
+  await page.evaluate(() => window.testHost.resume());
+  await nav(1);
+  await page.waitForFunction(() => document.querySelector("#monitor").value === "2");
+  await page.keyboard.press("Control+y");
+  assert.equal(await page.locator("#zone_width").inputValue(), "6");
+  assert.equal(await select.inputValue(), "2");
+  await page.keyboard.press("Control+z");
+  assert.equal(await select.inputValue(), "2");
+  await page.keyboard.press("Control+y");
+  await page.keyboard.press("Control+s");
+  await page.waitForFunction(() => !!window.testHost.save);
+  const replay = await page.evaluate(() => window.testHost.save);
+  assert.equal(replay.original.monitor, 2);
+  assert.deepEqual(replay.edits, { zone_width: 6 });
+  await page.evaluate(() => { delete window.testHost.save; });
+  console.log("Undo and redo across an external monitor change preserve both edits OK");
+
+  await page.evaluate((values) => {
+    window.testHost.state.values = { ...values, monitor: 1 };
   }, fixture.values);
   await page.waitForFunction(() => !!window.testHost.resume);
   await select.selectOption("3");
@@ -216,17 +350,41 @@ try {
   await nav(0);
   await page.locator("button.dirty").click();
   await modal.locator(".diffList").waitFor();
-  assert.deepEqual(await modal.locator(".diffList code").allTextContents(), ["1", "3"]);
+  assert.deepEqual(await modal.locator(".diffList code").allTextContents(), ["2", "3"]);
   assert.equal(await modal.getByRole("checkbox").count(), 0);
   await page.keyboard.press("Escape");
   await nav(1);
   await page.keyboard.press("Control+s");
   await page.waitForFunction(() => !!window.testHost.save);
   const saved = await page.evaluate(() => window.testHost.save);
-  assert.equal(saved.original.monitor, 1);
+  assert.equal(saved.original.monitor, 2);
   assert.equal(saved.edits.monitor, 3);
+  await page.evaluate(() => { window.testHost.delaySave = true; });
+  const width = page.locator("#zone_width");
+  await width.fill("7");
+  await width.press("Control+s");
+  await page.waitForFunction(() => !!window.testHost.finishSave);
+  assert.equal(await page.locator("button.dirty").isDisabled(), true);
+  await page.evaluate(() => window.testHost.finishSave());
+  await page.locator("button.dirty").waitFor({ state: "detached" });
+  await width.fill("9");
+  assert.equal(await modal.count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement.id), "zone_width");
+  await page.locator("#zone_height").fill("12");
+  await page.evaluate(() => { window.testHost.conflict = true; });
+  await page.keyboard.press("Control+s");
+  await modal.getByRole("checkbox").first().check();
+  await modal.getByRole("button", { name: "Применить" }).click();
+  await page.waitForFunction(() => window.testHost.save.resolutions.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.testHost.save.resolutions), [
+    { key: "zone_width", disk: 10, use_draft: true },
+    { key: "zone_height", disk: 11, use_draft: false },
+  ]);
+  console.log("Slow saves retain focus, grouped conflict choices preserve exact disk values OK");
   assert.deepEqual(errors, []);
   console.log("Save after delayed reload retains the displayed base OK");
+  await page.close();
+  await testModes(browser, fixture);
 } finally {
   await browser.close();
 }

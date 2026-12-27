@@ -431,8 +431,10 @@ impl Tray {
                 (ID_REPORT, "Отчёт"),
                 (ID_CONFIG, "Файл настроек"),
                 (ID_REPORTS, "Папка отчётов"),
+                #[cfg(not(feature = "desktop-only"))]
                 (ID_FLASH_LOG, "Журнал прошивки"),
                 (ID_SUPPORT_BUNDLE, "Пакет поддержки"),
+                #[cfg(not(feature = "desktop-only"))]
                 (ID_FLASH, "Прошивка"),
                 (ID_STATUS, "Состояние"),
                 (ID_HELP, "Справка"),

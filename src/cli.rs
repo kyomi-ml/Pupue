@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use clap::{ArgGroup, Parser, ValueEnum};
 
 pub const ACTION_ARGS: &[&str] = &[
+    "distribution_info",
+    "restore_desktop",
     "selftest",
     "hardware_lab",
     "history",
@@ -72,6 +74,14 @@ pub enum MouseBenchMode {
     group = ArgGroup::new("json_report").args(["doctor", "aim_bench"]),
 )]
 pub struct Cli {
+    /// Report distribution capabilities without initializing the profile.
+    #[arg(long)]
+    pub distribution_info: bool,
+
+    /// Restore a verified desktop checkpoint into a new folder.
+    #[arg(long, num_args=2, value_names=["BACKUP","NEW_FOLDER"])]
+    pub restore_desktop: Option<Vec<PathBuf>>,
+
     /// Use a specific configuration file.
     #[arg(long, value_name = "CONFIG")]
     pub config: Option<PathBuf>,
@@ -108,7 +118,7 @@ pub struct Cli {
     #[arg(long, num_args = 0..=1, default_missing_value = "latest", value_name = "REPLAY")]
     pub replay: Option<String>,
 
-    /// Show the bundled USB identity without opening a device.
+    /// Show the default USB profile without opening a device.
     #[arg(long)]
     pub usb_info: bool,
 
@@ -124,7 +134,7 @@ pub struct Cli {
     #[arg(long)]
     pub doctor: bool,
 
-    /// Also run deep checks: DPAPI round-trip, signed release and firmware bundle.
+    /// Also check DPAPI, release metadata and included resources.
     #[arg(long, requires = "selftest")]
     pub deep: bool,
 
@@ -137,18 +147,22 @@ pub struct Cli {
     pub support_bundle: bool,
 
     /// Save a verified release, profile and firmware set.
+    #[cfg_attr(feature = "desktop-only", arg(hide = true))]
     #[arg(long)]
     pub create_point: bool,
 
     /// List saved local restore points.
+    #[cfg_attr(feature = "desktop-only", arg(hide = true))]
     #[arg(long)]
     pub list_points: bool,
 
     /// Verify the point and compare profile field names.
+    #[cfg_attr(feature = "desktop-only", arg(hide = true))]
     #[arg(long, value_name = "ID")]
     pub inspect_point: Option<String>,
 
     /// Recover to an unused directory.
+    #[cfg_attr(feature = "desktop-only", arg(hide = true))]
     #[arg(long, num_args = 2, value_names = ["ID", "NEW_FOLDER"])]
     pub restore_point: Option<Vec<String>>,
 
@@ -169,14 +183,17 @@ pub struct Cli {
     pub check_update: Option<String>,
 
     /// Open the built-in Leonardo flasher.
+    #[cfg_attr(feature = "desktop-only", arg(hide = true))]
     #[arg(long)]
     pub flash: bool,
 
     /// Restore an application backup on its original Leonardo.
+    #[cfg_attr(feature = "desktop-only", arg(hide = true))]
     #[arg(long, value_name = "BACKUP")]
     pub rollback_firmware: Option<PathBuf>,
 
     /// Register a standard Silune Leonardo for recovery.
+    #[cfg_attr(feature = "desktop-only", arg(hide = true))]
     #[arg(long)]
     pub register_board: bool,
 
@@ -232,7 +249,7 @@ pub struct Cli {
     #[arg(long, value_name = "REVISION")]
     pub restore_profile: Option<String>,
 
-    /// Show bundled firmware tool notices.
+    /// Show license notices for included components.
     #[arg(long)]
     pub licenses: bool,
 

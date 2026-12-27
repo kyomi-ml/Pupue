@@ -12,6 +12,24 @@ export function reconcileDraft(saved, submitted, latest) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+// On an idle reload, undo/redo may still contain snapshots from another
+// revision. Keep steps only for fields untouched by the external writer.
+export function rebaseHistory(stack, previous, current) {
+  const keys = Object.keys(current).filter((k) => same(previous[k], current[k]));
+  const result = [];
+  let last = current;
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const snapshot = { ...current };
+    for (const key of keys)
+      if (Object.hasOwn(stack[i], key)) snapshot[key] = stack[i][key];
+    if (!same(last, snapshot)) {
+      result.push(snapshot);
+      last = snapshot;
+    }
+  }
+  return result.reverse();
+}
+
 export function draftRecord(base, current) {
   const origin = {},
     edits = {};
@@ -38,6 +56,22 @@ export function selectedChanges(edits, current) {
     .filter(([k, v]) => Object.hasOwn(current, k) && !same(v, current[k]))
     .map(([key, after]) => ({ key, before: current[key], after }));
 }
+export function presetChanges(preview, current) {
+  const rows = selectedChanges(preview.edits, preview.compareTo ?? current);
+  if (!preview.pair) return rows;
+  return rows.map(({ key, before, after }) => ({
+    key, before: current[key], disk: before, after,
+    locked: !Object.hasOwn(current, key) || same(after, current[key]),
+  }));
+}
+
+export function recordUse(labels, name, now = Date.now()) {
+  const original = labels.find((x) => x.name === name) ?? { name };
+  return [
+    ...labels.filter((x) => x.name !== name),
+    { ...original, usedAt: now, uses: Math.min((original.uses ?? 0) + 1, 0xffffffff) },
+  ];
+}
 export function updateLibrary(labels, presets, action, { name, newName } = {}) {
   const next = labels.filter((l) => presets.includes(l.name));
   const source = labels.find((l) => l.name === name);
@@ -50,8 +84,11 @@ export function updateLibrary(labels, presets, action, { name, newName } = {}) {
   ) {
     return [
       ...next.filter((l) => l.name !== newName),
-      { ...source, name: newName },
+      action === "presetRename" ? { ...source, name: newName } : copyLabel(source, newName),
     ];
   }
   return next;
+}
+function copyLabel({ usedAt, uses, ...label }, name) {
+  return { ...label, name };
 }

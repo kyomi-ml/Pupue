@@ -122,6 +122,19 @@ pub fn save_edits(
     if edits.len() > FIELDS.len() || resolutions.len() > edits.len() {
         return Err("Слишком много изменений профиля.".into());
     }
+    // Normalize only values belonging to a known field. JSON.stringify(2.0)
+    // emits 2, which must still denote the same floating-point field value.
+    let mut decisions = Map::new();
+    for answer in resolutions {
+        let field = FIELDS
+            .iter()
+            .find(|f| f.key == answer.key && edits.contains_key(f.key))
+            .ok_or("Недоступный параметр в разрешении конфликта.")?;
+        let normalized = field.parse(&answer.disk)?;
+        if decisions.insert(answer.key.clone(), normalized).is_some() {
+            return Err("Повторное разрешение одного параметра.".into());
+        }
+    }
     let mut changes = Map::new();
     for (key, value) in edits {
         let spec = FIELDS
@@ -145,7 +158,7 @@ pub fn save_edits(
         }
         let choice = resolutions.iter().find(|r| r.key == *key);
         match choice {
-            Some(r) if r.disk == *disk => {
+            Some(r) if decisions.get(key) == Some(disk) => {
                 if !r.use_draft {
                     continue;
                 }

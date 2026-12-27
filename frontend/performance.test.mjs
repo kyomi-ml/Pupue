@@ -124,6 +124,31 @@ test("the frame test remains useful when native counters are unavailable", async
   scheduler.idle();
 });
 
+test("input timing counts trusted presses, ignores repeats and releases listeners", async () => {
+  for (const abort of [true, false]) {
+    const scheduler = clock(), controller = new AbortController();
+    const events = new Map();
+    scheduler.addEventListener = (name, fn) => events.set(name, fn);
+    scheduler.removeEventListener = (name) => events.delete(name);
+    scheduler.performance = { now: () => 110 };
+    const result = measure({ clock: scheduler, signal: controller.signal, sample: () => null });
+    await flush();
+    scheduler.tick(0);
+    events.get("pointerdown")({ isTrusted: true, timeStamp: 85 });
+    events.get("keydown")({ isTrusted: true, timeStamp: 97 });
+    events.get("keydown")({ isTrusted: true, repeat: true, timeStamp: 0 });
+    events.get("keydown")({ isTrusted: false, timeStamp: 1 });
+    scheduler.tick(100);
+    if (abort) controller.abort();
+    else scheduler.tick(WINDOW_MS);
+    const output = await result;
+    if (abort) assert.equal(output, null);
+    else assert.deepEqual(output.input, { count: 2, p95: 25, max: 25 });
+    assert.equal(events.size, 0);
+    scheduler.idle();
+  }
+});
+
 test("closing before the first reply, cancellation and timeouts never continue sampling", async () => {
   for (const mode of ["early", "middle", "timeout"]) {
     const scheduler = clock(),

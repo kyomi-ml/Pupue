@@ -91,7 +91,7 @@ pub fn remember(profile: &Path) -> bool {
     }
     let already = config::read_file(&backup).ok().as_deref() == Some(content.as_slice());
     if !already {
-        if config::replace_file(&backup, &content).is_err() {
+        if config::replace_private(&backup, &content).is_err() {
             return false;
         }
         if config::read_file(&backup).ok().as_deref() != Some(content.as_slice()) {
@@ -154,7 +154,7 @@ pub fn repair(path: &Path, explicit: bool) -> Option<String> {
     if config::read_existing(path).ok()? != old {
         return None;
     }
-    config::replace_file(path, &backup).ok()?;
+    config::replace_private(path, &backup).ok()?;
     Some("Restored protected profile from a verified local copy.".to_string())
 }
 
@@ -229,35 +229,50 @@ pub fn inventory(profile: &Path, rollback: Option<&[String]>) -> i32 {
     let cfg = config::load(profile, &mut |_| {});
     let profile_verified = cfg.source_ok && integrity::check(&cfg.data).0;
     let protected_copy = candidate_content(Path::new(profile)).is_some() || remember(profile);
-    let bundle = crate::firmware_update::bundle_manifest().ok();
+    #[cfg(feature = "desktop-only")]
+    let bundled_version: Option<u8> = None;
+    #[cfg(not(feature = "desktop-only"))]
+    let bundled_version = crate::firmware_update::bundle_manifest()
+        .ok()
+        .and_then(|(_, _, app)| app.firmware);
     let image = crate::image_info::bundled().ok();
-    let mut backups = Vec::new();
-    let folder = crate::firmware_update::backup_folder();
-    if let Ok(entries) = fs::read_dir(&folder) {
-        let mut files: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.ends_with(".pupue-fw.json"))
-            })
-            .collect();
-        files.sort();
-        files.reverse();
-        for candidate in files.into_iter().take(50) {
-            if let Ok(record) = crate::firmware_update::load_backup(&candidate) {
-                let digest = crate::firmware_update::sha256_hex(&record.image);
-                backups.push(json!({
+    #[cfg(feature = "desktop-only")]
+    let backups = Vec::<serde_json::Value>::new();
+    #[cfg(not(feature = "desktop-only"))]
+    let backups = {
+        let mut backups = Vec::new();
+        let folder = crate::firmware_update::backup_folder();
+        if let Ok(entries) = fs::read_dir(&folder) {
+            let mut files: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.ends_with(".pupue-fw.json"))
+                })
+                .collect();
+            files.sort();
+            files.reverse();
+            for candidate in files.into_iter().take(50) {
+                if let Ok(record) = crate::firmware_update::load_backup(&candidate) {
+                    let digest = crate::firmware_update::sha256_hex(&record.image);
+                    backups.push(json!({
                     "file": candidate.display().to_string(),
                     "board_bound": record.board_id.is_some(),
                     "application_sha256": digest,
                     "short_id": &digest[..digest.len().min(12)],
                     "matches_bundle": image.as_ref().is_some_and(|img| img.application_sha256 == digest),
                 }));
+                }
             }
         }
-    }
+        backups
+    };
+    #[cfg(not(feature = "desktop-only"))]
+    let points = crate::restore_point::available().unwrap_or_default();
+    #[cfg(feature = "desktop-only")]
+    let points = Vec::<String>::new();
     let result = json!({
         "version": crate::VERSION,
         "profile_verified": profile_verified,
@@ -269,13 +284,13 @@ pub fn inventory(profile: &Path, rollback: Option<&[String]>) -> i32 {
             "firmware": img.firmware,
             "protocol": img.protocol,
         })),
-        "firmware_bundle": bundle.as_ref().and_then(|(_, _, app)| app.firmware),
+        "firmware_bundle": bundled_version,
         "stock_profile": (cfg.vid(), cfg.pid()) == crate::firmware_update::BUNDLED_USB
             && cfg.auth_key_is_default() && cfg.expected_build() == 0 && cfg.get_str("hid_serial").unwrap_or("").is_empty(),
         "firmware_backups": backups,
         "app_archives": release::archived_versions(),
-        "commands": ["--repair-profile", "--profile-history", "--restore-profile REVISION", "--rollback-app VERSION NEW_FOLDER", "--rollback-firmware BACKUP"],
-        "restore_points": crate::restore_point::available().unwrap_or_default(),
+        "commands": if cfg!(feature="desktop-only"){json!(["--repair-profile","--profile-history","--restore-profile REVISION","--rollback-app VERSION NEW_FOLDER","--restore-desktop BACKUP NEW_FOLDER"])}else{json!(["--repair-profile", "--profile-history", "--restore-profile REVISION", "--rollback-app VERSION NEW_FOLDER", "--rollback-firmware BACKUP"])},
+        "restore_points": points,
     });
     println!(
         "{}",

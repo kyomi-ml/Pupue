@@ -291,7 +291,7 @@ pub fn archive_with_limit(path: &Path, content: &[u8], limit: usize) -> Result<(
     }
     let stamp = Utc::now().format("%Y%m%dT%H%M%S%6fZ").to_string();
     let filename = directory.join(format!("{stamp}-{digest}.json"));
-    config::replace_file(&filename, content)?;
+    config::replace_private(&filename, content)?;
     // Keep `limit - 1` of the newest existing files, plus the one just written.
     let keep_existing = limit.saturating_sub(1);
     for old in existing.iter().skip(keep_existing) {

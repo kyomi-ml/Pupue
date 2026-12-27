@@ -1,0 +1,18 @@
+.vault .card > p, .vaultList p, .vaultDialog p {line-height:1.45; color:var(--muted); margin:6px 0}
+.vault .card {padding:14px 16px}
+.vault .actions, .vaultDialog .actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 2px}
+.vault .button {gap:6px}
+.vault input[hidden]{display:none}
+.vaultList {max-height:236px;overflow:auto;scrollbar-width:thin;margin-top:12px}
+.vaultList details {border-top:1px solid #fff2;padding:6px 2px}
+.vaultList summary {cursor:pointer;padding:7px 0}
+.vaultList small {display:block;padding:4px 0 0 15px;opacity:.85}
+.vaultList code, .vaultDialog code {white-space:normal;overflow-wrap:anywhere;line-height:1.5}
+.vaultList code {font-size:11px}
+.vaultChoices {display:flex;flex-wrap:wrap;gap:7px;max-height:110px;overflow:auto}
+.vaultChoices>div {display:inline-flex;gap:4px;align-items:center}
+.vaultChoices button {padding:6px 9px;border-radius:8px;background:#8882;color:inherit;overflow-wrap:anywhere}
+.vaultChoices button[aria-pressed=true]{background:#eee;color:#171719}
+.vaultDialog [role=alert],.vault [role=alert]{color:#ffbebc}
+.vaultDialog .diffList {max-height:24vh}
+.vaultDialog>.actions {flex-shrink:0}

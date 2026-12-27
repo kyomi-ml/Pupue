@@ -164,11 +164,7 @@ fn seed_profile(profile: &Path, content: &[u8]) -> bool {
     if has_config(profile) {
         return true;
     }
-    let written = config::replace_file(profile, content).is_ok();
-    if written {
-        let _ = crate::privacy::restrict_acl(profile);
-    }
-    written
+    config::replace_private(profile, content).is_ok()
 }
 
 /// The per-user profile in %LOCALAPPDATA%\Pupue is the single source of truth

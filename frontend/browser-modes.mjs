@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+
+// Use one private offline context per locale. The host stores preferences only
+// in this tab, so a reload exercises the same initial read as a second launch.
+export async function testModes(browser, fixture) {
+  const url = new URL("./silune.html", import.meta.url);
+  for (const locale of ["en-US", "ru-RU", "pt-BR", "fr-FR", "de-DE", "es-ES", "tr-TR", "zh-CN", "ja-JP", "ko-KR"]) {
+    const lang = locale.split("-")[0];
+    const page = await browser.newPage({
+      locale, offline: true, reducedMotion: "reduce",
+      viewport: { width: 888, height: 575 },
+    });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.setDefaultTimeout(5000);
+    await page.addInitScript((fixture) => {
+      const state = {
+        standalone: true, checked: false, connected: false, paused: true,
+        lastProbe: null, trigger: false, page: 6,
+      };
+      const monitors = [{ index: 1, name: "Дисплей 1", width: 1920, height: 1080 }];
+      const host = window.testHost = { requests: [], prefs: JSON.parse(sessionStorage.getItem("prefs") || "{}") };
+      let receive;
+      window.chrome.webview = {
+        addEventListener(_, cb) { receive = cb; },
+        postMessage({ seq, action, prefs }) {
+          const send = (data) => queueMicrotask(() => receive({ data: { seq, data } }));
+          host.requests.push(action);
+          switch (action) {
+            case "init": return send({
+              ...fixture, state, monitors, desktopOnly: true, profileName: "Studio",
+              firstRun: !host.prefs.still, prefs: host.prefs, pictures: {},
+            });
+            case "preferences":
+              host.prefs = prefs;
+              sessionStorage.setItem("prefs", JSON.stringify(prefs));
+              return send(prefs);
+            case "state": return send(state);
+            case "monitors": case "devices": return send({ monitors, mice: [] });
+            case "labLoad": return send([]);
+            case "profiles": return send({ presets: [], revisions: [], limit: 9 });
+            case "workspaceLoad": return send(null);
+            case "sessions": return send({ sessions: [], offset: 0, skipped: 0, total: 0 });
+            case "doctor": return send({
+              source: "none", rows: [
+                { label: "Последний сеанс", value: "записей пока нет" },
+                { label: "Захват", value: "5×8 · 60 FPS · экран 2" },
+                { label: "Образ в Silune", value: "не входит в версию для Windows" },
+                { label: "Ответ платы на момент снимка", value: "0.025 с назад" },
+              ],
+              issues: [
+                { code: "session.empty", action: "view_sessions", title: "Сохранённых сеансов пока нет", action_label: "Открыть сеансы" },
+                { code: "profile.unreadable", action: "restore_profile", title: "Профиль недоступен" },
+                { code: "device.no_reply", action: "reconnect", title: "Нет ответа платы" },
+              ],
+            });
+            default: return send(null);
+          }
+        },
+      };
+    }, fixture);
+    const nav = (n) => page.locator('nav [data-section="' + n + '"]');
+    const open = async () => {
+      await page.goto(url.href);
+      await page.locator(".welcome[open]").waitFor();
+    };
+    await open();
+    for (const exit of (["ru", "en"].includes(lang) ? ["escape", "cross", "skip", "finish"] : ["escape"])) {
+      if (exit === "escape") await page.keyboard.press("Escape");
+      if (exit === "cross") await page.locator(".welcome .dismiss").click();
+      if (exit === "skip") await page.locator(".tourActions button").first().click();
+      if (exit === "finish")
+        for (let i = 0; i < 5; i++) await page.locator(".tourActions button.primary").click();
+      await page.locator("dialog[open]").waitFor({ state: "detached" });
+      assert.equal(await page.evaluate(() => window.testHost.prefs.lang), "auto", locale + " " + exit);
+      assert.equal(await page.evaluate(() => !!window.testHost.prefs.onboarded), ["skip", "finish"].includes(exit));
+      assert.equal(await nav(6).count(), 0);
+      await nav(7).click();
+      await page.locator(".tools [role=switch]").first().click();
+      await page.reload();
+      await page.locator(".hero").waitFor();
+      assert.equal(await page.locator("html").getAttribute("lang"), lang);
+      assert.equal(await page.locator(".hero > img").getAttribute("alt"), "");
+      assert.equal(await page.locator(".activeProfile button").textContent(), "Studio");
+      if (exit !== "finish" && ["ru", "en"].includes(lang)) {
+        await page.evaluate(() => sessionStorage.clear());
+        await open();
+      }
+    }
+    await page.locator(".device .status button").click();
+    await page.locator(".diagnosis .row").nth(3).waitFor();
+    await page.locator(".diagnosis summary").click();
+    if (lang !== "ru") assert.doesNotMatch(await page.locator(".diagnosis").innerText(), /[а-яё]/i);
+    assert.equal(await page.evaluate(() => window.testHost.requests.includes("firmwareInfo")), false);
+    if (lang === "en") {
+      await page.evaluate(() => sessionStorage.setItem("prefs", JSON.stringify({ lang: "ru", still: true })));
+      await page.reload();
+      await page.locator(".hero").waitFor();
+      assert.equal(await page.locator("html").getAttribute("lang"), "ru");
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  console.log("Desktop-only navigation, welcome dismissals, upgrades and diagnostics in ten locales OK");
+}

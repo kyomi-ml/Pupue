@@ -1,8 +1,45 @@
-import React, { useLayoutEffect, useRef } from "react";
+import React, { useId, useLayoutEffect, useRef } from "react";
+
+// Displace only the bevel of the compact lens. This is a fixed texture in
+// layout coordinates, regenerated on size changes, never during a drag.
+const textures = new Map();
+function refractionMap(width, height, radius) {
+  const key = [width, height, radius].join("/");
+  if (textures.has(key)) return textures.get(key);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  const image = context.createImageData(width, height);
+  const r = Math.min(radius, width / 2, height / 2);
+  const bevel = Math.min(9, r);
+  const clamp = (x, max) => Math.min(max - r, Math.max(r, x));
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const dx = x - clamp(x, width - 1);
+      const dy = y - clamp(y, height - 1);
+      const distance = Math.hypot(dx, dy);
+      const depth = Math.max(0, Math.min(1, (r - distance) / bevel));
+      const displacement = 119 * (1 - depth) ** 2 / Math.max(distance, 1);
+      const i = (y * width + x) * 4;
+      image.data[i] = 128 - dx * displacement;
+      image.data[i + 1] = 128 - dy * displacement;
+      image.data[i + 3] = 255;
+    }
+  }
+  context.putImageData(image, 0, 0);
+  const url = canvas.toDataURL();
+  if (textures.size >= 8) textures.delete(textures.keys().next().value);
+  textures.set(key, url);
+  return url;
+}
 
 // The window uses CSS zoom. Keep the indicator, labels and pointer in the same
 // layout space. Let Chromium interpolate transforms without rasterizing labels.
 export function CompactLens({ value, orientation }) {
+  const filter = "edge-" + useId().replace(/[^a-zA-Z0-9]/g, "");
+  const map = useRef(null);
   const marker = useRef(null);
   const position = useRef(null);
   useLayoutEffect(() => {
@@ -13,6 +50,7 @@ export function CompactLens({ value, orientation }) {
     const extent = vertical ? "offsetHeight" : "offsetWidth";
     let drag;
     let suppressClick = false;
+    let imageSize;
     function move(x, y, stretch = 1) {
       lens.style.transform =
         "translate(" +
@@ -37,6 +75,15 @@ export function CompactLens({ value, orientation }) {
       lens.toggleAttribute("data-slide", animate && ready);
       lens.style.width = current.offsetWidth + "px";
       lens.style.height = current.offsetHeight + "px";
+      const size = lens.style.width + lens.style.height;
+      if (size !== imageSize && current.offsetWidth * current.offsetHeight < 120000) {
+        imageSize = size;
+        const url = refractionMap(current.offsetWidth, current.offsetHeight, vertical ? 19 : 15);
+        if (url) {
+          map.current.setAttribute("href", url);
+          lens.style.setProperty("--refraction", "url(#" + filter + ")");
+        }
+      }
       move(current.offsetLeft, current.offsetTop);
       host.dataset.indicator = "";
     }
@@ -60,7 +107,8 @@ export function CompactLens({ value, orientation }) {
         items,
         start: axis(e),
         scale,
-        from: (vertical ? box.top - rect.top : box.left - rect.left) * scale,
+        from: (vertical ? box.top - rect.top : box.left - rect.left) * scale +
+          (vertical ? host.scrollTop : host.scrollLeft),
         x: selected.offsetLeft,
         y: selected.offsetTop,
         marks: items.map((item) => item[offset]),
@@ -122,7 +170,18 @@ export function CompactLens({ value, orientation }) {
       window.removeEventListener("pointercancel", release);
       delete host.dataset.indicator;
     };
-  }, [orientation]);
+  }, [orientation, filter]);
   useLayoutEffect(() => position.current?.(true), [value, orientation]);
-  return <span aria-hidden="true" ref={marker} className="lens indicator" />;
+  return (
+    <span aria-hidden="true" ref={marker} className="lens indicator">
+      <svg width="0" height="0" focusable="false">
+        <defs>
+          <filter id={filter} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+            <feImage ref={map} preserveAspectRatio="none" result="edge" />
+            <feDisplacementMap in="SourceGraphic" in2="edge" xChannelSelector="R" yChannelSelector="G" scale="11" />
+          </filter>
+        </defs>
+      </svg>
+    </span>
+  );
 }

@@ -68,12 +68,25 @@ fn version_and_help_are_available() {
         "--silune",
         "--dry-run",
         "--selftest",
-        "--flash",
+        "--distribution-info",
+        "--restore-desktop",
         "--mouse-bench",
         "--profile-history",
         "--compare-reports",
     ] {
         assert!(text.contains(flag), "help lacks {flag}");
+    }
+    for flag in [
+        "--flash",
+        "--rollback-firmware",
+        "--create-point",
+        "--register-board",
+    ] {
+        assert_eq!(
+            text.contains(flag),
+            !cfg!(feature = "desktop-only"),
+            "wrong visibility for {flag}"
+        );
     }
 }
 
@@ -124,6 +137,49 @@ fn selftest_rejects_a_tampered_seal_without_touching_the_file() {
         before,
         "selftest must be read-only"
     );
+}
+
+#[test]
+fn history_only_recovery_does_not_seed_a_template() {
+    let _guard = mutating_cli_lock();
+    for restore in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("config.json");
+        let mut old = config::defaults();
+        old.insert("monitor".to_owned(), json!(3));
+        let raw = config::encode_config(&integrity::seal(&old), true).unwrap();
+        pupue::profile_history::archive(&profile, &raw).unwrap();
+        let revision = pupue::profile_history::revisions(&profile).remove(0);
+        let mut cmd = Command::new(exe());
+        cmd.env("PUPUE_DATA_DIR", dir.path());
+        if restore {
+            cmd.arg("--restore-profile").arg(&revision.id);
+        } else {
+            cmd.arg("--repair-profile");
+        }
+        let result = cmd.output().unwrap();
+        assert!(result.status.success(), "{:?}", result);
+        let restored = read_profile(&profile);
+        assert!(integrity::check(&restored).0);
+        assert_eq!(restored["monitor"], 3);
+        assert!(!backup_path(&profile).exists());
+    }
+}
+
+#[cfg(feature = "desktop-only")]
+#[test]
+fn desktop_distribution_reports_capabilities_without_profile_initialization() {
+    let dir = tempfile::tempdir().unwrap();
+    let distribution = Command::new(exe())
+        .arg("--distribution-info")
+        .env("PUPUE_DATA_DIR", dir.path())
+        .output()
+        .unwrap();
+    let info: serde_json::Value = serde_json::from_slice(&distribution.stdout).unwrap();
+    assert_eq!(info["desktop_only"], true);
+    assert_eq!(info["embedded_firmware"], false);
+    assert_eq!(info["firmware_writer"], false);
+    assert!(!dir.path().join("config.json").exists());
 }
 
 #[test]

@@ -418,12 +418,16 @@ pub fn presets(path: &Path) -> Result<Map<String, Value>, ConfigError> {
     };
     let mut raw = Vec::new();
     source.by_ref().take(65_537).read_to_end(&mut raw)?;
+    decode_presets(&raw)
+}
+
+pub(crate) fn decode_presets(raw: &[u8]) -> Result<Map<String, Value>, ConfigError> {
     if raw.len() > 65_536 {
         return Err(ConfigError::Invalid("Oversize preset list".to_string()));
     }
     // Top-level keys are user-chosen preset names, not profile fields, so
     // the encrypted (no DPAPI unwrap) decode path is intentional.
-    let mut items = config::decode_config(&raw, true)?;
+    let mut items = config::decode_config(raw, true)?;
     if items.len() > MAX_PRESETS {
         return Err(ConfigError::Invalid("Invalid preset list".to_string()));
     }
@@ -458,6 +462,27 @@ pub fn presets(path: &Path) -> Result<Map<String, Value>, ConfigError> {
         items.insert(name, Value::Object(fields));
     }
     Ok(items)
+}
+
+pub(crate) fn matching_name(cfg: &config::Config) -> Option<String> {
+    let fields = Value::Object(snapshot(&cfg.data));
+    let items = presets(&cfg.path).ok()?;
+    let mut names = items
+        .iter()
+        .filter(|(_, v)| profile_history::py_equal(v, &fields));
+    let name = names.next()?.0;
+    names.next().is_none().then(|| name.clone())
+}
+
+/// Validated current-format data can be backed up byte-for-byte. Legacy
+/// records are rewritten from normalized fields to omit retired keys.
+pub(crate) fn portable_presets(raw: &[u8]) -> Result<Vec<u8>, ConfigError> {
+    let valid = decode_presets(raw)?;
+    if config::decode_config(raw, true)? == valid {
+        Ok(raw.to_vec())
+    } else {
+        pretty_json(&valid)
+    }
 }
 
 fn pretty_json(data: &Map<String, Value>) -> Result<Vec<u8>, ConfigError> {

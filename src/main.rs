@@ -13,7 +13,7 @@ use pupue::cli::{Cli, MouseBenchMode};
 use pupue::{
     codec, config, detect, diagnostics, doctor, firmware_update, hardware_lab, image_info,
     integrity, journal, mouse_bench, mouse_check, paths, power_diagnostics, profile_history,
-    profile_secrets, profiles, recovery, release, restore_point, runner,
+    profile_secrets, profiles, recovery, release, runner,
 };
 
 fn usage_error(message: &str) -> i32 {
@@ -22,6 +22,20 @@ fn usage_error(message: &str) -> i32 {
 }
 
 fn profile_path(cli: &Cli) -> PathBuf {
+    if cli.repair_profile
+        || cli.restore_profile.is_some()
+        || cli.profile_diff.is_some()
+        || cli.profile_history
+        || cli.recovery
+        || cli.restore_point.is_some()
+        || cli.list_points
+        || cli.inspect_point.is_some()
+    {
+        return cli
+            .config
+            .clone()
+            .unwrap_or_else(|| paths::app_data_dir().join(paths::CONFIG_NAME));
+    }
     cli.config
         .clone()
         .unwrap_or_else(|| paths::config_path(paths::CONFIG_NAME))
@@ -239,33 +253,43 @@ fn selftest(cfg: &config::Config, warnings: &[String], deep: bool) -> i32 {
     println!("Detector: {}", if valid_pixel { "OK" } else { "FAILED" });
 
     // Honest firmware-bundle state: never claim "OK" when the bundle is absent.
-    let mut valid_bundle = true;
-    let bundle = firmware_update::bundle_status();
-    match &bundle {
-        firmware_update::BundleStatus::Verified { .. } => match firmware_update::verify_bundle() {
-            Ok(_) => println!("Firmware bundle: OK (verified manifest and asset hashes)"),
-            Err(error) => {
-                valid_bundle = false;
-                println!("Firmware bundle: FAILED ({error})");
+    #[cfg(feature = "desktop-only")]
+    let valid_bundle = true;
+    #[cfg(feature = "desktop-only")]
+    println!("Firmware bundle: not included (desktop-only)\nFlash: disabled");
+    #[cfg(not(feature = "desktop-only"))]
+    let valid_bundle = {
+        let mut valid_bundle = true;
+        let bundle = firmware_update::bundle_status();
+        match &bundle {
+            firmware_update::BundleStatus::Verified { .. } => {
+                match firmware_update::verify_bundle() {
+                    Ok(_) => println!("Firmware bundle: OK (verified manifest and asset hashes)"),
+                    Err(error) => {
+                        valid_bundle = false;
+                        println!("Firmware bundle: FAILED ({error})");
+                    }
+                }
             }
-        },
-        firmware_update::BundleStatus::Missing { .. } => {
-            println!("Firmware bundle: {}", bundle.summary());
+            firmware_update::BundleStatus::Missing { .. } => {
+                println!("Firmware bundle: {}", bundle.summary());
+            }
+            firmware_update::BundleStatus::Invalid { .. } => {
+                valid_bundle = false;
+                println!("Firmware bundle: {}", bundle.summary());
+            }
         }
-        firmware_update::BundleStatus::Invalid { .. } => {
-            valid_bundle = false;
-            println!("Firmware bundle: {}", bundle.summary());
-        }
-    }
-    println!(
-        "Flash: {}",
-        if bundle.is_verified() {
-            "available"
-        } else {
-            "disabled (firmware bundle unavailable)"
-        }
-    );
+        println!(
+            "Flash: {}",
+            if bundle.is_verified() {
+                "available"
+            } else {
+                "disabled (firmware bundle unavailable)"
+            }
+        );
 
+        valid_bundle
+    };
     let mut valid_deep = true;
     if deep {
         let dpapi_ok = profile_secrets::protect_bytes(b"pupue-deep-selftest")
@@ -329,6 +353,26 @@ fn print_history(profile: &Path) -> i32 {
 
 fn run() -> i32 {
     let cli = Cli::parse();
+    if cli.distribution_info {
+        let desktop = cfg!(feature = "desktop-only");
+        println!(
+            "{}",
+            serde_json::json!({"version":pupue::VERSION,"desktop_only":desktop,"embedded_firmware":!desktop,"firmware_writer":!desktop})
+        );
+        return 0;
+    }
+    if let Some(paths) = &cli.restore_desktop {
+        return match pupue::silune::upgrade::restore(&paths[0], &paths[1]) {
+            Ok(()) => {
+                println!("Verified desktop settings restored to a new folder.");
+                0
+            }
+            Err(error) => {
+                eprintln!("Desktop restore failed: {error}");
+                1
+            }
+        };
+    }
 
     // Argument constraints mirror the argparse launcher.
     if cli.voltage.is_some() && !cli.hardware_lab {
@@ -341,6 +385,12 @@ fn run() -> i32 {
         || matches!(cli.mouse_bench, Some(MouseBenchMode::Board));
     if cli.dry_run && cli.requires_board() {
         return usage_error("commands that use the controller cannot be combined with --dry-run");
+    }
+    if cfg!(feature = "desktop-only")
+        && (cli.flash || cli.rollback_firmware.is_some() || cli.register_board)
+    {
+        eprintln!("Firmware operations are unavailable in the desktop-only edition.");
+        return 1;
     }
     if cli.mouse_device.is_some()
         && cli.mouse_bench != Some(MouseBenchMode::Direct)
@@ -483,7 +533,12 @@ fn run() -> i32 {
         || cli.inspect_point.is_some()
         || cli.restore_point.is_some()
     {
-        return restore_point::command(&cli, &profile);
+        #[cfg(not(feature = "desktop-only"))]
+        return pupue::restore_point::command(&cli, &profile);
+        #[cfg(feature = "desktop-only")]
+        return usage_error(
+            "Use the desktop backups in Profiles and --restore-desktop in this edition.",
+        );
     }
     if cli.recovery || cli.rollback_app.is_some() {
         return recovery::inventory(&profile, cli.rollback_app.as_deref());
@@ -632,7 +687,6 @@ fn run() -> i32 {
             }
             cfg.set("aim_enabled", Value::Bool(enabled));
             cfg.data = integrity::seal(&cfg.data);
-            cfg.seal_ok = true;
             return match cfg.save() {
                 Ok(_) => {
                     println!(
@@ -658,7 +712,7 @@ fn run() -> i32 {
             }
             cfg.data = integrity::seal(&cfg.data);
             cfg.seal_ok = true;
-            return match cfg.save() {
+            return match cfg.reseal() {
                 Ok(_) => {
                     println!("Profile sealed: {}", cfg.path.display());
                     0
@@ -715,6 +769,7 @@ fn run() -> i32 {
         preserve_settings(&cfg, existing);
     }
 
+    #[cfg(not(feature = "desktop-only"))]
     if cli.flash {
         let bundle = firmware_update::bundle_status();
         if !bundle.is_verified() {
@@ -726,9 +781,11 @@ fn run() -> i32 {
             return 1;
         }
     }
+    #[cfg(not(feature = "desktop-only"))]
     if recovery {
         return firmware_update::run_wizard(Some(&cfg), cli.rollback_firmware.as_deref());
     }
+    #[cfg(not(feature = "desktop-only"))]
     if cli.register_board {
         return firmware_update::register_board();
     }

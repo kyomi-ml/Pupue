@@ -6,7 +6,9 @@ use crate::firmware_update as fw;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+#[cfg(not(feature = "desktop-only"))]
 use std::fs;
+#[cfg(not(feature = "desktop-only"))]
 use std::path::Path;
 
 pub const FLASH_LIMIT: u32 = fw::BOOTLOADER_ADDRESS as u32; // 0x7000
@@ -29,6 +31,7 @@ pub struct BundledImage {
 }
 
 /// Hash the same padded bytes that the backup reader returns.
+#[cfg(not(feature = "desktop-only"))]
 pub fn application_sha256(hex_bytes: &[u8]) -> Result<String, fw::FirmwareUpdateError> {
     let image = fw::decode_application_hex(hex_bytes)?;
     Ok(fw::sha256_hex(&image))
@@ -59,6 +62,7 @@ fn sizes(values: &Value) -> BTreeMap<&'static str, u32> {
     out
 }
 
+#[cfg(not(feature = "desktop-only"))]
 fn metrics(path: &Path, hex_sha256: &str) -> BTreeMap<&'static str, u32> {
     // A missing or stale optional build report must never be treated as evidence.
     let Ok(meta) = fs::symlink_metadata(path) else {
@@ -97,6 +101,7 @@ fn metrics(path: &Path, hex_sha256: &str) -> BTreeMap<&'static str, u32> {
     }
 }
 
+#[cfg(not(feature = "desktop-only"))]
 fn bundled_impl(
     source: &Path,
     files: &BTreeMap<String, String>,
@@ -129,12 +134,14 @@ fn bundled_impl(
 }
 
 /// Verify all image inputs afresh. Call on the startup worker or explicit export.
+#[cfg(not(feature = "desktop-only"))]
 pub fn bundled() -> Result<BundledImage, fw::FirmwareUpdateError> {
     let (source, files, app) = fw::bundle_manifest()?;
     bundled_impl(&source, &files, &app)
 }
 
 /// Testable variant with an explicit bundle root and expected manifest SHA-256.
+#[cfg(not(feature = "desktop-only"))]
 pub fn bundled_from(
     source: &Path,
     manifest_sha256: &str,
@@ -144,6 +151,11 @@ pub fn bundled_from(
 }
 
 /// Resource sizes can disprove a match but cannot authenticate device code.
+#[cfg(feature = "desktop-only")]
+pub fn bundled() -> Result<BundledImage, &'static str> {
+    Err(fw::UNAVAILABLE)
+}
+
 pub fn resource_comparison(image: &BundledImage, observation: &Value) -> &'static str {
     let mut expected: BTreeMap<&'static str, u32> = BTreeMap::new();
     if let Some(v) = image.flash_bytes {
@@ -227,7 +239,7 @@ pub fn board_rows(
     rows
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "desktop-only")))]
 mod tests {
     use super::*;
     use sha2::{Digest, Sha256};

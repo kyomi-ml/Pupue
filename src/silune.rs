@@ -9,6 +9,7 @@ mod probe;
 mod protocol;
 mod session;
 pub mod upgrade;
+mod vault;
 use crate::{config::Config, control_center as editor};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use preferences::Preferences;
@@ -210,7 +211,7 @@ impl Backend {
                 let prefs = Preferences::load(&crate::paths::app_data_dir());
                 let first_run = self.first_run && prefs.onboarded != Some(true);
                 Ok(
-                    json!({"version":crate::VERSION,"schema":editor::editor_schema(), "values":editor::editor_values(&self.base),
+                    json!({"version":crate::VERSION,"desktopOnly":cfg!(feature="desktop-only"),"profileName":crate::profiles::matching_name(&self.base),"schema":editor::editor_schema(), "values":editor::editor_values(&self.base),
                     "state":self.state()?, "monitors":monitors,"sound":self.base.get_bool("sound_enabled").unwrap_or(true),
                     "prefs":prefs.initial(), "firstRun":first_run,
                     "autostart":crate::autostart::is_enabled(),"pictures":pictures()}),
@@ -231,9 +232,15 @@ impl Backend {
                     .map_err(|_| "Не удалось получить список мышей. Повторите проверку.")?;
                 Ok(json!({"mice":mouse_list(&mice),"monitors":monitors()}))
             }
+            "vault" => vault::execute(&self.base, data),
             "labLoad" => lab::load(&crate::paths::app_data_dir()),
             "performanceSample" => Ok(performance::observe()),
-            "labSave" => lab::save(&crate::paths::app_data_dir(), &data["reports"]),
+            "labSave" => lab::save(
+                &crate::paths::app_data_dir(),
+                &data["reports"],
+                data.get("expected"),
+            ),
+            #[cfg(not(feature = "desktop-only"))]
             "restorePoint" if data["confirmed"] == true => {
                 let id = crate::restore_point::create(&self.base.path)?;
                 Ok(json!({"id":id}))
@@ -257,7 +264,9 @@ impl Backend {
             "confirmWrite" if data["confirmed"] == true => self.command(Command::ConfirmWrite),
             "cancelWrite" => self.command(Command::CancelWrite),
             "endWizard" => self.command(Command::EndWizard),
-            "flash" if data["confirmed"] == true => self.command(Command::Flash(epoch()?)),
+            "flash" if !cfg!(feature = "desktop-only") && data["confirmed"] == true => {
+                self.command(Command::Flash(epoch()?))
+            }
             "autostart" => {
                 crate::autostart::set_enabled(enabled()?)?;
                 Ok(json!({"enabled":crate::autostart::is_enabled()}))
@@ -326,7 +335,9 @@ impl Backend {
                                 .unwrap_or_else(|e| json!({"error":e})),
                             None => json!({"status":"Профиль сохранён. Рабочий сеанс выключен."}),
                         };
-                        Ok(json!({"values":editor::editor_values(&self.base),"applied":applied}))
+                        Ok(
+                            json!({"profileName":crate::profiles::matching_name(&self.base),"values":editor::editor_values(&self.base),"applied":applied}),
+                        )
                     }
                 }
             }
@@ -336,7 +347,9 @@ impl Backend {
                     return Err("Проверка профиля не пройдена.".into());
                 }
                 self.base = cfg;
-                Ok(json!({"values":editor::editor_values(&self.base)}))
+                Ok(
+                    json!({"profileName":crate::profiles::matching_name(&self.base),"values":editor::editor_values(&self.base)}),
+                )
             }
             "profiles" | "presetSave" | "presetRename" | "presetDuplicate" | "presetDelete"
             | "presetRead" | "revisionRead" | "presetExport" | "presetImport" => {
@@ -423,6 +436,37 @@ mod tests {
         assert_eq!(json!(Preferences::load(dir)), updated);
         assert!(!dir.join("config.json").exists());
     }
+    #[test]
+    fn editor_resolves_integer_json_for_float_fields() {
+        for keep in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("config.json");
+            let mut cfg = Config::new(
+                path.clone(),
+                crate::integrity::seal(&crate::config::defaults()),
+            );
+            cfg.save().unwrap();
+            let mut original = editor::editor_values(&cfg);
+            original.insert("aim_speed".into(), json!(1));
+            let mut backend = Backend {
+                base: cfg,
+                live: None,
+                probes: Default::default(),
+                first_run: false,
+            };
+            crate::config::update_profile_field(&path, "aim_speed", json!(2.0)).unwrap();
+            backend.execute(&json!({"action":"reload"})).unwrap();
+            let mut request = json!({"action":"save","original":original,"edits":{"aim_speed":3}});
+            assert!(backend.execute(&request).unwrap()["conflicts"].is_array());
+            request["resolutions"] = json!([{"key":"aim_speed","disk":2,"use_draft":keep}]);
+            let result = backend.execute(&request).unwrap();
+            assert_eq!(
+                result["values"]["aim_speed"].as_f64(),
+                Some(if keep { 3.0 } else { 2.0 })
+            );
+        }
+    }
+
     #[test]
     fn dropped_reload_cannot_overwrite_an_unseen_monitor_change() {
         let tmp = tempfile::tempdir().unwrap();

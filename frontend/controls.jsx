@@ -12,6 +12,7 @@ import {
   Eye,
   Crosshair,
   Zap,
+  FlaskConical,
   ChevronRight,
 } from "lucide-react";
 import { GlassTabs } from "./glass/glass-tabs";
@@ -95,9 +96,8 @@ const actions = () => [
   [tr("Компенсация отдачи"), Crosshair],
 ];
 function deviceTitle(ui) {
-  if (window.preview) return "Finalmouse ULX";
   const single = ui.devices.mice?.length === 1 ? ui.devices.mice[0].name : "";
-  if (!ui.s.standalone || ui.s.lastProbe?.mouse)
+  if (ui.device.kind === "verified" && ui.s.lastProbe.mouse === true)
     return tr("Мышь через плату");
   return single || tr("Устройства ввода");
 }
@@ -106,33 +106,44 @@ export function Overview({ ui }) {
   const { s, base, pics, go, command, quick, animate, busy } = ui;
   const state = ui.device;
   const title = deviceTitle(ui);
+  const offline = s.standalone || !s.connected;
+  const display = ui.data.monitors.find((m) => m.index === base.monitor);
+  const pending = selectedChanges(ui.f, base).length;
+  const profile = ui.data.profileName || tr("Активный профиль");
+  const time = (ms) => new Date(ms).toLocaleTimeString(ui.lang);
   return (
     <div className="overview">
       <div className="hero">
         <Wave animate={animate && !ui.prefs.pauseWave} />
-        <img src={pics.mouse} alt="Finalmouse ULX" draggable="false" />
+        <img src={pics.mouse} alt="" draggable="false" />
         <div className="device">
           <h1 title={title}>{title}</h1>
-          <p>
-            {s.connected || state.kind === "verified"
-              ? "Arduino Leonardo"
-              : tr("Автономный редактор")}
+          <p className="activeProfile">
+            <button title={profile} onClick={() => go(4)}>{profile}</button>
+            <span>{tr("Изменения")} · {pending}</span>
           </p>
           <div className="status">
-            <DeviceStatus state={state} />
-            {["offline", "stale"].includes(state.kind) && (
-              <button onClick={() => command("reconnect")}>
-                {tr("Повторить")}
-              </button>
-            )}
+            <button title={tr("Диагностика")} onClick={ui.diagnostics}>
+              <DeviceStatus state={state} />
+              <ChevronRight size={20} />
+            </button>
           </div>
+          <small className="lastRead">
+            {tr("Последнее чтение")} · {ui.lastRead ? time(ui.lastRead) : "—"}
+            {s.lastProbe && !s.lastProbe.ok && " · " + tr("Проверка") + " " + time(s.lastProbe.atMs)}
+          </small>
+          {offline && (
+            <Action primary onClick={ui.quickTest}>
+              <FlaskConical size={22} /> {tr("Проверить мышь за 15 с")}
+            </Action>
+          )}
         </div>
       </div>
       <Card title={tr("Управление")} className="management">
         {actions().map(([label, Icon], i) => (
           <Row key={label} title={label} icon={Icon} onOpen={() => go(i + 1)}>
             {i !== 0 && s.blocked && <small>{tr("Выключено F2")}</small>}
-            <Switch
+            {i === 0 && offline ? <ChevronRight aria-hidden /> : <Switch
               name={label}
               disabled={busy || (i === 0 && (s.standalone || !s.connected))}
               value={[s.trigger, base.aim_enabled, base.aim_recoil_enabled][i]}
@@ -141,17 +152,26 @@ export function Overview({ ui }) {
                   ? command("trigger", v)
                   : quick(i === 1 ? "aim_enabled" : "aim_recoil_enabled", v)
               }
-            />
+            />}
           </Row>
         ))}
       </Card>
       <Card title={tr("Устройство")} className="hardware">
-        <Row title={tr("Прошивка")}>
-          {state.firmware ? "v" + state.firmware : "—"}
-        </Row>
-        <Row title={tr("Протокол")}>
-          {state.protocol ? "RawHID v" + state.protocol : "—"}
-        </Row>
+        {offline && !state.firmware ? (
+          <>
+            <Row title={tr("Монитор")}>
+              {display ? displayLabel(display) : tr("Недоступен · ") + base.monitor}
+            </Row>
+            <Row title={tr("Разрешение")}>
+              {display ? display.width + " × " + display.height + " px" : "—"}
+            </Row>
+          </>
+        ) : (
+          <>
+            <Row title={tr("Прошивка")}>{state.firmware ? "v" + state.firmware : "—"}</Row>
+            <Row title={tr("Протокол")}>{state.protocol ? "RawHID v" + state.protocol : "—"}</Row>
+          </>
+        )}
         <Row title={tr("Зона захвата")}>
           {base.zone_width} × {base.zone_height} px
         </Row>
@@ -184,6 +204,7 @@ export function DraftActions({ ui }) {
         <button
           className="dirty"
           title={tr("Проверка изменений")}
+          disabled={busy}
           onClick={ui.reviewDraft}
         >
           <span>{changes.length}</span>
@@ -345,7 +366,7 @@ function Capture({ ui }) {
       <h2>{tr("Область захвата")}</h2>
       <div className="card glass zone">
         <div className="display">
-          <img src={pics.monitor} draggable="false" alt="ZOWIE XL2586X" />
+          <img src={pics.monitor} draggable="false" alt="" />
           <button
             ref={box}
             className="target"

@@ -19,7 +19,16 @@ pub mod detect;
 pub mod diagnostics;
 mod distribution;
 pub mod doctor;
+#[cfg(not(feature = "desktop-only"))]
 pub mod embedded;
+#[cfg(feature = "desktop-only")]
+pub mod embedded {
+    pub const DEFAULT_CONFIG: &[u8] = include_bytes!("../assets/default-config.json");
+}
+#[cfg(not(feature = "desktop-only"))]
+pub mod firmware_update;
+#[cfg(feature = "desktop-only")]
+#[path = "desktop_distribution.rs"]
 pub mod firmware_update;
 pub mod gate_settings;
 pub mod hardware_lab;
@@ -44,6 +53,7 @@ pub mod profiles;
 pub mod profiles_transfer;
 pub mod recovery;
 pub mod release;
+#[cfg(not(feature = "desktop-only"))]
 pub mod restore_point;
 pub mod runner;
 pub mod safeio;

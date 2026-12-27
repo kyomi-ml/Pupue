@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Card, Row, Action } from "./controls";
 import { tr } from "./locale.mjs";
 import { LONG_MS, measure } from "./performance-core.mjs";
@@ -7,8 +7,18 @@ import { LONG_MS, measure } from "./performance-core.mjs";
 // itself be measured. Hiding or closing the window still cancels it.
 export function useMeasurement(call) {
   const active = useRef(null);
+  const opening = useRef([]);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState(undefined);
+  useLayoutEffect(() => {
+    let id;
+    function frame() {
+      opening.current.push(performance.now());
+      if (opening.current.length < 2) id = requestAnimationFrame(frame);
+    }
+    id = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(id);
+  }, []);
 
   useEffect(() => {
     function stop() {
@@ -45,7 +55,7 @@ export function useMeasurement(call) {
     });
     if (active.current !== controller) return;
     active.current = null;
-    setResult(output);
+    setResult(output && { ...output, opening: opening.current.slice() });
     setRunning(false);
   }
   return { running, run, result };
@@ -57,10 +67,10 @@ export function Performance({ ui }) {
   const number = (n) => n.toLocaleString(ui.lang, { maximumFractionDigits: 2 });
   const time = (n) => number(n) + " " + t.ms;
   const memory = (n) => number(n) + " MiB";
-  const { frames, host } = result || {};
+  const { frames, host, input, opening } = result || {};
   return (
     <Card title={t.title} className="performance">
-      <Row title={running ? t.running : "WebView2 · 3 " + tr("с")}>
+      <Row title={running ? t.running : (window.preview ? "Preview" : "WebView2") + " · 3 " + tr("с")}>
         <Action onClick={run} disabled={!running && ui.busy}>
           {running ? tr("Отмена") : t.start}
         </Action>
@@ -74,6 +84,12 @@ export function Performance({ ui }) {
         {result === null && <p>{t.stopped}</p>}
         {frames && (
           <>
+            <Row title={tr("Открытие → rAF 1 / 2")}>
+              {opening.length === 2 ? opening.map(time).join(" / ") : "—"}
+            </Row>
+            <Row title={tr("Ввод → rAF") + " · " + (input?.count ?? 0)}>
+              {input ? "P95 " + time(input.p95) + " · Max " + time(input.max) : "—"}
+            </Row>
             <Row title={t.intervals}>
               P50 {time(frames.p50)} · P95 {time(frames.p95)} · Max {time(frames.max)}
             </Row>

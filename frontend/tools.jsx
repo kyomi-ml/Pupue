@@ -1,12 +1,14 @@
 import { Library, Changes } from "./library";
-import { updateLibrary } from "./draft.mjs";
+import { updateLibrary, recordUse } from "./draft.mjs";
+import { Vault } from "./vault";
+import { issueLabels, reportRows, sessionPage } from "./diagnostics.mjs";
 import { Performance } from "./performance";
 import { Distribution } from "./distribution";
 import { StudioPreferences } from "./studio";
 import { tr } from "./locale.mjs";
 import React, { useEffect, useState } from "react";
 import { Action, Card, Row, Switch, Select, DeviceStatus } from "./controls";
-import { call, text, route } from "./bridge";
+import { call, text } from "./bridge";
 import {
   ChevronRight,
   RefreshCw,
@@ -24,22 +26,64 @@ const confirmButtons = () => [
   [tr("Отменить"), false],
   [tr("Продолжить"), true],
 ];
+function ComparePair({ ui, entries, revision = false, display }) {
+  const [pair, setPair] = useState([]);
+  const left = entries.find(([id]) => id === pair[0]) ?? entries[0];
+  const other = entries.filter(([id]) => id !== left[0]);
+  const right = other.find(([id]) => id === pair[1]) ?? other[0];
+  const label = revision ? tr("История профиля") : tr("Наборы настроек");
+  function compare() {
+    ui.perform(async () => {
+      const [a, b] = await Promise.all([left, right].map(([value]) => revision
+        ? call("revisionRead", { id: value })
+        : call("presetRead", { name: value })));
+      display({
+        pair: [left[1], right[1]], revision,
+        compareTo: a.edits,
+        edits: b.edits,
+        skipped: [...new Set([...(a.skipped ?? []), ...(b.skipped ?? [])])],
+      });
+    });
+  }
+  const prefix = revision ? "revision" : "compare";
+  return (
+    <div className={"presetCompare" + (revision ? " revisionCompare" : "")}>
+      <Select
+        id={prefix + "-left"}
+        name={label + " A"}
+        options={entries}
+        value={left[0]}
+        change={(id) => setPair([id, id === right[0] ? left[0] : right[0]])}
+      />
+      <span aria-hidden>→</span>
+      <Select
+        id={prefix + "-right"}
+        name={label + " B"}
+        options={other}
+        value={right[0]}
+        change={(id) => setPair([left[0], id])}
+      />
+      <Action disabled={ui.busy} onClick={compare}>{tr("Сравнить")}</Action>
+    </div>
+  );
+}
 function Profiles({ ui }) {
   const [db, set] = useState({ presets: [], revisions: [] }),
     [name, type] = useState(""),
     [labels, label] = useState([]),
     [preview, display] = useState(null),
-    [pair, setPair] = useState([]),
+    [loadIndex, reload] = useState(0),
     [content, write] = useState("");
   async function writeLabels(record) {
     await call("workspaceSave", { key: "library", record });
     label(record);
   }
-  function run(action, args = {}, importName) {
+  function run(action, args = {}, importName, onError) {
     return ui.perform(async () => {
       const r = await call(action, args);
       if (r.presets) {
         set(r);
+        ui.setProfileName(r.profileName);
         const next = updateLibrary(labels, r.presets, action, args);
         if (JSON.stringify(next) !== JSON.stringify(labels))
           await writeLabels(next);
@@ -50,11 +94,19 @@ function Profiles({ ui }) {
       if (r.edits)
         display({
           ...r,
+          source: action === "presetRead" ? args.name : undefined,
           importArgs: importName && { content: args.content, name: importName },
         });
       if (r.content) write(r.content);
-    });
+    }, onError);
   }
+  const reloadProfiles = () => reload((n) => n + 1);
+  useEffect(() => {
+    if (ui.preset && !ui.busy) {
+      run("presetRead", { name: ui.preset });
+      ui.consumePreset();
+    }
+  }, [ui.preset, ui.busy]);
   useEffect(() => {
     let active = true;
     Promise.all([
@@ -67,6 +119,7 @@ function Profiles({ ui }) {
       .then(([db, lib]) => {
         if (active) {
           set(db);
+          if (Object.hasOwn(db, "profileName")) ui.setProfileName(db.profileName);
           label(updateLibrary(lib ?? [], db.presets));
         }
       })
@@ -74,7 +127,7 @@ function Profiles({ ui }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadIndex]);
   async function remove(n) {
     if (
       await ui.confirm({
@@ -89,27 +142,11 @@ function Profiles({ ui }) {
       run("presetDelete", { name: n });
   }
   function merge(edits) {
-    ui.patch(edits);
+    const source = !preview.revision && (preview.source || preview.pair?.[1]);
+    if (source)
+      writeLabels(recordUse(labels, source)).catch(ui.error);
     display(null);
-    ui.notify(tr("Изменения перенесены в черновик. Проверьте и примените их."));
-    const [page, tab] = route(Object.keys(edits)[0]);
-    ui.go(page, tab);
-  }
-  const left = db.presets.includes(pair[0]) ? pair[0] : db.presets[0];
-  const other = db.presets.filter((n) => n !== left);
-  const right = other.includes(pair[1]) ? pair[1] : other[0];
-  function comparePresets() {
-    ui.perform(async () => {
-      const [a, b] = await Promise.all(
-        [left, right].map((name) => call("presetRead", { name })),
-      );
-      display({
-        pair: [left, right],
-        compareTo: a.edits,
-        edits: b.edits,
-        skipped: [...new Set([...a.skipped, ...b.skipped])],
-      });
-    });
+    ui.applyDraft(edits);
   }
   return (
     <>
@@ -149,30 +186,14 @@ function Profiles({ ui }) {
           ui={ui}
           preview={preview}
           merge={merge}
-          savePreset={() => run("presetImport", preview.importArgs)}
+          savePreset={(name, onError) =>
+            run("presetImport", { ...preview.importArgs, name }, undefined, onError)}
           close={() => display(null)}
         />
       )}
       {db.presets.length > 1 && (
         <Card title={tr("Сравнение наборов")}>
-          <div className="presetCompare">
-            <Select
-              id="compare-left"
-              name={tr("Наборы настроек") + " A"}
-              options={db.presets.map((n) => [n, n])}
-              value={left}
-              change={(n) => setPair([n, n === right ? left : right])}
-            />
-            <span aria-hidden>→</span>
-            <Select
-              id="compare-right"
-              name={tr("Наборы настроек") + " B"}
-              options={other.map((n) => [n, n])}
-              value={right}
-              change={(n) => setPair([left, n])}
-            />
-            <Action disabled={ui.busy} onClick={comparePresets}>{tr("Сравнить")}</Action>
-          </div>
+          <ComparePair ui={ui} entries={db.presets.map((n) => [n, n])} display={display} />
         </Card>
       )}
       <Card title={tr("Импорт и экспорт")}>
@@ -201,10 +222,13 @@ function Profiles({ ui }) {
           </Action>
         </div>
       </Card>
+      {!window.preview && <Vault ui={ui} onRestored={reloadProfiles} />}
       <Card title={tr("История профиля")}>
         <p className="hint">
           {tr("Здесь можно сравнить и перенести в черновик только поля редактора.")}
         </p>
+        {db.revisions.length > 1 && <ComparePair ui={ui} revision display={display}
+          entries={db.revisions.map(({ id, stamp }, i) => [id, (i + 1) + " · " + date(stamp)])} />}
         {!db.revisions.length ? (
           <p>
             {tr("После первого изменения здесь появится предыдущая версия.")}
@@ -278,6 +302,13 @@ function Diagnostics({ ui }) {
     refresh().catch(ui.error);
   }, []);
   const perform = ui.perform;
+  const page = sessionPage(db);
+  function changePage(offset) {
+    return perform(async () => {
+      list(await call("sessions", { offset }));
+      document.getElementById("history")?.scrollIntoView();
+    });
+  }
   async function select(id) {
     const next = picked.includes(id)
       ? picked.filter((x) => x !== id)
@@ -302,6 +333,7 @@ function Diagnostics({ ui }) {
       <Card title={tr("Проверка состояния")} className="diagnosis">
         <Row title={<DeviceStatus state={ui.device} />}>
           <Action
+            id="check-connection"
             disabled={ui.busy || loading}
             onClick={() =>
               perform(async () => {
@@ -313,6 +345,7 @@ function Diagnostics({ ui }) {
             <RefreshCw size={20} /> {loading ? tr("Проверка…") : tr("Проверить")}
           </Action>
         </Row>
+        {ui.s.standalone && <p className="hint">{tr("Автономный редактор без платы")}</p>}
         {failure && (
           <div className="diagnosisFailure" role="alert">
             {tr("Часть данных не обновилась.")}
@@ -333,29 +366,50 @@ function Diagnostics({ ui }) {
                 }) + tr(" с")}</dd>
           </div>
           <div>
-            <dt>{tr("Сеансы")}</dt>
-            <dd>{db?.sessions.length ?? "—"}</dd>
+            <dt>{tr("Сеансы на странице")}</dt>
+            <dd>{db ? page.loaded : "—"}</dd>
+            {db && <small>{tr("Всего файлов")} · {page.total} · {tr("Пропущено")} · {page.skipped}</small>}
           </div>
         </dl>
-        {info?.issues?.map((x) => (
-          <Row key={x.code} title={tr(x.title || x.code)}>
-            <Action disabled={ui.busy || loading} onClick={() => issue(x.action)}>
-              {tr(x.action_label || "Повторить")}
-            </Action>
-          </Row>
-        ))}
+        {info?.issues?.map((x) => {
+          const labels = issueLabels(x);
+          return (
+            <Row key={x.code} title={labels.title}>
+              <Action disabled={ui.busy || loading} onClick={() => issue(x.action)}>
+                {labels.action}
+              </Action>
+            </Row>
+          );
+        })}
         {info && (
           <details>
             <summary>{tr("Отчёт")}</summary>
-            <pre>{JSON.stringify(info.rows, null, 2)}</pre>
+            <dl className="doctorReport">
+              {reportRows(info.rows).map(({ heading, detail }, i) => (
+                <div key={i}>
+                  <dt>{heading}</dt>
+                  <dd>{detail}</dd>
+                </div>
+              ))}
+            </dl>
           </details>
         )}
       </Card>
       <Performance ui={ui} />
       <div id="history" />
       <Card title={tr("Сеансы")}>
-        {db?.sessions.length === 0 && (
+        {db && !page.total && (
           <p>{tr("Здесь появятся данные после завершения сеанса.")}</p>
+        )}
+        {db && page.total > 0 && (
+          <Row title={<span role="status">{page.start + 1}–{page.end} / {page.total} · {tr("Пропущено")} · {page.skipped}</span>}>
+            <Action disabled={loading || ui.busy || page.previous == null} onClick={() => changePage(page.previous)}>
+              {tr("Назад")}
+            </Action>
+            <Action disabled={loading || ui.busy || page.next == null} onClick={() => changePage(page.next)}>
+              {tr("Вперёд")}
+            </Action>
+          </Row>
         )}
         {!db && <p>{loading ? tr("Проверка…") : tr("Нет данных")}</p>}
         {db?.sessions.map((x) => (
@@ -369,7 +423,7 @@ function Diagnostics({ ui }) {
                 onClick={() =>
                   perform(async () =>
                     list(
-                      await call("sessionPin", { id: x.id, pinned: !x.pinned }),
+                      await call("sessionPin", { id: x.id, pinned: !x.pinned, offset: page.start }),
                     ),
                   )
                 }
@@ -551,6 +605,7 @@ function Settings({ ui }) {
         {Object.entries({
           still: tr("Уменьшить движение"),
           opaque: tr("Уменьшить прозрачность"),
+          highContrast: tr("Высокая контрастность"),
           pauseWave: tr("Остановить фоновую волну"),
         }).map(([k, label]) => (
           <Row key={k} title={label}>
@@ -561,6 +616,7 @@ function Settings({ ui }) {
             />
           </Row>
         ))}
+        <Transparency ui={ui} />
         <Row title={tr("Масштаб интерфейса")}>
           <Select
             id="ui-scale"
@@ -605,7 +661,7 @@ function Settings({ ui }) {
             {tr("Проверить")}
           </Action>
         </Row>
-        <Row title={tr("Точка восстановления")}>
+        {!ui.data.desktopOnly && <Row title={tr("Точка восстановления")}>
           <Action
             disabled={ui.busy || ui.dirty}
             onClick={() =>
@@ -627,7 +683,7 @@ function Settings({ ui }) {
           >
             {tr("Создать")}
           </Action>
-        </Row>
+        </Row>}
       </Card>
       <Card title={tr("Клавиатура")}>
         <Row title={tr("Поиск")}>Ctrl + K</Row>
@@ -636,6 +692,29 @@ function Settings({ ui }) {
         <Row title={tr("Выйти из полноэкранного режима")}>Esc</Row>
       </Card>
     </>
+  );
+}
+function Transparency({ ui }) {
+  const value = ui.prefs.transparency ?? 100;
+  const [preview, set] = useState(value);
+  useEffect(() => set(value), [value]);
+  function commit() {
+    if (preview !== value) ui.preference("transparency", preview);
+  }
+  const label = tr("Прозрачность");
+  return (
+    <Row title={label}>
+      <input type="range" min="0" max="100" step="5" aria-label={label}
+        disabled={ui.prefs.opaque || ui.prefs.highContrast}
+        value={preview}
+        onChange={(e) => {
+          set(e.target.valueAsNumber);
+          e.target.closest(".shell").style.setProperty("--transparency", e.target.valueAsNumber / 100);
+        }}
+        onPointerUp={commit} onPointerCancel={commit} onBlur={commit} onKeyUp={commit}
+      />
+      <span>{ui.prefs.opaque || ui.prefs.highContrast ? 0 : preview}%</span>
+    </Row>
   );
 }
 export function Tools({ ui }) {

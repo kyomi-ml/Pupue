@@ -69,6 +69,12 @@ pub(super) struct Preferences {
     ui_sounds: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sound_volume: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    high_contrast: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transparency: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recent_commands: Option<Vec<String>>,
 }
 
 fn default_scale() -> u8 {
@@ -91,7 +97,15 @@ impl Preferences {
     }
 
     pub(super) fn valid(&self) -> bool {
-        matches!(self.scale, 90 | 100 | 110) && self.sound_volume.is_none_or(|v| v <= 100)
+        matches!(self.scale, 90 | 100 | 110)
+            && self.sound_volume.is_none_or(|v| v <= 100)
+            && self.transparency.is_none_or(|v| v <= 100)
+            && self.recent_commands.as_ref().is_none_or(|list| {
+                list.len() <= 8
+                    && list
+                        .iter()
+                        .all(|key| key.chars().count() <= 64 && !key.chars().any(char::is_control))
+            })
     }
 
     fn read(path: &Path) -> Option<Self> {
@@ -111,6 +125,9 @@ impl Preferences {
             mouse_theme: None,
             ui_sounds: None,
             sound_volume: None,
+            high_contrast: None,
+            transparency: None,
+            recent_commands: None,
         })
     }
 
