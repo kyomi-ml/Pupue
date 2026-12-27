@@ -6,28 +6,55 @@ $LegacyExeFiles = @('pupue.exe', 'pupue.exe.sha256')
 $PupueMetadata = @('pupue.release.json', 'pupue.sbom.json')
 $PupueBinaries = $SiluneExeFiles + $PupueMetadata
 $PupueScripts = @('install_files.ps1', 'uninstall.ps1', 'uninstall.cmd')
+$SiluneInstallerFiles = @('install.ps1', 'install.cmd') + $PupueScripts
 $PupueDocs = @(
     'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md',
     'README.md', 'README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'PRIVACY.md', 'SUPPORT.md',
     'CONTRIBUTING.md', 'PERFORMANCE.md', 'THIRD_PARTY_NOTICES.md',
     'assets\branding\silune.svg', 'frontend\LICENSES.txt',
+    'assets\app.png', 'assets\app.ico', 'assets\branding\banner.png',
+    'assets\screenshots\board-status.png', 'assets\screenshots\capture.png', 'assets\screenshots\overview.png',
     'assets\firmware_update\LICENSE.avrdude.txt', 'assets\firmware_update\THIRD-PARTY-NOTICES.txt',
     'media\silune-6.gif', 'media\silune-6.mp4', 'media\overview-6.png', 'media\lab-6.png',
     'media\capture-6.png', 'media\settings-6.png',
+    'media\overview-7.png', 'media\lab-7.png', 'media\profiles-7.png', 'media\settings-7.png',
     'docs\CLI.en.md', 'docs\CLI.ru.md', 'docs\DESKTOP.md', 'docs\DEVICES.md',
-    'docs\GUIDE.ru.md', 'docs\LAB.md', 'docs\SILUNE-6.md', 'docs\ULX.md', 'docs\ZOWIE.md',
+    'docs\GUIDE.ru.md', 'docs\LAB.md', 'docs\SILUNE-6.md', 'docs\SILUNE-7.md', 'docs\ULX.md', 'docs\ZOWIE.md',
     'docs\engineering\ARCHITECTURE.md', 'docs\engineering\QA-5.0.0.md', 'docs\engineering\STATUS.md'
 )
 $PupuePayload = $PupueBinaries + $PupueDocs + $PupueScripts
-$SiluneDocFolders = @('assets', 'assets\branding', 'assets\firmware_update', 'docs', 'docs\engineering', 'frontend', 'media')
+$SiluneDocFolders = @('assets', 'assets\branding', 'assets\firmware_update', 'assets\screenshots', 'docs', 'docs\engineering', 'frontend', 'media')
+
+function Get-SiluneMsiLocations {
+    # 6.0.0 predates MsiInstallFolder. Enumerate the same family as MajorUpgrade
+    # without invoking Win32_Product (which can trigger installer repairs).
+    $installer = New-Object -ComObject WindowsInstaller.Installer -ErrorAction Stop
+    try {
+        foreach ($code in $installer.RelatedProducts('{B97E52BE-1CD1-4628-B15D-E2CC99918075}')) {
+            if ($installer.ProductState($code) -ne 5) { continue } # advertised only
+            $location = $installer.ProductInfo($code, 'InstallLocation')
+            if ([string]::IsNullOrWhiteSpace($location)) {
+                throw 'Cannot determine the Silune MSI folder. Extract the ZIP separately and run Silune.exe directly.'
+            }
+            $location
+        }
+    } finally {
+        if ([Runtime.InteropServices.Marshal]::IsComObject($installer)) {
+            [void][Runtime.InteropServices.Marshal]::ReleaseComObject($installer)
+        }
+    }
+}
 
 function Assert-SiluneZipOwner {
     param([string]$Directory, [switch]$Register)
     # The MSI marker is managed by Windows Installer, independently of whether
     # the app executable or a stale ZIP inventory happens to exist on disk.
     $folder = Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Kyomi-ml\Silune' -Name MsiInstallFolder -ErrorAction SilentlyContinue
-    if ($folder -and ($Register -or $folder.TrimEnd('\') -ieq $Directory.TrimEnd('\'))) {
-        throw 'A Silune MSI installation owns this location or registration. Uninstall it first or extract the ZIP in a separate folder and run Silune.exe there.'
+    $locations = if ($folder) { $folder } else { Get-SiluneMsiLocations }
+    foreach ($location in $locations) {
+        if ($Register -or $location.TrimEnd('\') -ieq $Directory.TrimEnd('\')) {
+            throw 'A Silune MSI installation owns this location or registration. Uninstall it first or extract the ZIP in a separate folder and run Silune.exe there.'
+        }
     }
 }
 

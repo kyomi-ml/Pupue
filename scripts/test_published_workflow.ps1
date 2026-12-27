@@ -35,10 +35,10 @@ if ($archive.Tag -cne 'v5.0.0' -or $archive.Exe -cne 'pupue.exe' -or $archive.At
 }
 Write-Host 'PASS publish triggers, version selection, reviewed SHA-256 inputs and explicit archive'
 
-. "$PSScriptRoot/release_checks.ps1"
+. "$PSScriptRoot/publish_release.ps1"
 $publish = Get-Content -LiteralPath (Join-Path $root '.github/workflows/release.yml') -Raw
 if ($publish -notmatch '(?ms)^  verify-public-downloads:\s+needs: release\s+permissions:\s+contents: read\s+attestations: read\s+uses: \./\.github/workflows/verify-published\.yml' -or
-    $publish -notmatch '(?s)Assert-SiluneDistributionReview.+Validate release tag, version and secrets.+Assert-SiluneSigningPolicy.+Get-SiluneReleaseHashes.+Publish GitHub Release') {
+    $publish -notmatch '(?s)Assert-SiluneChannelReview.+Assert-SiluneReleaseNotes.+Validate release tag, version and secrets.+check_distribution.mjs.+Assert-SiluneSigningPolicy.+Get-SiluneReleaseHashes.+Publish-SiluneDraft.+verify-public-downloads:.+Complete-SilunePublication') {
     throw 'Check distribution and signatures before upload, then verify the public release on a read-only runner.'
 }
 $qa = Get-Content -LiteralPath (Join-Path $root '.github/workflows/clean-qa.yml') -Raw
@@ -52,6 +52,10 @@ Assert-Rejected { Assert-SiluneDistributionReview @('Review status: approved', '
 Assert-Rejected { Assert-SiluneDistributionReview @('Review status: approved later') }
 Assert-SiluneSigningPolicy '1' 'Valid' 'Valid' $true
 Assert-SiluneSigningPolicy '0' 'NotSigned' 'NotSigned' $false
+$signed = @{ TimeStamperCertificate = @{'id'=1}; SignerCertificate = @{ Thumbprint = 'matching' } }
+Assert-SilunePublisher $signed $signed
+Assert-Rejected { Assert-SilunePublisher $signed (@{ TimeStamperCertificate = $null; SignerCertificate = $signed.SignerCertificate }) }
+Assert-Rejected { Assert-SilunePublisher $signed (@{ TimeStamperCertificate = @{'id'=1}; SignerCertificate = @{Thumbprint='other'} }) }
 Assert-Rejected { Assert-SiluneSigningPolicy '0' 'NotSigned' 'NotSigned' $true }
 Assert-Rejected { Assert-SiluneSigningPolicy '1' 'NotSigned' 'Valid' $false }
 Assert-Rejected { Assert-SiluneSigningPolicy '1' 'Valid' 'HashMismatch' $true }
@@ -67,3 +71,117 @@ Assert-Rejected { Assert-SiluneReleaseHashes '6.2.0' $files }
 $files.Remove('pupue.release.json')
 Assert-Rejected { Assert-SiluneReleaseHashes '6.2.0' $files }
 Write-Host 'PASS distribution review, independent QA, signing channels, published asset set and workflow order'
+
+# The publishing path runs against isolated files and a simulated GitHub API.
+& {
+    Set-StrictMode -Version Latest
+    $version = '7.0.0'
+    $tag = "v$version"
+    $base = "https://github.com/kyomi-ml/Silune/releases/download/$tag"
+    $notes = "## Silune $version · Windows x64`n"
+    $notes += "[MSI]($base/Silune-$version-windows-x64.msi) [ZIP]($base/Silune-$version-windows-x64.zip) [EXE]($base/Silune.exe)"
+    Assert-SiluneReleaseNotes $version $notes
+    foreach ($flag in 'RC2','Кандидат','candidate','QA','beta',"$base/Silune-6.0.0-windows-x64.msi",
+        'https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0','https://github.com/kyomi-ml/Silune/releases/latest') {
+        Assert-Rejected { Assert-SiluneReleaseNotes $version "$notes $flag" }
+    }
+    Assert-Rejected { Assert-SiluneReleaseNotes $version ($notes.Replace('Silune.exe', 'other.exe')) }
+    Assert-Rejected { Assert-SiluneReleaseNotes $version ($notes.Replace('## Silune 7', '## Silune 6')) }
+    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+    $work = Join-Path $temp ('silune-publish-test-' + [guid]::NewGuid().ToString('N'))
+    $output = $env:GITHUB_OUTPUT
+    $runner = $env:RUNNER_TEMP
+    [void][IO.Directory]::CreateDirectory($work)
+    Push-Location -LiteralPath $work
+    try {
+        $env:RUNNER_TEMP = $work
+        $env:GITHUB_OUTPUT = Join-Path $work 'outputs'
+        foreach ($dir in 'dist','media','packaging','docs/engineering') { [void][IO.Directory]::CreateDirectory((Join-Path $work $dir)) }
+        Set-Content packaging/distribution.txt 'desktop-only'
+        Set-Content docs/engineering/DISTRIBUTION-REVIEW.md 'Review status: pending'
+        Assert-Rejected { Assert-SiluneChannelReview $work }
+        Set-Content docs/engineering/DESKTOP-DISTRIBUTION-REVIEW.md 'Review status: approved'
+        if ((Assert-SiluneChannelReview $work) -cne 'desktop-only') { throw 'Incorrect distribution review selected.' }
+        Set-Content packaging/distribution.txt 'bundled'
+        Assert-Rejected { Assert-SiluneChannelReview $work }
+        Set-Content packaging/distribution.txt 'unknown'
+        Assert-Rejected { Assert-SiluneChannelReview $work }
+        Set-Content RELEASE_NOTES.md $notes
+        foreach ($name in Get-SiluneReleaseNames $version) {
+            $folder = if ($name -eq 'silune-6.mp4') { 'media' } else { 'dist' }
+            Set-Content -LiteralPath (Join-Path $folder $name) -Value $name
+        }
+        $fixture = Get-SiluneReleaseHashes $version
+        $state = @{ latest = 11; calls = 0; checked = 0; uploaded = @{}; corrupt = $true; forceFail = $false; eof = $true }
+        $old = @{ id = 11; tag_name = 'v6.0.0' }
+        function Invoke-SiluneReleaseApi {
+            param($Selector, $Body)
+            if (!$Selector) {
+                if (!$Body.draft -or $Body.make_latest -cne 'false') { throw 'Expected a private draft.' }
+                $state.calls++
+                $state.checked = 0
+                $state.uploaded = @{}
+                $state.release = $Body + @{ id = (11 + $state.calls); assets = @() }
+                return $state.release
+            }
+            if ($Selector -eq 'latest') { $Selector = $state.latest }
+            if ($Body -and $Body.ContainsKey('draft')) {
+                if ($state.checked -ne 9 -or $Body.draft -or $Body.make_latest -cne 'false') {
+                    throw 'Attempted to publish before all draft assertions.'
+                }
+                $state.release.draft = $false
+            } elseif ($Body -and $Body.make_latest -ceq 'true') {
+                $state.latest = $Selector
+                if ($state.forceFail -and $Selector -ne $old.id) { throw 'Simulated failure after PATCH.' }
+            }
+            if ($Selector -eq $old.id) { return $old }
+            if ($Selector -ne $state.release.id) { throw 'Unknown test release.' }
+            return $state.release
+        }
+        function Invoke-RestMethod {
+            param($Uri, $Method, $Headers, $ContentType, $InFile, $TimeoutSec)
+            if ($Method -ne 'Post' -or !$state.release.draft) { throw 'Invalid draft upload.' }
+            $id = $state.uploaded.Count + 1
+            $name = [IO.Path]::GetFileName($InFile)
+            $state.uploaded[$id] = $InFile
+            $state.release.assets += @{ name=$name; id=$id; state='uploaded'; digest="sha256:$($fixture[$name])" }
+        }
+        function Invoke-WebRequest {
+            param($Uri, $Headers, $OutFile, $TimeoutSec, $ErrorAction)
+            if ($state.eof) { $state.eof = $false; throw 'Simulated TLS EOF' }
+            $id = [int]$Uri.Split('/')[-1]
+            if ($state.corrupt) { Set-Content -LiteralPath $OutFile -Value 'bad' }
+            else { Copy-Item -LiteralPath $state.uploaded[$id] -Destination $OutFile }
+        }
+        function Assert-SiluneAttestation([string]$Path) { $state.checked++ }
+        function gh { $global:LASTEXITCODE = 0; return ('a' * 40) }
+        Assert-Rejected { Publish-SiluneDraft $tag $fixture ('a' * 40) 6>$null }
+        if ($state.eof -or !$state.release.draft -or $state.latest -ne 11) { throw 'A damaged draft became public.' }
+        $state.corrupt = $false
+        Publish-SiluneDraft $tag $fixture ('a' * 40) 6>$null
+        if ($state.release.draft -or $state.latest -ne 11 -or $state.checked -ne 9) { throw 'Public checks were bypassed.' }
+        $id = $state.release.id
+        $commit = 'a' * 40
+        Assert-Rejected { Complete-SilunePublication $id 11 $tag $fixture $true ('b' * 40) }
+        Complete-SilunePublication $id 11 $tag $fixture $false $commit
+        if ($state.latest -ne 11) { throw 'Unverified public downloads became latest.' }
+        $state.forceFail = $true
+        Assert-Rejected { Complete-SilunePublication $id 11 $tag $fixture $true $commit 6>$null }
+        if ($state.latest -ne 11) { throw 'Failed promotion did not roll back.' }
+        $state.forceFail = $false
+        Complete-SilunePublication $id 11 $tag $fixture $true $commit 6>$null
+        if ($state.latest -ne $id) { throw 'Promotion failed.' }
+        $state.release.assets[0].digest = 'wrong'
+        Assert-Rejected { Complete-SilunePublication $id 11 $tag $fixture $true $commit 6>$null }
+        if ($state.latest -ne 11) { throw 'An unexpected asset retained latest.' }
+        Write-Host 'PASS separate review gates, release notes, private draft, re-download, latest promotion and rollback'
+    } finally {
+        Pop-Location
+        $env:GITHUB_OUTPUT = $output
+        $env:RUNNER_TEMP = $runner
+        $path = Get-Item -LiteralPath $work -Force
+        if ($path.Parent.FullName -ine $temp -or $path.Name -cnotmatch '^silune-publish-test-[a-f0-9]{32}$' -or
+            ($path.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected test directory.' }
+        Remove-Item -LiteralPath $path.FullName -Recurse -Force
+    }
+}

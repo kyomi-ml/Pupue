@@ -13,6 +13,11 @@ $onDisk = @(Get-ChildItem -LiteralPath $root -File -Filter '*.md' -Recurse -Forc
     ForEach-Object { $_.FullName.Substring($root.Length) })
 $diff = @(Compare-Object -ReferenceObject $documents -DifferenceObject $onDisk)
 if ($diff.Count) { throw "Unexpected or missing package documents: $($diff.InputObject -join ', ')" }
+$media = @($PupueDocs | Where-Object { $_ -match '^(assets|media)\\' })
+$actual = @(Get-ChildItem -LiteralPath (Join-Path $root 'assets'),(Join-Path $root 'media') -File -Recurse -Force |
+    ForEach-Object { $_.FullName.Substring($root.Length) })
+$diff = @(Compare-Object -ReferenceObject $media -DifferenceObject $actual -CaseSensitive)
+if ($diff.Count) { throw "Unexpected or missing package media: $($diff.InputObject -join ', ')" }
 $count = 0
 foreach ($name in $onDisk) {
     $file = Join-Path $root $name

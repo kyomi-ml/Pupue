@@ -2,7 +2,7 @@
 
 Thanks for considering a contribution. Please open an issue first for larger changes; security reports go through GitHub private advisories (see `SECURITY.md`).
 
-See the [6.0.0 guide](docs/SILUNE-6.md#en) for the stable downloads and the local packaging walkthrough. Cargo retains the binary name `pupue.exe`. The packaged app is `Silune.exe`.
+See the [Windows 7.0.0 guide](docs/SILUNE-7.md#en) for the application and the [release checklist](https://github.com/kyomi-ml/Silune/blob/master/RELEASING.md) for packaging. Cargo keeps the binary name `pupue.exe`. The packaged app is `Silune.exe`.
 
 ## Prerequisites
 
@@ -35,6 +35,24 @@ In this repository a local helper sets a project `CARGO_HOME` and VS 2019/2022 B
 `scripts\package_release.mjs` and `scripts\finalize_release.mjs` read the version from `Cargo.toml` and both validate the signing seed against the key pinned in `src/release.rs`. `package_release.mjs` signs the payload-stage manifest (exe, exe sidecar, SBOM) that is embedded in the MSI and ZIP; `finalize_release.mjs` must run after the MSI is signed/re-hashed and the ZIP is built, and writes the final `dist/pupue.release.json` covering exe, exe.sha256, SBOM, MSI, MSI.sha256, ZIP and ZIP.sha256. A container cannot contain a signed hash of itself, so only the final dist manifest covers the containers. `scripts\write_sha256.ps1` is the single sidecar writer: re-run it after any Authenticode signing, including the MSI.
 
 The installers are current-user PowerShell scripts: `install.ps1` copies the exe, metadata, GPL/MIT notices, docs and uninstallers to `%LOCALAPPDATA%\Programs\Silune` by default and creates the Start Menu shortcut and the `HKCU\...\Uninstall\Silune` entry. It requires `Silune.exe.sha256` and `pupue.release.json`, checks the exe hash against both, checks the sidecar hash against the manifest, and then runs the staged executable's `--check-update` for the pinned-key Ed25519 check as an additional step after the hashes. PowerShell does not reimplement Ed25519; Authenticode is the publisher-identity anchor when the exe is signed, and an unsigned development build only gets a warning. A present but invalid Authenticode signature is refused. For an isolated test use `powershell -File scripts\install.ps1 -SourceDir dist -InstallDir "$env:TEMP\silune-install-test" -NoRegistry -NoStartMenu -NoLaunch` and delete that temporary folder afterwards. `uninstall.ps1` never removes `%LOCALAPPDATA%\Pupue` data unless `-RemoveData` is passed. The MSI is built by `scripts\build_msi.ps1` from `packaging\msi\Pupue.wxs`; its default features and optional switches are documented there. There is no auto-update to maintain.
+
+## First contributions without a controller
+
+- **Localization.** Open Profiles at 125% with a long language, switch to a small window, import a test file and check that the error and action are visible. Include the language and size and add a focused case to the offline browser tests.
+- **Accessibility.** In an isolated editor, open the command palette with Ctrl+K, start a backup, inspect the copy, close the dialog with Escape and check focus returns to the previous action. Record the exact keyboard sequence.
+- **Compatibility.** Use the [device report form](https://github.com/kyomi-ml/Silune/issues/new?template=device.yml). State the application version, Windows version, scaling, connection and whether a physical device or a simulated bridge was used. Remove serial numbers, identities, paths and private settings.
+
+The default build includes the desktop editor and Lab. It excludes the firmware image and writer. Run the following in a fresh PowerShell session in the repository root with Edge WebView2 Runtime installed.
+
+```powershell
+$env:PUPUE_DATA_DIR = Join-Path $env:TEMP ("silune-editor-" + [guid]::NewGuid().ToString("N"))
+npm ci --prefix frontend
+npm run build --prefix frontend
+cargo test --locked --all-targets
+cargo run --locked --bin pupue -- --silune
+```
+
+See the [editor test guide](https://github.com/kyomi-ml/Silune/blob/master/frontend/README.md) for the offline browser harness. Avoid changing Windows autostart during testing.
 
 ## Coding rules
 

@@ -1,20 +1,22 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune</h1>
 <p align="center"><strong>Mouse and display tests, profiles and Arduino Leonardo diagnostics for Windows</strong></p>
+<!-- stable-buttons -->
 <p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi"><strong>Download Silune 6.0.0 · Windows x64</strong></a>　·　<a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip">Portable ZIP</a>　·　<a href="README.md">Русский</a></p>
 
-[![Silune 6.0.0 in action. Select to download the video with sound](media/silune-6.gif)](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4)
+[![Silune 7.0.0 desktop overview with sample data](media/overview-7.png)](docs/SILUNE-7.md#en)
 
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4">Video with sound · 48 s · 1080p60</a>　·　<a href="#screenshots">Screenshots</a>　·　<a href="docs/SILUNE-6.md#en">User guide</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4">6.0 · Video with sound · 48 s · 1080p60</a>　·　<a href="#screenshots">Screenshots</a>　·　<a href="docs/SILUNE-7.md#en">User guide</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
 
-[Website](https://kyomi-ml.github.io/Silune/) · [15-second video with sound](https://kyomi-ml.github.io/Silune/assets/silune-short.mp4) · [Windows CI](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [6.0.0 download checks](https://github.com/kyomi-ml/Silune/actions/runs/52088730450)
+[Website](https://kyomi-ml.github.io/Silune/) · [15-second video with sound](https://kyomi-ml.github.io/Silune/assets/silune-short.mp4) · [Windows CI](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [Download checks](https://github.com/kyomi-ml/Silune/actions/workflows/verify-published.yml)
 
-**Stable 6.0.0** is available below. `master` contains the **6.2.0 candidate** with a review of pending changes, selective preset transfer and verified desktop backups. [Release status](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/DISTRIBUTION-REVIEW.md)
+**Silune 7.0.0 for Windows** brings a 15-second test, report comparison and private desktop backups. The Windows package works with your existing controller and contains no firmware image or programmer. [Guide for 7.0.0](docs/SILUNE-7.md#en) · [Try your mouse in the browser](https://kyomi-ml.github.io/Silune/lab/)
 
 **Silune** shows which movements, button presses and scroll events reach your Windows application. Use Silune Lab to compare two mouse tests or inspect your display with solid colours. The profile editor and Lab run locally without a controller or an account.
 
 With a compatible Arduino Leonardo, Silune runs in the Windows notification area. The PC reads a selected region of the screen and the board handles mouse input. Overview shows the connection state, firmware version and protocol.
 
+<!-- downloads -->
 ## Download Silune 6.0.0
 
 **Stable release for Windows x64.** The graphical editor requires Microsoft Edge WebView2 Runtime. Choose one package.
@@ -44,6 +46,7 @@ if ($actual -ne $expected) { throw "Checksum mismatch. Do not run this file." }
 The checksum verifies file integrity. To verify build provenance with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune`. The [6.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0) also provides the signed `pupue.release.json` manifest and the `pupue.sbom.json` dependency inventory.
 
 </details>
+<!-- /downloads -->
 
 ## Choose a setup
 
@@ -63,13 +66,13 @@ The checksum verifies file integrity. To verify build provenance with GitHub CLI
 
 ## Screenshots
 
-| [Overview](media/overview-6.png) | [Silune Lab](media/lab-6.png) |
+| [Overview](media/overview-7.png) | [Silune Lab](media/lab-7.png) |
 | --- | --- |
-| [![Connection state and device details](media/overview-6.png)](media/overview-6.png) | [![Input testing in Silune Lab](media/lab-6.png)](media/lab-6.png) |
-| **[Capture region](media/capture-6.png)** | **[Settings](media/settings-6.png)** |
-| [![Selected display and capture area](media/capture-6.png)](media/capture-6.png) | [![Scale, compact window, language and sound settings](media/settings-6.png)](media/settings-6.png) |
+| [![Connection state and device details](media/overview-7.png)](media/overview-7.png) | [![Input testing in Silune Lab](media/lab-7.png)](media/lab-7.png) |
+| **[Profiles](media/profiles-7.png)** | **[Settings](media/settings-7.png)** |
+| [![Named presets and folders](media/profiles-7.png)](media/profiles-7.png) | [![Scale, compact window, language and sound settings](media/settings-7.png)](media/settings-7.png) |
 
-The [video](media/silune-6.mp4) and screenshots use sample data. The Finalmouse ULX and ZOWIE XL2586X are static illustrations. Windows reports your actual display mode. The project's reference setup uses a SteelSeries Rival 3, Arduino Leonardo and USB Host Shield 2.0. [Device catalogue and test coverage](docs/DEVICES.md)
+The [6.0 video](media/silune-6.mp4) and screenshots use sample data. The Finalmouse ULX and ZOWIE XL2586X are static illustrations. Windows reports your actual display mode. The project's reference setup uses a SteelSeries Rival 3, Arduino Leonardo and USB Host Shield 2.0. [Device catalogue and test coverage](docs/DEVICES.md)
 
 **Reading the numbers.** The display refresh rate measures screen updates per second. Capture FPS controls how often the app reads a region. The Silune Lab **Events / s** metric describes the motion events delivered to the window. Measuring USB polling requires a separate test. [Measurement notes and exports](docs/LAB.md)
 
@@ -85,9 +88,9 @@ The [video](media/silune-6.mp4) and screenshots use sample data. The Finalmouse 
 
 ## Upgrade and recovery
 
-Close Silune before upgrading and copy `%LOCALAPPDATA%\Pupue` to a private folder. The 6.2.0 candidate also saves `upgrade-backups\before-v6.2` on first normal launch with an existing valid profile. This checkpoint contains portable settings and available desktop preferences, window placement, presets and drafts. Keep a separate full backup for local credentials and Lab results.
+Close Silune before upgrading and copy `%LOCALAPPDATA%\Pupue` to a private folder. Silune 7.0.0 also saves `upgrade-backups\before-v7.0` on first normal launch with an existing valid profile. This checkpoint contains portable settings and available desktop preferences, window placement, presets and drafts. Keep a separate full backup for local credentials and Lab results.
 
-Version 6.0.0 uses `Silune.exe`. The MSI installs to `%LOCALAPPDATA%\Programs\Silune` by default. All packages share the existing `%LOCALAPPDATA%\Pupue` data folder. Leave it in place.
+Silune uses `Silune.exe`. The MSI installs to `%LOCALAPPDATA%\Programs\Silune` by default. All packages share the existing `%LOCALAPPDATA%\Pupue` data folder. Leave it in place.
 
 1. Back up your profile, then run the new MSI over an earlier MSI installation. For a ZIP upgrade, extract the new archive into a separate directory.
 2. Run `.\Silune.exe --selftest --deep` in the application folder. Open `.\Silune.exe --silune` to review your profile. If the editor offers to recover a draft, check the changes before applying them.
@@ -118,11 +121,11 @@ cargo build --locked --release --bin pupue
 .\target\release\pupue.exe --version | Out-String
 ```
 
-Cargo keeps the target name `pupue`. Packaging renames the executable to `Silune.exe`. To reproduce version 6.0.0, use the [v6.0.0 tag](https://github.com/kyomi-ml/Silune/tree/v6.0.0). To preview the website, run `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`.
+Cargo keeps the target name `pupue`. Packaging renames the executable to `Silune.exe`. To reproduce version 7.0.0, use the [v7.0.0 tag](https://github.com/kyomi-ml/Silune/tree/v7.0.0). To preview the website, run `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`.
 
 Read the [contribution guide](CONTRIBUTING.md) before your first change. Include a regression test with a fix and a screenshot with sample data for visual changes. Remove serial numbers, profiles and private paths from examples.
 
-[Architecture](docs/engineering/ARCHITECTURE.md) · [Frontend](https://github.com/kyomi-ml/Silune/blob/v6.0.0/frontend/README.md) · [Website](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/README.md) · [MSI packaging](https://github.com/kyomi-ml/Silune/blob/v6.0.0/packaging/msi/README.md) · [Release workflow](https://github.com/kyomi-ml/Silune/blob/v6.0.0/RELEASING.md)
+[Architecture](docs/engineering/ARCHITECTURE.md) · [Frontend](https://github.com/kyomi-ml/Silune/blob/master/frontend/README.md) · [Website](https://github.com/kyomi-ml/Silune/blob/master/site/README.md) · [MSI packaging](https://github.com/kyomi-ml/Silune/blob/master/packaging/msi/README.md) · [Release workflow](https://github.com/kyomi-ml/Silune/blob/master/RELEASING.md)
 
 ## Licenses
 

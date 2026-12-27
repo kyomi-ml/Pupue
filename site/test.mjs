@@ -2,6 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import { categories, devices, filterDevices, languages, pages, route, types } from "./catalog.mjs";
+import release from "./release.json" with { type: "json" };
+import { releaseFromGitHub } from "./release.mjs";
+import { artwork, widths, file } from "./illustrations.mjs";
 
 const output = new URL("dist/", import.meta.url);
 
@@ -86,7 +89,7 @@ test("the 5.0.0 attestation keeps the original workflow identity and build revis
   for (const lang of languages) {
     const security = await readFile(new URL(route(lang, "security"), output), "utf8");
     assert.ok(security.includes("gh attestation verify .\\pupue.exe --owner kyomi-ml --signer-workflow kyomi-ml/Pupue/.github/workflows/release.yml --source-digest 62851746815e8c15e58ad79496b2c399a93e0837"));
-    assert.ok(security.includes("gh attestation verify .\\Silune-6.0.0-windows-x64.msi --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml"));
+    assert.ok(security.includes("gh attestation verify .\\" + release.files.msi.name + " --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml"));
     assert.ok(security.includes("https://github.com/kyomi-ml/Silune/security/advisories/new"));
   }
 });
@@ -98,7 +101,7 @@ test("the 6.0.0 tour and image match the release, and old videos stay in the arc
     const home = await readFile(new URL(route(lang,"home"),output),"utf8");
     for (const d of devices) assert.ok(home.includes(d.name) && home.includes(localLabel(d,lang)));
     const download = await readFile(new URL(route(lang,"download"),output),"utf8");
-    assert.ok(download.includes('/releases/download/v6.0.0/Silune.exe"'));
+    assert.ok(download.includes('/releases/download/v' + release.version + '/Silune.exe"'));
   }
   function localLabel(d,lang){return categories[d.status][lang==="ru"?1:0]}
   for (const asset of ["social-preview.jpg", "silune-short.mp4"]) {
@@ -118,13 +121,64 @@ test("the 6.0.0 tour and image match the release, and old videos stay in the arc
   }
 });
 
-test("the two package links use the stable 6.0.0 filenames in both languages", async () => {
+test("three stable downloads, sidecars and copyable hashes agree across locales", async () => {
+  const { version, files } = release;
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  assert.equal(typeof release.authenticode, "boolean");
   for (const lang of languages) {
     const html = await readFile(new URL(route(lang, "download"), output), "utf8");
     assert.ok(html.includes("github.com/kyomi-ml/Silune/releases/latest"));
-    for (const extension of ["msi", "zip"]) {
-      assert.ok(html.includes('href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.' + extension + '"'));
+    assert.ok(html.includes('dateTime="' + release.publishedAt + '"'));
+    for (const ext of ["msi", "zip", "exe"]) {
+      const { name, size, sha256 } = files[ext];
+      assert.equal(name, ext === "exe" ? "Silune.exe" : "Silune-" + version + "-windows-x64." + ext);
+      assert.ok(Number.isSafeInteger(size) && size > 0);
+      assert.match(sha256, /^[a-f0-9]{64}$/);
+      const url = "https://github.com/kyomi-ml/Silune/releases/download/v" + version + "/" + name;
+      assert.ok(html.includes('href="' + url + '"'));
+      assert.ok(html.includes('href="' + url + '.sha256"'));
+      assert.ok(html.includes('data-copy="' + url + '"'));
+      assert.ok(html.includes('data-copy="' + sha256 + '"'));
     }
+    assert.match(html, /Authenticode/);
     assert.doesNotMatch(html, /candidate|кандидат/i);
+  }
+});
+
+test("a draft, stale tag, missing sidecar or unexpected download source cannot update the site", () => {
+  const { version, files } = release;
+  const base = "https://github.com/kyomi-ml/Silune/releases/";
+  const assets = Object.values(files).flatMap(({ name, size, sha256 }) =>
+    [name, name + ".sha256"].map((item) => ({
+      name: item, state: "uploaded", size, digest: "sha256:" + sha256,
+      browser_download_url: base + "download/v" + version + "/" + item,
+    })));
+  const good = { tag_name: "v" + version, html_url: base + "tag/v" + version,
+    published_at: release.publishedAt, draft: false, prerelease: false, assets };
+  assert.deepEqual(releaseFromGitHub(good, version, release.authenticode), release);
+  for (const bad of [{ draft: true }, { prerelease: true }, { tag_name: "v0.0.0" }, { published_at: null },
+    { assets: assets.slice(0, -1) }, { assets: [...assets, assets[0]] },
+    { assets: [{ ...assets[0], digest: "" }, ...assets.slice(1)] },
+    { assets: [{ ...assets[0], browser_download_url: "https://example.org" }, ...assets.slice(1)] }])
+    assert.throws(() => releaseFromGitHub({ ...good, ...bad }, version));
+});
+
+test("responsive illustrations have local WebP variants and load only the selected model", async () => {
+  for (const name of Object.keys(artwork)) {
+    for (const width of widths(name)) {
+      const bytes = await readFile(new URL("assets/" + file(name, width), output));
+      assert.equal(bytes.toString("ascii", 8, 12), "WEBP");
+      assert.ok(bytes.length < (width === 480 ? 100000 : 500000));
+    }
+  }
+  for (const lang of languages) {
+    const home = await readFile(new URL(route(lang, "home"), output), "utf8");
+    assert.ok(home.includes("ulx-480.webp 480w") && home.includes("ulx.png"));
+    assert.doesNotMatch(home, /zowie(?:-\d+)?\.(?:png|webp)/);
+    const lab = await readFile(new URL(route(lang, "lab"), output), "utf8");
+    assert.ok(lab.includes("/blob/master/docs/LAB.md"));
+    const performance = await readFile(new URL(route(lang, "benchmarks"), output), "utf8");
+    assert.ok(performance.includes("/blob/master/docs/PERFORMANCE-7.md"));
+    assert.ok(performance.includes("7.0.0 dev") && performance.includes("Chrome 159"));
   }
 });

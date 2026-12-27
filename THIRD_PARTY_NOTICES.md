@@ -1,14 +1,13 @@
 # Third-party notices
 
-Silune 6.2.0 contains a GPL-3.0-or-later port of Unibot's aim-assist core, so the application is licensed GPL-3.0-or-later. See [LICENSE](LICENSE), [NOTICE-UNIBOT.md](NOTICE-UNIBOT.md) and `LICENSE-MIT-PUPUE.txt` for the original MIT Pupue text.
+Silune 7.0.0 contains a GPL-3.0-or-later port of Unibot's aim-assist core, so the application is licensed GPL-3.0-or-later. See [LICENSE](LICENSE), [NOTICE-UNIBOT.md](NOTICE-UNIBOT.md) and `LICENSE-MIT-PUPUE.txt` for the original MIT Pupue text.
 
 The MSI payload, the portable ZIP and installing with `install.ps1` include `LICENSE`, `LICENSE-MIT-PUPUE.txt`, `LICENSE-UNIBOT-GPL-3.0.txt`, `NOTICE-UNIBOT.md` and this file so the notices travel with every distributed form.
 
-This file covers the third-party components redistributed with Silune for Windows x64:
+The desktop distribution includes the following components and notices.
 
 - the Rust crates pinned in `Cargo.lock` and linked into `Silune.exe`;
-- the firmware update bundle embedded in `Silune.exe` and staged in `assets/firmware_update/`: AVRDUDE, the libraries built into its executable, the Arduino AVR core, HID-Project and USB Host Shield 2.0;
-- the notices for the embedded firmware bundle, which `Silune.exe --licenses` prints;
+- the editor components listed in [frontend/LICENSES.txt](frontend/LICENSES.txt)
 - the Unibot aim-assist port (`src/aim.rs`, `src/aim_runtime.rs`) and its GPL-3.0-or-later notice (see `NOTICE-UNIBOT.md`).
 
 `dist/pupue.sbom.json` (CycloneDX 1.5) is the machine-readable inventory of the Rust dependency graph. Full license texts are reproduced under [License texts](#3-license-texts); the links point at the upstream projects.
@@ -23,9 +22,9 @@ license texts, including the glass materials notice, in `frontend/LICENSES.txt`.
 Run `Silune.exe --licenses` to read those notices in the executable.
 The WebView2 Runtime is supplied by the operating system or installed separately.
 
-## 1. Firmware update bundle
+## 1. Historical firmware bundle in the source tree
 
-The firmware bundle is embedded in `Silune.exe` and extracted to `%LOCALAPPDATA%\Pupue\firmware_update` when needed. Its own notices are `assets/firmware_update/THIRD-PARTY-NOTICES.txt` (source: `packaging/firmware_update_notices.txt`) and `assets/firmware_update/LICENSE.avrdude.txt`; `Silune.exe --licenses` prints both.
+The 7.0.0 Windows applications exclude the device image, programmer and firmware update tools. This section documents the unchanged source resources and earlier bundled editions. The original notices in `assets/firmware_update/THIRD-PARTY-NOTICES.txt` and `assets/firmware_update/LICENSE.avrdude.txt` are retained.
 
 | Component | Version / pin | License | Source |
 | --- | --- | --- | --- |

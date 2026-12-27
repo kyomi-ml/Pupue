@@ -1,8 +1,9 @@
 // Optional headless QA. The static export has no Playwright dependency.
 import { createRequire } from "node:module";
-import { mkdir } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { languages, pages, route } from "./catalog.mjs";
+import release from "./release.json" with { type: "json" };
 
 const { chromium } = createRequire(import.meta.url)(process.env.SILUNE_PLAYWRIGHT || "playwright");
 const browser = await chromium.launch({
@@ -14,6 +15,25 @@ const output = new URL("dist/", import.meta.url);
 const errors = [];
 const go = (page, lang, id) => page.goto(new URL(route(lang, id), output).href, { waitUntil: "domcontentloaded" });
 try {
+  for (const width of [390, 1440]) {
+    const cold = await browser.newPage({ offline: true, viewport: { width, height: 900 } });
+    const requests = [];
+    cold.on("request", (req) => requests.push(req.url()));
+    await go(cold, "ru", "home");
+    await cold.evaluate(async () => {
+      await Promise.all([document.fonts.ready, document.querySelector(".silhouette").decode()]);
+    });
+    await cold.waitForLoadState("networkidle");
+    let bytes = 0;
+    for (const url of requests) {
+      assert.ok(url.startsWith(output.href), url);
+      assert.doesNotMatch(url, /\.mp4$|zowie|\.png$/);
+      bytes += (await stat(new URL(url))).size;
+    }
+    assert.ok(bytes < 1000000, "Home loads " + bytes + " bytes before interaction");
+    console.log("RU " + width + " px · " + bytes + " local bytes including HTML");
+    await cold.close();
+  }
   const page = await browser.newPage({ offline: true, viewport: { width: 1440, height: 900 } });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => {if (m.type() === "error") errors.push(m.text());});
@@ -21,6 +41,9 @@ try {
   page.setDefaultTimeout(12000);
   page.setDefaultNavigationTimeout(30000);
   await go(page, "en", "home");
+  await page.locator(".silhouette").evaluate((el) => el.decode());
+  assert.match(await page.locator(".silhouette").evaluate((el) => el.currentSrc), /ulx-960\.webp$/);
+  assert.equal(await page.locator(".silhouette.monitor").count(), 0);
   const zoom = page.getByLabel("Zoom", {exact: true});
   await zoom.press("End");
   assert.equal(await zoom.inputValue(), "125");
@@ -53,6 +76,8 @@ try {
   await mouse.click();
   await display.click();
   await page.getByRole("img", {name: "ZOWIE XL2586X"}).waitFor();
+  await page.locator(".silhouette.monitor").evaluate((el) => el.decode());
+  assert.match(await page.locator(".silhouette.monitor").evaluate((el) => el.currentSrc), /zowie-960\.webp$/);
   await display.press("ArrowRight");
   await page.getByRole("switch", {name: "Silver wave"}).click();
   assert.equal(await page.locator(".strands").count(), 0);
@@ -105,6 +130,32 @@ try {
   });
   touchPage.setDefaultTimeout(8000);
   touchPage.on("pageerror", (e) => errors.push(e.message));
+  // Keep the OS clipboard untouched, including on the permission-denied path.
+  await touchPage.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { async writeText(value) {
+        if (window.denyCopy) throw Error("Permission denied");
+        window.copied = value;
+      } },
+    });
+  });
+  await go(touchPage, "ru", "home");
+  await touchPage.locator(".silhouette").evaluate((el) => el.decode());
+  assert.match(await touchPage.locator(".silhouette").evaluate((el) => el.currentSrc), /ulx-480\.webp$/);
+  await touchPage.locator(".mobile-copy button").click();
+  assert.ok((await touchPage.evaluate(() => window.copied)).endsWith("/" + release.files.msi.name));
+  await touchPage.getByRole("link", { name: "Проверить мышь в браузере" }).click();
+  await touchPage.waitForURL(/ru\/lab\/index.html$/);
+  await go(touchPage, "ru", "download");
+  const card = touchPage.locator(".packages > div").first();
+  await card.locator("summary").click();
+  const copy = card.getByRole("button", { name: "Скопировать SHA-256" });
+  await copy.click();
+  assert.equal(await touchPage.evaluate(() => window.copied), release.files.msi.sha256);
+  await touchPage.evaluate(() => { window.denyCopy = true; });
+  await copy.click();
+  assert.equal(await card.getByLabel("Скопируйте вручную").inputValue(), release.files.msi.sha256);
+  console.log("Responsive WebP, mobile CTA, copy and denied clipboard fallback OK");
   await go(touchPage, "ru", "lab");
   await touchPage.getByRole("button", {name: "Начать тест"}).click();
   await touchPage.locator(".pad.active").evaluate((el) => el.scrollIntoView({block: "center"}));

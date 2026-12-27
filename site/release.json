@@ -1,0 +1,22 @@
+{
+  "version": "6.0.0",
+  "publishedAt": "2026-12-27T09:31:49Z",
+  "authenticode": false,
+  "files": {
+    "msi": {
+      "name": "Silune-6.0.0-windows-x64.msi",
+      "size": 51584584,
+      "sha256": "bde099f0f9c6632b7d38e39c1c791c38a1495dda53d26383a7927f99cc532cb9"
+    },
+    "zip": {
+      "name": "Silune-6.0.0-windows-x64.zip",
+      "size": 51365308,
+      "sha256": "3cc18ca3fc94d3d84e7d8ce0dd09ecdcf9c5f9ff06c7d74db1dd4df05c494e40"
+    },
+    "exe": {
+      "name": "Silune.exe",
+      "size": 22752256,
+      "sha256": "0bc5fc055052833269ceb4d6620f98b14d23d5f880dcdb7eae31c4c0290b8535"
+    }
+  }
+}

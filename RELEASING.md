@@ -7,8 +7,8 @@ Cargo builds `target/release/pupue.exe`. Packaging copies that binary to `dist/S
 ## One-time setup
 
 1. **Ed25519 release seed** — 64 hex chars, kept offline and added to GitHub Actions secrets as `PUPUE_RELEASE_SIGNING_KEY`. The matching public key is pinned in `src/release.rs`; `scripts/package_release.mjs` and `scripts/finalize_release.mjs` both refuse a mismatched seed. The release workflow fails in its preflight if the secret is missing or is not 64 hex characters. Back the seed up offline; if it leaks, change the pinned key, rotate the key id and publish a security advisory.
-2. **Authenticode certificate** — supply a publicly trusted code-signing certificate as a password-protected PFX. Store its base64 contents in `WINDOWS_CERT_PFX_BASE64` and its password in `WINDOWS_CERT_PFX_PASSWORD`. Set both or neither. When supplied, both packages must have a valid signature. Unsigned builds are allowed only on channels without a signature requirement. Windows cannot identify the publisher of an unsigned file from the manifest or its hashes.
-3. **GitHub repository** — branch protection for `master` requires the `test` and `firmware` check runs (already configured); keep it enabled, enable private vulnerability reporting, and optionally add environments/branch protection for `v*` tags. The working branch is `master`; `.github/workflows/ci.yml` runs on pushes to every branch (including feature branches), on pull requests and on manual dispatch.
+2. **Authenticode certificate** — supply a publicly trusted code-signing certificate as a password-protected PFX. Store its base64 contents in `WINDOWS_CERT_PFX_BASE64` and its password in `WINDOWS_CERT_PFX_PASSWORD`. Set both or neither. When supplied, the EXE and MSI must both have valid signatures, matching publisher certificates and timestamps. Unsigned builds are allowed only on channels without a signature requirement. Windows cannot identify the publisher of an unsigned file from the manifest or its hashes.
+3. **GitHub repository** — keep the required `test` and `firmware` checks on `master`. Include `editor and site in Chrome` in the required checks for all pull requests. The [CI workflow](.github/workflows/ci.yml) starts all three jobs even for documentation-only changes. Keep private vulnerability reporting enabled.
 4. **GitHub Pages / screenshots** — optional; update README images and the release notes before public launch.
 5. **Remote** — `origin` points to `https://github.com/kyomi-ml/Silune.git`; the repository is public. Push only after reviewing `git status` and `git ls-files`. Preserve all published release tags.
 
@@ -25,11 +25,21 @@ npm ci --prefix frontend
 npm run build --prefix frontend
 git diff --exit-code -- frontend/silune.html frontend/LICENSES.txt
 node --test (Get-ChildItem frontend -File -Filter '*.test.mjs').FullName
-cargo build --release --locked --bin pupue
+cargo build --release --locked --bin pupue --features desktop-only
+node scripts/check_distribution.mjs
 powershell.exe -NoProfile -File scripts/build_silune_qa.ps1 -Exe .\target\release\pupue.exe
 ```
 
 The result lives in `dist/Silune-<version>-QA` with `SHA256SUMS.txt`. Existing QA directories are preserved. Compare the package versions, verified contents, test results and checksums from the same run. Compiler versions, Windows resources, MSI identifiers and archive timestamps can change digests across builds.
+
+**The QA MSI replaces the installed version and uses its profile.** Keep it on disposable machines. The MSI and ZIP names include `-QA-`. The QA folder and `Silune.exe` keep their usual names. To preview, close existing Silune sessions and run the following command in PowerShell from the repository root. It opens the offline editor with a new temporary profile and prints that folder's location. The temporary data is retained for inspection. Running the EXE normally can select the regular profile.
+
+```powershell
+$version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+.\scripts\preview_silune.ps1 -Exe ".\dist\Silune-$version-QA\Silune.exe"
+```
+
+All four package layouts use the same [document and media list](scripts/install_files.ps1). QA contains the EXE, its checksum and the shared documents, images, notices and film. Public packages add the signed payload manifest, SBOM and installer scripts under `scripts/`. The public ZIP repeats those scripts at its root for direct use. The [builder](scripts/package_checks.ps1) checks every file in each ZIP by name and SHA-256 and compares all MSI file paths and sizes with their sources.
 
 The independent browser job in [branch CI](.github/workflows/ci.yml) generates its own Rust fixture. It runs both offline test suites with Chrome and Playwright installed from the isolated `scripts/browser-qa/package-lock.json`. To repeat those checks locally, follow the [fixture steps](frontend/README.md#offline-design-preview) and then run the commands below.
 
@@ -38,6 +48,8 @@ npm ci --prefix scripts/browser-qa --ignore-scripts --no-audit --no-fund
 $env:SILUNE_PLAYWRIGHT = (Resolve-Path scripts/browser-qa/node_modules/playwright).Path
 $env:SILUNE_CHROME = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
 node frontend/browser-test.mjs $env:SILUNE_TEST_SCHEMA
+node frontend/lab-browser-test.mjs $env:SILUNE_TEST_SCHEMA
+node frontend/vault-browser-test.mjs $env:SILUNE_TEST_SCHEMA
 node frontend/motion-test.mjs (Join-Path $env:TEMP 'Silune-preview.html')
 node site/build.mjs
 node site/browser-test.mjs
@@ -45,36 +57,60 @@ node site/browser-test.mjs
 
 ## Public distribution review
 
-Before tagging, check [the distribution review record](docs/engineering/DISTRIBUTION-REVIEW.md) for the actual components being distributed. The stable release workflow requires exactly one status line, `Review status: approved`, in that tagged document. A missing, pending or ambiguous status stops publication before signing. An authorized reviewer must first document the decision and supporting sources. The workflow cannot establish license compatibility by itself.
+The tagged [distribution setting](packaging/distribution.txt) selects the review record and build. Each record requires a single exact line `Review status: approved` and a documented decision by the authorized reviewer for that scope. Missing, unknown and pending decisions stop publication before signing. An approval for one channel never applies to the other.
+
+| Distribution | Review | Build |
+| --- | --- | --- |
+| `desktop-only` | [Windows application](docs/engineering/DESKTOP-DISTRIBUTION-REVIEW.md) | `cargo build --release --locked --features desktop-only` |
+| `bundled` | [Application and AVR bundle](docs/engineering/DISTRIBUTION-REVIEW.md) | `cargo build --release --locked --no-default-features` |
+
+For the desktop-only release, the workflow skips the board build and staging. Its independent firmware reproducibility job remains in CI. The bundled channel remains blocked while that review is pending. The [EXE check](scripts/check_distribution.mjs) compares the actual program version and `--distribution-info` capabilities with the selected build and checks for exact bytes of the board image, programmer, configuration and firmware manifest. Packaging checks these bytes again when preparing and finalizing the signed release. The SBOM identifies the distribution and the Windows-only manifest covers only the embedded icon and configuration under `build_inputs`. Neither installer flashes the board or changes its USB identification.
 
 Set the repository Actions variable `SILUNE_REQUIRE_AUTHENTICODE=true` to require a trusted Windows signature on all subsequent stable releases. Alternatively enable `require_authenticode` for one manual run. A manual input cannot disable repository policy. The release fails if the certificate pair is absent when required or if the EXE or MSI does not verify as expected.
 
 ## Release steps
 
-1. Update `CHANGELOG.md`, `RELEASE_NOTES.md`, the Windows resources in `assets/app.rc` and the version in `Cargo.toml` / `Cargo.lock`. `scripts/package_release.mjs` and `scripts/finalize_release.mjs` read the version from the `[package]` section of `Cargo.toml` and derive the manifest, SBOM and MSI/ZIP filenames from it. The public check derives its target from the selected tag and the package version. The workflow checks the manifest and SBOM versions against the tag and fails if they differ.
-2. Run locally: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all-targets`, `cargo build --release`, export the signing seed, then `node scripts\package_release.mjs`, `powershell -File scripts\build_msi.ps1` (downloads checksum-pinned WiX 3.14.1 to `%TEMP%` on first run), optional MSI Authenticode signing followed by `scripts\write_sha256.ps1`, `powershell -File scripts\package_portable.ps1` and `node scripts\finalize_release.mjs`. Verify with `--selftest --deep` and `--check-update dist` (the commands are listed under “Manual local release”).
-3. Optional firmware check: `python scripts/stage_firmware_update.py` must leave the pinned manifest hash consistent with `assets/firmware_update/`. Both the CI `firmware` job and the release workflow rebuild the firmware and fail if staging changes any tracked file under `assets/firmware_update/` or `src/firmware_update.rs`.
-4. Commit the clean tree, tag the release commit `vX.Y.Z` (tag must be `v` + the exact `Cargo.toml` package version) and push the tag: `git tag vX.Y.Z` then `git push origin vX.Y.Z`. A `v*` tag push runs `.github/workflows/release.yml`. It checks the tag/version pair and secrets, runs `cargo fmt --all -- --check` and `cargo clippy --all-targets -- -D warnings`, stages firmware, tests, builds `target/release/pupue.exe`, optionally Authenticode-signs the exe, runs `package_release.mjs` (payload manifest), builds `dist/Silune-<version>-windows-x64.msi`, optionally Authenticode-signs it, **recomputes `.msi.sha256` with `scripts/write_sha256.ps1` after signing**, builds the ZIP plus `.sha256`, runs `finalize_release.mjs` (final Ed25519 manifest covering exe, exe.sha256, SBOM, MSI, MSI.sha256, ZIP, ZIP.sha256), runs `--selftest --deep` and `--check-update dist`, verifies hashes/signature state/ZIP+MSI GPL payload, smoke-tests the MSI and the portable `install.ps1`, attests build provenance for the artifacts, manifest, SBOM and sidecars, and publishes the GitHub Release with `RELEASE_NOTES.md` as its body.
-5. The release includes `silune-6.mp4` for the preview and these package files — `Silune.exe` + `.sha256`, `pupue.release.json`, `pupue.sbom.json`, `Silune-<version>-windows-x64.zip` + `.sha256`, `Silune-<version>-windows-x64.msi` + `.sha256`. Documentation lives in the repository, inside the ZIP/MSI, and in the release notes; do not upload duplicate docs as release assets. The ZIP additionally contains `README.md`, `README.en.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `PERFORMANCE.md`, `SUPPORT.md`, `THIRD_PARTY_NOTICES.md`, `LICENSE`, `LICENSE-MIT-PUPUE.txt`, `LICENSE-UNIBOT-GPL-3.0.txt`, `NOTICE-UNIBOT.md`, the docs and screenshots, and `install.ps1`, `install.cmd`, `uninstall.ps1`, `uninstall.cmd`.
-6. To retry an unpublished release with the original workflow, dispatch on the tag using `gh workflow run release.yml --ref vX.Y.Z`. If the workflow itself needs a fix, merge it into `master` and run `gh workflow run release.yml --ref master -f release_tag=vX.Y.Z`. This preserves the tag. The job checks ancestry and restricts differences to the release workflow, this guide, both READMEs, release notes, logo and two preview files. It builds the executable from the tagged tree and takes the reviewed presentation from the dispatch commit before packaging. The attestation identifies that workflow commit. Verify the archive's video against the standalone MP4 and inspect the release page before announcing it.
-7. Verify the workflow output: download all assets, compare `Silune.exe`, portable-zip and MSI hashes with their `.sha256` files, run `Silune.exe --check-update <folder-with-release-json>` (on `dist` it verifies every listed file that is present, including MSI/ZIP/SBOM), and check `Get-AuthenticodeSignature` on exe and MSI (the workflow requires `Valid` when signed; unsigned builds report `NotSigned`). Extract the zip and check `install.cmd`; it carries the exe, sidecar, manifest, SBOM, GPL/MIT notices, docs and install/uninstall scripts, and `install.ps1` refuses to run without `Silune.exe.sha256` and `pupue.release.json`. For the MSI, check a silent per-user install to a temp `INSTALLFOLDER` with `ADDLOCAL=MainFeature`, then uninstall; the installed folder must contain the GPL/MIT notice files.
-8. Confirm the public release page lists the correct version, migration instructions, hardware test scope, download links and film. Check the [automatic download verification](#published-download-check) on the fresh Windows runner. If it fails after upload, the release is already public. Inspect the reported files, preserve the original release, and hold announcements until resolved.
+1. Prepare `CHANGELOG.md`, `RELEASE_NOTES.md`, both READMEs, `assets/app.rc`, `Cargo.toml` and `Cargo.lock`. The release heading starts with `## Silune X.Y.Z`. Include three direct GitHub download URLs under `/kyomi-ml/Silune/releases/download/vX.Y.Z/` for the MSI, ZIP and EXE. The [preflight](scripts/release_checks.ps1) rejects candidate labels, previous-release URLs and floating latest links in the notes. Specify the actual Windows signing status and scope of hardware tests.
+2. Run the checks below and the clean QA job. The hosted MSI test deliberately installs earlier releases. The 6.0.0 route tries a conflicting ZIP registration, upgrades the MSI and opens the actual editor twice on the same synthetic profile. It verifies all checksums in `upgrade-backups/before-v<major>.<minor>`, confirms the first snapshot survives a preference change and runs `--restore-desktop` into an unused directory. It compares all portable settings, two named presets, notes and the draft before uninstall and rollback.
+3. After approval, tag the exact commit with `git tag vX.Y.Z` and push that tag with `git push origin vX.Y.Z`. The [release workflow](.github/workflows/release.yml) checks the source, review, version, notes and secrets. It rebuilds the editor, tests both feature configurations, checks the selected EXE and packages it. The EXE and MSI are Authenticode-signed when configured. Both Ed25519 manifests and GitHub build attestations are mandatory. The workflow rechecks the EXE, tests the MSI upgrade and exercises ZIP installation.
+4. The workflow creates a private GitHub draft, uploads exactly nine files and downloads all of them through the [release assets API](https://docs.github.com/en/rest/releases/assets#get-a-release-asset). It compares the asset set, GitHub digests, downloaded hashes, provenance and release notes before publishing. The files are `Silune.exe`, `Silune-X.Y.Z-windows-x64.msi`, `Silune-X.Y.Z-windows-x64.zip`, their three matching `.sha256` files, `pupue.release.json`, `pupue.sbom.json` and `silune-6.mp4`.
+5. The release becomes public with [`make_latest` disabled](https://docs.github.com/en/rest/releases/releases#update-a-release). A separate read-only runner verifies all public downloads and exercises the editor. Only after success does the final job promote this release and verify the resulting latest pointer. Check the versioned download links, site record and release page before announcing it.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --all-targets --features desktop-only
+cargo test --locked --all-targets --no-default-features
+node --test scripts/release_manifest.test.mjs
+pwsh -NoProfile -File scripts/test_published_workflow.ps1
+powershell -NoProfile -File scripts/test_install_ownership.ps1
+powershell -NoProfile -File scripts/test_package_payload.ps1
+```
+
+## Recovery
+
+- For failed draft checks, preserve the draft and inspect its contents. The existing stable release stays in place. The workflow refuses a duplicate tag in either drafts or public releases. Resolve the cause and have an authorized maintainer handle the failed draft before retrying.
+- For an unpublished tag without an existing release or draft, dispatch `gh workflow run release.yml --ref vX.Y.Z`. To retry after a workflow-only correction, use `gh workflow run release.yml --ref master -f release_tag=vX.Y.Z`. The job checks ancestry and restricts differences to the release workflow, this guide, both READMEs, release notes, logo and two preview files. Application and packaging sources come from the tag. The attestation identifies the invoking revision.
+- A public verification failure leaves the versioned downloads public. Hold announcements and updates to website download links. The [publication script](scripts/publish_release.ps1) checks the previous latest ID and restores it if this run moved it. It refuses to overwrite a different release selected independently. If API access failed during recovery, compare the recorded release IDs with the current public page before deciding on a manual repair. Preserve all published tags and assets.
+- Once a transient public check failure has been resolved, re-run the failed public verification and the dependent latest job on the original release run. A separate manual audit never changes latest. Correct a broken public binary with a new version.
 
 ## Published download check
 
 The release job records the tag, source commit, signing decision and SHA-256 of all nine checked files before upload. After publication it [calls the verification workflow](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) directly on a separate read-only runner. This avoids relying on a new [event generated by the workflow token](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). The runner checks out the original tagged UI test and compares every download to its pre-upload digest. Each GitHub attestation must match the repository, release workflow, invoking source revision and source ref. The verifier then compares both EXEs, checks the Windows file version and signing policy, validates the final signed manifest and exercises the downloaded editor. No publication credentials are passed to the executable.
 
-For a separate audit of a normal tag release, supply the independently reviewed EXE and ZIP digests from step 7. Each value must contain 64 hexadecimal digits without a filename or prefix.
+For a separate audit of a normal tag release, supply the independently reviewed EXE and ZIP digests. Each value must contain 64 hexadecimal digits without a filename or prefix.
 
 ```powershell
-$tag = Read-Host 'Published tag, e.g. v6.0.1'
+$tag = Read-Host 'Published tag, e.g. v7.0.0'
 $exeHash = Read-Host 'Reviewed SHA-256 for Silune.exe'
 $zipHash = Read-Host 'Reviewed SHA-256 for the corresponding Windows x64 ZIP'
 gh workflow run verify-published.yml --ref $tag -f "exe_sha256=$exeHash" -f "zip_sha256=$zipHash"
 gh run list --workflow verify-published.yml --branch $tag --limit 3
 ```
 
-A [manual check](https://github.com/kyomi-ml/Silune/actions/workflows/verify-published.yml) takes its workflow from the selected tag. The original v6.0.0 check still covers EXE and ZIP. Tags carrying the current workflow also verify the attestations of all nine downloads. An emergency release dispatched from master has a different attestation. Use **Re-run failed jobs** on the original release run for its post-upload check to preserve the trusted source revision and digests. The release preflight rejects an existing public version.
+A [manual check](https://github.com/kyomi-ml/Silune/actions/workflows/verify-published.yml) takes its workflow from the selected tag. The original v6.0.0 check still covers EXE and ZIP. Tags carrying the current workflow also verify the attestations of all nine downloads. An emergency release dispatched from master has a different attestation. Use **Re-run failed jobs** on the original release run for its post-upload check to preserve the trusted source revision and digests. The release preflight rejects existing releases and drafts.
 `scripts/sign_pe.ps1` records `PUPUE_SIGNED=1` after signing or `PUPUE_SIGNED=0` when the certificate is absent. The release compares this output to the decision made before building. It requires `Valid` for both signatures in signed mode and `NotSigned` for both in unsigned mode. Unexpected signature states stop publication.
 For the [5.0.0 archive](docs/engineering/QA-5.0.0.md), explicitly run `gh workflow run verify-published.yml --ref master -f archive_5=true` without hashes. This selects the pinned 5.0.0 hashes and historical UI test. A branch push runs only the local workflow regression tests. Run `pwsh -NoProfile -File scripts/test_published_workflow.ps1` to exercise the selection rules offline.
 
@@ -84,11 +120,14 @@ For the [5.0.0 archive](docs/engineering/QA-5.0.0.md), explicitly run `gh workfl
 
 ## Manual local release (no CI)
 
+Use a clean checkout and a private staging directory. This sequence creates local packages only. Keep the signing seed in a protected store. Use the same distribution setting as the reviewed release.
+
 ```powershell
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all-targets
-cargo build --release
+cargo build --release --locked --features desktop-only
+node scripts/check_distribution.mjs
 # optional exe Authenticode: .\scripts\sign_pe.ps1 -Path .\target\release\pupue.exe
 $env:PUPUE_RELEASE_SIGNING_KEY = (Get-Content "$env:LOCALAPPDATA\Pupue\release-signing-key.hex" -Raw).Trim()
 node scripts\package_release.mjs
@@ -105,7 +144,7 @@ node scripts\finalize_release.mjs
 
 `scripts\sign_pe.ps1` skips signing (exit 0) when neither certificate variable is set, and fails when only one is set. Inside GitHub Actions it also appends `PUPUE_SIGNED=1` (signed) or `PUPUE_SIGNED=0` (skipped) to `GITHUB_ENV`; the later verification step requires a `Valid` signature when the flag is `1`, requires the unsigned state when it is `0`, and fails if the flag is missing.
 
-Never commit the seed, PFX or its password. The workflow reads secrets only from GitHub Secrets.
+Never commit the seed, PFX or its password. The workflow reads secrets only from GitHub Secrets. The finalizer also checks that the signed payload, channel, SBOM and version still match the initial packaging step.
 
 ## Signing with a self-signed test certificate (local only)
 
@@ -127,11 +166,11 @@ A self-signed signature verifies cryptographically but is **not trusted** on oth
 ## Publishing checklist
 
 - [ ] `LICENSE`, `LICENSE-MIT-PUPUE.txt`, `LICENSE-UNIBOT-GPL-3.0.txt`, `NOTICE-UNIBOT.md`, `THIRD_PARTY_NOTICES.md`, `PRIVACY.md`, `SECURITY.md`, `SUPPORT.md` present and up to date (Rust crate table and license texts match `Cargo.lock`; firmware component/version list matches `packaging/firmware_update.ini` and `assets/firmware_update/`).
-- [ ] The [distribution review](docs/engineering/DISTRIBUTION-REVIEW.md) records the source-backed decision for USB Host Shield 2.0. The status has been confirmed for the exact revision being tagged.
+- [ ] The review for the selected channel covers the exact revision. For the bundled channel this must include the USB Host Shield 2.0 decision.
 - [ ] Windows CI passed. Verify the required `test` and `firmware` checks, the browser job and an independent QA build.
-- [ ] Release workflow green. Check the EXE, ZIP and MSI with their SHA-256 files, the signed release manifest, SBOM and `silune-6.mp4`. Check the Windows package names against the [website tests](site/test.mjs). No duplicate documentation assets.
+- [ ] Release workflow green, including the draft, public downloads and latest verification. Check the EXE, ZIP and MSI with their SHA-256 files, the signed release manifest, SBOM and `silune-6.mp4`. Check the Windows package names against the [website tests](site/test.mjs). No duplicate documentation assets.
 - [ ] Final manifest is schema 2 and covers exe, exe.sha256, SBOM, MSI, MSI.sha256, ZIP and ZIP.sha256; `--check-update dist` verifies the present MSI/ZIP/SBOM hashes; exe and MSI SHA-256 match their sidecars (the MSI sidecar was refreshed after signing); portable archive extracts and its `Silune.exe` hash matches `dist/Silune.exe`; MSI silent install/uninstall smoke passed.
 - [ ] GPL/MIT notices (`LICENSE`, `LICENSE-MIT-PUPUE.txt`, `LICENSE-UNIBOT-GPL-3.0.txt`, `NOTICE-UNIBOT.md`, `THIRD_PARTY_NOTICES.md`) are present in the repo, MSI payload, ZIP and installed folder; `install.ps1` refuses missing sidecar/manifest and passes its hash plus additional `--check-update` checks on the extracted ZIP.
-- [ ] Authenticode: `Valid` with the expected publisher when certificate secrets are configured; documented as unsigned otherwise.
+- [ ] Authenticode is `Valid` with matching publisher and timestamps when configured. A permitted unsigned build is documented as unsigned.
 - [ ] Record the actual scope of hardware checks in `docs/engineering/STATUS.md`. For desktop-only changes keep the installed firmware untouched and report any untested paths.
 - [ ] No secrets in git history or artifacts (`git grep -i -E 'seed|password|private' -- ':!*.md'` reviewed).

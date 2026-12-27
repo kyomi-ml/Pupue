@@ -63,6 +63,7 @@ export function loadSigningKey(root) {
   const keyFile = path.join(localAppData, 'Pupue', 'release-signing-key.hex');
   let seedHex = process.env.PUPUE_RELEASE_SIGNING_KEY;
   if (!seedHex) {
+    if (process.env.GITHUB_ACTIONS === 'true') throw new Error('Release signing secret missing in GitHub Actions');
     if (!fs.existsSync(keyFile)) throw new Error('Signing seed is missing: set PUPUE_RELEASE_SIGNING_KEY or create ' + keyFile);
     seedHex = fs.readFileSync(keyFile, 'utf8');
   }
@@ -79,15 +80,34 @@ export function loadSigningKey(root) {
   return { privateKey, publicRaw, keyId: KEY_ID };
 }
 
-// Assets embedded in the executable, all covered by the signed manifest.
-export function buildInputs(root) {
-  const assets = path.join(root, 'assets');
-  for (const file of ['app.ico', 'default-config.json', 'firmware_update/manifest.json', 'firmware_update/leonardo.hex', 'firmware_update/THIRD-PARTY-NOTICES.txt']) {
-    if (!fs.existsSync(path.join(assets, file))) throw new Error('missing embedded asset: assets/' + file);
+export function readDistribution(root) {
+  const channel = fs.readFileSync(path.join(root, 'packaging', 'distribution.txt'), 'utf8').trim();
+  if (!['desktop-only', 'bundled'].includes(channel)) throw new Error('Unexpected distribution channel');
+  return channel;
+}
+
+// Inspect the exact binary that will be signed. A build flag or the size of
+// the executable alone cannot show whether a particular resource is present.
+export function assertDistributionBytes(root, exe, channel = readDistribution(root)) {
+  const bytes = fs.readFileSync(exe);
+  for (const name of ['leonardo.hex', 'avrdude.exe', 'avrdude.conf', 'manifest.json']) {
+    const resource = fs.readFileSync(path.join(root, 'assets', 'firmware_update', name));
+    if (!resource.length || bytes.includes(resource) !== (channel === 'bundled')) {
+      throw new Error('Unexpected embedded resource state for ' + channel + ': ' + name);
+    }
   }
-  return {
+}
+
+// Assets embedded in the executable, all covered by the signed manifest.
+export function buildInputs(root, channel = readDistribution(root)) {
+  const assets = path.join(root, 'assets');
+  const inputs = {
     'app.ico': sha256File(path.join(assets, 'app.ico')),
     'default-config.json': sha256File(path.join(assets, 'default-config.json')),
+  };
+  if (channel === 'desktop-only') return inputs;
+  return {
+    ...inputs,
     'firmware-manifest.json': sha256File(path.join(assets, 'firmware_update/manifest.json')),
     'firmware-assets': sha256File(path.join(assets, 'firmware_update/leonardo.hex')),
     'THIRD-PARTY-NOTICES.txt': sha256File(path.join(assets, 'firmware_update/THIRD-PARTY-NOTICES.txt')),

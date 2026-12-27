@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, CirclePause, Monitor, Mouse, SlidersHorizontal, RotateCcw, Sun, Waves } from "lucide-react";
 import { GlassTabs } from "../frontend/glass/glass-tabs";
 import { links } from "./catalog.mjs";
+import { Illustration } from "./artwork.jsx";
 
 function useLessMotion() {
   const [less, set] = useState(false);
@@ -116,10 +117,9 @@ export function Showcase({ lang, id }) {
         onLostPointerCapture={() => { drag.current = null; }}
         onPointerLeave={() => moveLight(null)}>
         {wave && <Interference />}
-        <img src={asset("ulx.png")} alt="Finalmouse ULX" aria-hidden={!mouse}
-          className="silhouette" draggable="false" />
-        <img src={asset("zowie.png")} alt="ZOWIE XL2586X" aria-hidden={mouse}
-          className="silhouette monitor" draggable="false" decoding="async" />
+        <Illustration key={mouse ? "mouse" : "monitor"} name={mouse ? "ulx" : "zowie"} asset={asset}
+          alt={model} aria-hidden={false} sizes="(max-width: 860px) 94vw, (max-width: 1450px) 56vw, 810px"
+          className={mouse ? "silhouette" : "silhouette monitor"} draggable="false" />
       </div>
       <div className="inspector">
         <div className="setting-top">

@@ -1,6 +1,6 @@
 # Privacy
 
-Silune 6.0.0 works locally without an account. It does not collect usage analytics or upload reports automatically.
+Silune 7.0.0 works locally without an account. It does not collect usage analytics or upload reports automatically.
 
 ## What is stored locally
 

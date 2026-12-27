@@ -2,7 +2,8 @@
 param(
     [string]$DistDir,
     [string]$WixDir = (Join-Path $env:TEMP 'pupue-wix314'),
-    [string]$Version
+    [string]$Version,
+    [switch]$QA
 )
 
 Set-StrictMode -Version Latest
@@ -18,8 +19,9 @@ if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) {
     if (Test-Path -LiteralPath (Join-Path $DistDir 'pupue.release.json')) { throw 'Repackage the signed payload with Silune.exe first.' }
 }
 
+$manifestPath = Join-Path $DistDir 'pupue.release.json'
+if (!(Test-Path -LiteralPath $manifestPath -PathType Leaf)) { $QA = $true }
 if (-not $Version) {
-    $manifestPath = Join-Path $DistDir 'pupue.release.json'
     if (Test-Path -LiteralPath $manifestPath) {
         $Version = [string](Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json).version
     } else {
@@ -62,42 +64,25 @@ if (-not (Test-Path -LiteralPath $heat -PathType Leaf)) { throw "heat.exe missin
 $tempRoot = Join-Path $env:TEMP ('pupue-msi-build-' + [guid]::NewGuid().ToString('N'))
 $stage = Join-Path $tempRoot 'payload'
 $work = Join-Path $tempRoot 'work'
-$msi = Join-Path $DistDir ("Silune-$Version-windows-x64.msi")
+. (Join-Path $PSScriptRoot 'package_checks.ps1')
+$channel = if ($QA) { '-QA' } else { '' }
+$product = if ($QA) { 'Silune QA' } else { 'Silune' }
+$msi = Join-Path $DistDir ("Silune-$Version$channel-windows-x64.msi")
 New-Item -ItemType Directory -Path $stage, $work -Force | Out-Null
 try {
-    Copy-Item -LiteralPath $sourceExe -Destination (Join-Path $stage 'Silune.exe')
-    foreach ($name in @('Silune.exe.sha256', 'pupue.release.json', 'pupue.sbom.json')) {
-        $src = Join-Path $DistDir $name
-        if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage $name) -Force }
+    $dist = $DistDir
+    if ($QA) {
+        $dist = Join-Path $tempRoot 'binary'
+        [void][IO.Directory]::CreateDirectory($dist)
+        $binary = Join-Path $dist 'Silune.exe'
+        Copy-Item -LiteralPath $sourceExe -Destination $binary
+        & (Join-Path $PSScriptRoot 'write_sha256.ps1') -Path $binary
     }
-    # Use the same user guides, notices and media in QA, MSI and ZIP.
-    # An unlisted development document must stay out of an installed copy.
-    . (Join-Path $PSScriptRoot 'install_files.ps1')
-    foreach ($relative in $PupueDocs) {
-        $src = Join-Path $root $relative
-        if (-not (Test-PupueRegularFile $src)) { throw "Required package file is missing or linked: $relative" }
+    $files = Get-SilunePackageFiles -Root $root -Dist $dist -QA:$QA
+    foreach ($relative in $files.Keys) {
         $dst = Join-Path $stage $relative
         [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
-        Copy-Item -LiteralPath $src -Destination $dst
-    }
-    # The archived guide uses PNGs. Its old GIF and film do not belong in Silune 6.
-    $screens = Join-Path $root 'assets\screenshots'
-    if (Test-Path -LiteralPath $screens -PathType Container) {
-        $dest = New-Item -ItemType Directory -Path (Join-Path $stage 'assets\screenshots') -Force
-        Get-ChildItem -LiteralPath $screens -File -Filter '*.png' | ForEach-Object {
-            Copy-Item -LiteralPath $_.FullName -Destination $dest.FullName
-        }
-    }
-    foreach ($name in @('app.png', 'app.ico', 'branding\banner.png')) {
-        $src = Join-Path $root ('assets\' + $name)
-        if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage ('assets\' + $name)) -Force }
-    }
-    # The isolated QA source contains only the shared allowlist, no installer.
-    if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') -PathType Leaf) {
-        $scripts = New-Item -ItemType Directory -Path (Join-Path $stage 'scripts')
-        foreach ($name in @('install.ps1', 'install.cmd') + $PupueScripts) {
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $scripts.FullName
-        }
+        Copy-Item -LiteralPath $files[$relative] -Destination $dst
     }
 
     $payloadWxs = Join-Path $work 'payload.wxs'
@@ -110,14 +95,17 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Failed to build the MSI ownership check.' }
     $mainObj = Join-Path $work 'Pupue.wixobj'
     $payloadObj = Join-Path $work 'payload.wixobj'
-    & $candle -nologo -arch x64 ('-dVersion=' + $Version) ('-dIconPath=' + (Join-Path $root 'assets\app.ico')) ('-dActionsPath=' + $actions) -out $mainObj $mainWxs | Out-Host
+    & $candle -nologo -arch x64 ('-dVersion=' + $Version) ('-dProductName=' + $product) ('-dIconPath=' + (Join-Path $root 'assets\app.ico')) ('-dActionsPath=' + $actions) -out $mainObj $mainWxs | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "candle.exe (main) failed with exit code $LASTEXITCODE" }
     & $candle -nologo -arch x64 ('-dStageDir=' + $stage) -out $payloadObj $payloadWxs | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "candle.exe (payload) failed with exit code $LASTEXITCODE" }
     if (Test-Path -LiteralPath $msi) { Remove-Item -LiteralPath $msi -Force }
-    & $light -nologo -ext WixUIExtension -cultures:en-us -sice:ICE91 -sice:ICE64 -sice:ICE38 -sice:ICE61 -out $msi $mainObj $payloadObj | Out-Host
+    $localization = @()
+    if ($QA) { $localization = @('-loc', (Join-Path $root 'packaging\msi\qa.wxl')) }
+    & $light @localization -nologo -ext WixUIExtension -cultures:en-us -sice:ICE91 -sice:ICE64 -sice:ICE38 -sice:ICE61 -out $msi $mainObj $payloadObj | Out-Host
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $msi -PathType Leaf)) { throw "light.exe failed with exit code $LASTEXITCODE" }
 
+    Assert-SiluneMsiPayload $msi $files $Version -QA:$QA
     $wixpdb = [IO.Path]::ChangeExtension($msi, '.wixpdb')
     if (Test-Path -LiteralPath $wixpdb) { Remove-Item -LiteralPath $wixpdb -Force -ErrorAction SilentlyContinue }
     & (Join-Path $PSScriptRoot 'write_sha256.ps1') -Path $msi
@@ -129,5 +117,10 @@ try {
     # this sidecar for a signed MSI.
     Write-Host 'Re-run scripts\write_sha256.ps1 after Authenticode signing to refresh .msi.sha256.'
 } finally {
-    if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    $tmp = Get-Item -LiteralPath $tempRoot -Force
+    if ($tmp.Parent.FullName -ine [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') -or
+        $tmp.Name -cnotmatch '^pupue-msi-build-[a-f0-9]{32}$' -or ($tmp.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected MSI staging directory.'
+    }
+    Remove-Item -LiteralPath $tmp.FullName -Recurse -Force
 }

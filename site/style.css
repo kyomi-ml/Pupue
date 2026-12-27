@@ -147,6 +147,19 @@ a,button { display: inline-flex; align-items: center; justify-content: center; g
 .hero-intro { max-width: 505px; justify-self: end }
 .hero-intro p { font-size: clamp(17px, 1.35vw, 20px); line-height: 1.48; letter-spacing: -.02em }
 .hero-intro .actions,.lab-copy .actions,.reading .actions { margin-top: 24px }
+.try-lab { margin-top: 6px }
+.mobile-copy,.copy-action button[hidden] { display: none }
+.copy-action { display: block; min-width: 0 }
+.copy-action .text-link { margin: 0; text-align: left }
+.copy-action [role=status] { color: var(--quiet); font-size: 14px; display: block }
+.copy-action input {
+  background: #090a0d; padding: 10px 12px; border-radius: 9px;
+  width: 100%; margin-top: 6px; font-size: 16px;
+}
+@media (max-width: 680px), (pointer: coarse) {
+  .mobile-copy { display: block }
+  .try-lab .text-link { margin: 0; font-size: 14px }
+}
 .hero [data-widget="Showcase"] {
   flex: 1;
   display: flex;
@@ -399,10 +412,18 @@ a,button { display: inline-flex; align-items: center; justify-content: center; g
 .reading { padding-block: clamp(48px, 6vw, 104px); max-width: 740px }
 .page .reading { padding-bottom: 0 }
 .reading h2 { font-size: clamp(34px, 3.4vw,48px) }
+.reading p + h2 { margin-top: 50px }
 .reading p { margin-block: 20px; font-size: 18px }
 .packages,.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px }
+.packages { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+.signature {
+  display: flex; gap: 12px 30px; align-items: center; flex-wrap: wrap;
+  border-top: 1px solid var(--rule); padding: 23px 0;
+}
+.signature p { font-size: 16px }
 .packages > div {
-  padding: clamp(25px,3vw,44px);
+  display: flex; flex-direction: column; min-width: 0;
+  padding: clamp(20px,2.1vw,32px);
   border-radius: var(--radius);
   background: linear-gradient(125deg,#1d2025, #101215);
   border: 1px solid var(--rule);
@@ -410,6 +431,15 @@ a,button { display: inline-flex; align-items: center; justify-content: center; g
 .packages h2,.info-list h2 { font-weight: 525; font-size: clamp(21px,2.1vw,30px); letter-spacing: -.032em; line-height: 1.21; text-wrap: pretty }
 .packages h2 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 24px }
 .packages code { font-size: .75em; letter-spacing: 0; color: var(--quiet) }
+.packages p { flex: 1; margin-bottom: 24px; overflow-wrap: anywhere }
+.packages .copy-action { align-self: center; max-width: 100%; margin-block: 4px }
+.packages details { border-top: 1px solid var(--rule); margin-top: 8px; padding-top: 16px }
+.packages details code { display: block; overflow-wrap: anywhere; user-select: all; margin-block: 12px; font-size: 14px }
+.packages summary { font-size: 15px; color: var(--quiet) }
+.packages:has(details[open]) { align-items: start }
+@media (max-width: 950px) {
+  .packages { grid-template-columns: 1fr }
+}
 .info-list article {
   display: grid;
   grid-template-columns: minmax(0,.72fr) minmax(0,1.22fr);
@@ -459,7 +489,7 @@ a,button { display: inline-flex; align-items: center; justify-content: center; g
 .directory,.empty p { margin-bottom: 25px }
 .specs { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 52px }
 .specs > div:only-child { grid-column: span 2 }
-.specs img { max-height: 405px; object-fit: contain; margin: auto }
+.specs img { height: auto; max-height: 405px; object-fit: contain; margin: auto }
 .device-kind { margin-block: 10px 24px; color: var(--subtle) }
 .contribution textarea { min-height: 160px; resize: vertical }
 .draft { margin-top: 42px; border-top: 1px solid var(--rule); padding-top: 36px }
@@ -476,6 +506,7 @@ a,button { display: inline-flex; align-items: center; justify-content: center; g
   background: linear-gradient(to right,#ffffff30 0%, #ffffff24 var(--bar),#ffffff06 var(--bar));
 }
 .timings td:last-child span { background: linear-gradient(to right,#b5c3dd48 0%,#b5c3dd35 var(--bar),#ffffff06 var(--bar)) }
+.timings td small { display: block; color: var(--quiet); margin: 6px 0 0 8px; overflow-wrap: anywhere }
 .timings ~ .text-link { margin-top: 24px }
 footer { border-top: 1px solid var(--rule); padding-bottom: max(24px, env(safe-area-inset-bottom)) }
 .foot-columns { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; padding-block: 62px; gap: 32px }

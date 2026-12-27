@@ -6,6 +6,7 @@ Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'The upgrade test requires a disposable GitHub-hosted runner.'
 }
+. (Join-Path $PSScriptRoot 'release_checks.ps1')
 
 $current = (Resolve-Path -LiteralPath $MsiPath).Path
 $cargo = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\Cargo.toml') -Raw
@@ -69,8 +70,16 @@ function Write-SiluneUpgradeFixture([string]$Folder, [bool]$IncludeWorkspace) {
     }
     if ($IncludeWorkspace) {
         # A current user's data includes local files outside config.json.
-        $files['silune-ui.json'] = '{"still":true,"opaque":true,"scale":90,"pauseWave":true,"compactSize":"mini","soundVolume":32,"lang":"auto","onboarded":true}'
-        $files['silune-library.json'] = '[{"name":"Sample","starred":true,"tags":"desktop"}]'
+        $files['silune-ui.json'] = '{"still":true,"opaque":true,"scale":90,"pauseWave":true,"compactSize":"mini","soundVolume":32,"lang":"ru","onboarded":true}'
+        $files['silune-library.json'] = '[{"name":"Desk","starred":true,"tags":"desktop","note":"first note"},{"name":"Travel","note":"second note"}]'
+        $profile = Get-Content -LiteralPath (Join-Path $Folder 'config.json') -Raw | ConvertFrom-Json
+        $fields = @('ui_compact','ui_shimmer','monitor','gate_button','toggle_key','zone','zone_width','zone_height',
+            'zone_offset_x','zone_offset_y','ui_mini','ui_resources','ui_eco','ui_theme','ui_speed','ui_order','ui_color',
+            'ui_stripe_width','ui_glow','ui_motion','ui_density','ui_intro','capture_fps')
+        $presets = [ordered]@{ Desk = ($profile | Select-Object $fields); Travel = ($profile | Select-Object $fields) }
+        $presets.Desk.capture_fps = 60
+        $presets.Travel.capture_fps = 120
+        $files['.config.json.profiles.json'] = $presets | ConvertTo-Json -Compress -Depth 4
         $files['silune-draft.json'] = '{"base":{"monitor":1},"edits":{"monitor":2}}'
         $files['lab-reports.json'] = '[{"created":1500,"duration":1000,"moves":2,"tied":0,"gaps":0,"hz":1000,"intervals":[1,1,1,1],"bins":[1,0,0,0,0,0,0],"buttons":[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]],"wheel":[0,0,0,0],"trace":[[5,0,0],[6,1000,920]]}]'
     }
@@ -78,6 +87,107 @@ function Write-SiluneUpgradeFixture([string]$Folder, [bool]$IncludeWorkspace) {
         [IO.File]::WriteAllText((Join-Path $Folder $entry.Key), $entry.Value)
     }
     return @('config.json') + @($files.Keys)
+}
+
+function Test-SilunePreviousOwner([string]$Work, [string]$InstalledExe) {
+    $separate = Join-Path $Work 'separate ZIP'
+    $zipSource = Join-Path $Work 'extracted ZIP'
+    [void][IO.Directory]::CreateDirectory($zipSource)
+    $zip = [IO.Path]::ChangeExtension($current, '.zip')
+    if (Test-Path -LiteralPath $zip) {
+        Expand-Archive -LiteralPath $zip -DestinationPath $zipSource
+    } else {
+        # Branch CI has no signing credentials. Ownership must be checked
+        # before running the EXE or processing the signed payload.
+        Copy-Item -LiteralPath $InstalledExe -Destination $zipSource
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'install.ps1'),(Join-Path $PSScriptRoot 'install_files.ps1') -Destination $zipSource
+    }
+    if (Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Kyomi-ml\Silune' -Name MsiInstallFolder -ErrorAction SilentlyContinue) {
+        throw 'Expected the original marker-free MSI 6.0.0.'
+    }
+    $registration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Silune'
+    if (Test-Path -LiteralPath $registration) { throw 'Unexpected ZIP registration before the test.' }
+    $blocked = $false
+    try { & (Join-Path $zipSource 'install.ps1') -InstallDir $separate -NoLaunch -NoStartMenu }
+    catch {
+        if ($_.Exception.Message -notlike '*MSI installation owns*') { throw }
+        $blocked = $true
+    }
+    if (!$blocked -or (Test-Path -LiteralPath $separate) -or (Test-Path -LiteralPath $registration)) {
+        throw 'The ZIP installer attempted to take over registration from MSI 6.0.0.'
+    }
+    . (Join-Path $zipSource 'install_files.ps1')
+    Assert-SiluneZipOwner $separate
+    Write-Host 'MSI 6.0.0 owns registration and separate extraction remains available.'
+}
+
+function Test-SiluneCheckpoint([string]$Path, [string]$Previous) {
+    $expected = @('Silune.settings.json','presets.json','silune-library.json','silune-draft.json','silune-ui.json','silune-window.json')
+    $entries = @(Get-ChildItem -LiteralPath $Path -Force)
+    if (Compare-Object ($expected + 'SHA256SUMS.txt') $entries.Name -CaseSensitive) { throw 'Unexpected checkpoint file set.' }
+    $manifest = Join-Path $Path 'SHA256SUMS.txt'
+    $seen = @{}
+    foreach ($line in Get-Content -LiteralPath $manifest) {
+        if ($line -cnotmatch '^([a-f0-9]{64})  (.+)$' -or $Matches[2] -cnotin $expected) {
+            throw 'Invalid desktop checkpoint manifest.'
+        }
+        $seen.Add($Matches[2], $Matches[1])
+    }
+    foreach ($name in $expected) {
+        if ((Get-FileHash -LiteralPath (Join-Path $Path $name)).Hash -ne $seen[$name]) { throw "Invalid checkpoint hash for $name" }
+    }
+    if ((Get-FileHash -LiteralPath (Join-Path $Previous '.config.json.profiles.json')).Hash -ne $seen['presets.json']) {
+        throw 'The saved presets differ from the original profile.'
+    }
+    return (Get-FileHash -LiteralPath $manifest).Hash
+}
+
+function Test-SiluneUpgradedEditor {
+    if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) { throw 'An interactive desktop is required.' }
+    $checkpoint = Join-Path $data "upgrade-backups/before-v$(([version]$target).ToString(2))"
+    if (Test-Path -LiteralPath $checkpoint) { throw 'The checkpoint must be created by the upgraded editor.' }
+    $preferences = Join-Path $data 'silune-ui.json'
+    try {
+        & (Join-Path $PSScriptRoot 'test_silune.ps1') -Exe $exe -UpgradeProfile
+        Test-PupueProfile $data 'First editor launch'
+        $first = Test-SiluneCheckpoint $checkpoint $backup
+        $prefs = Get-Content -Raw -LiteralPath $preferences | ConvertFrom-Json
+        $prefs.soundVolume = 81
+        [IO.File]::WriteAllText($preferences, ($prefs | ConvertTo-Json -Compress))
+        & (Join-Path $PSScriptRoot 'test_silune.ps1') -Exe $exe -UpgradeProfile
+        if ((Test-SiluneCheckpoint $checkpoint $backup) -ne $first -or (Test-Path -LiteralPath "$checkpoint.recovered")) {
+            throw 'Reopening with a changed preference replaced the original checkpoint.'
+        }
+        if ((Get-Content -Raw -LiteralPath $preferences | ConvertFrom-Json).soundVolume -ne 81) { throw 'Updated preference was lost.' }
+        $restored = Join-Path $work 'restored profile'
+        $restore = Start-Process -FilePath $exe -ArgumentList @('--restore-desktop', ('"' + $checkpoint + '"'), ('"' + $restored + '"')) -WorkingDirectory $work -PassThru -WindowStyle Hidden
+        if (!$restore.WaitForExit(30000)) { $restore.Kill(); throw 'Desktop restore timed out.' }
+        if ($restore.ExitCode) { throw "Desktop restore failed ($($restore.ExitCode))." }
+        foreach ($name in @('.config.json.profiles.json','silune-ui.json','silune-window.json','silune-library.json','silune-draft.json')) {
+            $source = if ($name -eq '.config.json.profiles.json') { 'presets.json' } else { $name }
+            if ((Get-FileHash -LiteralPath (Join-Path $restored $name)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $checkpoint $source)).Hash) {
+                throw "Incorrect restored file: $name"
+            }
+        }
+        $library = Get-Content -LiteralPath (Join-Path $restored 'silune-library.json') -Raw | ConvertFrom-Json
+        $presets = Get-Content -LiteralPath (Join-Path $restored '.config.json.profiles.json') -Raw | ConvertFrom-Json
+        $draft = Get-Content -LiteralPath (Join-Path $restored 'silune-draft.json') -Raw | ConvertFrom-Json
+        $prefs = Get-Content -LiteralPath (Join-Path $restored 'silune-ui.json') -Raw | ConvertFrom-Json
+        if ($library[0].note -cne 'first note' -or $library[1].note -cne 'second note' -or
+            $presets.Desk.capture_fps -ne 60 -or $presets.Travel.capture_fps -ne 120 -or
+            $draft.base.monitor -ne 1 -or $draft.edits.monitor -ne 2 -or $prefs.soundVolume -ne 32) {
+            throw 'The previous workspace was not recovered.'
+        }
+        $actual = Get-Content -LiteralPath (Join-Path $restored 'config.json') -Raw | ConvertFrom-Json
+        $old = Get-Content -LiteralPath (Join-Path $backup 'config.json') -Raw | ConvertFrom-Json
+        foreach ($field in $presets.Desk.PSObject.Properties.Name) {
+            if ($actual.$field -cne $old.$field) { throw "Restored profile mismatch: $field" }
+        }
+        Write-Host 'Verified the first checkpoint and an isolated restore of both presets, notes, settings and draft.'
+    } finally {
+        # Return the synthetic preference to its original state for the rollback checks.
+        Copy-Item -LiteralPath (Join-Path $backup 'silune-ui.json') -Destination $preferences -Force
+    }
 }
 
 function Test-PupueProfile([string]$Folder, [string]$Step) {
@@ -103,10 +213,7 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
     $backup = Join-Path $work 'rollback'
     New-Item -ItemType Directory -Path $work,$data,$backup | Out-Null
     $url = "https://github.com/kyomi-ml/Silune/releases/download/v$Version/$previousName-$Version-windows-x64.msi"
-    Invoke-WebRequest -Uri $url -OutFile $old -MaximumRetryCount 3
-    if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne $ExpectedHash) {
-        throw "Unexpected previous MSI for $Version. Aborting before install."
-    }
+    Save-SiluneDownload $url $old $ExpectedHash
     $oldCode = Get-PupueProductCode $old $Version
     if ($installer.ProductState($oldCode) -eq 5 -or $installer.ProductState($newCode) -eq 5) {
         throw 'A version under test is already installed.'
@@ -126,6 +233,7 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
             Copy-Item -LiteralPath $file -Destination $backup
         }
         Test-PupueProfile $backup 'Rollback copy'
+        if ($sameName) { Test-SilunePreviousOwner $work $exe }
         Invoke-PupueInstaller /i $current
         $installed = $current
         # INSTALLSTATE_DEFAULT (5) means a product is installed for this user.
@@ -142,6 +250,10 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         Test-PupueProfile $data 'First startup'
         Test-PupueStart $target
         Test-PupueProfile $data 'Restart'
+        if ($sameName) {
+            Test-SiluneUpgradedEditor
+            Test-PupueProfile $data 'Editor restart and isolated restore'
+        }
         Invoke-PupueInstaller /x $current
         $installed = $null
         if (Test-Path -LiteralPath $exe) { throw 'Executable survived uninstall' }

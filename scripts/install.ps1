@@ -20,6 +20,12 @@ if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) {
     throw "Silune.exe was not found next to install.ps1. Run install.cmd from an extracted Silune release."
 }
 
+$installDir = [IO.Path]::GetFullPath($InstallDir)
+. (Join-Path $scriptDir 'install_files.ps1')
+Assert-PupueDirectory $installDir
+$installDir = $installDir.TrimEnd('\', '/')
+Assert-SiluneZipOwner -Directory $installDir -Register:(-not $NoRegistry -or -not $NoStartMenu -or $DesktopShortcut -or $StartWithWindows)
+
 $shaFile = $sourceExe + '.sha256'
 $manifestFile = Join-Path $sourceDir 'pupue.release.json'
 $sourceFull = [IO.Path]::GetFullPath($sourceDir).TrimEnd('\', '/')
@@ -96,11 +102,6 @@ try {
     Remove-Item -LiteralPath $checkOut, $checkErr -Force -ErrorAction SilentlyContinue
 }
 
-$installDir = [IO.Path]::GetFullPath($InstallDir)
-. (Join-Path $scriptDir 'install_files.ps1')
-Assert-PupueDirectory $installDir
-$installDir = $installDir.TrimEnd('\', '/')
-Assert-SiluneZipOwner -Directory $installDir -Register:(-not $NoRegistry -or -not $NoStartMenu -or $DesktopShortcut -or $StartWithWindows)
 $destExe = Join-Path $installDir 'Silune.exe'
 $knownPath = $null
 $oldPath = $null

@@ -42,6 +42,25 @@ function Install-PupueFixture {
 function Get-CimInstance { param($Filter, $ErrorAction) }
 # The real MSI registry marker must never be read by these isolated tests.
 $msiFolder = $null
+$msiProducts = @{}
+function New-Object {
+    param($ComObject, $ErrorAction)
+    if ($ComObject -eq 'WScript.Shell') { return Microsoft.PowerShell.Utility\New-Object -ComObject $ComObject }
+    if ($ComObject -ne 'WindowsInstaller.Installer') { throw "Unexpected COM request $ComObject." }
+    $fake = [pscustomobject]@{}
+    $fake | Add-Member ScriptMethod RelatedProducts {
+        param($Family)
+        if ($Family -cne '{B97E52BE-1CD1-4628-B15D-E2CC99918075}') { throw 'Incorrect MSI upgrade code.' }
+        return $msiProducts.Keys
+    }
+    $fake | Add-Member ScriptMethod ProductState { param($Code) return $msiProducts[$Code].State }
+    $fake | Add-Member ScriptMethod ProductInfo {
+        param($Code, $Property)
+        if ($Property -cne 'InstallLocation') { throw 'Incorrect MSI installation property.' }
+        return $msiProducts[$Code].Location
+    }
+    return $fake
+}
 function Get-ItemPropertyValue {
     param($LiteralPath, $Name, $ErrorAction)
     if ($Name -ne 'MsiInstallFolder') { throw 'Unexpected registry access.' }
@@ -114,6 +133,17 @@ try {
     Assert-PupueRefusal { Assert-SiluneZipOwner $sourceDir -Register } 'MSI installation owns'
     Assert-SiluneZipOwner $sourceDir
     $msiFolder = $null
+    $msiProducts['6.0.0'] = @{ State = 5; Location = $fresh + '\' }
+    $other = Join-Path $sandbox 'other registration'
+    Assert-PupueRefusal {
+        & (Join-Path $PSScriptRoot 'install.ps1') -SourceDir $sourceDir -InstallDir $other -NoStartMenu -NoLaunch
+    } 'MSI installation owns'
+    Assert-PupueTest (-not (Test-Path -LiteralPath $other)) 'Registered ZIP wrote files alongside MSI 6.0.0.'
+    Assert-PupueRefusal { Assert-SiluneZipOwner $fresh } 'MSI installation owns'
+    Assert-SiluneZipOwner $other
+    $msiProducts['6.0.0'].State = 1
+    Assert-SiluneZipOwner $other -Register
+    $msiProducts.Clear()
     Assert-PupueFile (Join-Path $fresh 'Silune.exe') $srcHash
     Assert-PupueFile $profile $profileHash
     Write-Host 'PASS MSI owner prevents ZIP takeover and stale uninstaller, separate extraction allowed'

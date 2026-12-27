@@ -1,6 +1,6 @@
 # Silune для Windows
 
-[Silune 6.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0) — стабильный выпуск для Windows x64. В дистрибутиве запускается `Silune.exe`. По умолчанию профиль остаётся в `%LOCALAPPDATA%\Pupue`. В редакторе показаны статичные иллюстрации устройств. Тесты мыши и экрана доступны в [Silune Lab](../LAB.md). См. [что изменилось](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0), [первый запуск](../SILUNE-6.md#ru) и [настройки рабочего стола](../DESKTOP.md).
+Для Windows 7.0.0 выбран пакет без образа и мастера прошивки. [Руководство](../SILUNE-7.md#ru) · [История разработки](../../CHANGELOG.md) · [Выпуски на GitHub](https://github.com/kyomi-ml/Silune/releases) · [Проверка поставки](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/DESKTOP-DISTRIBUTION-REVIEW.md)
 
 ## Проверки Silune 6.0.0
 

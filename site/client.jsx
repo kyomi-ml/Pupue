@@ -2,6 +2,28 @@ import { hydrateRoot } from "react-dom/client";
 import { widgets } from "./widgets.jsx";
 
 const root = document.documentElement;
+for (const button of document.querySelectorAll("button[data-copy]")) {
+  const status = button.nextElementSibling;
+  const ru = root.lang === "ru";
+  button.hidden = false;
+  button.addEventListener("click", async () => {
+    const value = button.dataset.copy;
+    status.replaceChildren();
+    try {
+      await navigator.clipboard.writeText(value);
+      status.textContent = ru ? "Скопировано" : "Copied";
+    } catch {
+      const field = document.createElement("input");
+      field.readOnly = true;
+      field.value = value;
+      const label = ru ? "Скопируйте вручную" : "Copy manually";
+      field.setAttribute("aria-label", label);
+      status.append(label, field);
+      field.focus();
+      field.select();
+    }
+  });
+}
 for (const host of document.querySelectorAll("[data-widget]")) {
   const name = host.dataset.widget;
   const Widget = widgets[name];

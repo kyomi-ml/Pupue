@@ -4,7 +4,41 @@
 function Assert-SiluneDistributionReview([string[]]$Lines) {
     $status = @($Lines | Where-Object { $_ -match '^\s*Review status:' })
     if ($status.Count -ne 1 -or $status[0] -cne 'Review status: approved') {
-        throw 'Public distribution review remains open. See docs/engineering/DISTRIBUTION-REVIEW.md. Unsigned QA is available separately.'
+        throw 'Public distribution review remains open for this channel. Unsigned QA is available separately.'
+    }
+}
+
+function Get-SiluneDistribution([string]$Root) {
+    $mode = (Get-Content -LiteralPath (Join-Path $Root 'packaging/distribution.txt') -Raw -ErrorAction Stop).Trim()
+    if ($mode -cnotin 'desktop-only', 'bundled') { throw 'Unknown distribution channel.' }
+    return $mode
+}
+
+function Assert-SiluneChannelReview([string]$Root) {
+    $mode = Get-SiluneDistribution $Root
+    $record = if ($mode -ceq 'desktop-only') { 'DESKTOP-DISTRIBUTION-REVIEW.md' } else { 'DISTRIBUTION-REVIEW.md' }
+    Assert-SiluneDistributionReview (Get-Content -LiteralPath (Join-Path $Root "docs/engineering/$record") -ErrorAction Stop)
+    return $mode
+}
+
+function Assert-SiluneReleaseNotes([string]$Version, [string]$Text) {
+    $assets = @(Get-SiluneReleaseNames $Version)
+    $heading = '^#{1,2}\s+Silune\s+v?' + [regex]::Escape($Version) + '(?=\s|$)'
+    if ($Text.TrimStart() -cnotmatch $heading -or
+        $Text -match '(?i)\b(?:candidate|beta|pre-?release|rc[ .-]*\d*|qa|кандидат\w*|бета|предрелиз\w*)\b') {
+        throw 'Stable release notes must start with the correct version and contain no candidate labels.'
+    }
+    $base = "https://github.com/kyomi-ml/Silune/releases/download/v$Version"
+    foreach ($name in $assets | Where-Object { $_ -match '\.(msi|zip|exe)$' }) {
+        if ($Text -cnotmatch ([regex]::Escape("$base/$name") + '(?=[\s)>]|$)')) { throw "Missing versioned download for $name." }
+    }
+    foreach ($link in [regex]::Matches($Text, 'https?://[^\s)<>"\]]+')) {
+        $url = $link.Value
+        if ($url -match '/releases/(?:download/|latest\b|tag/)' -or $url -match '\.(msi|zip|exe)(?:[?#]|$)') {
+            $leaf = $url.Split('/')[-1]
+            if ($url -cne "https://github.com/kyomi-ml/Silune/releases/tag/v$Version" -and
+                ($url -cne "$base/$leaf" -or $leaf -cnotin $assets)) { throw 'Stale or unknown release link in the release notes.' }
+        }
     }
 }
 
@@ -19,6 +53,53 @@ function Assert-SiluneSigningPolicy {
     if ($ExeStatus -cne $status -or $MsiStatus -cne $status) {
         throw "Expected $status on both Windows packages. EXE=$ExeStatus MSI=$MsiStatus."
     }
+}
+
+function Assert-SilunePublisher($Exe, $Msi) {
+    if (!$Exe.TimeStamperCertificate -or !$Msi.TimeStamperCertificate -or !$Exe.SignerCertificate.Thumbprint -or
+        $Exe.SignerCertificate.Thumbprint -ne $Msi.SignerCertificate.Thumbprint) {
+        throw 'Both packages require a trusted timestamp and the same Authenticode publisher.'
+    }
+}
+
+function Save-SiluneDownload {
+    param([string]$Url, [string]$Path, [string]$Hash, [hashtable]$Headers = @{})
+    # Retry a lost TLS connection as well as a temporary HTTP failure. Redact
+    # the redirected URL on failure, since it can contain a signed query.
+    $part = $Path + '.partial'
+    if ([IO.File]::Exists($Path) -or [IO.File]::Exists($part)) { throw 'Download destination is occupied.' }
+    try {
+        foreach ($attempt in 1..5) {
+            try {
+                if ($attempt -eq 3 -and !$Headers.Count -and (Get-Command curl.exe -ErrorAction SilentlyContinue)) {
+                    # Use a fresh Windows HTTPS client for a flaky public CDN.
+                    # A draft's Authorization header must never enter process arguments.
+                    & curl.exe --fail --silent --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 120 --retry 4 --retry-all-errors --retry-delay 2 --retry-max-time 60 --output $part $Url
+                    if ($LASTEXITCODE) { throw 'Public HTTPS transfer failed.' }
+                } else {
+                    Invoke-WebRequest -Uri $Url -Headers $Headers -OutFile $part -TimeoutSec 120 -ErrorAction Stop
+                }
+                break
+            } catch {
+                if ($attempt -eq 5) { throw "Cannot download $([IO.Path]::GetFileName($Path)) after five attempts." }
+                Start-Sleep -Milliseconds (800 * $attempt + (Get-Random -Maximum 400))
+            }
+        }
+        if ($Hash -and (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash -ne $Hash) {
+            throw "Unexpected SHA-256 for $([IO.Path]::GetFileName($Path))."
+        }
+        [IO.File]::Move($part, $Path)
+    } finally { [IO.File]::Delete($part) }
+}
+
+function Assert-SiluneAttestation([string]$Path) {
+    $PSNativeCommandUseErrorActionPreference = $false
+    foreach ($attempt in 1..3) {
+        gh attestation verify $Path --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/release.yml" --source-digest $env:GITHUB_SHA --source-ref $env:GITHUB_REF 2>$null | Out-Null
+        if (!$LASTEXITCODE) { Write-Host "Verified provenance of $([IO.Path]::GetFileName($Path))."; return }
+        if ($attempt -lt 3) { Start-Sleep -Seconds (3 * $attempt) }
+    }
+    throw "Release provenance verification failed for $([IO.Path]::GetFileName($Path))."
 }
 
 function Get-SiluneReleaseNames([string]$Version) {

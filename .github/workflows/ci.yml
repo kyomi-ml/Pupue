@@ -23,7 +23,9 @@ jobs:
 
       - name: Check published download event and version selection
         shell: pwsh
-        run: ./scripts/test_published_workflow.ps1
+        run: |
+          ./scripts/test_published_workflow.ps1
+          node --test scripts/release_manifest.test.mjs
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -61,15 +63,23 @@ jobs:
 
       - name: Test
         shell: pwsh
-        run: cargo test --all-targets
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --all-targets --locked --features desktop-only
+          cargo test --all-targets --locked --no-default-features
 
       - name: Build release
         shell: pwsh
-        run: cargo build --release
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo build --release --locked --features desktop-only
+          node scripts/check_distribution.mjs
 
       - name: Test scripted install ownership and rollback
         shell: powershell
-        run: .\scripts\test_install_ownership.ps1
+        run: |
+          .\scripts\test_install_ownership.ps1
+          .\scripts\test_package_payload.ps1
 
       - name: Test first launch and profile reuse with the release EXE
         shell: pwsh
@@ -126,7 +136,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & .\scripts\build_msi.ps1 -DistDir .\target\release
+          & .\scripts\build_msi.ps1 -DistDir .\target\release -QA
           $msi = @(Get-ChildItem -Path .\target\release\Silune-*-windows-x64.msi)
           if ($msi.Count -ne 1) { throw 'Expected exactly one built MSI.' }
           Write-Host "MSI built: $($msi[0].Name) ($($msi[0].Length) bytes)"
@@ -176,6 +186,8 @@ jobs:
           $env:SILUNE_CHROME = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
           if (!(Test-Path -LiteralPath $env:SILUNE_CHROME -PathType Leaf)) { throw 'Google Chrome is required.' }
           node frontend/browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
+          node frontend/lab-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
+          node frontend/vault-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
           node frontend/motion-test.mjs (Join-Path $env:RUNNER_TEMP 'preview.html')
           node site/browser-test.mjs
 

@@ -1,6 +1,9 @@
 #requires -Version 7.0
 # Run in a separate pwsh process with an interactive Windows desktop.
-param([string]$Exe = (Join-Path $PSScriptRoot '../target/release/pupue.exe'))
+param(
+    [string]$Exe = (Join-Path $PSScriptRoot '../target/release/pupue.exe'),
+    [switch]$UpgradeProfile
+)
 $Exe = (Resolve-Path -LiteralPath $Exe -ErrorAction Stop).Path
 $previousData = $env:PUPUE_DATA_DIR
 $previousBrowserArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
@@ -12,8 +15,15 @@ try {
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "$previousBrowserArgs --force-renderer-accessibility".Trim()
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
-    $env:PUPUE_DATA_DIR=Join-Path ([System.IO.Path]::GetTempPath()) ('silune-ui-'+[guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $env:PUPUE_DATA_DIR|Out-Null
+    if ($UpgradeProfile) {
+        $fixture = Get-Item -LiteralPath $previousData
+        if ($fixture.Name -cne 'profile' -or $fixture.Parent.Name -cnotmatch '^silune-upgrade-[a-f0-9]{32}$' -or
+            $fixture.Parent.Parent.FullName -ine [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\') -or
+            ![IO.File]::Exists((Join-Path $previousData 'silune-draft.json'))) { throw 'Expected an isolated upgrade fixture.' }
+    } else {
+        $env:PUPUE_DATA_DIR=Join-Path ([System.IO.Path]::GetTempPath()) ('silune-ui-'+[guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $env:PUPUE_DATA_DIR|Out-Null
+    }
     $out=Join-Path $env:PUPUE_DATA_DIR 'out.log'
     $err=Join-Path $env:PUPUE_DATA_DIR 'err.log'
     Add-Type -TypeDefinition @"
@@ -82,7 +92,7 @@ try {
      function Find-SiluneControl([string]$name) {
         $q=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)
         $clock=[Diagnostics.Stopwatch]::StartNew()
-        $limit=if ($name -eq 'Триггер') {30000} else {8000}
+        $limit=if ($name -eq 'Триггер' -or $UpgradeProfile) {30000} else {8000}
         while ($clock.ElapsedMilliseconds -lt $limit) {
           if ($proc.HasExited) {throw "Window exited while waiting for $name"}
           try {
@@ -131,6 +141,12 @@ try {
           }
         }
      }
+     if ($UpgradeProfile) {
+       # A real WebView2 control proves the old draft is visible. Leave it intact.
+       [void](Find-SiluneControl 'Удалить черновик')
+       Write-Host 'The installed editor opened the previous profile and offered draft recovery.'
+       return
+     }
      [void](Find-SiluneControl 'Триггер')
      $bounds = $root.Current.BoundingRectangle
      $scale = [SiluneWindowTest]::GetDpiForWindow($h) / 96.0
@@ -157,7 +173,10 @@ try {
      Start-Sleep -Milliseconds 350
      $saved=(Get-Content -Raw -LiteralPath (Join-Path $env:PUPUE_DATA_DIR 'config.json') |ConvertFrom-Json).color_tolerance
      Write-Host "Saved $saved";if($saved -ne 69){throw "Save failed"}
-     foreach($page in 'Наведение','Отдача','Профили','Диагностика','Прошивка','Настройки','Обзор') {
+     $pages = @('Наведение','Отдача','Профили','Диагностика')
+     $distribution = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../packaging/distribution.txt')).Trim()
+     if ($distribution -eq 'bundled') { $pages += 'Прошивка' }
+     foreach($page in ($pages + @('Настройки','Обзор'))) {
       Invoke-SiluneClick $page
       if ($page -eq 'Настройки') {
         Invoke-SiluneClick 'Открыть'

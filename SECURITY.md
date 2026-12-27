@@ -4,9 +4,14 @@
 
 | Version | Supported |
 |---|---|
+| 7.0.0 | yes |
 | 6.0.0 | yes |
 | 5.0.0 | yes |
 | 4.x and older | no |
+
+## Verify Silune 7.0.0
+
+Use the [Windows verification instructions](docs/SILUNE-7.md#en) for the package you downloaded. Check the matching SHA-256 file and the GitHub build attestation. The Windows executable and MSI lack an Authenticode publisher signature. The signed release manifest covers the Windows downloads. The desktop edition excludes board programming, image recovery and registration. References below to the embedded bundle apply to earlier versions.
 
 ## Verify Silune 6.0.0
 

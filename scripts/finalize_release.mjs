@@ -8,12 +8,13 @@ import path from 'node:path';
 
 import {
   SCHEMA_VERSION, artifactNames, assertSidecar, buildInputs, loadSigningKey,
-  readPackageVersion, repoRoot, sha256File, signManifest, writeManifest,
+  assertDistributionBytes, canonical, readDistribution, readPackageVersion, repoRoot, sha256File, signManifest, writeManifest,
 } from './release_manifest.mjs';
 
 const root = repoRoot(import.meta.url);
 const dist = path.join(root, 'dist');
 const version = readPackageVersion(root);
+const distribution = readDistribution(root);
 const names = artifactNames(version);
 const ordered = [names.exe, names.exeSha, names.msi, names.msiSha, names.zip, names.zipSha, names.sbom];
 
@@ -30,10 +31,21 @@ for (const name of fs.readdirSync(dist)) {
 // Never sign sidecars that disagree with the bytes that will be published.
 for (const name of [names.exe, names.msi, names.zip]) assertSidecar(path.join(dist, name));
 
+assertDistributionBytes(root, path.join(dist, names.exe), distribution);
+const sbom = JSON.parse(fs.readFileSync(path.join(dist, names.sbom), 'utf8')).metadata.component;
+const channels = sbom.properties.filter(({name}) => name === 'silune:distribution');
+if (sbom.version !== version || channels.length !== 1 || channels[0].value !== distribution) {
+  throw new Error('SBOM version or distribution changed between packaging stages');
+}
 const key = loadSigningKey(root);
 const files = {};
 for (const name of ordered) files[name] = sha256File(path.join(dist, name));
-const manifest = { schema_version: SCHEMA_VERSION, product: 'Pupue', platform: 'windows-x64', version, variant: 'pupue', files, build_inputs: buildInputs(root) };
+const manifest = { schema_version: SCHEMA_VERSION, product: 'Pupue', platform: 'windows-x64', version, variant: 'pupue', files, build_inputs: buildInputs(root, distribution) };
+const payload = JSON.parse(fs.readFileSync(path.join(dist, 'pupue.release.json'), 'utf8'));
+const embedded = Object.fromEntries([names.exe, names.exeSha, names.sbom].map(name => [name, files[name]]));
+if (canonical(payload) !== canonical(signManifest(root, { ...manifest, files: embedded }, key))) {
+  throw new Error('The signed payload changed after packaging. Rebuild both containers.');
+}
 const signed = signManifest(root, manifest, key);
 writeManifest(dist, signed);
 console.log(JSON.stringify({ stage: 'final', version, keyId: key.keyId, publicKey: key.publicRaw, manifestFiles: ordered, files, manifest: path.join(dist, 'pupue.release.json') }, null, 2));

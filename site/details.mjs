@@ -1,4 +1,8 @@
 import { source, repo, hardwareReport, publicRelease } from "./catalog.mjs";
+import release from "./release.json" with { type: "json" };
+
+const { version, files, authenticode } = release;
+const download = repo + "/releases/download/v" + version + "/";
 
 // Copy and links are translated together. Claims attached to a specific build
 // stay versioned even when GitHub's latest release changes.
@@ -10,7 +14,7 @@ export const information = {
       "Начните с редактора на компьютере. На время знакомства можно оставить контроллер отключённым.",
     ],
     rows: [
-      [["Open Silune 6.0", "Открыть Silune 6.0"],
+      [["Open Silune " + version, "Открыть Silune " + version],
        ["The MSI adds Silune to Start. To run the editor offline, quit the tray session and run this command in the folder containing Silune.exe.",
         "Установщик добавит Silune в меню «Пуск». Для автономного запуска завершите сеанс в трее и выполните команду в папке с Silune.exe."],
        ".\\Silune.exe --silune"],
@@ -22,7 +26,7 @@ export const information = {
        ["In the offline editor, open the connection menu to check the firmware and mouse once. This leaves the working session off.",
         "В автономном редакторе выберите «Подключение → Проверить подключение». Это разовая проверка прошивки и мыши. Рабочий сеанс останется выключенным."]],
       [["Save a profile", "Сохранить профиль"],
-       ["Select a setting and choose Применить to save it. Use Профили to compare revisions or import selected settings.",
+       ["Select a setting and choose Apply to save it. Use Profiles to compare revisions or import selected settings.",
         "Измените настройку и нажмите «Применить». В разделе «Профили» можно сравнить ревизии или импортировать выбранные параметры."]],
       [["Upgrade from 4.0 or 5.0", "Обновить версию 4.0 или 5.0"],
        ["Quit the previous release from its tray menu. Back up the entire profile folder and keep the previous installer until you check the new version.",
@@ -30,6 +34,8 @@ export const information = {
        "%LOCALAPPDATA%\\Pupue"],
     ],
     links: [
+      [["Silune Lab 2.0 guide", "Руководство Silune Lab 2.0"], source("docs/LAB.md")],
+      [["Silune 7 guide", "Руководство Silune 7"], source("docs/SILUNE-7.md")],
       [["Silune 6 guide", "Руководство Silune 6"], source("docs/SILUNE-6.md")],
       [["5.0 archive", "Архив 5.0"], [repo + "/blob/v5.0.0/README.en.md", repo + "/blob/v5.0.0/docs/GUIDE.ru.md"]],
       [["See CLI commands", "Команды CLI"], [source("docs/CLI.en.md"), source("docs/CLI.ru.md")]],
@@ -43,6 +49,11 @@ export const information = {
       "Сравните выпуски для Windows. Установщики, архивы и контрольные суммы каждой версии доступны на GitHub.",
     ],
     rows: [
+      ...(version.startsWith("7.") ? [
+        [["Silune 7.0.0", "Silune 7.0.0"],
+         ["Run a 15-second mouse test from Overview, compare results in Lab 2.0 and inspect backups before restoring. This desktop edition works with an already configured board.",
+          "Запустите проверку мыши за 15 секунд с обзора, сравните результаты в Lab 2.0 и проверьте состав копий до восстановления. Настольная версия работает с уже настроенной платой."]],
+      ] : []),
       [["Silune 6.0.0", "Silune 6.0.0"],
        ["Test your mouse and display in Silune Lab, compare reports and pick a compact widget size. The Windows app now runs as Silune.exe. Existing profiles stay in their original folder.",
         "В Silune Lab можно проверить мышь и экран и сравнить отчёты. В настройках выбираются язык и размер виджета. Программа теперь запускается через Silune.exe. Профили остались в прежней папке."]],
@@ -54,7 +65,7 @@ export const information = {
         "С этой версии проверен переход на 5.0.0 через MSI. Для возврата сохраните резервную копию профиля."]],
     ],
     links: [
-      [["Get Silune 6.0.0", "Скачать Silune 6.0.0"], repo + "/releases/tag/v6.0.0"],
+      [["Get Silune " + version, "Скачать Silune " + version], repo + "/releases/tag/v" + version],
       [["Watch the 5.0 tour", "Видео версии 5.0"], repo + "/releases/download/v5.0.0/silune.mp4"],
       [["See all releases", "Все выпуски"], repo + "/releases"],
       [["Read the changelog", "История изменений"], source("CHANGELOG.md")],
@@ -113,19 +124,22 @@ export const information = {
   },
   security: {
     title: ["Verifying a download", "Проверка загрузки"],
-    intro: [
-      "The 6.0.0 Windows files do not carry an Authenticode publisher signature. GitHub provides checksums and a build provenance record.",
-      "У файлов Windows версии 6.0.0 нет подписи издателя Authenticode. На GitHub доступны контрольные суммы и сведения о происхождении сборки.",
+    intro: authenticode ? [
+      "Check the Authenticode signature on the installer, its checksum and GitHub build provenance.",
+      "Проверьте подпись Authenticode установщика, контрольную сумму и сведения о происхождении сборки на GitHub.",
+    ] : [
+      "The " + version + " Windows files do not carry an Authenticode publisher signature. GitHub provides checksums and a build provenance record.",
+      "У файлов Windows версии " + version + " нет подписи издателя Authenticode. На GitHub доступны контрольные суммы и сведения о происхождении сборки.",
     ],
     rows: [
       [["Compare the SHA-256 digest", "Сверить SHA-256"],
        ["Download the MSI and its matching .sha256 file from the same release. Compare the output below to the digest in that file. Stop if they differ.",
         "Скачайте MSI и файл .sha256 из одного выпуска. Сравните результат команды со значением из файла. Если они различаются, остановите установку."],
-       "Get-FileHash .\\Silune-6.0.0-windows-x64.msi -Algorithm SHA256"],
-      [["Check the build for 6.0.0", "Проверить сборку 6.0.0"],
+       "Get-FileHash .\\" + files.msi.name + " -Algorithm SHA256"],
+      [["Check the build for " + version, "Проверить сборку " + version],
        ["Run GitHub CLI in the download folder. For the portable archive or standalone EXE replace the MSI filename with the corresponding filename.",
         "Выполните команду GitHub CLI в папке загрузки. Для проверки архива или отдельного EXE замените имя MSI соответствующим именем файла."],
-       "gh attestation verify .\\Silune-6.0.0-windows-x64.msi --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml"],
+       "gh attestation verify .\\" + files.msi.name + " --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml"],
       [["Older downloads · 5.0.0", "Архивный выпуск 5.0.0"],
        ["Run this GitHub CLI command in the folder containing the standalone 5.0.0 EXE. The build certificate records the original repository name, kyomi-ml/Pupue. Keep that name and the exact workflow revision in the command.",
         "Выполните команду GitHub CLI в папке с отдельным EXE версии 5.0.0. В сертификате сборки записано прежнее имя репозитория kyomi-ml/Pupue. Оставьте в команде это имя и точную ревизию сборки."],
@@ -144,7 +158,7 @@ export const information = {
 export const resources = {
   report: source(hardwareReport),
   release: publicRelease,
-  exe: repo + "/releases/download/v6.0.0/Silune.exe",
-  msi: repo + "/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi",
-  zip: repo + "/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip",
+  exe: download + files.exe.name,
+  msi: download + files.msi.name,
+  zip: download + files.zip.name,
 };

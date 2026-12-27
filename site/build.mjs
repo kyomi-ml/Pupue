@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { mkdir, copyFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { languages, pages, route } from "./catalog.mjs";
+import { artwork, file, widths } from "./illustrations.mjs";
 const local = (file) => fileURLToPath(new URL(file, import.meta.url));
 const requireApp = createRequire(local("../frontend/package.json"));
 const { build } = requireApp("esbuild");
@@ -31,6 +32,9 @@ const inputs = {
 for (const subset of ["latin", "cyrillic"]) {
   inputs[subset + ".woff2"] =
     "../frontend/node_modules/@fontsource-variable/inter/files/inter-" + subset + "-wght-normal.woff2";
+}
+for (const name of Object.keys(artwork)) {
+  for (const width of widths(name)) inputs[file(name, width)] = "artwork/" + file(name, width);
 }
 await Promise.all([
   ...Object.entries(inputs).map(([out, path]) => copyFile(local(path), local("dist/assets/" + out))),

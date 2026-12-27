@@ -1,6 +1,22 @@
 # Changelog
 
-## 6.2.0 · Candidate
+## 7.0.0 · Windows desktop
+
+The work from the 6.2.0 review through 7.0.0 ships together. Intermediate milestones below describe development work.
+
+- **6.2.0 RC2** · Preserve a valid profile and backup on stale writes. Handle history-only recovery without seeding a new profile. Retain private permissions and resolve numerical conflicts consistently. Keep unrelated draft fields intact across undo and redo.
+- **6.2.0 RC3** · Give sound writes a bounded lock wait outside the session loop. Check the saved desktop state on a second launch. Package only listed assets, detect previous MSI ownership, and separate test installations.
+- **6.2.1** · Keep automatic language choice on dismissal. Show import errors inside the dialog, preserve focus and report the full session count.
+- **6.3** · Browse verified snapshots, restore to a fresh directory, compare revisions and select fields. Include named presets in the checkpoint.
+- **6.4** · Start a quick mouse test, compare timing and sample quality, choose a screen and inspect exports before sharing.
+- **6.5** · Find commands and presets, organize folders and favorites, adjust contrast and transparency, and distinguish device illustrations from observations.
+- **6.6** · Inspect input and frame timing and localized diagnostics. [Method and measurements](https://github.com/kyomi-ml/Silune/blob/master/docs/PERFORMANCE-7.md).
+- **6.7** · Share validated preset collections, review values and select names without replacing existing presets.
+- **6.8** · Serve smaller responsive artwork, offer a browser mouse test and show package metadata and copy controls.
+- **6.9** · Exercise clean Windows upgrades, privacy, signed manifests and public downloads. [Compatibility reports](https://github.com/kyomi-ml/Silune/issues/new/choose) welcome.
+- **7.0** · Windows distribution without a controller image or programmer. Existing device identity and firmware stay unchanged. Windows binaries are unsigned. The release manifest and GitHub provenance checks remain in place.
+
+## 6.2.0 · Development milestone
 
 - Keep the original desktop backup and create a separate verified 6.2 checkpoint. A damaged checkpoint is preserved and retried in a separate directory.
 - Include all linked user guides, license notices and illustrations in Windows packages. Test installation, repair and rollback on Windows and ship a separate workflow for a clean QA build.

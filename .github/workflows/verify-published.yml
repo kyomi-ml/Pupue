@@ -50,6 +50,7 @@ jobs:
           ref: ${{ inputs.tagged_commit || github.sha }}
           sparse-checkout: |
             Cargo.toml
+            packaging/distribution.txt
             scripts/published_target.ps1
             scripts/release_checks.ps1
             scripts/verify_published.ps1

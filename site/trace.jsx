@@ -140,6 +140,14 @@ export function Trace({ lang, id }) {
       <a className="text-link" href={links(lang, id).link(id === "home" ? "lab" : "benchmarks")}>
         {id === "home" ? t("Open Silune Lab", "Открыть Silune Lab") : t("Read test results", "Результаты тестов")} <ArrowUpRight />
       </a>
+      {hasRun && !active && (readout.moves || readout.clicks || readout.wheel) > 0 && (
+        <p className="lab-next">{t(
+          "To compare runs and export charts, open Silune Lab on Windows.",
+          "Чтобы сравнить тесты и сохранить графики, откройте Silune Lab в Windows.",
+        )} <a className="text-link" href={links(lang, id).link("download")}>
+          {t("Download Silune", "Скачать Silune")} <ArrowUpRight />
+        </a></p>
+      )}
     </div>
     <div className="trace-display">
       <div className="trace-header">

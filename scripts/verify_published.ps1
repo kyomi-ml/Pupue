@@ -30,25 +30,16 @@ $reviewed[$target.Zip] = $target.ZipHash
 $public = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'silune-public')).FullName
 foreach ($name in $downloads) {
     $path = Join-Path $public $name
-    Invoke-WebRequest -Uri "$base/$name" -OutFile $path -MaximumRetryCount 3 -RetryIntervalSec 3 -TimeoutSec 90
-    if ($reviewed.ContainsKey($name) -and (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $reviewed[$name]) {
-        throw "Unexpected SHA-256 for $name"
-    }
-    if ($target.Attest) {
-        foreach ($attempt in 1..3) {
-            gh attestation verify $path --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/release.yml" --source-digest $env:GITHUB_SHA --source-ref $env:GITHUB_REF
-            if (!$LASTEXITCODE) { break }
-            if ($attempt -eq 3) { throw "Release provenance verification failed for $name." }
-            Start-Sleep -Seconds (3 * $attempt)
-        }
-    }
+    Save-SiluneDownload "$base/$name" $path $reviewed[$name]
+    if ($target.Attest) { Assert-SiluneAttestation $path }
 }
 
 if ($target.Attest) {
-    $exeStatus = (Get-AuthenticodeSignature -LiteralPath (Join-Path $public $target.Exe)).Status
-    $msiStatus = (Get-AuthenticodeSignature -LiteralPath (Join-Path $public "Silune-$version-windows-x64.msi")).Status
-    $expected = if ($env:PUBLISHED_TAG) { $env:SIGNED } elseif ($exeStatus -eq 'Valid') { '1' } else { '0' }
-    Assert-SiluneSigningPolicy $expected $exeStatus $msiStatus ($env:REQUIRE_AUTHENTICODE -eq 'true')
+    $exeSignature = Get-AuthenticodeSignature -LiteralPath (Join-Path $public $target.Exe)
+    $msiSignature = Get-AuthenticodeSignature -LiteralPath (Join-Path $public "Silune-$version-windows-x64.msi")
+    $expected = if ($env:PUBLISHED_TAG) { $env:SIGNED } elseif ($exeSignature.Status -eq 'Valid') { '1' } else { '0' }
+    Assert-SiluneSigningPolicy $expected $exeSignature.Status $msiSignature.Status ($env:REQUIRE_AUTHENTICODE -eq 'true')
+    if ($expected -eq '1') { Assert-SilunePublisher $exeSignature $msiSignature }
     "PUBLIC_DIR=$public" >> $env:GITHUB_ENV
 }
 $dir = Join-Path $env:RUNNER_TEMP 'portable'
@@ -57,7 +48,8 @@ $exe = Join-Path $dir $target.Exe
 if ((Get-FileHash -LiteralPath $exe).Hash -ne $target.ExeHash) {
     throw 'The portable EXE differs from the standalone EXE.'
 }
-if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne "$version.0") {
+$info = (Get-Item -LiteralPath $exe).VersionInfo
+if ($info.FileVersion -ne "$version.0" -or ($target.Attest -and $info.ProductVersion -ne "$version.0")) {
     throw 'The Windows file version does not match the release.'
 }
 "VERIFIED_EXE=$exe" >> $env:GITHUB_ENV

@@ -20,7 +20,7 @@ permissions:
   attestations: write
 
 concurrency:
-  group: release-${{ inputs.release_tag || github.ref_name }}
+  group: silune-release
   cancel-in-progress: false
 
 env:
@@ -36,6 +36,8 @@ jobs:
       tagged_commit: ${{ steps.review.outputs.tagged_commit }}
       hashes: ${{ steps.pin.outputs.hashes }}
       signed: ${{ steps.pin.outputs.signed }}
+      release_id: ${{ steps.publish.outputs.release_id }}
+      previous_id: ${{ steps.publish.outputs.previous_id }}
     steps:
       - name: Validate release source
         shell: pwsh
@@ -67,7 +69,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           . ./scripts/release_checks.ps1
-          Assert-SiluneDistributionReview (Get-Content -LiteralPath 'docs/engineering/DISTRIBUTION-REVIEW.md')
+          $mode = Assert-SiluneChannelReview $PWD.Path
+          "SILUNE_DISTRIBUTION=$mode" >> $env:GITHUB_ENV
+          $notes = if ($env:GITHUB_REF -ceq 'refs/heads/master') {
+            (git show "${env:GITHUB_SHA}:RELEASE_NOTES.md") -join "`n"
+          } else { Get-Content -LiteralPath 'RELEASE_NOTES.md' -Raw }
+          Assert-SiluneReleaseNotes $env:RELEASE_TAG.Substring(1) $notes
           $source = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -or $source -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing source commit.' }
           if ($env:GITHUB_REF -cne 'refs/heads/master' -and $source -cne $env:GITHUB_SHA) {
@@ -77,6 +84,8 @@ jobs:
           $null = Invoke-RestMethod -Uri $url -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -SkipHttpErrorCheck -StatusCodeVariable code -TimeoutSec 30
           if ($code -eq 200) { throw 'Release already exists. Retry the public download check separately.' }
           if ($code -ne 404) { throw "Cannot determine whether the release already exists (HTTP $code)." }
+          $tags = @(gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if ($LASTEXITCODE -or $tags -ccontains $env:RELEASE_TAG) { throw 'Check for an existing release or draft before uploading.' }
           "tag=$env:RELEASE_TAG" >> $env:GITHUB_OUTPUT
           "tagged_commit=$source" >> $env:GITHUB_OUTPUT
         env:
@@ -123,9 +132,28 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '24'
+
+      - name: Check packaging, signing and publication logic
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node --test scripts/release_manifest.test.mjs
+          ./scripts/test_published_workflow.ps1
+          ./scripts/test_package_payload.ps1
+          ./scripts/test_install_ownership.ps1
+
+      - name: Verify the embedded editor
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci --prefix frontend
+          node --test (Get-ChildItem frontend -File -Filter '*.test.mjs').FullName
+          npm run build --prefix frontend
+          git diff --exit-code -- frontend/silune.html frontend/LICENSES.txt
 
       - name: Setup Python
+        if: env.SILUNE_DISTRIBUTION == 'bundled'
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -142,18 +170,22 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Install PlatformIO
+        if: env.SILUNE_DISTRIBUTION == 'bundled'
         shell: pwsh
         run: python -m pip install --upgrade platformio
 
       - name: Build spoof firmware
+        if: env.SILUNE_DISTRIBUTION == 'bundled'
         shell: pwsh
         run: pio run -d firmware -e spoof
 
       - name: Stage verified firmware bundle
+        if: env.SILUNE_DISTRIBUTION == 'bundled'
         shell: pwsh
         run: python scripts/stage_firmware_update.py
 
       - name: Verify staged firmware matches committed sources
+        if: env.SILUNE_DISTRIBUTION == 'bundled'
         shell: pwsh
         run: |
           git diff --exit-code -- assets/firmware_update src/firmware_update.rs
@@ -165,11 +197,21 @@ jobs:
 
       - name: Test
         shell: pwsh
-        run: cargo test --all-targets
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked --all-targets --features desktop-only
+          cargo test --locked --all-targets --no-default-features
 
       - name: Build release exe
         shell: pwsh
-        run: cargo build --release --locked
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:SILUNE_DISTRIBUTION -ceq 'desktop-only') {
+            cargo build --release --locked --features desktop-only
+          } else {
+            cargo build --release --locked --no-default-features
+          }
+          node scripts/check_distribution.mjs
 
       - name: Authenticode sign when certificate secrets are configured
         shell: pwsh
@@ -324,6 +366,10 @@ jobs:
           $msiSignature = Get-AuthenticodeSignature -FilePath $msi.FullName
           $signature = Get-AuthenticodeSignature -FilePath .\dist\Silune.exe
           Assert-SiluneSigningPolicy $env:EXPECTED_SIGNING $signature.Status $msiSignature.Status ($env:REQUIRE_AUTHENTICODE -eq 'true')
+          if ($env:EXPECTED_SIGNING -eq '1') { Assert-SilunePublisher $signature $msiSignature }
+          $info = (Get-Item -LiteralPath .\dist\Silune.exe).VersionInfo
+          $expected = $env:RELEASE_TAG.Substring(1) + '.0'
+          if ($info.FileVersion -cne $expected -or $info.ProductVersion -cne $expected) { throw 'Incorrect Windows file or product version.' }
           Write-Host "Authenticode: EXE=$($signature.Status) MSI=$($msiSignature.Status)"
 
       - name: Smoke test MSI installer
@@ -348,11 +394,11 @@ jobs:
           foreach ($path in @($root, $installDir, $env:PUPUE_DATA_DIR)) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
           try {
             Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $root -Force
-            foreach ($name in 'silune-6.mp4','silune-6.gif','overview-6.png','lab-6.png','capture-6.png','settings-6.png') {
-              $relative = Join-Path 'media' $name
+            . ./scripts/install_files.ps1
+            foreach ($relative in $PupueDocs | Where-Object { $_ -like 'media\*' }) {
               $packaged = Join-Path $root $relative
               if ((Get-FileHash -LiteralPath $packaged).Hash -ne (Get-FileHash -LiteralPath $relative).Hash) {
-                throw "Wrong media file in portable archive: $name"
+                throw "Wrong media file in portable archive: $relative"
               }
             }
             foreach ($legacy in 'silune.gif','silune.mp4') {
@@ -399,26 +445,17 @@ jobs:
             dist/Silune-*-windows-x64.zip.sha256
             media/silune-6.mp4
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          files: |
-            dist/Silune.exe
-            dist/Silune.exe.sha256
-            dist/pupue.release.json
-            dist/pupue.sbom.json
-            dist/Silune-*-windows-x64.zip
-            dist/Silune-*-windows-x64.zip.sha256
-            dist/Silune-*-windows-x64.msi
-            dist/Silune-*-windows-x64.msi.sha256
-            media/silune-6.mp4
-          body_path: RELEASE_NOTES.md
-          name: Silune ${{ env.RELEASE_TAG }}
-          draft: false
-          prerelease: false
-          make_latest: true
-          fail_on_unmatched_files: true
+      - name: Upload a draft, check every download and publish without moving latest
+        id: publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAGGED_COMMIT: ${{ steps.review.outputs.tagged_commit }}
+          REVIEWED_FILES: ${{ steps.pin.outputs.hashes }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./scripts/publish_release.ps1
+          Publish-SiluneDraft $env:RELEASE_TAG ($env:REVIEWED_FILES | ConvertFrom-Json -AsHashtable) $env:TAGGED_COMMIT
 
   verify-public-downloads:
     needs: release
@@ -431,3 +468,34 @@ jobs:
       tagged_commit: ${{ needs.release.outputs.tagged_commit }}
       reviewed_files: ${{ needs.release.outputs.hashes }}
       signed: ${{ needs.release.outputs.signed }}
+
+  latest:
+    needs: [release, verify-public-downloads]
+    if: always() && needs.release.outputs.release_id != '' && needs.release.outputs.previous_id != ''
+    runs-on: windows-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.tagged_commit }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/publish_release.ps1
+            scripts/release_checks.ps1
+          sparse-checkout-cone-mode: false
+      - name: Promote verified downloads or preserve the previous latest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.release.outputs.release_id }}
+          PREVIOUS_ID: ${{ needs.release.outputs.previous_id }}
+          TAGGED_COMMIT: ${{ needs.release.outputs.tagged_commit }}
+          REVIEWED_FILES: ${{ needs.release.outputs.hashes }}
+          VERIFIED: ${{ needs.release.result == 'success' && needs.verify-public-downloads.result == 'success' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./scripts/publish_release.ps1
+          $hashes = $env:REVIEWED_FILES | ConvertFrom-Json -AsHashtable
+          Complete-SilunePublication $env:RELEASE_ID $env:PREVIOUS_ID $env:RELEASE_TAG $hashes ($env:VERIFIED -eq 'true') $env:TAGGED_COMMIT

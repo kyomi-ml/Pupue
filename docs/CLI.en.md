@@ -1,6 +1,6 @@
-# Silune 6.0.0 commands
+# Silune 7.0.0 commands
 
-Open PowerShell in the installation or extracted ZIP folder. Prefix the filename with `.\` when running commands from the current folder. For example, `.\Silune.exe --version` prints `Silune 6.0.0`. The local Cargo build uses `pupue.exe`.
+Open PowerShell in the installation or extracted ZIP folder. Prefix the filename with `.\` when running commands from the current folder. For example, `.\Silune.exe --version` prints `Silune 7.0.0`. The local Cargo build uses `pupue.exe`.
 
 [Silune 6 guide](SILUNE-6.md#en) · [5.0.0 command reference](https://github.com/kyomi-ml/Silune/blob/v5.0.0/docs/CLI.en.md)
 
@@ -12,12 +12,12 @@ Silune.exe --power-compare VOLTAGE_CSV HEALTH_CSV | --hardware-lab [--voltage CS
 Silune.exe --mouse-bench direct --mouse-device N | --mouse-bench board | --list-mice
 Silune.exe --compare-mouse-bench DIRECT BOARD | --mouse-check | --mouse-test
 Silune.exe --mouse-buttons-direct [--mouse-device N] | --record-board-health CSV [--seconds N]
-Silune.exe --usb-info | --licenses | --flash | --rollback-firmware BACKUP | --register-board
+Silune.exe --usb-info | --licenses | --distribution-info
 Silune.exe --profile-history | --profile-diff REV | --restore-profile REV
 Silune.exe --seal-config | --protect-profile | --repair-profile
 Silune.exe --enable-aim | --disable-aim | --control-center | --silune
 Silune.exe --aim-bench [--seconds N] [--json] | --aim-preview PATH.bmp
-Silune.exe --create-point | --list-points | --inspect-point ID | --restore-point ID NEW_FOLDER
+Silune.exe --restore-desktop BACKUP NEW_FOLDER
 Silune.exe --check-update [SOURCE] | --check-release | --rollback-app VERSION NEW_FOLDER
 ```
 

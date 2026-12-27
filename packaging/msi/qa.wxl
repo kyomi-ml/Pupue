@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WixLocalization Culture="en-us" xmlns="http://schemas.microsoft.com/wix/2006/localization">
+  <String Id="WelcomeDlgDescription">This QA build replaces the installed version of Silune and uses its profile. Back up your profile before continuing. For a demo, cancel and use the isolated EXE instructions in RELEASING.md.</String>
+</WixLocalization>

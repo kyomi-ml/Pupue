@@ -10,30 +10,28 @@ import path from 'node:path';
 
 import {
   EXE, EXE_SHA, SBOM, SCHEMA_VERSION, artifactNames, assertSidecar, buildInputs,
-  loadSigningKey, readPackageVersion, repoRoot, sha256File, signManifest, writeManifest,
+  assertDistributionBytes, loadSigningKey, readDistribution, readPackageVersion, repoRoot, sha256File, signManifest, writeManifest,
 } from './release_manifest.mjs';
 
 const root = repoRoot(import.meta.url);
 const dist = path.join(root, 'dist');
 const release = path.join(root, 'target', 'release');
-const assets = path.join(root, 'assets');
 const version = readPackageVersion(root);
 const names = artifactNames(version);
+const distribution = readDistribution(root);
+if (!fs.existsSync(path.join(release, 'pupue.exe'))) throw new Error('missing target/release/pupue.exe; run cargo build --release first');
+assertDistributionBytes(root, path.join(release, 'pupue.exe'), distribution);
 const key = loadSigningKey(root);
 
-for (const f of ['app.ico', 'default-config.json', 'firmware_update/manifest.json', 'firmware_update/avrdude.exe', 'firmware_update/avrdude.conf', 'firmware_update/leonardo.hex', 'firmware_update/LICENSE.avrdude.txt', 'firmware_update/THIRD-PARTY-NOTICES.txt']) {
-  if (!fs.existsSync(path.join(assets, f))) throw new Error('missing embedded asset: assets/' + f);
-}
-if (!fs.existsSync(path.join(release, 'pupue.exe'))) throw new Error('missing target/release/pupue.exe; run cargo build --release first');
-
-// One portable executable only: metadata stays in dist, no second exe, no sidecar folders.
+// Only write the current release. Preserve older builds, profiles and
+// firmware directories if the chosen checkout was previously used for QA.
 fs.mkdirSync(dist, { recursive: true });
-for (const stale of ['pupue-tray.exe', 'pupue-tray.exe.sha256', 'config.json', 'firmware_update_notices.txt']) fs.rmSync(path.join(dist, stale), { force: true });
-fs.rmSync(path.join(dist, 'firmware_update'), { recursive: true, force: true });
+const legacy = new Set(['pupue.exe', 'pupue.exe.sha256', 'pupue-tray.exe', 'pupue-tray.exe.sha256',
+  'config.json', 'firmware_update_notices.txt', 'firmware_update']);
 for (const stale of fs.readdirSync(dist)) {
-  if (stale === 'pupue.exe' || stale === 'pupue.exe.sha256') fs.rmSync(path.join(dist, stale), { force: true });
-  // Containers are rebuilt from scratch after signing; never let a stale one be finalized.
-  if (/^(?:pupue|Silune)-.*-windows-x64\.(?:msi|zip)(?:\.sha256)?$/.test(stale)) fs.rmSync(path.join(dist, stale), { force: true });
+  if (legacy.has(stale.toLowerCase()) || /^(?:pupue|Silune)-.*-windows-x64\.(?:msi|zip)(?:\.sha256)?$/i.test(stale)) {
+    throw new Error('Use a clean checkout for release packaging. Preserving dist/' + stale);
+  }
 }
 fs.copyFileSync(path.join(release, "pupue.exe"), path.join(dist, EXE));
 const exeSha = sha256File(path.join(dist, EXE));
@@ -53,7 +51,8 @@ for (const block of lock.split('[[package]]').slice(1)) {
   components.push(c);
 }
 components.sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
-const sbom = { bomFormat: 'CycloneDX', specVersion: '1.5', version: 1, metadata: { component: { type: 'application', name: 'Silune', version } }, components };
+const properties = [{ name: 'silune:distribution', value: distribution }];
+const sbom = { bomFormat: 'CycloneDX', specVersion: '1.5', version: 1, metadata: { component: { type: 'application', name: 'Silune', version, properties } }, components };
 fs.writeFileSync(path.join(dist, SBOM), JSON.stringify(sbom, null, 2) + '\n');
 
 // Payload-stage manifest: covers everything that exists before MSI/ZIP build.
@@ -61,7 +60,7 @@ fs.writeFileSync(path.join(dist, SBOM), JSON.stringify(sbom, null, 2) + '\n');
 // container hashes to the final dist/pupue.release.json after they are built.
 const files = {};
 for (const name of [EXE, EXE_SHA, SBOM]) files[name] = sha256File(path.join(dist, name));
-const manifest = { schema_version: SCHEMA_VERSION, product: 'Pupue', platform: 'windows-x64', version, variant: 'pupue', files, build_inputs: buildInputs(root) };
+const manifest = { schema_version: SCHEMA_VERSION, product: 'Pupue', platform: 'windows-x64', version, variant: 'pupue', files, build_inputs: buildInputs(root, distribution) };
 const signed = signManifest(root, manifest, key);
 writeManifest(dist, signed);
 console.log(JSON.stringify({ stage: 'payload', version, exeSha, keyId: key.keyId, publicKey: key.publicRaw, manifestFiles: Object.keys(files), distFiles: fs.readdirSync(dist), msiName: names.msi, zipName: names.zip }, null, 2));

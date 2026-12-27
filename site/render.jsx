@@ -1,5 +1,7 @@
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
-import { ArrowDownToLine, ArrowUpRight, ChevronRight, CirclePlay, Menu, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpRight, ChevronRight, CirclePlay, Copy, Menu, X } from "lucide-react";
+import { Illustration } from "./artwork.jsx";
+import release from "./release.json" with { type: "json" };
 import { DeviceList } from "./directory.jsx";
 import { widgets } from "./widgets.jsx";
 import { categories, devices, links, localize, pages, repo, route, source, types } from "./catalog.mjs";
@@ -17,6 +19,10 @@ export function render({ lang, id }) {
   const l = (words) => localize(lang, words);
   const t = (en, translation) => ru ? translation : en;
   const { asset, link } = links(lang, id);
+  const { files, version } = release;
+  const size = (ext) => (files[ext].size / 1e6).toLocaleString(lang, {
+    minimumFractionDigits: 1, maximumFractionDigits: 1,
+  }) + t(" MB", " МБ");
   const device = devices.find((record) => "devices/" + record.slug === id);
   const tagline = t(
     "Test mouse input and edit profiles on Windows x64. Check an Arduino Leonardo connection or open Silune with the board unplugged.",
@@ -103,11 +109,25 @@ export function render({ lang, id }) {
     </dialog>;
   }
   function MainActions() {
-    return <div className="actions">
+    return <><div className="actions">
       <a className="button primary" href={link("download")}><ArrowDownToLine /> {l(downloadText)}</a>
       <button className="button secondary" type="button" data-open="film" aria-haspopup="dialog" aria-controls="film">
         <CirclePlay /> {t("Watch 6.0", "Смотреть 6.0")}</button>
-    </div>;
+    </div>
+    <div className="try-lab">
+      <a className="text-link" href={link("lab")}>{t("Test your mouse in the browser", "Проверить мышь в браузере")} <ChevronRight /></a>
+      <div className="mobile-copy"><CopyAction value={resources.msi}>
+        {t("Copy Windows link", "Скопировать ссылку для Windows")} · {size("msi")}
+      </CopyAction></div>
+    </div></>;
+  }
+  function CopyAction({ value, children }) {
+    return <span className="copy-action">
+      <button type="button" hidden className="text-link" data-copy={value}>
+        <Copy /> {children}
+      </button>
+      <span role="status" />
+    </span>;
   }
   function Hero() {
     return <section className="hero hero--product" data-hero="product" data-enter="">
@@ -144,32 +164,62 @@ export function render({ lang, id }) {
     </section>;
   }
   function Download() {
+    const packages = [
+      ["msi", t("Installer", "Установщик"), t(
+        "Recommended for most users. Adds a Start menu shortcut. Close Silune and back up your profile before upgrading.",
+        "Рекомендуем для обычной установки. Добавит ярлык в меню «Пуск». Перед обновлением закройте Silune и сделайте копию профиля.",
+      )],
+      ["zip", t("Archive", "Архив"), t(
+        "Extract the whole ZIP to its own folder and start Silune.exe. It shares the installed app’s Windows profile.",
+        "Распакуйте ZIP в отдельную папку и запустите Silune.exe. Программа использует тот же профиль, что и установленная версия.",
+      )],
+      ["exe", t("Standalone", "Один файл"), t(
+        "Start Silune.exe directly. To open the editor without a controller, run .\\Silune.exe --silune in PowerShell.",
+        "Запустите Silune.exe без установки ярлыков. Чтобы открыть редактор без платы, выполните .\\Silune.exe --silune в PowerShell.",
+      )],
+    ];
     return <div className="wrap page">
-      <h1>{t("Silune 6.0.0 for Windows", "Silune 6.0.0 для Windows")}</h1>
+      <h1>Silune {version} {t("for Windows", "для Windows")}</h1>
+      <p className="fine">{t("Released ", "Выпуск от ")}
+        <time dateTime={release.publishedAt}>{new Date(release.publishedAt).toLocaleDateString(
+          ru ? "ru-RU" : "en-GB", { dateStyle: "long", timeZone: "UTC" },
+        )}</time>
+      </p>
       <p className="intro">{t(
-        "Both packages require Windows x64 and Microsoft Edge WebView2. Open the editor and run Silune Lab without connecting a controller.",
-        "Для обоих вариантов нужна Windows x64 с Microsoft Edge WebView2. Редактор и тесты Silune Lab работают без подключения платы.",
+        "All three options require Windows x64 and Microsoft Edge WebView2. The editor and Silune Lab work without a controller.",
+        "Для всех трёх вариантов нужна Windows x64 с Microsoft Edge WebView2. Редактор и тесты Silune Lab работают без подключения платы.",
       )}</p>
+      <aside className="signature">
+        <p>{release.authenticode ? t(
+          "Before installing, verify the Authenticode signature and SHA-256.",
+          "Перед установкой проверьте подпись Authenticode и SHA-256.",
+        ) : t(
+          "The Windows files have no Authenticode publisher signature. Check SHA-256 and GitHub build provenance before running them.",
+          "У файлов Windows нет подписи издателя Authenticode. До запуска сверьте SHA-256 и сведения о происхождении сборки на GitHub.",
+        )}</p>
+        <a className="text-link" href={link("security")}>{t("Verify a file", "Проверить файл")} <ChevronRight /></a>
+      </aside>
       <div className="packages">
-        <div><h2>{t("Installer", "Установщик")} <code>.msi</code></h2>
-          <p>{t("Adds a Start menu shortcut. Close any running copy before upgrading and keep a backup of your profile.",
-            "Создаёт ярлык в меню «Пуск». Перед обновлением закройте запущенную копию и сохраните резервную копию профиля.")}</p>
-          <a className="text-link" href={resources.msi}><ArrowDownToLine /> {t("Download MSI", "Скачать MSI")}</a>
-        </div>
-        <div><h2>{t("Portable", "Архив")} <code>.zip</code></h2>
-          <p>{t("Extract the entire archive and run Silune.exe. It shares the Windows profile used by the installed version.",
-            "Распакуйте архив целиком и запустите Silune.exe. Программа использует тот же профиль, что и установленная версия.")}</p>
-          <a className="text-link" href={resources.zip}><ArrowDownToLine /> {t("Download ZIP", "Скачать ZIP")}</a>
-        </div>
+        {packages.map(([ext, title, description]) => <div key={ext}>
+          <h2>{title} <code>.{ext}</code></h2>
+          <p>{description}</p>
+          <a className={"button " + (ext === "msi" ? "primary" : "secondary")} href={resources[ext]}>
+            <ArrowDownToLine /> {t("Download ", "Скачать ") + ext.toUpperCase()} · {size(ext)}
+          </a>
+          <CopyAction value={resources[ext]}>{t("Copy link", "Скопировать ссылку")} · {ext.toUpperCase()}</CopyAction>
+          <details>
+            <summary>SHA-256</summary>
+            <code>{files[ext].sha256}</code>
+            <CopyAction value={files[ext].sha256}>{t("Copy SHA-256", "Скопировать SHA-256")}</CopyAction>
+            <a className="text-link" href={resources[ext] + ".sha256"}>{t("Checksum file", "Файл суммы")} <ArrowDownToLine /></a>
+          </details>
+        </div>)}
       </div>
       <div className="actions">
         <a className="button primary" href={resources.release}>{t("Latest release on GitHub", "Последний выпуск на GitHub")} <ArrowUpRight /></a>
-        <a className="button secondary" href={link("security")}>{t("Verify a file", "Проверить файл")}</a>
+        <a className="button secondary" href={link("lab")}>{t("Test your mouse in the browser", "Проверить мышь в браузере")}</a>
       </div>
-      <p className="fine">{t("You can also ", "Также можно ")}<a className="text-link" href={resources.exe}>{t("download the standalone EXE", "скачать отдельный EXE")}</a>{t(" without installing shortcuts.", " без установки ярлыков.")}</p>
       <p className="fine">{t("Keep a private copy of %LOCALAPPDATA%\\Pupue before restoring settings. Use a separate folder if you switch between MSI and install.cmd.", "Перед восстановлением настроек сохраните приватную копию %LOCALAPPDATA%\\Pupue. Для MSI и install.cmd используйте разные папки.")}</p>
-      <p className="fine">{t("Windows may show an unknown publisher for 6.0.0. Check the SHA-256 digest and build provenance before installing.",
-        "Windows может показать предупреждение о неизвестном издателе. Перед установкой проверьте SHA-256 и сведения о происхождении сборки.")}</p>
     </div>;
   }
   function LabInfo() {
@@ -181,7 +231,17 @@ export function render({ lang, id }) {
       )}</p>
       <p>{t("The test pauses when you switch browser tabs. Clear the grid to erase its data. For USB reports on Windows, see the desktop CLI guide.",
         "При смене вкладки браузера тест приостанавливается. Чтобы удалить данные, очистите сетку. Отчёты USB для Windows описаны в справке CLI.")}</p>
-      <a className="text-link" href={link("docs")}>{t("Read the guide", "Читать руководство")} <ChevronRight /></a>
+      <h2>{t("Silune Lab on Windows", "Silune Lab в Windows")}</h2>
+      <p>{t(
+        "Choose 15 seconds in Mouse and move inside the grid. Test the buttons and wheel, save the result and compare it with another run. Export PDF, PNG, CSV or JSON from Reports.",
+        "На вкладке «Мышь» выберите 15 секунд и двигайтесь внутри поля. Проверьте кнопки и колесо, сохраните результат и сравните со вторым тестом. В «Отчётах» можно выгрузить PDF, PNG, CSV или JSON.",
+      )}</p>
+      <p>{t(
+        "The Lab 2.0 guide covers sample quality, private export, comparisons across mice and visual checks on a second display.",
+        "В руководстве Lab 2.0 разобраны качество выборки, приватный экспорт, сравнение мышей и визуальная проверка второго монитора.",
+      )}</p>
+      <a className="text-link" href={source("docs/LAB.md")}>{t("Lab 2.0 guide", "Руководство Lab 2.0")} <ArrowUpRight /></a>
+      <a className="text-link" href={link("download")}>{t("Silune for Windows", "Silune для Windows")} <ChevronRight /></a>
     </div>;
   }
   function Features() {
@@ -206,32 +266,44 @@ export function render({ lang, id }) {
   }
   function Benchmarks() {
     const rows = [
-      [t("Frame p95", "Кадр p95"), "7.2", "7.6"],
-      [t("Frame p99", "Кадр p99"), "15.6", "10.9"],
-      [t("Longest frame", "Самый долгий кадр"), "116.8", "30.0"],
-      [t("Click to next frame p95", "От клика до кадра p95"), "16.6", "17.7"],
+      [t("First contentful paint", "Первое отображение содержимого"), [296, 268, 660], [310, 292, 352]],
+      [t("Frame interval p95", "Интервал кадров p95"), [7, 7, 7], [7, 7, 7.1]],
+      [t("Longest interval", "Самый долгий интервал"), [9.17, 7.1, 14], [13.9, 7.1, 14]],
+      [t("Press to callback p50", "От нажатия до кадра p50"), [6.45, 6.1, 7.2], [6.55, 6.2, 8]],
+      [t("Press to callback p95", "От нажатия до кадра p95"), [20, 17.6, 22.7], [23.95, 19.7, 31]],
     ];
+    const format = (n) => n.toLocaleString(lang, { maximumFractionDigits: 2 });
     return <div className="wrap page">
       <h1>{t("Editor frame times", "Время кадра в редакторе")}</h1>
       <p className="intro">{t(
-        "One 60-second run per build with 290 scripted clicks. Both runs used WebView2 159 at 888 × 576 with 100% Windows scaling.",
-        "По одному прогону на версию. За 60 секунд тест подавал 290 программных кликов. В обоих случаях использовали WebView2 159, окно 888 × 576 и масштаб 100%.",
+        "We ran the 6.0.0 editor and a development build of 7.0.0 offline in headless Chrome 159 on the same Windows PC. Each version ran 12 times at 1100 × 740, four times each at emulated pixel ratios of 1, 1.25 and 1.5.",
+        "Редакторы 6.0.0 и тестовой сборки 7.0.0 открывали локально в Chrome 159 без графического окна на одном ПК с Windows. Для каждой версии выполнили 12 прогонов при 1100 × 740, по четыре с эмуляцией плотности пикселей 1, 1,25 и 1,5.",
+      )}</p>
+      <p className="fine">{t(
+        "The bars show the median across runs. Each range gives the lowest and highest result in milliseconds.",
+        "Полосы показывают медиану по прогонам. Под ней указаны минимальное и максимальное значения в миллисекундах.",
       )}</p>
       <table className="timings"><thead><tr>
         <th scope="col">{t("Time in ms", "Время в мс")}</th>
-        <th scope="col">4.1.1-dev</th><th scope="col">5.0.0</th>
+        <th scope="col">6.0.0</th><th scope="col">7.0.0 dev</th>
       </tr></thead>
       <tbody>{rows.map(([name, a, b]) => <tr key={name}>
         <th scope="row">{name}</th>
-        {[a, b].map((s) => <td key={s}><span style={{ "--bar": Number(s) * 100 / Math.max(a, b) + "%" }}>
-          {ru ? s.replace(".", ",") : s}</span></td>)}
+        {[a, b].map(([value, minimum, maximum], i) => <td key={i}>
+          <span style={{ "--bar": value * 100 / Math.max(a[0], b[0]) + "%" }}>{format(value)}</span>
+          <small>{format(minimum)}–{format(maximum)}</small>
+        </td>)}
       </tr>)}</tbody></table>
       <p>{t(
-        "The longest frame fell to 30 ms. The p95 wait from click to next frame rose by 1.1 ms. The test measures browser animation callbacks and cannot establish physical mouse latency.",
-        "Самый долгий кадр занял 30 мс. Показатель p95 от клика до следующего кадра вырос на 1,1 мс. Тест измеряет интервалы анимации браузера и не определяет задержку физической мыши.",
+        "Both versions had a median p95 frame interval of 7 ms during quick reversals. The development build took 14 ms longer to show content at the median. The ranges overlap. With 12 presses per run, p95 is the slowest press.",
+        "При быстрых переключениях медиана p95 интервала кадров составила 7 мс у обеих версий. В тестовой сборке медиана первого отображения выросла на 14 мс. Диапазоны пересекаются. При 12 нажатиях за прогон p95 соответствует самому медленному нажатию.",
       )}</p>
-      <p className="fine">{t("Each row scales its bars independently.", "У каждой строки свой масштаб.")}</p>
-      <a className="text-link" href={resources.report}>{t("Read the full test report", "Полный отчёт о проверке")} <ArrowUpRight /></a>
+      <p className="fine">{t(
+        "The test used sample data and measured browser animation callbacks. EXE startup, WebView2 timing and physical device latency require separate checks. Each row has its own scale.",
+        "В тесте использовали синтетические данные и измеряли вызовы анимации браузера. Для запуска EXE, WebView2 и задержки физического устройства нужны отдельные замеры. У каждой строки свой масштаб.",
+      )}</p>
+      <a className="text-link" href={source("docs/PERFORMANCE-7.md")}>{t("Method and results", "Методика и результаты")} <ArrowUpRight /></a>
+      <a className="text-link" href={resources.report}>{t("5.0.0 archive", "Архив 5.0.0")} <ArrowUpRight /></a>
     </div>;
   }
   function Hardware() {
@@ -247,7 +319,8 @@ export function render({ lang, id }) {
             <a className="button primary" href={link("community")}>{t("Add a report", "Добавить отчёт")}</a>
           </div>
         </div>
-        {device.illustration && <img src={asset(device.illustration)} alt={device.name} />}
+        {device.illustration && <Illustration name={device.illustration.split(".")[0]} asset={asset}
+          alt={device.name} sizes="(max-width: 760px) 94vw, 600px" />}
       </div>
     </div>;
     return <div className="wrap page">

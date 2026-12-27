@@ -1,20 +1,22 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune</h1>
 <p align="center"><strong>Проверка мыши и экрана, профили и диагностика Arduino Leonardo для Windows</strong></p>
+<!-- stable-buttons -->
 <p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi"><strong>Скачать Silune 6.0.0 · Windows x64</strong></a>　·　<a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip">Версия в ZIP</a>　·　<a href="README.en.md">English</a></p>
 
-[![Silune 6.0.0 в работе. Нажмите, чтобы скачать видео со звуком](media/silune-6.gif)](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4)
+[![Обзор Silune 7.0.0 с демонстрационными данными](media/overview-7.png)](docs/SILUNE-7.md#ru)
 
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4">Видео со звуком · 48 с · 1080p60</a>　·　<a href="#интерфейс">Скриншоты</a>　·　<a href="docs/SILUNE-6.md#ru">Руководство</a>　·　<a href="CHANGELOG.md">История версий</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4">6.0 · Видео со звуком · 48 с · 1080p60</a>　·　<a href="#интерфейс">Скриншоты</a>　·　<a href="docs/SILUNE-7.md#ru">Руководство</a>　·　<a href="CHANGELOG.md">История версий</a></p>
 
-[Сайт](https://kyomi-ml.github.io/Silune/ru/) · [Видео со звуком за 15 секунд](https://kyomi-ml.github.io/Silune/assets/silune-short.mp4) · [Тесты Windows](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [Проверка загрузки 6.0.0](https://github.com/kyomi-ml/Silune/actions/runs/52088730450)
+[Сайт](https://kyomi-ml.github.io/Silune/ru/) · [Видео со звуком за 15 секунд](https://kyomi-ml.github.io/Silune/assets/silune-short.mp4) · [Тесты Windows](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [Проверка загрузки](https://github.com/kyomi-ml/Silune/actions/workflows/verify-published.yml)
 
-**Стабильная версия 6.0.0** доступна ниже. В `master` находится **кандидат 6.2.0** с просмотром правок перед сохранением, переносом отдельных полей и проверкой резервных копий. [Статус выпуска](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/DISTRIBUTION-REVIEW.md)
+**Silune 7.0.0 для Windows** добавляет 15-секундный тест, сравнение отчётов и локальные копии с проверкой. Приложение работает с уже настроенной платой. Образ и мастер прошивки исключены из Windows-пакета. [Руководство для 7.0.0](docs/SILUNE-7.md#ru) · [Проверить мышь в браузере](https://kyomi-ml.github.io/Silune/ru/lab/)
 
 **Silune** показывает, какие движения, нажатия и прокрутку получает окно Windows. В Silune Lab можно сравнить два теста мыши и проверить экран на однотонных заливках. Редактор профилей и лаборатория работают локально, без платы и регистрации.
 
 При подключении совместимой платы Arduino Leonardo приложение работает в трее. Компьютер читает выбранную область экрана, а плата обрабатывает сигналы мыши. В «Обзоре» видны состояние соединения, версия прошивки и протокол.
 
+<!-- downloads -->
 ## Скачать Silune 6.0.0
 
 **Стабильный выпуск для Windows x64.** Для графического редактора нужен Microsoft Edge WebView2 Runtime. Выберите один из трёх файлов.
@@ -44,6 +46,7 @@ if ($actual -ne $expected) { throw "Сумма не совпала. Не зап�
 Сумма проверяет целостность файла. Для проверки происхождения сборки через GitHub CLI выполните `gh attestation verify $file --repo kyomi-ml/Silune`. В [выпуске 6.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0) также доступны подписанный манифест `pupue.release.json` и перечень зависимостей `pupue.sbom.json`.
 
 </details>
+<!-- /downloads -->
 
 ## Первый запуск
 
@@ -62,13 +65,13 @@ if ($actual -ne $expected) { throw "Сумма не совпала. Не зап�
 
 ## Интерфейс
 
-| [Обзор](media/overview-6.png) | [Silune Lab](media/lab-6.png) |
+| [Обзор](media/overview-7.png) | [Silune Lab](media/lab-7.png) |
 | --- | --- |
-| [![Состояние платы и параметры устройства](media/overview-6.png)](media/overview-6.png) | [![Лаборатория проверки ввода](media/lab-6.png)](media/lab-6.png) |
-| **[Область захвата](media/capture-6.png)** | **[Настройки](media/settings-6.png)** |
-| [![Выбранный монитор и границы области](media/capture-6.png)](media/capture-6.png) | [![Масштаб, компактное окно, язык и звуки](media/settings-6.png)](media/settings-6.png) |
+| [![Состояние платы и параметры устройства](media/overview-7.png)](media/overview-7.png) | [![Лаборатория проверки ввода](media/lab-7.png)](media/lab-7.png) |
+| **[Профили](media/profiles-7.png)** | **[Настройки](media/settings-7.png)** |
+| [![Именованные наборы и папки](media/profiles-7.png)](media/profiles-7.png) | [![Масштаб, компактное окно, язык и звуки](media/settings-7.png)](media/settings-7.png) |
 
-В [ролике](media/silune-6.mp4) и на скриншотах используются демонстрационные данные. Finalmouse ULX и ZOWIE XL2586X показаны как статичные иллюстрации. Фактический режим дисплея сообщает Windows. В базовую конфигурацию проекта входят SteelSeries Rival 3, Arduino Leonardo и USB Host Shield 2.0. [Проверенные устройства](docs/DEVICES.md)
+В [ролике 6.0](media/silune-6.mp4) и на скриншотах используются демонстрационные данные. Finalmouse ULX и ZOWIE XL2586X показаны как статичные иллюстрации. Фактический режим дисплея сообщает Windows. В базовую конфигурацию проекта входят SteelSeries Rival 3, Arduino Leonardo и USB Host Shield 2.0. [Проверенные устройства](docs/DEVICES.md)
 
 **Как читать цифры.** Герцы монитора показывают, как часто обновляется экран. FPS захвата задаёт частоту чтения области. В Silune Lab счётчик «Событий / с» отражает частоту движения, которую видит окно. Для определения частоты опроса USB нужен отдельный замер. [Методика тестов и экспорт отчётов](docs/LAB.md)
 
@@ -84,9 +87,9 @@ if ($actual -ne $expected) { throw "Сумма не совпала. Не зап�
 
 ## Обновление и возврат
 
-Перед обновлением закройте Silune и скопируйте `%LOCALAPPDATA%\Pupue` в личную папку. При первом обычном запуске с исправным профилем кандидат 6.2.0 также создаёт `upgrade-backups\before-v6.2`. Туда входят переносимые параметры, а при наличии ещё и оформление, положение окна, наборы и черновик. Для сохранения ключей и отчётов Lab нужна полная копия папки данных.
+Перед обновлением закройте Silune и скопируйте `%LOCALAPPDATA%\Pupue` в личную папку. При первом обычном запуске с исправным профилем Silune 7.0.0 также создаёт `upgrade-backups\before-v7.0`. Туда входят переносимые параметры, а при наличии ещё и оформление, положение окна, наборы и черновик. Для сохранения ключей и отчётов Lab нужна полная копия папки данных.
 
-В 6.0.0 исполняемый файл называется `Silune.exe`. MSI по умолчанию устанавливает его в `%LOCALAPPDATA%\Programs\Silune`. Все варианты поставки используют прежнюю папку данных `%LOCALAPPDATA%\Pupue`. Оставьте её на месте.
+В Silune исполняемый файл называется `Silune.exe`. MSI по умолчанию устанавливает его в `%LOCALAPPDATA%\Programs\Silune`. Все варианты поставки используют прежнюю папку данных `%LOCALAPPDATA%\Pupue`. Оставьте её на месте.
 
 1. После резервного копирования установите новый MSI поверх прежней MSI-версии. Если пользовались ZIP, распакуйте новый архив в отдельную папку.
 2. В папке приложения выполните `.\Silune.exe --selftest --deep`, затем откройте `.\Silune.exe --silune` и проверьте профиль. Если редактор предложит восстановить черновик, просмотрите правки перед применением.
@@ -117,11 +120,11 @@ cargo build --locked --release --bin pupue
 .\target\release\pupue.exe --version | Out-String
 ```
 
-Cargo сохраняет имя цели `pupue`. При упаковке файл получает имя `Silune.exe`. Для воспроизведения 6.0.0 используйте [тег v6.0.0](https://github.com/kyomi-ml/Silune/tree/v6.0.0). Для проверки сайта выполните `node site/build.mjs`, затем `node --test site/test.mjs` и откройте `site/dist/ru/index.html`.
+Cargo сохраняет имя цели `pupue`. При упаковке файл получает имя `Silune.exe`. Для воспроизведения 7.0.0 используйте [тег v7.0.0](https://github.com/kyomi-ml/Silune/tree/v7.0.0). Для проверки сайта выполните `node site/build.mjs`, затем `node --test site/test.mjs` и откройте `site/dist/ru/index.html`.
 
 Перед первой правкой прочитайте [правила участия](CONTRIBUTING.md). К исправлению приложите тест, к изменению интерфейса — скриншот с демонстрационными данными. Уберите из примеров серийные номера, профили и личные пути.
 
-[Архитектура](docs/engineering/ARCHITECTURE.md) · [Интерфейс](https://github.com/kyomi-ml/Silune/blob/v6.0.0/frontend/README.md) · [Сайт](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/README.md) · [Упаковка MSI](https://github.com/kyomi-ml/Silune/blob/v6.0.0/packaging/msi/README.md) · [Подготовка выпуска](https://github.com/kyomi-ml/Silune/blob/v6.0.0/RELEASING.md)
+[Архитектура](docs/engineering/ARCHITECTURE.md) · [Интерфейс](https://github.com/kyomi-ml/Silune/blob/master/frontend/README.md) · [Сайт](https://github.com/kyomi-ml/Silune/blob/master/site/README.md) · [Упаковка MSI](https://github.com/kyomi-ml/Silune/blob/master/packaging/msi/README.md) · [Подготовка выпуска](https://github.com/kyomi-ml/Silune/blob/master/RELEASING.md)
 
 ## Лицензии
 

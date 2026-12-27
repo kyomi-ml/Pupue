@@ -9,6 +9,16 @@ body:
 
         Заявка публичная. Опишите одну конфигурацию и один тест. Исключите личные пути, серийные номера, ключи, профили и снимки с личными данными. Для уязвимостей используйте приватную форму.
   - type: dropdown
+    id: observation
+    attributes:
+      label: Test environment / Среда проверки
+      options:
+        - Physical device in Silune / Физическое устройство в Silune
+        - Browser test / Проверка в браузере
+        - Simulated fixture / Имитация
+    validations:
+      required: true
+  - type: dropdown
     id: device
     attributes:
       label: Device type / Тип устройства
