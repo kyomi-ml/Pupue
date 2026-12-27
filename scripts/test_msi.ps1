@@ -4,6 +4,7 @@ param(
 )
 
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'install_files.ps1')
 $ErrorActionPreference = 'Stop'
 $resolved = (Resolve-Path -LiteralPath $MsiPath).Path
 if (-not (Test-Path -LiteralPath $resolved -PathType Leaf)) { throw "MSI not found: $resolved" }
@@ -45,7 +46,6 @@ try {
     $installed = $true
     & (Join-Path $PSScriptRoot 'test_install_links.ps1') -Directory $install
     & {
-        . (Join-Path $PSScriptRoot 'install_files.ps1')
         try { Assert-SiluneZipOwner -Directory $install }
         catch {
             if ($_.Exception.Message -like '*MSI installation owns*') { return }
@@ -76,7 +76,7 @@ try {
     Start-Sleep -Seconds 1
     if (Test-Path -LiteralPath $install) { throw 'Install folder survived MSI uninstall.' }
     if (Test-Path -LiteralPath $startMenuLink) { throw 'Start Menu shortcut survived MSI uninstall.' }
-    if (Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Kyomi-ml\Silune' -Name MsiInstallFolder -ErrorAction SilentlyContinue) {
+    if (Get-SiluneRegistryValue -LiteralPath 'HKCU:\Software\Kyomi-ml\Silune' -Name MsiInstallFolder) {
         throw 'MSI ownership marker survived uninstall.'
     }
     if ((Test-Path -LiteralPath $dataMarker) -ne $dataBefore) { throw 'MSI uninstall changed user data unexpectedly.' }

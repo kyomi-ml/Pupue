@@ -25,6 +25,20 @@ $PupueDocs = @(
 $PupuePayload = $PupueBinaries + $PupueDocs + $PupueScripts
 $SiluneDocFolders = @('assets', 'assets\branding', 'assets\firmware_update', 'assets\screenshots', 'docs', 'docs\engineering', 'frontend', 'media')
 
+# An installed 6.0.0 can have a shortcut key but no owner value. In that case
+# Get-ItemPropertyValue throws even with -ErrorAction SilentlyContinue.
+# Keep access denials and other provider failures visible to the caller.
+function Get-SiluneRegistryValue {
+    param([string]$LiteralPath, [string]$Name)
+    try {
+        Get-ItemPropertyValue -LiteralPath $LiteralPath -Name $Name -ErrorAction Stop
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        return $null
+    } catch [System.Management.Automation.PSArgumentException] {
+        return $null
+    }
+}
+
 function Get-SiluneMsiLocations {
     # 6.0.0 predates MsiInstallFolder. Enumerate the same family as MajorUpgrade
     # without invoking Win32_Product (which can trigger installer repairs).
@@ -49,7 +63,7 @@ function Assert-SiluneZipOwner {
     param([string]$Directory, [switch]$Register)
     # The MSI marker is managed by Windows Installer, independently of whether
     # the app executable or a stale ZIP inventory happens to exist on disk.
-    $folder = Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Kyomi-ml\Silune' -Name MsiInstallFolder -ErrorAction SilentlyContinue
+    $folder = Get-SiluneRegistryValue -LiteralPath 'HKCU:\Software\Kyomi-ml\Silune' -Name MsiInstallFolder
     $locations = if ($folder) { $folder } else { Get-SiluneMsiLocations }
     foreach ($location in $locations) {
         if ($Register -or $location.TrimEnd('\') -ieq $Directory.TrimEnd('\')) {
@@ -124,8 +138,8 @@ function Set-SiluneStartup {
         return
     }
     $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    $current = Get-ItemPropertyValue -LiteralPath $runKey -Name 'Silune' -ErrorAction SilentlyContinue
-    $legacy = Get-ItemPropertyValue -LiteralPath $runKey -Name 'Pupue' -ErrorAction SilentlyContinue
+    $current = Get-SiluneRegistryValue -LiteralPath $runKey -Name 'Silune'
+    $legacy = Get-SiluneRegistryValue -LiteralPath $runKey -Name 'Pupue'
     $wasEnabled = $OldPath -and ($legacy -ieq $OldPath -or $legacy -ieq ('"' + $OldPath + '"'))
     $command = '"' + $DestExe + '"'
     if ($OldPath) { Set-SiluneShortcut $Base 'Silune.lnk' $DestExe $OldPath $false }

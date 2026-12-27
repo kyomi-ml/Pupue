@@ -118,7 +118,7 @@ foreach ($file in @('Silune.exe', 'pupue.exe')) {
 }
 $unkey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Silune'
 if (-not $NoRegistry -and (Test-Path -LiteralPath $unkey)) {
-    $location = Get-ItemPropertyValue -LiteralPath $unkey -Name InstallLocation -ErrorAction SilentlyContinue
+    $location = Get-SiluneRegistryValue -LiteralPath $unkey -Name InstallLocation
     if ($location -ine $installDir) { throw 'Another Silune installation already owns the uninstall entry.' }
 }
 $running = @(Get-CimInstance Win32_Process -Filter "Name = 'Silune.exe' OR Name = 'pupue.exe'" -ErrorAction SilentlyContinue | Where-Object {
@@ -166,7 +166,7 @@ if (-not $NoRegistry) {
     foreach ($key in $values.Keys) { Set-ItemProperty -Path $unkey -Name $key -Value $values[$key] }
     if ($oldPath) {
         $previousKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pupue'
-        if ((Get-ItemPropertyValue -LiteralPath $previousKey -Name InstallLocation -ErrorAction SilentlyContinue) -ieq $installDir) {
+        if ((Get-SiluneRegistryValue -LiteralPath $previousKey -Name InstallLocation) -ieq $installDir) {
             Remove-Item -LiteralPath $previousKey -ErrorAction SilentlyContinue
         }
     }

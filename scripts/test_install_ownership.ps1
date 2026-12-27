@@ -61,6 +61,21 @@ function New-Object {
     }
     return $fake
 }
+# Read a unique absent value of a real, existing key. This is intentionally
+# before the mocks so both editions of PowerShell exercise their provider.
+$absent = 'Silune-QA-' + [guid]::NewGuid().ToString('N')
+if ($null -ne (Get-SiluneRegistryValue 'HKCU:\Software' $absent) -or
+    $null -ne (Get-SiluneRegistryValue "HKCU:\Software\$absent" 'InstallLocation')) {
+    throw 'Missing owner marker was treated as present.'
+}
+& {
+    function Get-ItemPropertyValue { throw [UnauthorizedAccessException]::new('Synthetic access denial') }
+    $failedClosed = $false
+    try { Get-SiluneRegistryValue 'HKCU:\Software' $absent }
+    catch [UnauthorizedAccessException] { $failedClosed = $true }
+    if (!$failedClosed) { throw 'Registry access denial must stop the installation.' }
+}
+
 function Get-ItemPropertyValue {
     param($LiteralPath, $Name, $ErrorAction)
     if ($Name -ne 'MsiInstallFolder') { throw 'Unexpected registry access.' }

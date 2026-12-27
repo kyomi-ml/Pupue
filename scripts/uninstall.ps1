@@ -59,11 +59,11 @@ if (-not $NoShellIntegration) {
     Remove-PupueShortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) "$appName.lnk")
     Remove-PupueShortcut (Join-Path ([Environment]::GetFolderPath('Startup')) "$appName.lnk")
     $unkey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$appName"
-    if ((Get-ItemPropertyValue -LiteralPath $unkey -Name InstallLocation -ErrorAction SilentlyContinue) -ieq $installDir) {
+    if ((Get-SiluneRegistryValue -LiteralPath $unkey -Name InstallLocation) -ieq $installDir) {
         Remove-Item -LiteralPath $unkey -ErrorAction SilentlyContinue
     }
     $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    $run = Get-ItemPropertyValue -LiteralPath $runKey -Name $appName -ErrorAction SilentlyContinue
+    $run = Get-SiluneRegistryValue -LiteralPath $runKey -Name $appName
     if ($run -ieq $exe -or $run -ieq ('"' + $exe + '"')) {
         Remove-ItemProperty -LiteralPath $runKey -Name $appName
     }

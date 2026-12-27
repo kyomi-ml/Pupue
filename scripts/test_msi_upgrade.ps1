@@ -6,6 +6,7 @@ Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'The upgrade test requires a disposable GitHub-hosted runner.'
 }
+. (Join-Path $PSScriptRoot 'install_files.ps1')
 . (Join-Path $PSScriptRoot 'release_checks.ps1')
 
 $current = (Resolve-Path -LiteralPath $MsiPath).Path
@@ -102,7 +103,7 @@ function Test-SilunePreviousOwner([string]$Work, [string]$InstalledExe) {
         Copy-Item -LiteralPath $InstalledExe -Destination $zipSource
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'install.ps1'),(Join-Path $PSScriptRoot 'install_files.ps1') -Destination $zipSource
     }
-    if (Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Kyomi-ml\Silune' -Name MsiInstallFolder -ErrorAction SilentlyContinue) {
+    if (Get-SiluneRegistryValue -LiteralPath 'HKCU:\Software\Kyomi-ml\Silune' -Name MsiInstallFolder) {
         throw 'Expected the original marker-free MSI 6.0.0.'
     }
     $registration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Silune'
