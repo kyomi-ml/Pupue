@@ -1,4 +1,9 @@
 {
+  "Профиль сохранён. Рабочий сеанс выключен.": "Perfil guardado. La sesión está inactiva.",
+  "Здесь можно сравнить и перенести в черновик только поля редактора.": "Solo se pueden comparar y copiar al borrador los campos editables.",
+  "Будет сохранён весь набор. Активный профиль останется прежним.": "Se guardará todo el ajuste preestablecido. El perfil activo seguirá igual.",
+  "Поля вне редактора": "Campos fuera del editor",
+  "Сохранить набор": "Guardar preajuste",
   "Настройка действует до закрытия окна.": "Solo estará disponible mientras la ventana siga abierta.",
   "Проверено · сеанс выключен": "Comprobado · sesión inactiva",
   "Нет ответа платы": "La placa no responde",

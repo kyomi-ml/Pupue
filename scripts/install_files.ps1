@@ -9,9 +9,27 @@ $PupueScripts = @('install_files.ps1', 'uninstall.ps1', 'uninstall.cmd')
 $PupueDocs = @(
     'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md',
     'README.md', 'README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'PRIVACY.md', 'SUPPORT.md',
-    'CONTRIBUTING.md', 'PERFORMANCE.md', 'THIRD_PARTY_NOTICES.md'
+    'CONTRIBUTING.md', 'PERFORMANCE.md', 'THIRD_PARTY_NOTICES.md',
+    'assets\branding\silune.svg', 'frontend\LICENSES.txt',
+    'assets\firmware_update\LICENSE.avrdude.txt', 'assets\firmware_update\THIRD-PARTY-NOTICES.txt',
+    'media\silune-6.gif', 'media\silune-6.mp4', 'media\overview-6.png', 'media\lab-6.png',
+    'media\capture-6.png', 'media\settings-6.png',
+    'docs\CLI.en.md', 'docs\CLI.ru.md', 'docs\DESKTOP.md', 'docs\DEVICES.md',
+    'docs\GUIDE.ru.md', 'docs\LAB.md', 'docs\SILUNE-6.md', 'docs\ULX.md', 'docs\ZOWIE.md',
+    'docs\engineering\ARCHITECTURE.md', 'docs\engineering\QA-5.0.0.md', 'docs\engineering\STATUS.md'
 )
 $PupuePayload = $PupueBinaries + $PupueDocs + $PupueScripts
+$SiluneDocFolders = @('assets', 'assets\branding', 'assets\firmware_update', 'docs', 'docs\engineering', 'frontend', 'media')
+
+function Assert-SiluneZipOwner {
+    param([string]$Directory, [switch]$Register)
+    # The MSI marker is managed by Windows Installer, independently of whether
+    # the app executable or a stale ZIP inventory happens to exist on disk.
+    $folder = Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Kyomi-ml\Silune' -Name MsiInstallFolder -ErrorAction SilentlyContinue
+    if ($folder -and ($Register -or $folder.TrimEnd('\') -ieq $Directory.TrimEnd('\'))) {
+        throw 'A Silune MSI installation owns this location or registration. Uninstall it first or extract the ZIP in a separate folder and run Silune.exe there.'
+    }
+}
 
 function Assert-PupueDirectory {
     param([string]$Path)
@@ -132,7 +150,29 @@ function Read-PupueInventory {
     foreach ($name in ($pair + $PupueMetadata + $PupueScripts)) {
         if (-not $hashes.ContainsKey($name)) { throw "Incomplete installation inventory: $name" }
     }
-    return @{ CreatedDirectory = $doc.created_directory; Files = $hashes; Exe = $pair[0] }
+    $folders = @()
+    if ($doc.PSObject.Properties['created_folders']) {
+        foreach ($name in $doc.created_folders) {
+            if ($name -isnot [string] -or $name -cnotin $SiluneDocFolders -or $name -in $folders) {
+                throw 'Unexpected inventory folder.'
+            }
+            $folders += $name
+        }
+    }
+    return @{ CreatedDirectory = $doc.created_directory; Files = $hashes; Exe = $pair[0]; Folders = $folders }
+}
+
+function Remove-SiluneEmptyFolders {
+    param([string]$Directory, [string[]]$Folders)
+    foreach ($name in ($SiluneDocFolders | Sort-Object -Descending)) {
+        if ($name -notin $Folders) { continue }
+        $path = Join-Path $Directory $name
+        Assert-PupueDirectory $path
+        if ([IO.Directory]::Exists($path)) {
+            try { [IO.Directory]::Delete($path, $false) }
+            catch [IO.IOException] { } # user-added files keep their directories
+        }
+    }
 }
 
 function Install-PupueFiles {
@@ -140,11 +180,13 @@ function Install-PupueFiles {
     Assert-PupueDirectory $Directory
     $receipt = Join-Path $Directory $PupueReceiptName
     $created = -not [IO.Directory]::Exists($Directory)
+    $folders = @()
     $old = @{}
     if (Get-Item -LiteralPath $receipt -Force -ErrorAction SilentlyContinue) {
         $prior = Read-PupueInventory $Directory
         $created = $prior.CreatedDirectory
         $old = $prior.Files
+        $folders = @($prior.Folders)
     }
 
     # An explicit in-place upgrade of a legacy ZIP can retire only files
@@ -165,11 +207,13 @@ function Install-PupueFiles {
     $plan = @()
     foreach ($name in $PupuePayload) {
         $src = if ($name -in $PupueScripts) { Join-Path $Scripts $name } else { Join-Path $Source $name }
+        if ($name.Contains('\')) { Assert-PupueDirectory ([IO.Path]::GetDirectoryName($src)) }
         if (-not (Test-PupueRegularFile $src)) {
             if ($name -in $PupueDocs) { continue }
             throw "Missing or unsafe installation source: $src"
         }
         $dst = Join-Path $Directory $name
+        if ($name.Contains('\')) { Assert-PupueDirectory ([IO.Path]::GetDirectoryName($dst)) }
         $exists = $null -ne (Get-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue)
         if ($exists -and (-not $old.ContainsKey($name) -or -not (Test-PupueRegularFile $dst) -or
             (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash -ne $old[$name])) {
@@ -179,7 +223,7 @@ function Install-PupueFiles {
             }
             throw "Refusing to overwrite an untracked or modified file: $dst. Choose a new installation directory."
         }
-        $plan += @{ Name = $name; Source = $src; Target = $dst; Replace = $exists }
+        $plan += @{ Name = $name; Source = $src; Target = $dst; Replace = $exists; Slot = "file-$($plan.Count)" }
     }
 
     [IO.Directory]::CreateDirectory($Directory) | Out-Null
@@ -191,18 +235,31 @@ function Install-PupueFiles {
     $tmp = Join-Path $Directory ('.pupue-stage-' + [guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($tmp) | Out-Null
     $committed = $false
+    $added = @()
     $next = Join-Path $tmp $PupueReceiptName
     try {
         foreach ($item in $plan) {
-            $stage = Join-Path $tmp $item.Name
+            $stage = Join-Path $tmp $item.Slot
             [IO.File]::Copy($item.Source, $stage)
             Unblock-File -LiteralPath $stage -ErrorAction SilentlyContinue
             $hashes[$item.Name] = (Get-FileHash -LiteralPath $stage -Algorithm SHA256).Hash
         }
-        $doc = [ordered]@{ schema = 1; directory = $Directory; created_directory = $created; files = $hashes }
+        foreach ($folder in $SiluneDocFolders) {
+            $prefix = $folder + '\'
+            if (-not ($plan | Where-Object { $_.Name.StartsWith($prefix) })) { continue }
+            $path = Join-Path $Directory $folder
+            Assert-PupueDirectory $path
+            if (-not [IO.Directory]::Exists($path)) {
+                [void][IO.Directory]::CreateDirectory($path)
+                $added += $folder
+                if ($folder -notin $folders) { $folders += $folder }
+            }
+        }
+        $doc = [ordered]@{ schema = 1; directory = $Directory; created_directory = $created; created_folders = $folders; files = $hashes }
         [IO.File]::WriteAllText($next, ($doc | ConvertTo-Json -Depth 3))
         foreach ($item in $plan) {
-            $stage = Join-Path $tmp $item.Name
+            $stage = Join-Path $tmp $item.Slot
+            if ($item.Name.Contains('\')) { Assert-PupueDirectory ([IO.Path]::GetDirectoryName($item.Target)) }
             if ($item.Replace) {
                 if (-not (Test-PupueRegularFile $item.Target) -or
                     (Get-FileHash -LiteralPath $item.Target -Algorithm SHA256).Hash -ne $old[$item.Name]) {
@@ -237,11 +294,11 @@ function Install-PupueFiles {
             }
         }
         foreach ($item in $changes) {
-            $backup = (Join-Path $tmp $item.Name) + '.previous'
+            $backup = (Join-Path $tmp $item.Slot) + '.previous'
             if ((Test-PupueRegularFile $item.Target) -and
                 (Get-FileHash -LiteralPath $item.Target -Algorithm SHA256).Hash -eq $hashes[$item.Name]) {
                 if ($item.Replace) {
-                    [IO.File]::Replace($backup, $item.Target, (Join-Path $tmp $item.Name))
+                    [IO.File]::Replace($backup, $item.Target, (Join-Path $tmp $item.Slot))
                 } else {
                     [IO.File]::Delete($item.Target)
                 }
@@ -250,7 +307,8 @@ function Install-PupueFiles {
         throw
     } finally {
         # A failed rollback keeps its .previous copies for recovery.
-        foreach ($name in ($PupuePayload + $retire + $PupueReceiptName)) {
+        if (-not $committed -and $added.Count) { Remove-SiluneEmptyFolders $Directory $added }
+        foreach ($name in (@($plan | ForEach-Object { $_.Slot }) + $retire + $PupueReceiptName)) {
             $stage = Join-Path $tmp $name
             [IO.File]::Delete($stage)
             if ($committed) { [IO.File]::Delete($stage + '.previous') }
@@ -266,20 +324,54 @@ function Install-PupueFiles {
 function Remove-PupueFiles {
     param([string]$Directory)
     $inventory = Read-PupueInventory $Directory
-    # Leave unrelated files, edited copies, links and directories alone. Using
-    # File.Delete prevents a replaced file ever being removed as a directory.
+    # Keep every file recoverable until even the last rename succeeds. A
+    # failure while preparing the plan must not change earlier files.
+    $plan = @()
     foreach ($name in ($PupuePayload + $LegacyExeFiles)) {
         if (-not $inventory.Files.ContainsKey($name)) { continue }
         $path = Join-Path $Directory $name
+        if ($name.Contains('\')) { Assert-PupueDirectory ([IO.Path]::GetDirectoryName($path)) }
         if (-not (Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue)) { continue }
         if (-not (Test-PupueRegularFile $path) -or
             (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $inventory.Files[$name]) {
             Write-Warning "Keeping modified or linked entry: $path"
             continue
         }
-        [IO.File]::Delete($path)
+        $plan += @{ Path = $path; Hash = $inventory.Files[$name] }
     }
-    [IO.File]::Delete((Join-Path $Directory $PupueReceiptName))
+    $receipt = Join-Path $Directory $PupueReceiptName
+    $plan += @{ Path = $receipt; Hash = (Get-FileHash -LiteralPath $receipt -Algorithm SHA256).Hash }
+    $tmp = Join-Path $Directory ('.silune-remove-' + [guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($tmp)
+    $moved = @()
+    try {
+        foreach ($item in $plan) {
+            Assert-PupueDirectory ([IO.Path]::GetDirectoryName($item.Path))
+            if ([IO.File]::GetAttributes($item.Path) -band [IO.FileAttributes]::ReadOnly) {
+                throw "Cannot remove a read-only file: $($item.Path)"
+            }
+            $item.Stage = Join-Path $tmp "item-$($moved.Count)"
+            [IO.File]::Move($item.Path, $item.Stage)
+            $moved += $item
+            if (-not (Test-PupueRegularFile $item.Stage) -or
+                (Get-FileHash -LiteralPath $item.Stage -Algorithm SHA256).Hash -ne $item.Hash) {
+                throw 'An installed file changed during removal. Please try again.'
+            }
+        }
+    } catch {
+        foreach ($item in $moved) {
+            try { [IO.File]::Move($item.Stage, $item.Path) }
+            catch { Write-Warning "Recover $($item.Path) from $($item.Stage)" }
+        }
+        if (-not [IO.Directory]::GetFileSystemEntries($tmp).Length) { [IO.Directory]::Delete($tmp, $false) }
+        throw
+    }
+    foreach ($item in $moved) {
+        try { [IO.File]::Delete($item.Stage) }
+        catch { Write-Warning "A staged file could not be deleted: $($item.Stage)" }
+    }
+    if (-not [IO.Directory]::GetFileSystemEntries($tmp).Length) { [IO.Directory]::Delete($tmp, $false) }
+    Remove-SiluneEmptyFolders $Directory $inventory.Folders
     if ($inventory.CreatedDirectory) {
         # Delete(false) checks emptiness a second time in the filesystem.
         if (-not [IO.Directory]::GetFileSystemEntries($Directory).Length) {

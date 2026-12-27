@@ -1,42 +1,48 @@
 name: Verify published Silune
+run-name: Verify ${{ inputs.archive_5 && 'archive v5.0.0' || github.ref_name }}
 
+# Do not run on push. A new tag predates the public assets and their reviewed digests.
 on:
   workflow_dispatch:
     inputs:
       exe_sha256:
-        description: 'Reviewed Silune.exe SHA-256 when running on the v6.0.0 tag'
+        description: 'Reviewed Silune.exe SHA-256 for the selected tag'
         type: string
         required: false
       zip_sha256:
-        description: 'Reviewed ZIP SHA-256 when running on the v6.0.0 tag'
+        description: 'Reviewed Windows ZIP SHA-256 for the selected tag'
         type: string
         required: false
-  push:
-    # GitHub ignores path filters on a tag push. At that point the release
-    # does not exist yet, and its reviewed download digests are unavailable.
-    branches: ['**']
-    paths:
-      - .github/workflows/verify-published.yml
+      archive_5:
+        description: 'Historical v5.0.0 check only (select master and leave hashes blank)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   attestations: read
-
-# Keep the reproducible 5.0 check on master. On v6.0.0, match the exact
-# tagged workflow identity as well as both independently verified hashes.
-env:
-  RELEASE_TAG: ${{ github.ref == 'refs/tags/v6.0.0' && 'v6.0.0' || 'v5.0.0' }}
-  EXE_NAME: ${{ github.ref == 'refs/tags/v6.0.0' && 'Silune.exe' || 'pupue.exe' }}
 
 jobs:
   published-windows:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - name: Check out the published version's UI test
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            Cargo.toml
+            scripts/published_target.ps1
+            scripts/test_silune.ps1
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Check out the historical UI test
+        if: inputs.archive_5
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.ref == 'refs/tags/v6.0.0' && github.sha || '6f56fd3c1f02084db7ac1e90fe6c7889c48f0a07' }}
+          path: archive
+          ref: 6f56fd3c1f02084db7ac1e90fe6c7889c48f0a07
           sparse-checkout: scripts/test_silune.ps1
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -47,47 +53,43 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EXE_SHA256: ${{ inputs.exe_sha256 }}
           ZIP_SHA256: ${{ inputs.zip_sha256 }}
+          ARCHIVE_5: ${{ inputs.archive_5 }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = $env:RELEASE_TAG.Substring(1)
-          $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG"
-          if ($version -eq '6.0.0') {
-            $zip = "Silune-$version-windows-x64.zip"
-            if ($env:EXE_SHA256 -notmatch '^[a-f0-9]{64}$' -or $env:ZIP_SHA256 -notmatch '^[a-f0-9]{64}$') {
-              throw 'Both reviewed SHA-256 values are required on the v6.0.0 tag.'
-            }
-          } else {
-            if ($env:EXE_SHA256 -or $env:ZIP_SHA256) { throw 'Select the v6.0.0 tag to check the current Silune build.' }
-            $zip = "pupue-$version-windows-x64.zip"
-            $env:EXE_SHA256 = '04ee8e62d559c270b203b599bf245fe70026cee6e6b89042148306afca457965'
-            $env:ZIP_SHA256 = 'b4a0ceb3c1314d74fd96b09249f71ec9eda297bdcca050d614e99572adcb3620'
-          }
-          $downloads = @{ $env:EXE_NAME = $env:EXE_SHA256; $zip = $env:ZIP_SHA256 }
+          $cargo = Get-Content -LiteralPath Cargo.toml -Raw
+          if ($cargo -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw 'Missing package version.' }
+          $target = & ./scripts/published_target.ps1 $env:GITHUB_REF $Matches[1] $env:EXE_SHA256 $env:ZIP_SHA256 -Archive:($env:ARCHIVE_5 -eq 'true')
+          $version = $target.Tag.Substring(1)
+          $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$($target.Tag)"
+          $downloads = @{ $target.Exe = $target.ExeHash; $target.Zip = $target.ZipHash }
           foreach ($item in $downloads.GetEnumerator()) {
             $path = Join-Path $env:RUNNER_TEMP $item.Key
             Invoke-WebRequest -Uri "$base/$($item.Key)" -OutFile $path -MaximumRetryCount 3
             if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $item.Value) {
               throw "Unexpected SHA-256 for $($item.Key)"
             }
-            if ($version -eq '6.0.0') {
-              gh attestation verify $path --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/release.yml" --source-digest $env:GITHUB_SHA
+            if ($target.Attest) {
+              gh attestation verify $path --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/release.yml" --source-digest $env:GITHUB_SHA --source-ref $env:GITHUB_REF
               if ($LASTEXITCODE) { throw "Release provenance verification failed for $($item.Key)" }
             }
           }
           $dir = Join-Path $env:RUNNER_TEMP 'portable'
-          Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP $zip) -DestinationPath $dir
-          $exe = Join-Path $dir $env:EXE_NAME
-          if ((Get-FileHash -LiteralPath $exe).Hash -ne $env:EXE_SHA256) {
+          Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP $target.Zip) -DestinationPath $dir
+          $exe = Join-Path $dir $target.Exe
+          if ((Get-FileHash -LiteralPath $exe).Hash -ne $target.ExeHash) {
             throw 'The portable EXE differs from the standalone EXE.'
           }
           if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne "$version.0") {
             throw 'The Windows file version does not match the release.'
           }
+          "VERIFIED_EXE=$exe" >> $env:GITHUB_ENV
 
       - name: Exercise the downloaded EXE on a clean Windows desktop
         shell: pwsh
+        env:
+          UI_TEST: ${{ inputs.archive_5 && 'archive/scripts/test_silune.ps1' || 'scripts/test_silune.ps1' }}
         run: |
           if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) {
             throw 'Silune requires an interactive desktop for this test.'
           }
-          & (Join-Path $env:GITHUB_WORKSPACE 'scripts/test_silune.ps1') -Exe (Join-Path $env:RUNNER_TEMP "portable/$env:EXE_NAME")
+          & (Join-Path $env:GITHUB_WORKSPACE $env:UI_TEST) -Exe $env:VERIFIED_EXE

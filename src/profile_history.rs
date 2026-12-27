@@ -372,21 +372,37 @@ pub fn restore(path: &Path, revision_id: &str) -> Result<(), ConfigError> {
     let path = resolve_path(path);
     let _lock = config::ProfileLock::acquire(&path)?;
     let (mut content, checked) = selected(&path, revision_id)?;
-    let previous: Option<Vec<u8>> = match config::read_file(&path) {
-        Ok(bytes) => match validated(&bytes) {
-            Ok(_) => Some(bytes),
-            Err(_) => None,
-        },
-        Err(_) => None,
-    };
-    if previous.as_deref() != Some(content.as_slice()) {
-        // A protected profile never degrades to cleartext on rollback.
-        if previous.as_deref().is_some_and(config::is_protected) && !config::is_protected(&content)
-        {
-            content = config::encode_config(&checked, true)?;
-        }
-        config::write_profile(&path, &content, previous.as_deref())?;
+    let raw = config::read_existing(&path)?;
+    if raw.as_deref() == Some(content.as_slice()) {
+        return Ok(());
     }
+    let mut protect = raw.as_deref().is_none_or(config::is_protected);
+    let mut previous = raw.as_deref();
+    if let Some(bytes) = previous {
+        if protect {
+            config::decode_config(bytes, false)?;
+        }
+        if validated(bytes).is_err() {
+            // Damage can obscure the original protection mode. Fail closed.
+            protect = true;
+            crate::recovery::archive_damaged(&path, bytes)?;
+            previous = None;
+        }
+    }
+    if protect && !config::is_protected(&content) {
+        content = config::encode_config(&checked, true)?;
+        if config::decode_config(&content, false)? != checked {
+            return Err(ConfigError::Invalid(
+                "Could not verify protected revision.".into(),
+            ));
+        }
+    }
+    if config::read_existing(&path)? != raw {
+        return Err(ConfigError::Invalid(
+            "Profile changed during restore.".into(),
+        ));
+    }
+    config::write_profile(&path, &content, previous)?;
     Ok(())
 }
 
@@ -394,6 +410,22 @@ pub fn restore(path: &Path, revision_id: &str) -> Result<(), ConfigError> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn restore_protects_key_even_if_primary_seal_is_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let old = crate::integrity::seal(&config::defaults());
+        archive(&path, &config::encode_config(&old, false).unwrap()).unwrap();
+        let id = revisions(&path)[0].id.clone();
+        let mut current = old.clone();
+        current.insert(crate::integrity::SEAL_FIELD.into(), json!("invalid"));
+        fs::write(&path, config::encode_config(&current, true).unwrap()).unwrap();
+        restore(&path, &id).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        assert!(config::is_protected(&bytes));
+        assert_eq!(config::decode_config(&bytes, false).unwrap(), old);
+    }
 
     #[test]
     fn revision_names_parse_and_sort_newest_first() {

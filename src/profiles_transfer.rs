@@ -131,7 +131,7 @@ fn read_file(file: &Path, meta: fs::Metadata) -> Result<Map<String, Value>, Stri
     if meta.len() > LIMIT as u64 {
         return Err("Oversize settings file".to_string());
     }
-    let raw = fs::read(file).map_err(|e| e.to_string())?;
+    let raw = crate::safeio::read_limited(file, LIMIT as u64, false)?;
     let text = String::from_utf8(raw).map_err(|_| "Unexpected settings format".to_string())?;
     decode_text(&text)
 }
@@ -166,11 +166,8 @@ pub(crate) fn decode_text(text: &str) -> Result<Map<String, Value>, String> {
         .and_then(Value::as_object)
         .cloned()
         .ok_or("Unexpected settings format")?;
-    if version == 1 {
-        if fields.len() != KEYS.len() + 1 || !fields.contains_key("ai_key") {
-            return Err("Unexpected settings format".to_string());
-        }
-        fields.retain(|k, _| KEYS.contains(&k.as_str()));
+    if version == 1 && (fields.len() != KEYS.len() + 1 || !fields.contains_key("ai_key")) {
+        return Err("Unexpected settings format".into());
     }
     let stored = doc
         .get("sha256")
@@ -178,6 +175,9 @@ pub(crate) fn decode_text(text: &str) -> Result<Map<String, Value>, String> {
         .ok_or("Settings checksum mismatch")?;
     if digest(&fields) != stored {
         return Err("Settings checksum mismatch".to_string());
+    }
+    if version == 1 {
+        fields.remove("ai_key");
     }
     validate(&fields)?;
     Ok(fields)
@@ -228,6 +228,24 @@ pub fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v1_checks_all_fields_before_removing_retired_key() {
+        let v2 = portable(&config::defaults()).unwrap();
+        let mut fields = v2.clone();
+        fields.insert("ai_key".into(), json!(""));
+        let mut doc =
+            json!({"format":FORMAT,"version":1,"settings":fields,"sha256":digest(&fields)});
+        assert_eq!(decode_text(&doc.to_string()).unwrap(), v2);
+        doc["settings"]["ai_key"] = json!("edited");
+        assert!(decode_text(&doc.to_string()).is_err());
+        assert_eq!(decode_text(&encode_text(&v2).unwrap()).unwrap(), v2);
+        let mut keys = KEYS;
+        let mut names = profiles::FIELD_NAMES;
+        names.sort_unstable();
+        keys.sort_unstable();
+        assert_eq!(keys, names);
+    }
 
     #[test]
     fn new_exports_preserve_and_outweigh_legacy_settings() {

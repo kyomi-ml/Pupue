@@ -1,6 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { language, tr, localFields } from "./locale.mjs";
+import { displayLabel, language, languageMode, tr, localFields } from "./locale.mjs";
+test("first run keeps Auto separate from the resolved system language", () => {
+  const saved = languageMode(undefined, true);
+  assert.equal(saved, "auto");
+  assert.equal(language(saved, "en-US"), "en");
+  assert.equal(language(languageMode(saved, false), "ja-JP"), "ja");
+  assert.equal(languageMode("fr", true), "fr");
+  assert.equal(languageMode(undefined, false), "ru");
+});
+test("native monitor names and offline saves follow the current locale", () => {
+  language("en");
+  assert.equal(displayLabel({ name: "Дисплей 2", index: 2, hz: 120 }), "Display 2 · 120 Hz");
+  assert.equal(displayLabel({ name: "ZOWIE · 540 Гц", hz: 540 }), "ZOWIE · 540 Hz");
+  assert.equal(displayLabel({ name: "Studio", hz: null }), "Studio");
+  assert.equal(displayLabel({ name: "", index: 1 }), "Display 1");
+  assert.equal(tr("Профиль сохранён. Рабочий сеанс выключен."), "Profile saved. The live session is off.");
+  language("ru");
+  assert.equal(displayLabel({ name: "ZOWIE · 540 Гц", hz: 540 }), "ZOWIE · 540 Гц");
+});
 test("Russian remains default on upgrade, system language on request", () => {
   assert.equal(language(undefined, "en-US"), "ru");
   assert.equal(language("auto", "ru-RU"), "ru");

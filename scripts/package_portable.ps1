@@ -93,6 +93,16 @@ try {
         $insideHash = (Get-FileHash -LiteralPath (Join-Path $check 'Silune.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
         $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($insideHash -ne $exeHash) { throw 'Portable archive exe hash mismatch.' }
+        # Exercise the actual allowlist and inventory without shell integration.
+        & (Join-Path $PSScriptRoot 'test_install_links.ps1') -Directory $check
+        & {
+            . (Join-Path $PSScriptRoot 'install_files.ps1')
+            $installed = Join-Path $check 'isolated-install'
+            Install-PupueFiles -Directory $installed -Source $check -Scripts $check
+            & (Join-Path $PSScriptRoot 'test_install_links.ps1') -Directory $installed
+            Remove-PupueFiles -Directory $installed
+            if ([IO.Directory]::Exists($installed)) { throw 'ZIP install left files after removal.' }
+        }
     } finally {
         Remove-SiluneZipWorkspace $check
     }

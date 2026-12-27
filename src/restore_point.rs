@@ -228,8 +228,8 @@ fn check_set(root: &Path, token: &str) -> Result<RestoreSet, String> {
         .and_then(Value::as_str)
         .ok_or("Invalid restore point.")?;
     let info = release::verify_release(&app, Some(version), None)?;
-    let profile =
-        fs::read(app.join("config.json")).map_err(|_| "Restore point profile missing.")?;
+    let profile = crate::safeio::read_small(&app.join("config.json"))
+        .map_err(|_| "Restore point profile missing.")?;
     if !config::is_protected(&profile) {
         return Err("Restore point profile is not protected.".to_string());
     }
@@ -321,7 +321,7 @@ pub fn inspect(
     if let Some(current) = current {
         if let (Ok(old), Ok(now)) = (
             config::decode_config(&profile, false),
-            fs::read(current)
+            crate::safeio::read_small(current)
                 .map_err(|e| e.to_string())
                 .and_then(|b| config::decode_config(&b, false).map_err(|e| e.to_string())),
         ) {

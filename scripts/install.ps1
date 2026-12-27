@@ -100,6 +100,7 @@ $installDir = [IO.Path]::GetFullPath($InstallDir)
 . (Join-Path $scriptDir 'install_files.ps1')
 Assert-PupueDirectory $installDir
 $installDir = $installDir.TrimEnd('\', '/')
+Assert-SiluneZipOwner -Directory $installDir -Register:(-not $NoRegistry -or -not $NoStartMenu -or $DesktopShortcut -or $StartWithWindows)
 $destExe = Join-Path $installDir 'Silune.exe'
 $knownPath = $null
 $oldPath = $null

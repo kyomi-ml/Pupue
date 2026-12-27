@@ -1,4 +1,9 @@
 {
+  "Профиль сохранён. Рабочий сеанс выключен.": "Profile saved. The live session is off.",
+  "Здесь можно сравнить и перенести в черновик только поля редактора.": "You can compare and copy only editable fields to the draft.",
+  "Будет сохранён весь набор. Активный профиль останется прежним.": "The entire preset will be saved. Your active profile will stay unchanged.",
+  "Поля вне редактора": "Fields outside the editor",
+  "Сохранить набор": "Save preset",
   "Настройка действует до закрытия окна.": "Only available until this window closes.",
   "Проверено · сеанс выключен": "Checked · session off",
   "Нет ответа платы": "No reply from board",

@@ -353,7 +353,9 @@
 }
 .lab-swatch > i.lab-moving {
   left: 0;
-  animation: silune-lab-sweep 1.7s linear infinite alternate;
+  /* The display test is explicitly started by the user in reduced motion.
+     Its moving bar is test content. All decorative motion stays disabled. */
+  animation: silune-lab-sweep 1.7s linear infinite alternate !important;
 }
 @keyframes silune-lab-sweep {
   to {

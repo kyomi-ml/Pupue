@@ -676,6 +676,7 @@ impl<'a> Runner<'a> {
             "values":crate::control_center::editor_values(self.cfg),
             "canFlash":self.allow_flash, "fps":self.fps.round(), "frames":self.frames, "errors":self.errors
         });
+        state["sound"] = json!(self.cfg.get_bool("sound_enabled").unwrap_or(true));
         self.order.stamp(&mut state);
         state
     }
@@ -690,6 +691,10 @@ impl<'a> Runner<'a> {
                     state["page"] = json!(page);
                 }
                 return Ok(state);
+            }
+            Command::SetSound(on) => {
+                self.store_sound(on)?;
+                return Ok(json!({"enabled":on}));
             }
             Command::Report => return Ok(self.report_snapshot(self.now())),
             Command::Pause(on, ..) => {
@@ -2160,21 +2165,28 @@ impl<'a> Runner<'a> {
         });
     }
 
+    fn store_sound(&mut self, next: bool) -> Result<(), String> {
+        crate::config::update_profile_field(&self.cfg.path, "sound_enabled", json!(next))
+            .map_err(|e| e.to_string())?;
+        self.cfg.set("sound_enabled", json!(next));
+        crate::sounds::set_enabled(next);
+        Ok(())
+    }
+
     fn toggle_sound(&mut self) {
         let next = !self.cfg.get_bool("sound_enabled").unwrap_or(true);
-        if next {
-            crate::sounds::set_enabled(true);
-            crate::sounds::play(crate::sounds::Sound::Unmute);
-        } else {
+        if !next {
             crate::sounds::play(crate::sounds::Sound::Mute);
-            crate::sounds::set_enabled(false);
         }
-        self.cfg.set("sound_enabled", json!(next));
-        if let Err(error) = self.cfg.save() {
+        if let Err(error) = self.store_sound(next) {
             self.log(
                 "WARN",
                 format!("Не удалось сохранить настройку звука: {error}"),
             );
+            return;
+        }
+        if next {
+            crate::sounds::play(crate::sounds::Sound::Unmute);
         }
         self.log(
             "INFO",

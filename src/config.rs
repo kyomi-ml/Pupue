@@ -553,9 +553,18 @@ impl Config {
     /// Save while preserving the integrity seal and DPAPI protection.
     pub fn save(&mut self) -> Result<Option<PathBuf>, ConfigError> {
         let lock = ProfileLock::acquire(&self.path)?;
-        let previous = read_file(&self.path)
-            .ok()
-            .filter(|bytes| decode_config(bytes, false).is_ok());
+        let previous = match read_existing(&self.path)? {
+            Some(bytes) if decode_config(&bytes, false).is_err() => {
+                if is_protected(&bytes) {
+                    return Err(ConfigError::Invalid(
+                        "Cannot open the protected profile.".into(),
+                    ));
+                }
+                crate::recovery::archive_damaged(&self.path, &bytes)?;
+                None
+            }
+            previous => previous,
+        };
         self.save_locked(&lock, previous.as_deref())
     }
 
@@ -1271,34 +1280,29 @@ pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
 
 /// Read bytes with the original short retry window for Windows sharing conflicts.
 pub fn read_file(path: &Path) -> io::Result<Vec<u8>> {
-    // A profile may contain a protected key: reject symlinks, reparse points
-    // and hard-linked redirects, and never read an unbounded file.
-    crate::safeio::regular_file(path, false)
-        .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
-    let delays = [10u64, 20, 30, 40, 50];
-    for (i, delay) in delays.iter().enumerate() {
-        match fs::read(path) {
-            Ok(bytes) => {
-                if bytes.len() as u64 > crate::safeio::SMALL_READ_LIMIT {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "profile exceeds 4 MiB limit",
-                    ));
-                }
-                return Ok(bytes);
+    let mut delays = [10, 20, 30, 40, 50].into_iter();
+    loop {
+        match crate::safeio::read_limited_io(path, crate::safeio::SMALL_READ_LIMIT, false) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                let Some(delay) = delays.next() else {
+                    return Err(error);
+                };
+                std::thread::sleep(Duration::from_millis(delay));
             }
-            Err(error)
-                if error.kind() == io::ErrorKind::PermissionDenied && i + 1 < delays.len() =>
-            {
-                std::thread::sleep(Duration::from_millis(*delay));
-            }
-            Err(error) => return Err(error),
+            result => return result,
         }
     }
-    fs::read(path)
 }
 
-/// Decode config bytes, optionally leaving auth_key_protected untouched.
+/// Only a missing directory entry can be treated as an absent primary file.
+pub(crate) fn read_existing(path: &Path) -> Result<Option<Vec<u8>>, ConfigError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(Some(read_file(path)?)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
 pub fn decode_config(content: &[u8], encrypted: bool) -> Result<Map<String, Value>, ConfigError> {
     let text = std::str::from_utf8(content)
         .map_err(|e| ConfigError::Invalid(format!("invalid UTF-8: {e}")))?;

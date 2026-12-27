@@ -1,4 +1,9 @@
 {
+  "Профиль сохранён. Рабочий сеанс выключен.": "Profil gespeichert. Die Sitzung ist inaktiv.",
+  "Здесь можно сравнить и перенести в черновик только поля редактора.": "Nur bearbeitbare Felder können verglichen und in den Entwurf übernommen werden.",
+  "Будет сохранён весь набор. Активный профиль останется прежним.": "Die vollständige Vorlage wird gespeichert. Das aktive Profil bleibt unverändert.",
+  "Поля вне редактора": "Felder außerhalb des Editors",
+  "Сохранить набор": "Vorlage speichern",
   "Настройка действует до закрытия окна.": "Nur verfügbar, solange das Fenster geöffnet ist.",
   "Проверено · сеанс выключен": "Geprüft · Sitzung aus",
   "Нет ответа платы": "Keine Antwort vom Board",

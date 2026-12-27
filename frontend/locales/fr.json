@@ -1,4 +1,9 @@
 {
+  "Профиль сохранён. Рабочий сеанс выключен.": "Profil enregistré. La session est inactive.",
+  "Здесь можно сравнить и перенести в черновик только поля редактора.": "Seuls les champs modifiables peuvent être comparés et copiés dans le brouillon.",
+  "Будет сохранён весь набор. Активный профиль останется прежним.": "Le préréglage complet sera enregistré. Le profil actif restera inchangé.",
+  "Поля вне редактора": "Champs hors éditeur",
+  "Сохранить набор": "Enregistrer le préréglage",
   "Настройка действует до закрытия окна.": "Disponible uniquement tant que cette fenêtre reste ouverte.",
   "Проверено · сеанс выключен": "Vérifié · session inactive",
   "Нет ответа платы": "La carte ne répond pas",

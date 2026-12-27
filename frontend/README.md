@@ -24,6 +24,8 @@ node frontend/build.mjs $env:SILUNE_TEST_SCHEMA (Join-Path $env:TEMP 'Silune-pre
 
 The HTML preview uses sample values. The native app reads state and display modes from Rust. The mouse and monitor artwork uses static images. Windows supplies the active refresh rate.
 
+With the same exported fixture and an existing Playwright installation, run `node frontend/browser-test.mjs $env:SILUNE_TEST_SCHEMA` after rebuilding the editor. Set `SILUNE_CHROME` to an installed Chromium executable and `SILUNE_PLAYWRIGHT` to the Playwright package directory if needed. The test uses an offline browser with a simulated WebView bridge. It checks language selection, settings updates, manual display motion, preset import confirmation and saving after a delayed reload. It leaves the actual Windows profile and device settings untouched.
+
 ## Components and input
 
 - `src/silune.rs` validates commands and exposes only editable profile fields. The runner owns live controller operations.

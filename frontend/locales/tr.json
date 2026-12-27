@@ -1,4 +1,9 @@
 {
+  "Профиль сохранён. Рабочий сеанс выключен.": "Profil kaydedildi. Oturum kapalı.",
+  "Здесь можно сравнить и перенести в черновик только поля редактора.": "Yalnızca düzenlenebilir alanları karşılaştırıp taslağa kopyalayabilirsiniz.",
+  "Будет сохранён весь набор. Активный профиль останется прежним.": "Ön ayarın tamamı kaydedilecek. Etkin profil değişmeyecek.",
+  "Поля вне редактора": "Düzenleyici dışındaki alanlar",
+  "Сохранить набор": "Ön ayarı kaydet",
   "Настройка действует до закрытия окна.": "Bu ayar pencere kapanana kadar geçerli.",
   "Проверено · сеанс выключен": "Kontrol edildi · oturum kapalı",
   "Нет ответа платы": "Karttan yanıt yok",

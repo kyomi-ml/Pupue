@@ -125,9 +125,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "heat.exe failed with exit code $LASTEXITCODE" }
 
     $mainWxs = Join-Path $root 'packaging\msi\Pupue.wxs'
+    $actions = Join-Path $work 'SiluneActions.dll'
+    & rustc --edition 2021 --target x86_64-pc-windows-msvc --crate-type cdylib -C opt-level=s -C panic=abort -C target-feature=+crt-static -o $actions (Join-Path $root 'packaging\msi\actions.rs')
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to build the MSI ownership check.' }
     $mainObj = Join-Path $work 'Pupue.wixobj'
     $payloadObj = Join-Path $work 'payload.wixobj'
-    & $candle -nologo -arch x64 ('-dVersion=' + $Version) ('-dIconPath=' + (Join-Path $root 'assets\app.ico')) -out $mainObj $mainWxs | Out-Host
+    & $candle -nologo -arch x64 ('-dVersion=' + $Version) ('-dIconPath=' + (Join-Path $root 'assets\app.ico')) ('-dActionsPath=' + $actions) -out $mainObj $mainWxs | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "candle.exe (main) failed with exit code $LASTEXITCODE" }
     & $candle -nologo -arch x64 ('-dStageDir=' + $stage) -out $payloadObj $payloadWxs | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "candle.exe (payload) failed with exit code $LASTEXITCODE" }

@@ -47,31 +47,15 @@ pub const FIELDS: &[(&str, &str)] = &[
 ];
 
 /// Just the field names in snapshot order (23 entries).
-pub const FIELD_NAMES: [&str; 23] = [
-    "ui_compact",
-    "ui_shimmer",
-    "monitor",
-    "gate_button",
-    "toggle_key",
-    "zone",
-    "zone_width",
-    "zone_height",
-    "zone_offset_x",
-    "zone_offset_y",
-    "ui_mini",
-    "ui_resources",
-    "ui_eco",
-    "ui_theme",
-    "ui_speed",
-    "ui_order",
-    "ui_color",
-    "ui_stripe_width",
-    "ui_glow",
-    "ui_motion",
-    "ui_density",
-    "ui_intro",
-    "capture_fps",
-];
+pub const FIELD_NAMES: [&str; FIELDS.len()] = {
+    let mut names = [""; FIELDS.len()];
+    let mut i = 0;
+    while i < FIELDS.len() {
+        names[i] = FIELDS[i].0;
+        i += 1;
+    }
+    names
+};
 
 /// A saved preset from before 3.1.9 also carries the removed `ai_key`.
 pub const RETIRED_PRESET_KEYS: [&str; 1] = ["ai_key"];

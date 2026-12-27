@@ -22,3 +22,9 @@ Silune.exe --check-update [SOURCE] | --check-release | --rollback-app VERSION NE
 ```
 
 Run `Silune.exe --help` for the complete list and accepted combinations. Quit the tray session before using commands that open the device or modify the profile. Use `--board-status` separately. Combining it with `--dry-run` exits with code 2 before opening the device. Back up your profile before attempting recovery. Review support archives before sharing them.
+
+## Profile recovery from 6.0.1
+
+Exit the tray session and back up the data folder privately. Use `--profile-history` to find the full revision ID, review it with `--profile-diff REV` and restore with `--restore-profile REV`. Window placement, presets and reports are separate files. The editor history shows a subset of 36 fields.
+
+Explicit `--repair-profile` requires a verified protected recovery copy. Damaged bytes are saved alongside the original under a unique `.damaged-…` name. If reading fails, the file exceeds 4 MiB or a copy cannot be written, recovery stops. Check permissions and disk space before retrying. Use the original Windows account for a protected profile.

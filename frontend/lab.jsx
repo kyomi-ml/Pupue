@@ -737,9 +737,13 @@ function Display({ t, ui }) {
     return () => document.removeEventListener("visibilitychange", pause);
   }, []);
   const motion = pattern === 1;
+  const autoplay = ui.animate && !ui.prefs?.pauseWave;
+  useEffect(() => {
+    if (!autoplay) play(false);
+  }, [autoplay]);
   function select(index) {
     change(index);
-    play(index === 1 && !!ui.animate && !ui.prefs?.pauseWave);
+    play(index === 1 && autoplay && !document.hidden);
   }
   function next() {
     select((pattern + 1) % labels.length);
@@ -763,7 +767,11 @@ function Display({ t, ui }) {
       <div className="lab-row">
         <h2>{labels[pattern]}</h2>
         {motion && (
-          <button className="lab-btn" onClick={() => play(!moving)}>
+          <button
+            className="lab-btn"
+            aria-pressed={moving}
+            onClick={() => play(!moving)}
+          >
             {moving ? t.pause : t.play}
           </button>
         )}

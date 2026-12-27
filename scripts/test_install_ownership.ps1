@@ -40,6 +40,13 @@ function Install-PupueFixture {
 
 # No real processes, publisher checks, startup changes, shell folders or registry.
 function Get-CimInstance { param($Filter, $ErrorAction) }
+# The real MSI registry marker must never be read by these isolated tests.
+$msiFolder = $null
+function Get-ItemPropertyValue {
+    param($LiteralPath, $Name, $ErrorAction)
+    if ($Name -ne 'MsiInstallFolder') { throw 'Unexpected registry access.' }
+    return $msiFolder
+}
 function Get-AuthenticodeSignature { param($FilePath) return @{ Status = 'NotSigned' } }
 function Start-Process {
     param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru, [switch]$NoNewWindow,
@@ -94,6 +101,47 @@ try {
     $fresh = Join-Path $sandbox 'fresh installed'
     & (Join-Path $PSScriptRoot 'install.ps1') -SourceDir $sourceDir -InstallDir $fresh -NoStartMenu -NoLaunch -NoRegistry
     Assert-PupueFile (Join-Path $fresh 'Silune.exe') $srcHash
+    foreach ($name in $PupueDocs) {
+        Assert-PupueFile (Join-Path $fresh $name) (Get-FileHash -LiteralPath (Join-Path $sourceDir $name)).Hash
+    }
+    $msiFolder = $fresh + '\'
+    Assert-PupueRefusal {
+        & (Join-Path $PSScriptRoot 'install.ps1') -SourceDir $sourceDir -InstallDir $fresh -NoStartMenu -NoLaunch -NoRegistry
+    } 'MSI installation owns'
+    Assert-PupueRefusal {
+        & (Join-Path $fresh 'uninstall.ps1') -NoShellIntegration -Quiet -RemoveData
+    } 'MSI installation owns'
+    Assert-PupueRefusal { Assert-SiluneZipOwner $sourceDir -Register } 'MSI installation owns'
+    Assert-SiluneZipOwner $sourceDir
+    $msiFolder = $null
+    Assert-PupueFile (Join-Path $fresh 'Silune.exe') $srcHash
+    Assert-PupueFile $profile $profileHash
+    Write-Host 'PASS MSI owner prevents ZIP takeover and stale uninstaller, separate extraction allowed'
+
+    foreach ($file in @('Silune.exe', 'media\settings-6.png', $PupueReceiptName)) {
+        $inventory = Read-PupueInventory $fresh
+        $lock = [IO.File]::Open((Join-Path $fresh $file), 'Open', 'Read', 'Read')
+        $failed = $false
+        try {
+            & (Join-Path $fresh 'uninstall.ps1') -NoShellIntegration -Quiet -RemoveData
+        } catch { $failed = $true }
+        finally { $lock.Dispose() }
+        Assert-PupueTest $failed "Uninstall did not stop at locked $file"
+        Assert-PupueFile $profile $profileHash
+        foreach ($name in $inventory.Files.Keys) {
+            Assert-PupueFile (Join-Path $fresh $name) $inventory.Files[$name]
+        }
+        Assert-PupueTest (-not (Get-ChildItem -LiteralPath $fresh -Force -Filter '.silune-remove-*')) 'Removal left staged files.'
+    }
+    $readOnly = Join-Path $fresh $PupueReceiptName
+    $attributes = [IO.File]::GetAttributes($readOnly)
+    [IO.File]::SetAttributes($readOnly, ($attributes -bor [IO.FileAttributes]::ReadOnly))
+    try {
+        Assert-PupueRefusal { & (Join-Path $fresh 'uninstall.ps1') -NoShellIntegration -Quiet -RemoveData } 'read-only file'
+        Assert-PupueFile $profile $profileHash
+        Assert-PupueFile (Join-Path $fresh 'Silune.exe') $srcHash
+    } finally { [IO.File]::SetAttributes($readOnly, $attributes) }
+    Write-Host 'PASS uninstall rollback at EXE, nested file and receipt preserves entire payload and profile'
     # Reconstruct a real schema-1 receipt for an installed pre-rebrand ZIP.
     $upgrading = Join-Path $sandbox 'old portable'
     Install-PupueFixture $upgrading
@@ -201,11 +249,13 @@ try {
     Assert-PupueTest ([IO.Directory]::Exists($existing)) 'Existing directory was deleted.'
 
     $shared = Join-Path $sandbox 'shared [folder] & more'
-    foreach ($name in @('README.md', 'control.txt', 'nested\other.md')) {
+    foreach ($name in @('README.md', 'control.txt', 'nested\other.md', 'docs\LAB.md', 'media\other.png')) {
         $target = Join-Path $shared $name
         $protected[$target] = Write-PupueFixture $target
     }
     Install-PupueFixture $shared
+    $localArt = Join-Path $shared 'media\overview-6.png'
+    $protected[$localArt] = Write-PupueFixture $localArt 'local screenshot'
     $edited = Join-Path $shared 'CHANGELOG.md'
     $protected[$edited] = Write-PupueFixture $edited 'local edits'
     Install-PupueFixture $shared
@@ -216,6 +266,13 @@ try {
     New-Item -ItemType Junction -Path $junction -Target $target | Out-Null
     Assert-PupueRefusal { Install-PupueFixture (Join-Path $junction 'via junction') } 'through a link'
     Assert-PupueTest (-not (Test-Path -LiteralPath (Join-Path $target 'via junction'))) 'Followed a directory link.'
+    $linkedDocs = Join-Path $sandbox 'linked docs\docs'
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $linkedDocs))
+    New-Item -ItemType Junction -Path $linkedDocs -Target $target | Out-Null
+    try {
+        Assert-PupueRefusal { Install-PupueFixture (Split-Path -Parent $linkedDocs) } 'through a link'
+        Assert-PupueTest (-not (Test-Path -LiteralPath (Join-Path $target 'LAB.md'))) 'Followed a nested documentation link.'
+    } finally { [IO.Directory]::Delete($linkedDocs, $false) }
     $historyLink = Join-Path $data '.config.json.bak.history'
     New-Item -ItemType Junction -Path $historyLink -Target $target | Out-Null
     $linkedRevision = Join-Path $target (Split-Path -Leaf $entry)

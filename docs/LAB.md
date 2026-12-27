@@ -76,4 +76,4 @@ cargo test --locked --lib silune::lab
 cargo test --locked --lib silune::performance
 ```
 
-[Модель измерений](../frontend/lab-core.mjs) и [экспорт](../frontend/lab-export.mjs) проверяются на синтетических данных. [Локальное хранилище](../src/silune/lab.rs) отклоняет неизвестные поля, недопустимые координаты и слишком большие записи. Тест с 480 001 отсчётом моделирует нагрузку за 60 секунд. Подтверждение работы реального оборудования требует отдельного прогона.
+[Модель измерений](https://github.com/kyomi-ml/Silune/blob/master/frontend/lab-core.mjs) и [экспорт](https://github.com/kyomi-ml/Silune/blob/master/frontend/lab-export.mjs) проверяются на синтетических данных. [Локальное хранилище](https://github.com/kyomi-ml/Silune/blob/master/src/silune/lab.rs) отклоняет неизвестные поля, недопустимые координаты и слишком большие записи. Тест с 480 001 отсчётом моделирует нагрузку за 60 секунд. Подтверждение работы реального оборудования требует отдельного прогона.

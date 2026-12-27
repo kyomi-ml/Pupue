@@ -22,11 +22,26 @@
     <Property Id="ARPCOMMENTS" Value="Local mouse tests, profiles and hardware diagnostics" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="both" />
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <Property Id="SILUNE_REGISTERED_ZIP" Secure="yes">
+      <RegistrySearch Id="FindRegisteredZip" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Silune"
+                      Name="InstallLocation" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="SILUNE_EXISTING_RUN" Secure="yes">
+      <RegistrySearch Id="FindSiluneRun" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                      Name="Silune" Type="raw" Win64="yes" />
+    </Property>
+    <SetProperty Id="SiluneExePath" Value="[INSTALLFOLDER]Silune.exe" After="CostFinalize" Sequence="execute" />
+    <SetProperty Id="SiluneQuotedExePath" Value="&quot;[INSTALLFOLDER]Silune.exe&quot;" After="CostFinalize" Sequence="execute" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="LocalAppDataFolder">
         <Directory Id="ProgramsFolder" Name="Programs">
-          <Directory Id="INSTALLFOLDER" Name="Silune" />
+          <Directory Id="INSTALLFOLDER" Name="Silune">
+            <Component Id="SiluneMsiOwner" Guid="597D7AFC-5D2F-4F62-B45C-F1D4B5544047" Win64="yes">
+              <RegistryValue Root="HKCU" Key="Software\Kyomi-ml\Silune" Name="MsiInstallFolder"
+                             Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+            </Component>
+          </Directory>
         </Directory>
       </Directory>
       <Directory Id="ProgramMenuFolder">
@@ -64,6 +79,7 @@
     <Feature Id="MainFeature" Title="Silune" Description="Tray application, profile metadata, documentation and firmware tools."
              Level="1" Absent="disallow" AllowAdvertise="no" InstallDefault="local">
       <ComponentGroupRef Id="PayloadFiles" />
+      <ComponentRef Id="SiluneMsiOwner" />
     </Feature>
     <Feature Id="StartMenuShortcutFeature" Title="Start Menu shortcut" Description="Add Silune to the Start Menu."
              Level="1" AllowAdvertise="no" InstallDefault="local">
@@ -78,15 +94,24 @@
       <ComponentRef Id="AutostartComponent" />
     </Feature>
 
+    <Binary Id="SiluneActions" SourceFile="$(var.ActionsPath)" />
+    <CustomAction Id="CheckSiluneTarget" BinaryKey="SiluneActions" DllEntry="CheckSiluneTarget" Return="check" />
+    <CustomAction Id="RejectZipTarget" Error="A ZIP installation owns this folder. Uninstall it first or choose another folder." />
     <CustomAction Id="RemoveSiluneRunValue" Directory="TARGETDIR"
-                  ExeCommand="reg.exe DELETE &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v Silune /f"
-                  Execute="deferred" Impersonate="yes" Return="ignore" />
+                  ExeCommand="&quot;[System64Folder]reg.exe&quot; DELETE &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v Silune /f"
+                  Execute="commit" Impersonate="yes" Return="ignore" />
     <InstallExecuteSequence>
-      <Custom Action="RemoveSiluneRunValue" Before="RemoveFiles">REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="CheckSiluneTarget" After="InstallValidate">NOT REMOVE~=&quot;ALL&quot;</Custom>
+      <Custom Action="RejectZipTarget" After="CheckSiluneTarget">SiluneZipConflict</Custom>
+      <Custom Action="RemoveSiluneRunValue" Before="RemoveFiles">
+        REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND SILUNE_EXISTING_RUN
+        AND (SILUNE_EXISTING_RUN ~= SiluneExePath OR SILUNE_EXISTING_RUN ~= SiluneQuotedExePath)
+      </Custom>
     </InstallExecuteSequence>
 
     <UIRef Id="WixUI_InstallDir" />
     <UIRef Id="WixUI_ErrorProgressText" />
     <Condition Message="Silune requires a 64-bit Windows installation.">VersionNT64</Condition>
+    <Condition Message="Uninstall the registered ZIP copy of Silune before installing the MSI. Your profile is kept by default.">Installed OR NOT SILUNE_REGISTERED_ZIP</Condition>
   </Product>
 </Wix>

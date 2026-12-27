@@ -1,5 +1,12 @@
 # Changelog
 
+## 6.0.1
+
+- Preserve damaged profiles before explicit repair and retain Windows protection during revision restores. Bound reads and verify the original v1 settings document before migration.
+- Compare a draft against the values the editor displayed, including when a delayed refresh is discarded. Synchronize settings, preserve automatic language selection and confirm preset imports.
+- Respect reduced motion while letting the user explicitly run the moving display pattern.
+- Separate MSI and script ownership, improve uninstall recovery, preserve offline documentation and verify the selected published tag.
+
 This changelog covers Silune and earlier releases under the Pupue name. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
 ## [6.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0) - 2026-12-27

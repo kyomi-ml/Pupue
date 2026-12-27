@@ -63,6 +63,8 @@ export interface Field {
   portable: boolean;
 }
 interface StateBase {
+  sound?: boolean;
+  autostart?: boolean;
   checked: boolean;
   connected: boolean;
   // During the firmware wizard the host omits the trigger flag.
@@ -245,7 +247,10 @@ export interface BridgeActions {
   cancelWrite: [void, LiveState];
   endWizard: [void, LiveState];
   flash: [Confirmation, LiveState];
-  save: [{ edits: Values; resolutions?: Resolution[] }, SaveResponse];
+  save: [
+    { original: Values; edits: Values; resolutions?: Resolution[] },
+    SaveResponse,
+  ];
   reload: [void, { values: Values }];
   profiles: [void, ProfileList];
   presetSave: [Named, ProfileList];

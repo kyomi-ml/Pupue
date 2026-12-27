@@ -193,7 +193,8 @@ export function Library({ ui, labels, write, presets, name, run, remove }) {
   );
 }
 
-export function Changes({ ui, preview, merge, close }) {
+export function Changes({ ui, preview, merge, savePreset, close }) {
+  const importing = preview.importArgs;
   const changes = selectedChanges(preview.edits, ui.f);
   const [selected, set] = useState(() => new Set(changes.map((c) => c.key)));
   const checked = changes.filter((c) => selected.has(c.key));
@@ -205,19 +206,28 @@ export function Changes({ ui, preview, merge, close }) {
       onClose={close}
     >
       <h2>{title}</h2>
+      {importing && (
+        <p>
+          <strong>{importing.name}</strong>
+          {" · "}
+          {tr("Будет сохранён весь набор. Активный профиль останется прежним.")}
+        </p>
+      )}
       <div className="diffList">
         {changes.map((c) => (
           <label key={c.key}>
-            <input
-              type="checkbox"
-              checked={selected.has(c.key)}
-              onChange={(e) => {
-                const next = new Set(selected);
-                if (e.target.checked) next.add(c.key);
-                else next.delete(c.key);
-                set(next);
-              }}
-            />
+            {!importing && (
+              <input
+                type="checkbox"
+                checked={selected.has(c.key)}
+                onChange={(e) => {
+                  const next = new Set(selected);
+                  if (e.target.checked) next.add(c.key);
+                  else next.delete(c.key);
+                  set(next);
+                }}
+              />
+            )}
             <span>{ui.fields[c.key]?.label ?? c.key}</span>
             <code>
               {text(c.before)} → {text(c.after)}
@@ -230,17 +240,29 @@ export function Changes({ ui, preview, merge, close }) {
         {checked.length} / {changes.length} {tr("полей редактора. Пропущено")}{" "}
         {preview.skipped.length}.
       </p>
+      {!!preview.skipped.length && (
+        <details>
+          <summary>{tr("Поля вне редактора")}</summary>
+          <code>{preview.skipped.join(", ")}</code>
+        </details>
+      )}
       <div className="actions">
         <Action onClick={close}>{tr("Отменить")}</Action>
-        <Action
-          primary
-          disabled={!checked.length}
-          onClick={() =>
-            merge(Object.fromEntries(checked.map((c) => [c.key, c.after])))
-          }
-        >
-          {tr("В черновик")}
-        </Action>
+        {importing ? (
+          <Action primary disabled={ui.busy} onClick={savePreset}>
+            {tr("Сохранить набор")}
+          </Action>
+        ) : (
+          <Action
+            primary
+            disabled={!checked.length}
+            onClick={() =>
+              merge(Object.fromEntries(checked.map((c) => [c.key, c.after])))
+            }
+          >
+            {tr("В черновик")}
+          </Action>
+        )}
       </div>
     </StudioDialog>
   );

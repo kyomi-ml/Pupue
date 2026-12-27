@@ -1,4 +1,4 @@
-import { tr, language, localFields } from "./locale.mjs";
+import { tr, language, languageMode, localFields } from "./locale.mjs";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -111,7 +111,6 @@ function App({ data }) {
   const [welcome, showWelcome] = useState(
     !!data.firstRun && !data.prefs?.onboarded,
   );
-  const [sound, setSound] = useState(data.sound !== false);
   const [devices, setDevices] = useState({ mice: [], monitors: data.monitors });
   useEffect(() => {
     let active = true;
@@ -129,7 +128,22 @@ function App({ data }) {
   const [monitors, displays] = useState(data.monitors);
   const [base, setBase] = useState(data.values),
     [f, setDraft] = useState(data.values),
-    [s, setState] = useState(data.state);
+    [s, replaceState] = useState(() => ({
+      ...data.state,
+      sound: data.state.sound ?? data.sound ?? true,
+      autostart: data.state.autostart ?? data.autostart ?? false,
+    }));
+  const { sound } = s;
+  function setState(next) {
+    replaceState((old) => {
+      const state = typeof next === "function" ? next(old) : next;
+      return {
+        ...state,
+        sound: state.sound ?? old.sound,
+        autostart: state.autostart ?? old.autostart,
+      };
+    });
+  }
   const latestDraft = useRef(data.values);
   function draft(next) {
     latestDraft.current = next;
@@ -157,7 +171,8 @@ function App({ data }) {
     timer = useRef(),
     pending = useRef(false),
     dialogRef = useRef();
-  const lang = language(prefs.lang ?? (data.firstRun ? "auto" : "ru"));
+  const mode = languageMode(prefs.lang, data.firstRun);
+  const lang = language(mode);
   useLayoutEffect(() => {
     surface.lang = lang;
   }, [lang]);
@@ -316,19 +331,29 @@ function App({ data }) {
     }
   }
   const refreshing = useRef(false);
-  async function update() {
+  const settingsVersion = useRef(0);
+  function toggleSetting(key, enabled) {
+    return perform(async () => {
+      settingsVersion.current++;
+      const result = await call(key, { enabled });
+      setState((old) => ({ ...old, [key]: result.enabled }));
+    });
+  }
+  async function update(onDemand = false) {
     if (
       document.hidden ||
       refreshing.current ||
       pending.current ||
-      s.standalone ||
+      (s.standalone && !onDemand) ||
       window.preview
     )
       return;
     refreshing.current = true;
+    const version = settingsVersion.current;
     try {
       const state = await call("state");
-      if (!pending.current) setState(state);
+      if (!pending.current && settingsVersion.current === version)
+        setState(state);
     } catch (e) {
       error(e);
     } finally {
@@ -352,8 +377,15 @@ function App({ data }) {
     };
   }, []);
   useEffect(() => {
+    if (page !== 7 || window.preview) return;
+    const refreshSettings = () => update(true);
+    refreshSettings();
+    window.addEventListener("focus", refreshSettings);
+    return () => window.removeEventListener("focus", refreshSettings);
+  }, [page]);
+  useEffect(() => {
     if (s.values && !busy && !dirty && !equal(base, s.values) && !s.outdated) {
-      // The displayed revision remains the server-side merge base until a clean reload.
+      // Only a reload accepted here may replace the original values sent to save.
       let valid = true;
       call("reload")
         .then(({ values }) => {
@@ -578,7 +610,7 @@ function App({ data }) {
       }
       let resolutions = [];
       for (;;) {
-        const r = await call("save", { edits, resolutions });
+        const r = await call("save", { original: base, edits, resolutions });
         if (r.conflicts) {
           for (const c of r.conflicts) {
             const choice = await confirm({
@@ -710,10 +742,11 @@ function App({ data }) {
   }
   const ui = {
     lang,
+    languageMode: mode,
     call,
     devices,
     sound,
-    setSound,
+    toggleSetting,
     welcome: () => showWelcome(true),
     device: describeDevice(s),
     probe,
@@ -998,7 +1031,7 @@ function App({ data }) {
         <Welcome
           ui={ui}
           done={(save, target) => {
-            if (save) preference({ onboarded: true, lang: prefs.lang ?? lang });
+            if (save) preference({ onboarded: true, lang: mode });
             showWelcome(false);
             if (target != null) go(target);
           }}

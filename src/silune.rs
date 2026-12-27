@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) enum Command {
     Snapshot,
+    SetSound(bool),
     Report,
     Pause(bool, u64, u64),
     Trigger(bool, u64),
@@ -183,10 +184,16 @@ impl Backend {
             .send(command)
     }
     fn state(&self) -> Result<Value, String> {
-        if self.live.is_none() {
-            return Ok(self.probes.snapshot());
-        }
-        self.command(Command::Snapshot)
+        let mut state = if self.live.is_none() {
+            let mut snapshot = self.probes.snapshot();
+            snapshot["sound"] = json!(self.base.get_bool("sound_enabled").unwrap_or(true));
+            snapshot
+        } else {
+            self.command(Command::Snapshot)?
+        };
+        // Query the shell in the editor worker, never on the capture thread.
+        state["autostart"] = json!(crate::autostart::is_enabled());
+        Ok(state)
     }
     fn execute(&mut self, data: &Value) -> Result<Value, String> {
         let epoch = || {
@@ -257,6 +264,11 @@ impl Backend {
             }
             "sound" => {
                 let on = enabled()?;
+                if self.live.is_some() {
+                    let result = self.command(Command::SetSound(on))?;
+                    self.base.set("sound_enabled", Value::Bool(on));
+                    return Ok(result);
+                }
                 crate::config::update_profile_field(
                     &self.base.path,
                     "sound_enabled",
@@ -269,6 +281,24 @@ impl Backend {
             }
             "save" => {
                 let edits = data["edits"].as_object().ok_or("Не указаны изменения.")?;
+                let original = data["original"]
+                    .as_object()
+                    .ok_or("Обновите редактор перед сохранением.")?;
+                let visible = editor::editor_values(&self.base);
+                if visible.len() != original.len()
+                    || !visible.keys().all(|k| original.contains_key(k))
+                {
+                    return Err("Обновите редактор перед сохранением.".into());
+                }
+                // A reload can finish in Rust after its result was discarded by the UI.
+                // Keep all non-editor metadata and transaction ownership on the host.
+                let mut displayed = self.base.clone();
+                for key in edits.keys() {
+                    let value = original.get(key).ok_or("Недоступный параметр.")?;
+                    if !crate::profile_history::py_equal(&visible[key], value) {
+                        displayed.data.insert(key.clone(), value.clone());
+                    }
+                }
                 let resolutions: Vec<editor::EditResolution> =
                     serde_json::from_value(data.get("resolutions").cloned().unwrap_or(json!([])))
                         .map_err(|_| "Некорректное разрешение конфликта.")?;
@@ -286,7 +316,7 @@ impl Backend {
                         );
                     }
                 }
-                match editor::save_edits(&self.base, edits, &resolutions)? {
+                match editor::save_edits(&displayed, edits, &resolutions)? {
                     editor::EditOutcome::Conflicts(list) => Ok(json!({"conflicts":list})),
                     editor::EditOutcome::Saved(cfg) => {
                         self.base = cfg;
@@ -393,6 +423,34 @@ mod tests {
         assert_eq!(json!(Preferences::load(dir)), updated);
         assert!(!dir.join("config.json").exists());
     }
+    #[test]
+    fn dropped_reload_cannot_overwrite_an_unseen_monitor_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("profile.json");
+        let mut base = Config::new(
+            path.clone(),
+            crate::integrity::seal(&crate::config::defaults()),
+        );
+        base.save().unwrap();
+        let original = editor::editor_values(&base);
+        let mut backend = Backend {
+            base,
+            live: None,
+            probes: Default::default(),
+            first_run: false,
+        };
+        crate::config::update_profile_field(&path, "monitor", json!(2)).unwrap();
+        let _dropped = backend.execute(&json!({"action":"reload"})).unwrap();
+        let save = json!({"action":"save","original":original,"edits":{"monitor":3}});
+        let result = backend.execute(&save).unwrap();
+        assert_eq!(result["conflicts"][0]["disk"], 2);
+        assert_eq!(result["conflicts"][0]["base"], original["monitor"]);
+        assert_eq!(crate::config::load(&path, &mut |_| {}).data["monitor"], 2);
+        let mut resolved = save;
+        resolved["resolutions"] = json!([{"key":"monitor","disk":2,"use_draft":true}]);
+        assert_eq!(backend.execute(&resolved).unwrap()["values"]["monitor"], 3);
+    }
+
     #[test]
     fn offline_editor_refuses_runtime_commands_and_arbitrary_fields() {
         let mut b = Backend {

@@ -680,7 +680,7 @@ fn run() -> i32 {
         warnings.push(reason);
     }
     if blocked_profile {
-        warnings.push("Profile could not be verified. Capture-only mode is active.".into());
+        warnings.push("Profile could not be verified. Capture-only mode is active. Back up your files before requesting --repair-profile.".into());
         cfg.set("log_to_file", Value::Bool(false));
     }
     if cli.dry_run || blocked_profile {
@@ -780,24 +780,17 @@ fn run() -> i32 {
         return mouse_check::run_mouse_check(&cfg, cli.seconds, false);
     }
 
-    if cli.repair_profile
-        || (blocked_profile && !cfg.get_bool("dry_run").unwrap_or(false) && !cli.stock)
-    {
-        match recovery::repair(&profile, cli.repair_profile) {
+    if cli.repair_profile {
+        return match recovery::repair(&profile, true) {
             Some(message) => {
-                if cli.repair_profile {
-                    println!("{message}");
-                    return 0;
-                }
-                warnings.push(format!("{message} Restart to load the restored settings."));
+                println!("{message}");
+                0
             }
             None => {
-                if cli.repair_profile {
-                    println!("No eligible recovery source. Original profile preserved.");
-                    return 1;
-                }
+                eprintln!("No repair performed. Check the original file, its size and access, and the protected recovery copy.");
+                1
             }
-        }
+        };
     }
 
     warnings.extend(profiles::binding_conflicts(&cfg.data));

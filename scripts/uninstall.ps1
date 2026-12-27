@@ -13,6 +13,7 @@ $installDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $installDir 'install_files.ps1')
 # Validate before stopping a process or modifying any shell integration.
 $inventory = Read-PupueInventory $installDir
+Assert-SiluneZipOwner -Directory $installDir
 $exe = Join-Path $installDir $inventory.Exe
 $appName = [IO.Path]::GetFileNameWithoutExtension($inventory.Exe)
 $knownExe = (Test-PupueRegularFile $exe) -and
@@ -43,6 +44,9 @@ function Remove-PupueShortcut {
     }
 }
 
+# Do not unregister a working copy or discard its data if a file is locked.
+# The function rolls back all successful renames on an interrupted removal.
+Remove-PupueFiles -Directory $installDir
 if (-not $NoShellIntegration) {
     $programs = [Environment]::GetFolderPath('Programs')
     if ($appName -ieq 'Silune') {
@@ -66,7 +70,6 @@ if (-not $NoShellIntegration) {
 }
 
 if ($RemoveData) { Remove-PupueProfileData -LocalAppData $env:LOCALAPPDATA }
-Remove-PupueFiles -Directory $installDir
 
 if (-not $Quiet) {
     Write-Host 'Silune uninstalled.'

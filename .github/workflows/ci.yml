@@ -21,6 +21,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Check published download event and version selection
+        shell: pwsh
+        run: ./scripts/test_published_workflow.ps1
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:

@@ -14,7 +14,10 @@ if (Test-Path -LiteralPath $shaFile -PathType Leaf) {
     if ($expected -ne $actual) { throw 'MSI SHA-256 does not match its sidecar.' }
 }
 
-$install = Join-Path $env:TEMP ('pupue-msi-smoke-' + [guid]::NewGuid().ToString('N'))
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+    throw 'Run this MSI smoke test on a disposable GitHub-hosted Windows runner only.'
+}
+$install = Join-Path $env:RUNNER_TEMP ('pupue-msi-smoke-' + [guid]::NewGuid().ToString('N'))
 $programs = [Environment]::GetFolderPath('Programs')
 $startMenuLink = Join-Path $programs 'Silune\Silune.lnk'
 if (Test-Path -LiteralPath $startMenuLink) { throw "Refusing to test: Start Menu shortcut already exists at $startMenuLink" }
@@ -24,9 +27,32 @@ $versionOut = Join-Path $env:TEMP ('pupue-msi-version-' + [guid]::NewGuid().ToSt
 $installed = $false
 
 try {
-    $installProcess = Start-Process msiexec.exe -ArgumentList @('/i', ('"' + $resolved + '"'), '/qn', '/norestart', ('INSTALLFOLDER=' + $install)) -PassThru -Wait
+    $installArgs = @('/i', ('"' + $resolved + '"'), '/qn', '/norestart', ('INSTALLFOLDER="' + $install + '"'))
+    # Test the selected folder, including an unregistered ZIP installation.
+    [void][IO.Directory]::CreateDirectory($install)
+    $receipt = Join-Path $install '.pupue-install.json'
+    [IO.File]::WriteAllText($receipt, 'fixture')
+    $blocked = Start-Process msiexec.exe -ArgumentList $installArgs -PassThru -Wait -WindowStyle Hidden
+    $installed = $blocked.ExitCode -eq 0
+    if ($blocked.ExitCode -ne 1603 -or [IO.File]::ReadAllText($receipt) -ne 'fixture' -or
+        (Test-Path -LiteralPath (Join-Path $install 'Silune.exe')) -or (Test-Path -LiteralPath $startMenuLink)) {
+        throw "MSI did not refuse the ZIP installation cleanly (exit $($blocked.ExitCode))."
+    }
+    [IO.File]::Delete($receipt)
+    [IO.Directory]::Delete($install, $false)
+    $installProcess = Start-Process msiexec.exe -ArgumentList $installArgs -PassThru -Wait -WindowStyle Hidden
     if ($installProcess.ExitCode -ne 0) { throw "msiexec install failed with exit code $($installProcess.ExitCode)." }
     $installed = $true
+    & (Join-Path $PSScriptRoot 'test_install_links.ps1') -Directory $install
+    & {
+        . (Join-Path $PSScriptRoot 'install_files.ps1')
+        try { Assert-SiluneZipOwner -Directory $install }
+        catch {
+            if ($_.Exception.Message -like '*MSI installation owns*') { return }
+            throw
+        }
+        throw 'ZIP did not detect the MSI owner.'
+    }
 
     foreach ($relative in @('Silune.exe', 'README.md', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md', 'docs\engineering\ARCHITECTURE.md', 'assets\screenshots\board-status.png')) {
         if (-not (Test-Path -LiteralPath (Join-Path $install $relative) -PathType Leaf)) { throw "MSI payload is missing $relative" }
@@ -50,6 +76,9 @@ try {
     Start-Sleep -Seconds 1
     if (Test-Path -LiteralPath $install) { throw 'Install folder survived MSI uninstall.' }
     if (Test-Path -LiteralPath $startMenuLink) { throw 'Start Menu shortcut survived MSI uninstall.' }
+    if (Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Kyomi-ml\Silune' -Name MsiInstallFolder -ErrorAction SilentlyContinue) {
+        throw 'MSI ownership marker survived uninstall.'
+    }
     if ((Test-Path -LiteralPath $dataMarker) -ne $dataBefore) { throw 'MSI uninstall changed user data unexpectedly.' }
     Write-Host 'MSI smoke test: install, payload, shortcut, version and uninstall OK.'
 } finally {

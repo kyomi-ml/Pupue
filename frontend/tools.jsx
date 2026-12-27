@@ -34,7 +34,7 @@ function Profiles({ ui }) {
     await call("workspaceSave", { key: "library", record });
     label(record);
   }
-  function run(action, args = {}) {
+  function run(action, args = {}, importName) {
     return ui.perform(async () => {
       const r = await call(action, args);
       if (r.presets) {
@@ -43,9 +43,14 @@ function Profiles({ ui }) {
         if (JSON.stringify(next) !== JSON.stringify(labels))
           await writeLabels(next);
         type("");
+        display(null);
         ui.notify(tr("Наборы обновлены"));
       }
-      if (r.edits) display(r);
+      if (r.edits)
+        display({
+          ...r,
+          importArgs: importName && { content: args.content, name: importName },
+        });
       if (r.content) write(r.content);
     });
   }
@@ -127,6 +132,7 @@ function Profiles({ ui }) {
           ui={ui}
           preview={preview}
           merge={merge}
+          savePreset={() => run("presetImport", preview.importArgs)}
           close={() => display(null)}
         />
       )}
@@ -149,14 +155,17 @@ function Profiles({ ui }) {
             {tr("Проверить")}
           </Action>
           <Action
-            disabled={!content || !name}
-            onClick={() => run("presetImport", { name, content })}
+            disabled={!content || !name.trim() || ui.busy}
+            onClick={() => run("presetImport", { content }, name.trim())}
           >
             {tr("Импортировать")}
           </Action>
         </div>
       </Card>
       <Card title={tr("История профиля")}>
+        <p className="hint">
+          {tr("Здесь можно сравнить и перенести в черновик только поля редактора.")}
+        </p>
         {!db.revisions.length ? (
           <p>
             {tr("После первого изменения здесь появится предыдущая версия.")}
@@ -464,10 +473,6 @@ function Firmware({ ui }) {
   );
 }
 function Settings({ ui }) {
-  const [options, change] = useState({
-    sound: ui.sound,
-    autostart: ui.data.autostart,
-  });
   return (
     <>
       <Card title={tr("Окно")}>
@@ -512,14 +517,8 @@ function Settings({ ui }) {
             <Switch
               disabled={ui.busy}
               name={label}
-              value={options[k]}
-              onChange={(v) =>
-                ui.perform(async () => {
-                  const r = await call(k, { enabled: v });
-                  change({ ...options, [k]: r.enabled });
-                  if (k === "sound") ui.setSound(r.enabled);
-                })
-              }
+              value={ui.s[k]}
+              onChange={(v) => ui.toggleSetting(k, v)}
             />
           </Row>
         ))}

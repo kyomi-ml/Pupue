@@ -1,4 +1,4 @@
-import { tr } from "./locale.mjs";
+import { displayLabel, tr } from "./locale.mjs";
 import { Wave } from "./wave";
 import React, { useRef, useState } from "react";
 import {
@@ -263,11 +263,7 @@ function Capture({ ui }) {
   const { data, pics, f, edit, fields, notify } = ui,
     box = useRef(null),
     [rgb, setRgb] = useState(false);
-  const displays = data.monitors.map((x) => [
-    x.index,
-    (x.name || tr("Дисплей ") + x.index) +
-      (x.hz && !x.name?.includes("Гц") ? " · " + x.hz + tr(" Гц") : ""),
-  ]);
+  const displays = data.monitors.map((x) => [x.index, displayLabel(x)]);
   if (!displays.some((d) => d[0] === f.monitor))
     displays.push([f.monitor, tr("Недоступен · ") + f.monitor]);
   const display = data.monitors.find((x) => x.index === f.monitor) || {

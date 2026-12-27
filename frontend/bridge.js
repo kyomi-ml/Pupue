@@ -95,6 +95,8 @@ async function simulate(action, args) {
       memory.set("reports", args.reports);
       return { saved: args.reports.length };
     case "sound":
+    case "autostart":
+      simulated[action] = args.enabled;
       return { enabled: args.enabled };
     case "devices":
       return { mice: [], monitors: [] };

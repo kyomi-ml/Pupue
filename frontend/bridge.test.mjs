@@ -61,7 +61,9 @@ test("init supplies the epoch for all calls and stale state replies cannot regre
   });
   assert.deepEqual((await init).state, first);
   const pending = call("state");
-  const save = call("save", { edits: { capture_fps: 60 } });
+  const original = { capture_fps: 120 };
+  const save = call("save", { original, edits: { capture_fps: 60 } });
+  assert.deepEqual(messages[2].original, original);
   assert.equal(messages[1].connection, 1);
   assert.equal(messages[2].connection, 1);
   const latest = { ...first, connection: 2, revision: 10, paused: true };
@@ -152,7 +154,7 @@ test("preview init, editor and Lab use memory and send no host requests", async 
   assert.deepEqual(data.values, preview.values);
   assert.equal(data.state.connected, true);
   assert.equal(
-    (await call("save", { edits: { capture_fps: 120 } })).values.capture_fps,
+    (await call("save", { original: data.values, edits: { capture_fps: 120 } })).values.capture_fps,
     120,
   );
   assert.equal((await call("init")).values.capture_fps, 120);

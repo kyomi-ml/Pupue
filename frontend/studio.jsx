@@ -43,7 +43,7 @@ function LanguagePicker({ ui }) {
     <Select
       id="language"
       name={studioText(ui.lang, "language")}
-      value={ui.prefs.lang ?? (ui.data.firstRun ? "auto" : "ru")}
+      value={ui.languageMode}
       options={languages}
       change={(v) => ui.preference("lang", v)}
     />
@@ -188,7 +188,7 @@ export function Welcome({ ui, done }) {
                 {devices.monitors?.map((m) => (
                   <div key={m.index}>
                     <Monitor />
-                    {m.width} × {m.height} {m.hz ? " · " + m.hz + " Hz" : ""}
+                    {m.width} × {m.height} {m.hz ? " · " + m.hz + tr(" Гц") : ""}
                   </div>
                 ))}
                 <div>

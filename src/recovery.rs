@@ -62,10 +62,6 @@ fn candidate_content(path: &Path) -> Option<Vec<u8>> {
     None
 }
 
-fn last_good(path: &Path) -> Option<Vec<u8>> {
-    candidate_content(path)
-}
-
 /// Keep the original encrypted bytes, including when .bak predates v3.
 pub fn remember(profile: &Path) -> bool {
     let path = profile.to_path_buf();
@@ -93,70 +89,72 @@ pub fn remember(profile: &Path) -> bool {
             return false;
         }
     }
-    let already = fs::read(&backup).ok().as_deref() == Some(content.as_slice());
+    let already = config::read_file(&backup).ok().as_deref() == Some(content.as_slice());
     if !already {
         if config::replace_file(&backup, &content).is_err() {
             return false;
         }
-        if fs::read(&backup).ok().as_deref() != Some(content.as_slice()) {
+        if config::read_file(&backup).ok().as_deref() != Some(content.as_slice()) {
             return false;
         }
     }
     true
 }
 
-/// Repair only a missing/unreadable profile, or an explicitly requested invalid
-/// seal, using a verified protected local copy. Never downgrades DPAPI.
-pub fn repair(profile: &Path, explicit: bool) -> Option<String> {
-    let path = profile.to_path_buf();
-    let Ok(meta) = fs::symlink_metadata(&path) else {
-        // A missing file may still be repaired from protected history.
-        let backup = last_good(&path)?;
-        config::replace_file(&path, &backup).ok()?;
-        return Some("Restored protected profile from a verified local copy.".to_string());
-    };
-    if meta.file_type().is_symlink() {
+/// Preserve the exact bytes under a private, non-overwriting name before any repair.
+pub(crate) fn archive_damaged(path: &Path, original: &[u8]) -> Result<(), config::ConfigError> {
+    use std::io::Write;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = path
+        .file_name()
+        .ok_or_else(|| config::ConfigError::Invalid("No profile filename.".into()))?;
+    let prefix = format!(
+        "{}.damaged-{}-",
+        name.to_string_lossy(),
+        Local::now().format("%Y%m%d-%H%M%S")
+    );
+    let mut file = tempfile::Builder::new()
+        .prefix(&prefix)
+        .tempfile_in(parent)?;
+    crate::privacy::restrict_acl(file.path()).map_err(config::ConfigError::Invalid)?;
+    file.write_all(original)?;
+    file.as_file().sync_all()?;
+    if config::read_file(file.path())? != original {
+        return Err(config::ConfigError::Invalid(
+            "Could not verify the recovery copy.".into(),
+        ));
+    }
+    file.keep().map_err(|e| e.error)?;
+    Ok(())
+}
+
+/// Only explicit recovery may replace a damaged profile. Preserve a healthy
+/// primary and never interpret a failed DPAPI read as local corruption.
+pub fn repair(path: &Path, explicit: bool) -> Option<String> {
+    if !explicit || crate::safeio::has_reparse_component(path) {
         return None;
     }
-    let Ok(_lock) = config::ProfileLock::acquire(&path) else {
-        return None;
-    };
-    let old = config::read_file(&path).ok();
-    if let Some(old) = &old {
-        let decodable = config::decode_config(old, true).is_ok();
-        if decodable {
-            let protected = config::is_protected(old);
-            if protected && config::decode_config(old, false).is_err() {
-                // Protected for a different Windows account: not a corrupt file.
-                return None;
-            }
-            if !explicit {
-                if !config::is_protected(old) || old.is_empty() {
-                    // Nothing to prove as damaged; explicit repair is required.
-                } else {
-                    return None;
-                }
-            } else if config::decode_config(old, false).is_ok() {
-                let mut data = config::defaults();
-                data.extend(config::decode_config(old, false).ok()?);
-                let _ = config::validate(&mut data);
-                let seal = data.get(integrity::SEAL_FIELD);
-                if seal.is_none() || integrity::check(&data).0 {
-                    return None;
-                }
-            }
+    let _lock = config::ProfileLock::acquire(path).ok()?;
+    let old = config::read_existing(path).ok()?;
+    if let Some(raw) = &old {
+        if config::is_protected(raw) && config::decode_config(raw, false).is_err() {
+            return None;
+        }
+        if profile_history::validated(raw).is_ok() {
+            return None;
         }
     }
-    let backup = last_good(&path)?;
-    if let Some(old) = old {
-        let bad_name = format!(
-            "{}.damaged-{}",
-            path.file_name()?.to_string_lossy(),
-            Local::now().format("%Y%m%d-%H%M%S-%6f")
-        );
-        let _ = fs::write(path.with_file_name(bad_name), old);
+    let backup = candidate_content(path)?;
+    if let Some(raw) = &old {
+        archive_damaged(path, raw).ok()?;
     }
-    config::replace_file(&path, &backup).ok()?;
+    if config::read_existing(path).ok()? != old {
+        return None;
+    }
+    config::replace_file(path, &backup).ok()?;
     Some("Restored protected profile from a verified local copy.".to_string())
 }
 
@@ -230,7 +228,7 @@ pub fn inventory(profile: &Path, rollback: Option<&[String]>) -> i32 {
     }
     let cfg = config::load(profile, &mut |_| {});
     let profile_verified = cfg.source_ok && integrity::check(&cfg.data).0;
-    let protected_copy = last_good(Path::new(profile)).is_some() || remember(profile);
+    let protected_copy = candidate_content(Path::new(profile)).is_some() || remember(profile);
     let bundle = crate::firmware_update::bundle_manifest().ok();
     let image = crate::image_info::bundled().ok();
     let mut backups = Vec::new();
@@ -308,6 +306,32 @@ mod tests {
         assert!(is_protected_valid(&bytes));
         fs::write(format!("{}.bak", path.display()), &bytes).unwrap();
         assert_eq!(candidate_content(&path), Some(bytes));
+    }
+
+    #[test]
+    fn repair_keeps_unreadable_primary_and_archives_invalid_bytes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("profile.json");
+        let good = config::encode_config(&integrity::seal(&config::defaults()), true).unwrap();
+        fs::write(tmp.path().join("profile.json.last-good"), &good).unwrap();
+        let oversized = vec![0; crate::safeio::SMALL_READ_LIMIT as usize + 1];
+        fs::write(&file, &oversized).unwrap();
+        assert!(repair(&file, true).is_none());
+        assert_eq!(fs::metadata(&file).unwrap().len(), oversized.len() as u64);
+        fs::write(&file, b"{invalid").unwrap();
+        assert!(repair(&file, false).is_none());
+        assert!(repair(&file, true).is_some());
+        assert_eq!(fs::read(&file).unwrap(), good);
+        let archived = fs::read_dir(tmp.path())
+            .unwrap()
+            .flatten()
+            .find(|f| f.file_name().to_string_lossy().contains(".damaged-"))
+            .unwrap();
+        assert_eq!(fs::read(archived.path()).unwrap(), b"{invalid");
+        assert!(repair(&file, true).is_none());
+        fs::remove_file(&file).unwrap();
+        assert!(repair(&file, true).is_some());
+        assert_eq!(fs::read(file).unwrap(), good);
     }
 
     #[test]

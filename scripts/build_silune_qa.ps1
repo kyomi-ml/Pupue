@@ -10,15 +10,14 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$version = '6.0.0'
+if ((Get-Content -LiteralPath (Join-Path $root 'Cargo.toml') -Raw) -notmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"') { throw 'Missing package version' }
+$version = $Matches[1]
 $baseName = "Silune-$version-windows-x64"
 $folderName = "Silune-$version-QA"
 $dist = Join-Path $root 'dist'
 $final = Join-Path $dist $folderName
 $sourceExe = (Resolve-Path -LiteralPath $Exe -ErrorAction Stop).ProviderPath
 if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) { throw "Missing application: $sourceExe" }
-if ((Get-Content -LiteralPath (Join-Path $root 'Cargo.toml') -Raw) -notmatch '(?m)^version\s*=\s*"([^"]+)"' -or
-    $Matches[1] -ne $version) { throw "Expected Cargo.toml package version $version." }
 if ((Test-Path -LiteralPath $dist) -and
     ((Get-Item -LiteralPath $dist -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'The dist folder must be a regular directory.'
@@ -150,7 +149,7 @@ if ((Get-SiluneQaHash $binary) -ne $sourceHash) { throw 'The release executable 
 # A fresh input tree lets us use it verbatim while excluding movies, other
 # executables, private settings and installer helpers from both packages.
 $tree = Join-Path $scratch 'source'
-foreach ($file in @('scripts/build_msi.ps1', 'scripts/write_sha256.ps1', 'packaging/msi/Pupue.wxs')) {
+foreach ($file in @('scripts/build_msi.ps1', 'scripts/write_sha256.ps1', 'packaging/msi/Pupue.wxs', 'packaging/msi/actions.rs')) {
     Copy-SiluneQaFile (Join-Path $root $file) (Join-Path $tree $file)
 }
 $names = @(

@@ -65,17 +65,33 @@ pub fn regular_file(path: &Path, allow_hardlinks: bool) -> Result<fs::Metadata, 
 /// Read a regular file with a hard byte limit. Rejects links/reparse points by
 /// default so a seemingly local profile cannot redirect to another target.
 pub fn read_limited(path: &Path, limit: u64, allow_hardlinks: bool) -> Result<Vec<u8>, String> {
-    let meta = regular_file(path, allow_hardlinks)?;
+    read_limited_io(path, limit, allow_hardlinks).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Preserve sharing violations so profile reads can retry without losing the byte cap.
+pub(crate) fn read_limited_io(
+    path: &Path,
+    limit: u64,
+    allow_hardlinks: bool,
+) -> std::io::Result<Vec<u8>> {
+    use std::io::{Error, ErrorKind};
+    let meta =
+        regular_file(path, allow_hardlinks).map_err(|s| Error::new(ErrorKind::InvalidInput, s))?;
+    let over = || {
+        Error::new(
+            ErrorKind::InvalidData,
+            format!("file exceeds the {limit} byte limit"),
+        )
+    };
     if meta.len() > limit {
-        return Err(format!("{} exceeds the {limit} byte limit", path.display()));
+        return Err(over());
     }
-    let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut buf = Vec::with_capacity(meta.len().min(limit) as usize);
-    file.take(limit.saturating_add(1))
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    fs::File::open(path)?
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut buf)?;
     if buf.len() as u64 > limit {
-        return Err(format!("{} exceeds the {limit} byte limit", path.display()));
+        return Err(over());
     }
     Ok(buf)
 }

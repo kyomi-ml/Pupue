@@ -9,6 +9,9 @@ import ko from "./locales/ko.json" with { type: "json" };
 import zh from "./locales/zh.json" with { type: "json" };
 const catalogs = { en, de, es, fr, pt, tr: turkish, ja, ko, zh };
 let current = "ru";
+export function languageMode(choice, firstRun) {
+  return choice ?? (firstRun ? "auto" : "ru");
+}
 export function language(choice, system = globalThis.navigator?.language) {
   const selected =
     choice === "auto" ? (system || "ru").toLowerCase().split("-")[0] : choice;
@@ -25,6 +28,14 @@ export function tr(value) {
   return Object.hasOwn(catalogs[current], key)
     ? value.replace(value.trim(), catalogs[current][key])
     : value;
+}
+export function displayLabel({ index, name, hz }) {
+  const label =
+    !name || /^Дисплей \d+$/.test(name)
+      ? tr("Дисплей") + " " + index
+      : name.replace(/(\d+) Гц$/, "$1 " + tr("Гц"));
+  if (!hz || /\d+ (Гц|Hz)$/.test(name)) return label;
+  return label + " · " + hz + " " + tr("Гц");
 }
 export function localFields(schema, lang) {
   return Object.fromEntries(
