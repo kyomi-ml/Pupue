@@ -39,9 +39,12 @@ try {
     dispatchEvent(new Event("resize"));
   });
   for (const [index, title] of screens.entries()) {
-    if (index) await page.locator("nav button").nth(index).click();
+    if (index)
+      await page.locator("nav").getByRole("button", { name: title, exact: true }).click();
     await page.mouse.move(0, 0);
     await page.locator(index ? ".zone img" : ".hero > img").waitFor();
+    if (await page.getByRole("button", { name: /\b3D\b/i }).count())
+      throw new Error(`Unexpected 3D control on ${title}`);
     await page.evaluate(async () => {
       await document.fonts.ready;
       await Promise.all([...document.images].map((img) => img.decode()));
