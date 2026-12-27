@@ -4,8 +4,24 @@ import { categories, devices, filterDevices, links, localize, repo } from "./cat
 
 const icons = { board: Cpu, shield: Usb, mouse: Mouse, display: Monitor };
 
-export function Directory({ lang, id }) {
+export function DeviceList({ lang, id, results = devices }) {
   const { link } = links(lang, id);
+  return <ul className="device-list">
+      {results.map((device) => {
+        const Icon = icons[device.type];
+        return <li key={device.slug}>
+          <a href={link("devices/" + device.slug)}>
+            <Icon />
+            <strong>{device.name}</strong>
+            <span>{localize(lang, categories[device.status])}</span>
+            <ChevronRight />
+          </a>
+        </li>;
+      })}
+    </ul>;
+}
+
+export function Directory({ lang, id }) {
   const t = (en, ru) => lang === "ru" ? ru : en;
   const [query, change] = useState("");
   const [status, choose] = useState("");
@@ -25,19 +41,7 @@ export function Directory({ lang, id }) {
       </label>
     </div>
     <div className="result-total" role="status">{t("Devices", "Устройства")} · {results.length} / {devices.length}</div>
-    <ul className="device-list">
-      {results.map((device) => {
-        const Icon = icons[device.type];
-        return <li key={device.slug}>
-          <a href={link("devices/" + device.slug)}>
-            <Icon />
-            <strong>{device.name}</strong>
-            <span>{localize(lang, categories[device.status])}</span>
-            <ChevronRight />
-          </a>
-        </li>;
-      })}
-    </ul>
+    <DeviceList lang={lang} id={id} results={results} />
     {!results.length && <div className="empty">
       <p>{t("No matching device. Try a shorter model name or another filter.", "Устройство не найдено. Сократите название модели или измените фильтр.")}</p>
       <button className="button secondary" onClick={() => {change(""); choose("");}}>

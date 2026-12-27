@@ -20,6 +20,8 @@ const inputs = {
   "mark.svg": "../assets/silune/mark.svg",
   "ulx.png": "../assets/silune/ulx.png",
   "zowie.png": "../assets/silune/zowie.png",
+  "social-preview.jpg": "../media/social-preview.jpg",
+  "silune-short.mp4": "../media/silune-short.mp4",
   "overview.png": "../media/overview-6.png",
   "silune-6.mp4": "../media/silune-6.mp4",
   "style.css": "style.css",

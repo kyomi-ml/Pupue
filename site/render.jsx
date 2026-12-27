@@ -1,7 +1,8 @@
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { ArrowDownToLine, ArrowUpRight, ChevronRight, CirclePlay, Menu, X } from "lucide-react";
+import { DeviceList } from "./directory.jsx";
 import { widgets } from "./widgets.jsx";
-import { categories, devices, links, localize, pages, repo, source, types } from "./catalog.mjs";
+import { categories, devices, links, localize, pages, repo, route, source, types } from "./catalog.mjs";
 import { information, resources } from "./details.mjs";
 
 const downloadText = ["Download Silune", "Скачать Silune"];
@@ -10,6 +11,9 @@ const at = (choice, lang) => typeof choice === "string" ? choice : localize(lang
 
 export function render({ lang, id }) {
   const ru = lang === "ru";
+  const host = "https://kyomi-ml.github.io/Silune/";
+  const canonical = host + route(lang, id).replace(/index\.html$/, "");
+  const social = host + "assets/social-preview.jpg";
   const l = (words) => localize(lang, words);
   const t = (en, translation) => ru ? translation : en;
   const { asset, link } = links(lang, id);
@@ -91,7 +95,10 @@ export function render({ lang, id }) {
           "A 48-second tour with sound shows the Windows editor and Silune Lab using sample data.",
           "В ролике со звуком за 48 секунд показаны редактор для Windows и Silune Lab на тестовых данных.",
         )}</p>
-        <a className="text-link" href={video}>{t("Open MP4", "Открыть MP4")}</a>
+        <div className="actions">
+          <a className="text-link" href={asset("silune-short.mp4")}>{t("Short film · 15 s","Короткий ролик · 15 с")}</a>
+          <a className="text-link" href={video}>{t("Full MP4 · 48 s", "Полное видео · 48 с")}</a>
+        </div>
       </details>
     </dialog>;
   }
@@ -111,6 +118,14 @@ export function render({ lang, id }) {
         </div>
         <Widget name="Showcase" />
       </div>
+    </section>;
+  }
+  function Compatibility() {
+    return <section className="wrap evidence section">
+      <h2>{t("Device support", "Поддержка устройств")}</h2>
+      <p>{t("Each entry links to its evidence and the limits of the test.", "Откройте устройство, чтобы посмотреть условия проверки и источник данных.")}</p>
+      <DeviceList lang={lang} id={id} />
+      <a className="text-link" href={link("devices")}>{t("Filter devices", "Поиск по устройствам")} <ChevronRight /></a>
     </section>;
   }
   function Bottom() {
@@ -151,6 +166,8 @@ export function render({ lang, id }) {
         <a className="button primary" href={resources.release}>{t("Latest release on GitHub", "Последний выпуск на GitHub")} <ArrowUpRight /></a>
         <a className="button secondary" href={link("security")}>{t("Verify a file", "Проверить файл")}</a>
       </div>
+      <p className="fine">{t("You can also ", "Также можно ")}<a className="text-link" href={resources.exe}>{t("download the standalone EXE", "скачать отдельный EXE")}</a>{t(" without installing shortcuts.", " без установки ярлыков.")}</p>
+      <p className="fine">{t("Keep a private copy of %LOCALAPPDATA%\\Pupue before restoring settings. Use a separate folder if you switch between MSI and install.cmd.", "Перед восстановлением настроек сохраните приватную копию %LOCALAPPDATA%\\Pupue. Для MSI и install.cmd используйте разные папки.")}</p>
       <p className="fine">{t("Windows may show an unknown publisher for 6.0.0. Check the SHA-256 digest and build provenance before installing.",
         "Windows может показать предупреждение о неизвестном издателе. Перед установкой проверьте SHA-256 и сведения о происхождении сборки.")}</p>
     </div>;
@@ -174,7 +191,7 @@ export function render({ lang, id }) {
         "Потяните иллюстрацию влево или вправо, чтобы изменить её масштаб. Настройте освещение или откройте профиль. Изменения видны только на странице.")}</p>
       <Widget name="Showcase" />
       <div className="reading">
-        <h2>{t("The Windows app", "Возможности Windows-версии")}</h2>
+        <h2 id="editor" tabIndex={-1}>{t("The Windows app", "Возможности Windows-версии")}</h2>
         <p>{t(
           "Press Ctrl+K to find a setting. Compare profile revisions and keep a draft when you switch tabs. Open Silune Lab to test the mouse and display without a controller.",
           "Нажмите Ctrl+K для поиска настроек. Сравнивайте ревизии профиля и сохраняйте черновик при смене вкладок. Для проверки мыши и экрана без платы откройте Silune Lab.",
@@ -276,7 +293,7 @@ export function render({ lang, id }) {
   }
   function Content() {
     switch (id) {
-      case "home": return <><Hero /><Instrument /><Bottom /><Film /></>;
+      case "home": return <><Hero /><Instrument /><Compatibility /><Bottom /><Film /></>;
       case "features": return <><Features /><Film /></>;
       case "lab": return <><Instrument /><LabInfo /></>;
       case "benchmarks": return <Benchmarks />;
@@ -298,7 +315,14 @@ export function render({ lang, id }) {
       <meta property="og:title" content={title} />
       <meta property="og:type" content="website" />
       <meta property="og:description" content={summary} />
-      <meta property="og:image" content={asset("overview.png")} />
+      <link rel="canonical" href={canonical} />
+      <meta property="og:url" content={canonical} />
+      <meta property="og:locale" content={ru ? "ru_RU" : "en_US"} />
+      <meta property="og:image" content={social} />
+      <meta property="og:image:width" content="1280" />
+      <meta property="og:image:height" content="640" />
+      <meta property="og:image:alt" content={t("Silune for Windows · Overview", "Silune для Windows · Обзор")} />
+      <meta name="twitter:image" content={social} />
       <meta name="twitter:card" content="summary_large_image" />
       <meta name="referrer" content="no-referrer" />
       <link rel="icon" href={asset("mark.svg")} type="image/svg+xml" />

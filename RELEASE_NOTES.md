@@ -1,36 +1,22 @@
-## Silune 6.0.0 · Windows x64
+## Silune 6.2.0 · Windows x64 · Кандидат
 
-Проверьте кнопки мыши, сравните два теста ввода и настройте профиль в одном окне. **Silune Lab и редактор работают без платы и регистрации.** Для рабочего сеанса с контроллером нужна совместимая плата Arduino Leonardo.
+С помощью Silune можно проверить мышь и монитор, сравнить результаты в Lab и сохранить несколько наборов настроек. Редактор и лаборатория работают без платы и регистрации.
 
-**[Скачать установщик MSI](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi)** · [Скачать ZIP](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip) · [English guide](https://github.com/kyomi-ml/Silune/blob/v6.0.0/README.en.md)
+**Стабильная версия для скачивания сейчас — [Silune 6.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0).** Публикация 6.2.0 ожидает [подтверждения условий распространения](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/DISTRIBUTION-REVIEW.md).
 
-[![Демонстрация Silune 6.0.0](https://raw.githubusercontent.com/kyomi-ml/Silune/v6.0.0/media/silune-6.gif)](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4)
+[Сайт и устройства](https://kyomi-ml.github.io/Silune/ru/) · [Короткое видео со звуком](https://kyomi-ml.github.io/Silune/assets/silune-short.mp4) · [English guide](https://github.com/kyomi-ml/Silune/blob/master/README.en.md)
 
-[Видео со звуком · 48 с · 1080p60 · стерео](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4) · [Обзор](https://raw.githubusercontent.com/kyomi-ml/Silune/v6.0.0/media/overview-6.png) · [Silune Lab](https://raw.githubusercontent.com/kyomi-ml/Silune/v6.0.0/media/lab-6.png) · [Экран](https://raw.githubusercontent.com/kyomi-ml/Silune/v6.0.0/media/capture-6.png) · [Настройки](https://raw.githubusercontent.com/kyomi-ml/Silune/v6.0.0/media/settings-6.png)
+### Что попробовать в кандидате
 
-### Что попробовать
+- Откройте библиотеку и сравните два набора. Выберите нужные поля и перенесите их в черновик. Перед сохранением проверьте, как изменятся значения.
+- Импортируйте набор и просмотрите изменения. Если профиль успели изменить в другом окне, редактор предложит разрешить конфликт.
+- Включите уменьшение движения. Переходы между вкладками сократятся, а движущуюся полосу проверки экрана по-прежнему можно запустить вручную.
+- Выберите автоматический язык, измените настройки звука и откройте редактор повторно. Выбранный режим сохранится.
 
-- **Silune Lab.** Откройте «Мышь», выберите 15 секунд и нажмите «Начать». Двигайте мышь внутри поля, нажимайте кнопки и прокручивайте колесо. Сравните результаты в «Отчётах» или сохраните сводку в PDF, PNG, CSV или JSON. Lab измеряет события, которые получает окно. Частота опроса USB требует отдельного измерения.
-- **Экран.** Проверьте однотонные заливки, градиент и движение полосы. Выйдите из развёрнутого режима по `Esc`.
-- **Профили.** Добавьте заметки и теги. Перед импортом посмотрите различия и перенесите в черновик только нужные поля. После перезапуска можно восстановить совместимые правки.
-- **Настройки.** Выберите один из десяти языков, включите звуки и попробуйте компактные окна Nano, Mini и Compact. В «Диагностике» доступна трёхсекундная проверка плавности интерфейса.
+### Сохранность данных
 
-В карточках мыши и дисплея остались статичные иллюстрации. В ролике и на скриншотах показаны демонстрационные данные.
+Перед обновлением закройте Silune и сохраните личную копию `%LOCALAPPDATA%\Pupue`. В 6.2.0 появилась дополнительная копия переносимых параметров и файлов редактора в `upgrade-backups\before-v6.2`. Приложение проверяет контрольные суммы и сохраняет повреждённую копию отдельно. Ключи и отчёты Lab в этот набор не входят.
 
-### Установка
+Устанавливайте MSI поверх прежнего MSI. Для ZIP выберите отдельную папку. Тестовые сборки 6.2.0 не подписаны издателем Windows. Обновление приложения не требует перепрошивки платы.
 
-Для редактора нужен Microsoft Edge WebView2 Runtime. Варианты поставки используют один и тот же профиль Windows.
-
-| Файл | Как запустить | Проверка |
-| --- | --- | --- |
-| [MSI](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi) | Установите приложение и выберите **Silune** в меню «Пуск» | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi.sha256) |
-| [ZIP](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip) | Распакуйте весь архив в отдельную папку и откройте `Silune.exe` | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip.sha256) |
-| [Silune.exe](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune.exe) | Запустите один файл. Для автономного редактора выполните `.\Silune.exe --silune` в PowerShell | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune.exe.sha256) |
-
-У файлов Windows нет подписи издателя Authenticode. Сверьте SHA-256 до запуска. [Инструкция по проверке загрузки и происхождения сборки](https://github.com/kyomi-ml/Silune/blob/v6.0.0/README.md#verify)
-
-### Если у вас установлена Pupue
-
-Сохраните изменения, завершите сеанс через «STOP и выход» и сделайте приватную копию `%LOCALAPPDATA%\Pupue`. Сохраните прежний установщик на случай отката. Запустите новый MSI поверх прежней MSI-версии. **Оставьте папку профиля на месте.** В меню «Пуск» теперь будет Silune, исполняемый файл называется `Silune.exe`. Обновление приложения не меняет прошивку платы.
-
-[Первые шаги](https://github.com/kyomi-ml/Silune/blob/v6.0.0/docs/SILUNE-6.md#ru) · [Устройства](https://github.com/kyomi-ml/Silune/blob/v6.0.0/docs/DEVICES.md) · [Обновление и возврат](https://github.com/kyomi-ml/Silune/blob/v6.0.0/README.md#обновление-и-возврат) · [Поддержка](https://github.com/kyomi-ml/Silune/blob/v6.0.0/SUPPORT.md) · [Сообщить об ошибке](https://github.com/kyomi-ml/Silune/issues/new/choose)
+[Первые шаги](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-6.md#ru) · [Восстановление](https://github.com/kyomi-ml/Silune/blob/master/docs/DESKTOP.md) · [Поддержка](https://github.com/kyomi-ml/Silune/blob/master/SUPPORT.md) · [Сообщить об ошибке](https://github.com/kyomi-ml/Silune/issues/new/choose)

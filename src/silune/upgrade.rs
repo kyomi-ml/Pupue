@@ -1,4 +1,4 @@
-//! Preserve the portable settings and optional desktop records once per major
+//! Preserve the portable settings and optional desktop records once per minor
 //! release. The original profile, keys and runtime data never enter this folder.
 use super::{extensions, placement::Placement, preferences::Preferences};
 use crate::{
@@ -9,6 +9,12 @@ use std::{fs, io::Write, path::Path};
 
 const ROOT: &str = "upgrade-backups";
 const BEFORE: &str = concat!("before-v", env!("CARGO_PKG_VERSION_MAJOR"));
+const CHECKPOINT: &str = concat!(
+    "before-v",
+    env!("CARGO_PKG_VERSION_MAJOR"),
+    ".",
+    env!("CARGO_PKG_VERSION_MINOR")
+);
 const UI: &str = "silune-ui.json";
 const WINDOW: &str = "silune-window.json";
 const LIBRARY: &str = "silune-library.json";
@@ -57,33 +63,74 @@ fn copy_optional(cfg: &Config, stage: &Path, name: &str) -> Result<(), String> {
     write_verified(stage, name, &bytes)
 }
 
-/// Atomically publish only a complete, verified set. Failed attempts never
-/// replace an earlier snapshot or prevent retrying on the following launch.
+const SUMS: &str = "SHA256SUMS.txt";
+
+/// Use only the known filenames, never a path supplied by a manifest.
+fn inventory(dir: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut sums = String::new();
+    for name in [profiles_transfer::FILENAME, UI, WINDOW, LIBRARY, DRAFT] {
+        let path = dir.join(name);
+        if name != profiles_transfer::FILENAME && !path.try_exists().map_err(|e| e.to_string())? {
+            continue;
+        }
+        let bytes = safeio::read_limited(&path, 32768, false)?;
+        sums.push_str(&format!("{:x}  {name}\n", Sha256::digest(&bytes)));
+    }
+    Ok(sums)
+}
+
+fn verified(dir: &Path) -> Result<(), String> {
+    profiles_transfer::read(&dir.join("config.json"))?;
+    let expected = safeio::read_limited(&dir.join(SUMS), 1024, false)?;
+    if inventory(dir)?.as_bytes() != expected {
+        return Err("Incomplete desktop checkpoint".into());
+    }
+    Ok(())
+}
+
+/// Keep the original major backup for older versions. Make an independent
+/// checkpoint per minor version, preserving corrupt copies for manual recovery.
 pub fn snapshot(cfg: &Config) -> Result<(), String> {
     if !cfg.source_ok || !cfg.seal_ok || cfg.profile_restricted {
         return Err("Cannot snapshot this profile".into());
     }
     let base = cfg.path.parent().ok_or("Missing profile directory")?;
     let root = base.join(ROOT);
-    let target = root.join(BEFORE);
-    if safeio::has_reparse_component(&target) {
+    let _lock = ProfileLock::acquire(&cfg.path).map_err(|e| e.to_string())?;
+    if safeio::has_reparse_component(&root) {
         return Err("Unsafe backup directory".into());
     }
-    if target.is_dir() {
-        return Ok(());
-    }
-    let _lock = ProfileLock::acquire(&cfg.path).map_err(|e| e.to_string())?;
-    if target.is_dir() {
-        return Ok(());
-    }
     safeio::regular_file(&cfg.path, false)?;
-    let settings = profiles_transfer::portable(&cfg.data)?;
-    let content = profiles_transfer::encode_text(&settings)?;
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     safeio::canonical_under(&root, base)?;
+    let major = root.join(BEFORE);
+    if !safeio::has_reparse_component(&major) && !major.try_exists().map_err(|e| e.to_string())? {
+        publish(cfg, &root, &major, false)?;
+    }
+    for target in [
+        root.join(CHECKPOINT),
+        root.join(format!("{CHECKPOINT}.recovered")),
+    ] {
+        if safeio::has_reparse_component(&target) {
+            return Err("Unsafe backup directory".into());
+        }
+        if !target.try_exists().map_err(|e| e.to_string())? {
+            return publish(cfg, &root, &target, true);
+        }
+        if verified(&target).is_ok() {
+            return Ok(());
+        }
+    }
+    Err("Both desktop checkpoints are damaged. Preserve them before retrying.".into())
+}
+
+fn publish(cfg: &Config, root: &Path, target: &Path, with_sums: bool) -> Result<(), String> {
+    let settings = profiles_transfer::portable(&cfg.data)?;
+    let content = profiles_transfer::encode_text(&settings)?;
     let stage = tempfile::Builder::new()
         .prefix(".partial-")
-        .tempdir_in(&root)
+        .tempdir_in(root)
         .map_err(|e| e.to_string())?;
     privacy::restrict_acl(stage.path())?;
     write_verified(
@@ -93,6 +140,11 @@ pub fn snapshot(cfg: &Config) -> Result<(), String> {
     )?;
     for name in [UI, WINDOW, LIBRARY, DRAFT] {
         copy_optional(cfg, stage.path(), name)?;
+    }
+    if with_sums {
+        let sums = inventory(stage.path())?;
+        write_verified(stage.path(), SUMS, sums.as_bytes())?;
+        verified(stage.path())?;
     }
     fs::rename(stage.path(), target).map_err(|e| e.to_string())
 }
@@ -162,6 +214,52 @@ mod tests {
             .join(profiles_transfer::FILENAME)
             .is_file());
         assert!(orphan.is_dir());
+    }
+
+    #[test]
+    fn corrupted_checkpoint_is_kept_and_recovered_only_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = fixture(tmp.path());
+        let root = tmp.path().join(ROOT);
+        let target = root.join(CHECKPOINT);
+        let ui = tmp.path().join(UI);
+        let prefs = br#"{"still":true,"opaque":true}"#;
+        fs::write(&ui, prefs).unwrap();
+        snapshot(&cfg).unwrap();
+        assert_eq!(fs::read(target.join(UI)).unwrap(), prefs);
+        fs::remove_file(target.join(UI)).unwrap();
+        fs::write(&ui, br#"{"still":false,"opaque":false}"#).unwrap();
+        snapshot(&cfg).unwrap();
+        let recovered = root.join(format!("{CHECKPOINT}.recovered"));
+        let saved = fs::read(recovered.join(UI)).unwrap();
+        assert_eq!(saved, fs::read(&ui).unwrap());
+        assert!(!target.join(UI).exists());
+        assert_eq!(fs::read(root.join(BEFORE).join(UI)).unwrap(), prefs);
+        fs::write(&ui, prefs).unwrap();
+        snapshot(&cfg).unwrap();
+        assert_eq!(fs::read(recovered.join(UI)).unwrap(), saved);
+        let portable = recovered.join(profiles_transfer::FILENAME);
+        fs::write(&portable, b"{").unwrap();
+        assert!(snapshot(&cfg).is_err());
+        assert_eq!(fs::read(portable).unwrap(), b"{");
+    }
+
+    #[test]
+    fn partial_major_backup_is_preserved_and_minor_checkpoint_is_valid() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = fixture(tmp.path());
+        let original = fs::read(&cfg.path).unwrap();
+        let root = tmp.path().join(ROOT);
+        let old = root.join(BEFORE).join(profiles_transfer::FILENAME);
+        fs::create_dir_all(root.join(BEFORE)).unwrap();
+        fs::write(&old, b"partial").unwrap();
+        snapshot(&cfg).unwrap();
+        assert_eq!(fs::read(old).unwrap(), b"partial");
+        assert_eq!(
+            profiles_transfer::read(&root.join(CHECKPOINT).join("config.json")).unwrap(),
+            profiles_transfer::portable(&cfg.data).unwrap()
+        );
+        assert_eq!(fs::read(cfg.path).unwrap(), original);
     }
 
     #[test]

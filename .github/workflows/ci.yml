@@ -139,6 +139,46 @@ jobs:
           & .\scripts\test_msi.ps1 -MsiPath $msi[0].FullName
           & .\scripts\test_msi_upgrade.ps1 -MsiPath $msi[0].FullName
 
+  browser:
+    name: editor and site in Chrome
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: browser
+      - name: Build offline surfaces and generate the Rust editor fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci --prefix frontend
+          npm ci --prefix scripts/browser-qa --ignore-scripts --no-audit --no-fund
+          $env:SILUNE_TEST_SCHEMA = Join-Path $env:RUNNER_TEMP 'silune-fixture.json'
+          cargo test --locked --lib export_ui_fixture -- --ignored
+          if (!(Test-Path -LiteralPath $env:SILUNE_TEST_SCHEMA -PathType Leaf)) { throw 'Missing Rust test fixture.' }
+          node frontend/build.mjs $env:SILUNE_TEST_SCHEMA (Join-Path $env:RUNNER_TEMP 'preview.html')
+          node site/build.mjs
+          git diff --exit-code -- frontend/silune.html frontend/LICENSES.txt
+      - name: Test editor and website with offline browser contexts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:SILUNE_PLAYWRIGHT = (Resolve-Path 'scripts/browser-qa/node_modules/playwright').Path
+          $env:SILUNE_CHROME = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
+          if (!(Test-Path -LiteralPath $env:SILUNE_CHROME -PathType Leaf)) { throw 'Google Chrome is required.' }
+          node frontend/browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
+          node frontend/motion-test.mjs (Join-Path $env:RUNNER_TEMP 'preview.html')
+          node site/browser-test.mjs
+
   firmware:
     name: firmware
     runs-on: windows-latest

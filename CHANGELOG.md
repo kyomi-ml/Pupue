@@ -1,5 +1,12 @@
 # Changelog
 
+## 6.2.0 · Candidate
+
+- Keep the original desktop backup and create a separate verified 6.2 checkpoint. A damaged checkpoint is preserved and retried in a separate directory.
+- Include all linked user guides, license notices and illustrations in Windows packages. Test installation, repair and rollback on Windows and ship a separate workflow for a clean QA build.
+- Publish a bilingual site with a device matrix, short film and links to the latest stable downloads. Verify the release tag, file digests and attestations after publication.
+- The [distribution review](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/DISTRIBUTION-REVIEW.md) is open. The stable download remains 6.0.0.
+
 ## 6.1.0
 
 - Show pending edits and compare changes before saving. Keep the compact layout, keyboard focus and the selected motion preference across navigation.

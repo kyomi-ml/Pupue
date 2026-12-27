@@ -4,10 +4,17 @@ param([Parameter(Mandatory = $true)][string]$Directory)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'install_files.ps1')
 $root = [IO.Path]::GetFullPath($Directory).TrimEnd('\') + '\'
+$documents = @($PupueDocs | Where-Object { $_ -like '*.md' })
+# Check the actual package against the allowlist. Losing a document with no
+# inbound links or adding unrelated development notes must fail the build.
+$onDisk = @(Get-ChildItem -LiteralPath $root -File -Filter '*.md' -Recurse -Force |
+    ForEach-Object { $_.FullName.Substring($root.Length) })
+$diff = @(Compare-Object -ReferenceObject $documents -DifferenceObject $onDisk)
+if ($diff.Count) { throw "Unexpected or missing package documents: $($diff.InputObject -join ', ')" }
 $count = 0
-foreach ($name in @('README.md', 'README.en.md', 'docs\SILUNE-6.md', 'docs\GUIDE.ru.md',
-                     'docs\DESKTOP.md', 'docs\LAB.md', 'SUPPORT.md', 'SECURITY.md')) {
+foreach ($name in $onDisk) {
     $file = Join-Path $root $name
     $body = [IO.File]::ReadAllText($file) -replace '(?s)```.*?```', ''
     foreach ($match in [regex]::Matches($body, '(?:\]\(<?([^\s)>]+)>?\)|(?:src|href)="([^"]+)")')) {
@@ -20,4 +27,4 @@ foreach ($name in @('README.md', 'README.en.md', 'docs\SILUNE-6.md', 'docs\GUIDE
     }
 }
 if ($count -eq 0) { throw 'No documentation links were checked.' }
-Write-Host "PASS $count local documentation links"
+Write-Host "PASS $count local documentation links in $($onDisk.Count) documents"

@@ -1,0 +1,52 @@
+name: Clean Windows QA build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Independent, ephemeral build. No project caches, signing credentials, device
+# access, installation, artifact upload or publication.
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Rebuild the editor and verify the checked-in output
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Unexpected source revision.' }
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+          git diff --exit-code -- frontend/silune.html frontend/LICENSES.txt
+          node --test (Get-ChildItem frontend -File -Filter '*.test.mjs').FullName
+      - name: Build unsigned Windows QA packages and verify their contents
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:CARGO_HOME = Join-Path $env:RUNNER_TEMP 'qa-cargo-home'
+          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'qa-target'
+          $env:PUPUE_DATA_DIR = Join-Path $env:RUNNER_TEMP 'qa-data'
+          rustc --version
+          cargo build --release --locked --bin pupue
+          $exe = Join-Path $env:CARGO_TARGET_DIR 'release/pupue.exe'
+          powershell.exe -NoProfile -File scripts/build_silune_qa.ps1 -Exe $exe
+          git diff --exit-code
+          $sums = @(Get-Item -Path 'dist/Silune-*-QA/SHA256SUMS.txt')
+          if ($sums.Count -ne 1) { throw 'Expected a single QA package set.' }
+          "Unsigned local QA packages from $env:GITHUB_SHA. The binaries remain on this runner." >> $env:GITHUB_STEP_SUMMARY
+          foreach ($line in Get-Content -LiteralPath $sums[0].FullName) {
+            "    $line" >> $env:GITHUB_STEP_SUMMARY
+          }

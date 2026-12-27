@@ -48,7 +48,8 @@ try {
   await page.mouse.down();
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, {steps: 6});
   await page.mouse.up();
-  await page.getByText("ZOWIE XL2586X", {exact: true}).waitFor();
+  await page.locator(".app-frame").getByText("ZOWIE XL2586X", {exact: true}).waitFor();
+  await page.locator(".evidence").getByRole("link", {name:/ZOWIE XL2586X Illustration/}).waitFor();
   await mouse.click();
   await display.click();
   await page.getByRole("img", {name: "ZOWIE XL2586X"}).waitFor();
@@ -82,6 +83,13 @@ try {
   console.log("Desktop interactions, keyboard, video, pointer test, pause and clear OK");
 
   await go(page, "en", "features");
+  await page.getByRole("radio", {name: "Profile"}).click();
+  const wave = page.getByRole("switch", {name: "Silver wave"});
+  await wave.click();
+  await page.getByRole("link", {name: "See editor features"}).press("Enter");
+  assert.equal(new URL(page.url()).hash, "#editor");
+  await page.locator("#editor:focus").waitFor();
+  assert.equal(await wave.getAttribute("aria-checked"), "false");
   await page.getByRole("button", {name: "Watch 6.0"}).click();
   await page.waitForFunction(() => document.querySelector("#film video")?.currentTime > .2);
   const film = page.locator("#film video");
@@ -90,6 +98,35 @@ try {
   await page.waitForFunction(() => document.querySelector("#film video").paused);
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("data-open")), "film");
   console.log("6.0 film plays, pauses and returns focus OK");
+
+  // A real touch sequence keeps implicit pointer capture outside the pad.
+  const touchPage = await browser.newPage({
+    offline: true, hasTouch: true, viewport: {width: 390, height: 844},
+  });
+  touchPage.setDefaultTimeout(8000);
+  touchPage.on("pageerror", (e) => errors.push(e.message));
+  await go(touchPage, "ru", "lab");
+  await touchPage.getByRole("button", {name: "Начать тест"}).click();
+  await touchPage.locator(".pad.active").evaluate((el) => el.scrollIntoView({block: "center"}));
+  const grid = await touchPage.locator("#pad").boundingBox();
+  const input = await touchPage.context().newCDPSession(touchPage);
+  const touch = (type, x, y) => input.send("Input.dispatchTouchEvent", {
+    type, touchPoints: type === "touchEnd" ? [] : [{x: grid.x + x, y: grid.y + y, id: 1}],
+  });
+  await touch("touchStart", 40, 55);
+  await touch("touchMove", 90, 100);
+  await touchPage.waitForFunction(() => document.querySelector(".numbers dd").textContent === "1");
+  await touch("touchMove", 100, -30);
+  await touch("touchMove", 150, -20);
+  await touch("touchMove", 220, 100);
+  await touch("touchEnd");
+  await touchPage.waitForFunction(() => Number(document.querySelector(".numbers dd").textContent) >= 2);
+  assert.deepEqual(await touchPage.locator(".numbers dd").allTextContents(), ["2", "1", "0"]);
+  const gap = await touchPage.locator("#pad canvas").evaluate((el) =>
+    el.getContext("2d").getImageData(150, 94, 10, 12).data.every((value) => value === 0));
+  assert.ok(gap, "Re-entering the grid must start a new segment");
+  await touchPage.close();
+  console.log("Touch capture ignores outside moves and restarts the trace on re-entry OK");
 
   await go(page, "en", "devices");
   await page.getByRole("searchbox").fill("ulx");

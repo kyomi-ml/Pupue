@@ -1,0 +1,7 @@
+{
+  "name": "silune-browser-qa",
+  "private": true,
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

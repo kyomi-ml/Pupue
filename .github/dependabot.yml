@@ -6,8 +6,12 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
-      rust-dependencies:
-        patterns: ["*"]
+      windows-bindings:
+        patterns: ["windows*", "webview2-com*", "winreg"]
+        update-types: ["minor", "patch"]
+      rust-utilities:
+        patterns: ["anyhow", "chrono", "clap", "csv", "hex", "log", "regex", "serde*", "tempfile", "thiserror", "unicode-width"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

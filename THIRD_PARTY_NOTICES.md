@@ -1,6 +1,6 @@
 # Third-party notices
 
-Silune 6.0.0 contains a GPL-3.0-or-later port of Unibot's aim-assist core, so the application is licensed GPL-3.0-or-later. See [LICENSE](LICENSE), [NOTICE-UNIBOT.md](NOTICE-UNIBOT.md) and `LICENSE-MIT-PUPUE.txt` for the original MIT Pupue text.
+Silune 6.2.0 contains a GPL-3.0-or-later port of Unibot's aim-assist core, so the application is licensed GPL-3.0-or-later. See [LICENSE](LICENSE), [NOTICE-UNIBOT.md](NOTICE-UNIBOT.md) and `LICENSE-MIT-PUPUE.txt` for the original MIT Pupue text.
 
 The MSI payload, the portable ZIP and installing with `install.ps1` include `LICENSE`, `LICENSE-MIT-PUPUE.txt`, `LICENSE-UNIBOT-GPL-3.0.txt`, `NOTICE-UNIBOT.md` and this file so the notices travel with every distributed form.
 

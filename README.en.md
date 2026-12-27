@@ -7,6 +7,10 @@
 
 <p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4">Video with sound · 48 s · 1080p60</a>　·　<a href="#screenshots">Screenshots</a>　·　<a href="docs/SILUNE-6.md#en">User guide</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
 
+[Website](https://kyomi-ml.github.io/Silune/) · [15-second video with sound](https://kyomi-ml.github.io/Silune/assets/silune-short.mp4) · [Windows CI](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [6.0.0 download checks](https://github.com/kyomi-ml/Silune/actions/runs/52088730450)
+
+**Stable 6.0.0** is available below. `master` contains the **6.2.0 candidate** with a review of pending changes, selective preset transfer and verified desktop backups. [Release status](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/DISTRIBUTION-REVIEW.md)
+
 **Silune** shows which movements, button presses and scroll events reach your Windows application. Use Silune Lab to compare two mouse tests or inspect your display with solid colours. The profile editor and Lab run locally without a controller or an account.
 
 With a compatible Arduino Leonardo, Silune runs in the Windows notification area. The PC reads a selected region of the screen and the board handles mouse input. Overview shows the connection state, firmware version and protocol.
@@ -80,6 +84,8 @@ The [video](media/silune-6.mp4) and screenshots use sample data. The Finalmouse 
 | Check for updates | Choose a channel in **Settings** and start a manual check |
 
 ## Upgrade and recovery
+
+Close Silune before upgrading and copy `%LOCALAPPDATA%\Pupue` to a private folder. The 6.2.0 candidate also saves `upgrade-backups\before-v6.2` on first normal launch with an existing valid profile. This checkpoint contains portable settings and available desktop preferences, window placement, presets and drafts. Keep a separate full backup for local credentials and Lab results.
 
 Version 6.0.0 uses `Silune.exe`. The MSI installs to `%LOCALAPPDATA%\Programs\Silune` by default. All packages share the existing `%LOCALAPPDATA%\Pupue` data folder. Leave it in place.
 

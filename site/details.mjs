@@ -144,6 +144,7 @@ export const information = {
 export const resources = {
   report: source(hardwareReport),
   release: publicRelease,
+  exe: repo + "/releases/download/v6.0.0/Silune.exe",
   msi: repo + "/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi",
   zip: repo + "/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip",
 };

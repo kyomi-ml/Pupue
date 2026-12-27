@@ -14,7 +14,7 @@ node --test site/test.mjs
 
 Open `site/dist/index.html` or `site/dist/ru/index.html` in a browser. To share a build with a tester, copy the **whole** `site/dist` directory from a clean build. It works at a subpath and over `file:`. For local HTTP testing with Python installed, run `python -m http.server 8080 --bind 127.0.0.1 --directory site/dist` and open [localhost](http://127.0.0.1:8080/).
 
-The build uses React, esbuild, the glass tabs and Inter from the desktop frontend. Generated pages include local styles, scripts, artwork, fonts, video and licenses. No hosting account, controller, tracking service or API key is required. The build never publishes files. Pages use relative social preview paths until a public host is chosen.
+The build uses React, esbuild, the glass tabs and Inter from the desktop frontend. Generated pages include local styles, scripts, artwork, fonts, video and licenses. No hosting account, controller, tracking service or API key is required. Local builds only write files. The [Pages workflow](../.github/workflows/pages.yml) publishes the tested site from master at [kyomi-ml.github.io/Silune](https://kyomi-ml.github.io/Silune/). Canonical and social links point there. The visible resources also work offline. To rebuild the social card and short film run `node scripts/build_site_media.mjs` with Playwright, Chrome and FFmpeg available. Optional environment variables are `SILUNE_PLAYWRIGHT`, `SILUNE_CHROME` and `FFMPEG`.
 
 ## What to check
 

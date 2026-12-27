@@ -1,8 +1,22 @@
 name: Verify published Silune
 run-name: Verify ${{ inputs.archive_5 && 'archive v5.0.0' || github.ref_name }}
 
-# Do not run on push. A new tag predates the public assets and their reviewed digests.
+# The publisher calls this only after upload. Never download on a raw tag push.
 on:
+  workflow_call:
+    inputs:
+      published_tag:
+        type: string
+        required: true
+      tagged_commit:
+        type: string
+        required: true
+      reviewed_files:
+        type: string
+        required: true
+      signed:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       exe_sha256:
@@ -17,6 +31,10 @@ on:
         description: 'Historical v5.0.0 check only (select master and leave hashes blank)'
         type: boolean
         default: false
+      require_authenticode:
+        description: 'Require valid Authenticode signatures on both Windows packages'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,10 +47,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.tagged_commit || github.sha }}
           sparse-checkout: |
             Cargo.toml
             scripts/published_target.ps1
+            scripts/release_checks.ps1
+            scripts/verify_published.ps1
             scripts/test_silune.ps1
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -54,35 +74,20 @@ jobs:
           EXE_SHA256: ${{ inputs.exe_sha256 }}
           ZIP_SHA256: ${{ inputs.zip_sha256 }}
           ARCHIVE_5: ${{ inputs.archive_5 }}
+          PUBLISHED_TAG: ${{ inputs.published_tag }}
+          REVIEWED_FILES: ${{ inputs.reviewed_files }}
+          TAGGED_COMMIT: ${{ inputs.tagged_commit }}
+          SIGNED: ${{ inputs.signed }}
+          REQUIRE_AUTHENTICODE: ${{ inputs.require_authenticode || vars.SILUNE_REQUIRE_AUTHENTICODE == 'true' }}
+        run: ./scripts/verify_published.ps1
+
+      - name: Check the published signed manifest with the verified binary
+        if: ${{ !inputs.archive_5 }}
+        shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $cargo = Get-Content -LiteralPath Cargo.toml -Raw
-          if ($cargo -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw 'Missing package version.' }
-          $target = & ./scripts/published_target.ps1 $env:GITHUB_REF $Matches[1] $env:EXE_SHA256 $env:ZIP_SHA256 -Archive:($env:ARCHIVE_5 -eq 'true')
-          $version = $target.Tag.Substring(1)
-          $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$($target.Tag)"
-          $downloads = @{ $target.Exe = $target.ExeHash; $target.Zip = $target.ZipHash }
-          foreach ($item in $downloads.GetEnumerator()) {
-            $path = Join-Path $env:RUNNER_TEMP $item.Key
-            Invoke-WebRequest -Uri "$base/$($item.Key)" -OutFile $path -MaximumRetryCount 3
-            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $item.Value) {
-              throw "Unexpected SHA-256 for $($item.Key)"
-            }
-            if ($target.Attest) {
-              gh attestation verify $path --repo $env:GITHUB_REPOSITORY --signer-workflow "$env:GITHUB_REPOSITORY/.github/workflows/release.yml" --source-digest $env:GITHUB_SHA --source-ref $env:GITHUB_REF
-              if ($LASTEXITCODE) { throw "Release provenance verification failed for $($item.Key)" }
-            }
-          }
-          $dir = Join-Path $env:RUNNER_TEMP 'portable'
-          Expand-Archive -LiteralPath (Join-Path $env:RUNNER_TEMP $target.Zip) -DestinationPath $dir
-          $exe = Join-Path $dir $target.Exe
-          if ((Get-FileHash -LiteralPath $exe).Hash -ne $target.ExeHash) {
-            throw 'The portable EXE differs from the standalone EXE.'
-          }
-          if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne "$version.0") {
-            throw 'The Windows file version does not match the release.'
-          }
-          "VERIFIED_EXE=$exe" >> $env:GITHUB_ENV
+          $env:PUPUE_DATA_DIR = Join-Path $env:RUNNER_TEMP 'public-check-profile'
+          $test = Start-Process -FilePath $env:VERIFIED_EXE -ArgumentList @('--check-update', ('"' + $env:PUBLIC_DIR + '"')) -WindowStyle Hidden -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Published manifest check failed with code $($test.ExitCode)." }
 
       - name: Exercise the downloaded EXE on a clean Windows desktop
         shell: pwsh

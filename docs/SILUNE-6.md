@@ -48,7 +48,7 @@ $env:PUPUE_DATA_DIR = (New-Item -ItemType Directory -Path $testDir -ErrorAction 
 .\scripts\build_silune_qa.ps1 -Exe .\target\release\pupue.exe
 ```
 
-Скрипт сверяет версию, создаёт неподписанные MSI и ZIP, проверяет их содержимое и сохраняет их вместе с `Silune.exe` и `SHA256SUMS.txt` в `dist\Silune-6.0.0-QA`. Существующую папку он не перезаписывает. Штатный сборщик MSI при необходимости загружает WiX 3.14.1 и сверяет контрольную сумму. Для локального WiX задайте `-WixDir`. Сборка не устанавливает приложение и не публикует файлы. Контрольные суммы помогают сравнить файлы с исходной сборкой, но не удостоверяют издателя.
+Скрипт сверяет версию, создаёт неподписанные MSI и ZIP, проверяет их содержимое и сохраняет их вместе с `Silune.exe` и `SHA256SUMS.txt` в `dist\Silune-<версия из Cargo.toml>-QA`. Существующую папку он не перезаписывает. Штатный сборщик MSI при необходимости загружает WiX 3.14.1 и сверяет контрольную сумму. Для локального WiX задайте `-WixDir`. Сборка не устанавливает приложение и не публикует файлы. Контрольные суммы помогают сравнить файлы с исходной сборкой, но не удостоверяют издателя.
 
 ### Что попробовать
 
@@ -127,7 +127,7 @@ Developers testing the packaging process can run the following command from the 
 .\scripts\build_silune_qa.ps1 -Exe .\target\release\pupue.exe
 ```
 
-The script checks versions, builds unsigned MSI and ZIP packages, verifies their contents and places them next to `Silune.exe` and `SHA256SUMS.txt` in `dist\Silune-6.0.0-QA`. It refuses to overwrite an existing directory. The standard MSI builder downloads WiX 3.14.1 if needed and checks its checksum. Use `-WixDir` for an existing local copy of WiX. No installation or publication takes place. Checksums compare files against the original build and cannot establish publisher identity.
+The script checks versions, builds unsigned MSI and ZIP packages, verifies their contents and places them next to `Silune.exe` and `SHA256SUMS.txt` in `dist\Silune-<version from Cargo.toml>-QA`. It refuses to overwrite an existing directory. The standard MSI builder downloads WiX 3.14.1 if needed and checks its checksum. Use `-WixDir` for an existing local copy of WiX. No installation or publication takes place. Checksums compare files against the original build and cannot establish publisher identity.
 
 ### Try these workflows
 

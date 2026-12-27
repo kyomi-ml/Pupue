@@ -88,11 +88,36 @@ function Assert-SiluneQaMsi([string]$File, [hashtable]$Sizes) {
         $row = $view.Fetch()
         if (-not $row -or $row.StringData(1) -ne $version) { throw 'Incorrect MSI product version.' }
         $view.Close()
-        $view = $database.OpenView('SELECT `FileName`, `FileSize` FROM `File`')
+        # A file in the wrong directory breaks a local link even when its
+        # basename and length match. Resolve Windows Installer target names.
+        $directories = @{}
+        $view = $database.OpenView('SELECT `Directory`, `Directory_Parent`, `DefaultDir` FROM `Directory`')
+        $view.Execute()
+        while ($null -ne ($row = $view.Fetch())) {
+            $leaf = (($row.StringData(3) -split ':')[0] -split '\|')[-1]
+            $directories[$row.StringData(1)] = @{ Parent = $row.StringData(2); Name = $leaf }
+        }
+        $view.Close()
+        $components = @{}
+        $view = $database.OpenView('SELECT `Component`, `Directory_` FROM `Component`')
+        $view.Execute()
+        while ($null -ne ($row = $view.Fetch())) { $components[$row.StringData(1)] = $row.StringData(2) }
+        $view.Close()
+        $view = $database.OpenView('SELECT `FileName`, `FileSize`, `Component_` FROM `File`')
         $view.Execute()
         $seen = @{}
         while ($null -ne ($row = $view.Fetch())) {
             $name = ($row.StringData(1) -split '\|')[-1]
+            $folder = $components[$row.StringData(3)]
+            $depth = 0
+            while ($folder -ne 'INSTALLFOLDER') {
+                if (-not $folder -or -not $directories.ContainsKey($folder) -or $depth++ -ge $directories.Count) {
+                    throw "Unexpected MSI directory for $name"
+                }
+                $entry = $directories[$folder]
+                if ($entry.Name -ne '.') { $name = "$($entry.Name)/$name" }
+                $folder = $entry.Parent
+            }
             if ($seen.ContainsKey($name) -or -not $Sizes.ContainsKey($name) -or
                 $Sizes[$name] -ne $row.IntegerData(2)) { throw "Unexpected MSI payload: $name" }
             $seen[$name] = $true
@@ -112,7 +137,7 @@ function Write-SiluneQaZip([string]$Path, [hashtable]$Files) {
     $zip = [IO.Compression.ZipFile]::Open($Path, [IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($name in ($Files.Keys | Sort-Object)) {
-            if ($name -notmatch '^(LICENSE|Silune\.exe(\.sha256)?|[a-zA-Z0-9._/-]+\.(md|txt|svg|png))$' -or
+            if ($name -notmatch '^(LICENSE|Silune\.exe(\.sha256)?|media/silune-6\.(gif|mp4)|[a-zA-Z0-9._/-]+\.(md|txt|svg|png|ico))$' -or
                 $name.StartsWith('/') -or $name.Contains('..')) { throw "Unsafe QA archive entry: $name" }
             $expected[$name] = Get-SiluneQaHash $Files[$name]
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
@@ -145,41 +170,25 @@ Copy-SiluneQaFile $sourceExe $binary
 Assert-SiluneQaExecutable $binary $isolated
 if ((Get-SiluneQaHash $binary) -ne $sourceHash) { throw 'The release executable changed while packaging.' }
 
-# The stock builder recursively gathers docs, screenshots and install scripts.
-# A fresh input tree lets us use it verbatim while excluding movies, other
-# executables, private settings and installer helpers from both packages.
+# Reuse the public document and license inventory. Put the helper only in
+# the isolated build tree, keeping installer scripts out of the QA artifacts.
 $tree = Join-Path $scratch 'source'
-foreach ($file in @('scripts/build_msi.ps1', 'scripts/write_sha256.ps1', 'packaging/msi/Pupue.wxs', 'packaging/msi/actions.rs')) {
+foreach ($file in @('scripts/build_msi.ps1', 'scripts/write_sha256.ps1', 'scripts/install_files.ps1',
+                    'packaging/msi/Pupue.wxs', 'packaging/msi/actions.rs')) {
     Copy-SiluneQaFile (Join-Path $root $file) (Join-Path $tree $file)
 }
-$names = @(
-    'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md',
-    'README.md', 'README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'PRIVACY.md', 'SUPPORT.md',
-    'CONTRIBUTING.md', 'PERFORMANCE.md', 'THIRD_PARTY_NOTICES.md',
-    'docs/GUIDE.ru.md', 'docs/CLI.ru.md', 'docs/CLI.en.md', 'docs/DEVICES.md', 'docs/SILUNE-6.md',
-    'docs/ULX.md', 'docs/ZOWIE.md', 'docs/DESKTOP.md', 'docs/LAB.md',
-    'docs/engineering/ARCHITECTURE.md', 'docs/engineering/QA-5.0.0.md',
-    'assets/app.png', 'assets/branding/silune.svg',
+. (Join-Path $tree 'scripts/install_files.ps1')
+$names = @($PupueDocs | ForEach-Object { $_.Replace('\', '/') }) + @(
+    'assets/app.png', 'assets/app.ico',
     'assets/screenshots/board-status.png', 'assets/screenshots/capture.png', 'assets/screenshots/overview.png'
 )
 $archive = @{}
 $msiSizes = @{}
-foreach ($name in ($names + @('assets/app.ico'))) {
+foreach ($name in $names) {
     $path = Join-Path $tree $name
     Copy-SiluneQaFile (Join-Path $root $name) $path
-    $msiSizes[[IO.Path]::GetFileName($name)] = ([IO.FileInfo]$path).Length
-    if ($name -ne 'assets/app.ico') { $archive[$name] = $path }
-}
-foreach ($name in @('frontend/LICENSES.txt', 'assets/firmware_update/LICENSE.avrdude.txt',
-                    'assets/firmware_update/THIRD-PARTY-NOTICES.txt')) {
-    $leaf = [IO.Path]::GetFileName($name)
-    $path = Join-Path $tree "docs/licenses/$leaf"
-    Copy-SiluneQaFile (Join-Path $root $name) $path
-    $msiSizes[$leaf] = ([IO.FileInfo]$path).Length
+    $msiSizes[$name] = ([IO.FileInfo]$path).Length
     $archive[$name] = $path
-}
-if (Test-Path -LiteralPath (Join-Path $root 'media/overview-6.png') -PathType Leaf) {
-    $archive['media/overview-6.png'] = Join-Path $root 'media/overview-6.png'
 }
 & (Join-Path $tree 'scripts/write_sha256.ps1') -Path $binary
 foreach ($name in @('Silune.exe', 'Silune.exe.sha256')) {
@@ -197,7 +206,11 @@ Assert-SiluneQaMsi $msi $msiSizes
 # attempt never replaces an earlier QA build. Retain the work tree for review.
 [void][IO.Directory]::CreateDirectory($dist)
 $stage = (New-Item -ItemType Directory -Path (Join-Path $dist ".$folderName-$uid")).FullName
-Write-SiluneQaZip (Join-Path $stage "$baseName.zip") $archive
+$zipPath = Join-Path $stage "$baseName.zip"
+Write-SiluneQaZip $zipPath $archive
+$extracted = Join-Path $scratch 'zip-check'
+[IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extracted)
+& (Join-Path $PSScriptRoot 'test_install_links.ps1') -Directory $extracted
 Copy-SiluneQaFile $binary (Join-Path $stage 'Silune.exe')
 Copy-SiluneQaFile $msi (Join-Path $stage "$baseName.msi")
 if ((Get-SiluneQaHash (Join-Path $stage 'Silune.exe')) -ne $sourceHash -or

@@ -63,6 +63,12 @@ export function Trace({ lang, id }) {
     function pointer(e) {
       if (!e.isPrimary) return;
       const r = host.getBoundingClientRect();
+      // Touch and pen can retain implicit capture after leaving the grid.
+      if (e.clientX < r.left || e.clientX >= r.right ||
+          e.clientY < r.top || e.clientY >= r.bottom) {
+        leave();
+        return;
+      }
       if (e.type === "pointermove") counts.current.moves++;
       else {
         if (e.button !== 0) e.preventDefault();

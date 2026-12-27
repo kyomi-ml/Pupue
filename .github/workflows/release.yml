@@ -9,6 +9,10 @@ on:
         description: 'Existing vX.Y.Z tag to build from master after a workflow fix (leave empty on tag runs)'
         required: false
         type: string
+      require_authenticode:
+        description: 'Fail if the EXE or MSI cannot be Authenticode signed'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -21,11 +25,17 @@ concurrency:
 
 env:
   RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+  REQUIRE_AUTHENTICODE: ${{ inputs.require_authenticode || vars.SILUNE_REQUIRE_AUTHENTICODE == 'true' }}
 
 jobs:
   release:
     runs-on: windows-latest
     timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.review.outputs.tag }}
+      tagged_commit: ${{ steps.review.outputs.tagged_commit }}
+      hashes: ${{ steps.pin.outputs.hashes }}
+      signed: ${{ steps.pin.outputs.signed }}
     steps:
       - name: Validate release source
         shell: pwsh
@@ -40,6 +50,7 @@ jobs:
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check tagged sources against the manual release revision
         if: github.ref == 'refs/heads/master'
@@ -49,6 +60,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'The requested tag is not on master.' }
           git diff --exit-code --quiet HEAD $env:GITHUB_SHA -- . ':(exclude).github/workflows/release.yml' ':(exclude)RELEASING.md' ':(exclude)README.md' ':(exclude)README.en.md' ':(exclude)RELEASE_NOTES.md' ':(exclude)assets/branding/silune.svg' ':(exclude)media/silune-6.gif' ':(exclude)media/silune-6.mp4'
           if ($LASTEXITCODE -ne 0) { throw 'Application or packaging sources differ from the tagged revision.' }
+
+      - name: Confirm the reviewed source and preserve published releases
+        id: review
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./scripts/release_checks.ps1
+          Assert-SiluneDistributionReview (Get-Content -LiteralPath 'docs/engineering/DISTRIBUTION-REVIEW.md')
+          $source = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -or $source -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing source commit.' }
+          if ($env:GITHUB_REF -cne 'refs/heads/master' -and $source -cne $env:GITHUB_SHA) {
+            throw 'The tag moved after the workflow started.'
+          }
+          $url = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
+          $null = Invoke-RestMethod -Uri $url -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -SkipHttpErrorCheck -StatusCodeVariable code -TimeoutSec 30
+          if ($code -eq 200) { throw 'Release already exists. Retry the public download check separately.' }
+          if ($code -ne 404) { throw "Cannot determine whether the release already exists (HTTP $code)." }
+          "tag=$env:RELEASE_TAG" >> $env:GITHUB_OUTPUT
+          "tagged_commit=$source" >> $env:GITHUB_OUTPUT
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Validate release tag, version and secrets
         shell: pwsh
@@ -78,6 +110,8 @@ jobs:
           $hasPfx = -not [string]::IsNullOrWhiteSpace($env:PUPUE_WINDOWS_PFX_BASE64)
           $hasPwd = -not [string]::IsNullOrWhiteSpace($env:PUPUE_WINDOWS_PFX_PASSWORD)
           if ($hasPfx -ne $hasPwd) { throw 'Set both WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PFX_PASSWORD secrets, or neither.' }
+          if ($env:REQUIRE_AUTHENTICODE -eq 'true' -and !$hasPfx) { throw 'Authenticode is required for this channel. Configure both certificate secrets before publishing.' }
+          "EXPECTED_SIGNING=$([int]$hasPfx)" >> $env:GITHUB_ENV
           if ($hasPfx) { Write-Host 'Authenticode certificate secrets: configured (a valid signature will be required)' }
           else { Write-Host 'Authenticode certificate secrets: not set (unsigned build)' }
 
@@ -135,7 +169,7 @@ jobs:
 
       - name: Build release exe
         shell: pwsh
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Authenticode sign when certificate secrets are configured
         shell: pwsh
@@ -285,19 +319,12 @@ jobs:
           }
           Write-Host "Final manifest covers: $($expectedCovered -join ', ')"
 
+          . ./scripts/release_checks.ps1
+          if ($env:EXPECTED_SIGNING -cne $env:PUPUE_SIGNED) { throw 'The signer did not confirm the requested channel.' }
           $msiSignature = Get-AuthenticodeSignature -FilePath $msi.FullName
-          if ($env:PUPUE_SIGNED -eq '1' -and $msiSignature.Status -ne 'Valid') { throw "Expected a valid Authenticode signature for MSI, got $($msiSignature.Status)." }
-          Write-Host "MSI: $($msi.Name) ($actualMsi), Authenticode=$($msiSignature.Status)"
-
           $signature = Get-AuthenticodeSignature -FilePath .\dist\Silune.exe
-          if ($env:PUPUE_SIGNED -eq '1') {
-            if ($signature.Status -ne 'Valid') { throw "Expected a valid Authenticode signature, got $($signature.Status)." }
-            Write-Host "Authenticode: Valid ($($signature.SignerCertificate.Subject))"
-          } elseif ($env:PUPUE_SIGNED -eq '0') {
-            Write-Host 'Authenticode: certificate secrets not configured; release executable is unsigned.'
-          } else {
-            throw 'The signing step did not report PUPUE_SIGNED through GITHUB_ENV; cannot verify Authenticode state.'
-          }
+          Assert-SiluneSigningPolicy $env:EXPECTED_SIGNING $signature.Status $msiSignature.Status ($env:REQUIRE_AUTHENTICODE -eq 'true')
+          Write-Host "Authenticode: EXE=$($signature.Status) MSI=$($msiSignature.Status)"
 
       - name: Smoke test MSI installer
         shell: pwsh
@@ -349,6 +376,15 @@ jobs:
             Remove-Item -LiteralPath $checkOut, $checkErr -Force -ErrorAction SilentlyContinue
           }
 
+      - name: Pin the checked files before upload
+        id: pin
+        shell: pwsh
+        run: |
+          . ./scripts/release_checks.ps1
+          $files = Get-SiluneReleaseHashes $env:RELEASE_TAG.Substring(1)
+          "hashes=$($files | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
+          "signed=$env:EXPECTED_SIGNING" >> $env:GITHUB_OUTPUT
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4
         with:
@@ -383,3 +419,15 @@ jobs:
           prerelease: false
           make_latest: true
           fail_on_unmatched_files: true
+
+  verify-public-downloads:
+    needs: release
+    permissions:
+      contents: read
+      attestations: read
+    uses: ./.github/workflows/verify-published.yml
+    with:
+      published_tag: ${{ needs.release.outputs.tag }}
+      tagged_commit: ${{ needs.release.outputs.tagged_commit }}
+      reviewed_files: ${{ needs.release.outputs.hashes }}
+      signed: ${{ needs.release.outputs.signed }}

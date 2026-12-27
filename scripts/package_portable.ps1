@@ -33,46 +33,29 @@ function Remove-SiluneZipWorkspace {
 $stage = Join-Path $env:TEMP ('silune-portable-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 try {
-    $fromDist = @('Silune.exe', 'Silune.exe.sha256', 'pupue.release.json', 'pupue.sbom.json')
-    $fromRoot = @('LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'README.md', 'README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'PRIVACY.md', 'SUPPORT.md', 'CONTRIBUTING.md', 'PERFORMANCE.md', 'THIRD_PARTY_NOTICES.md')
-    foreach ($name in ($fromDist + $fromRoot)) {
-        $src = if ($fromDist -contains $name) { Join-Path $dist $name } else { Join-Path $root $name }
-        if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { throw "Portable payload missing: $src" }
-        Copy-Item -LiteralPath $src -Destination (Join-Path $stage $name) -Force
-    }
-    $installScripts = @('install.ps1', 'install_files.ps1', 'uninstall.ps1', 'install.cmd', 'uninstall.cmd')
-    foreach ($name in $installScripts) {
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $stage $name) -Force
+    # Keep the documentation and notices identical to the MSI and to the
+    # installed ZIP. A recursive docs copy would include internal archives.
+    . (Join-Path $PSScriptRoot 'install_files.ps1')
+    $fromRoot = $PupueDocs + @('assets\app.png', 'assets\app.ico', 'assets\branding\banner.png')
+    foreach ($name in ($PupueBinaries + $fromRoot)) {
+        $src = if ($PupueBinaries -contains $name) { Join-Path $dist $name } else { Join-Path $root $name }
+        if (-not (Test-PupueRegularFile $src)) { throw "Portable payload missing or linked: $name" }
+        $dst = Join-Path $stage $name
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
+        Copy-Item -LiteralPath $src -Destination $dst
     }
 
-    # Keep README links working inside the extracted archive: include docs,
-    # illustrations and a scripts/ mirror of the installers (the root copies
-    # stay for the documented 'run install.cmd' flow).
-    $docsDir = Join-Path $root 'docs'
-    if (Test-Path -LiteralPath $docsDir) { Copy-Item -LiteralPath $docsDir -Destination (Join-Path $stage 'docs') -Recurse -Force }
-    New-Item -ItemType Directory -Path (Join-Path $stage 'assets\branding'), (Join-Path $stage 'assets\screenshots'), (Join-Path $stage 'scripts') -Force | Out-Null
-    foreach ($name in @('app.png', 'app.ico')) { Copy-Item -LiteralPath (Join-Path $root ('assets\' + $name)) -Destination (Join-Path $stage ('assets\' + $name)) -Force }
-    foreach ($sub in @('branding', 'screenshots')) {
-        # The older guide still links to PNGs. Its GIF and film are archived.
-        Get-ChildItem -LiteralPath (Join-Path $root ('assets\' + $sub)) -File |
-            Where-Object { $sub -ne 'screenshots' -or $_.Extension -eq '.png' } |
-            ForEach-Object {
-                Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stage ('assets\' + $sub + '\' + $_.Name)) -Force
-            }
-    }
-    $supplement = @(
-        'media\silune-6.gif', 'media\silune-6.mp4', 'media\overview-6.png', 'media\lab-6.png',
-        'media\capture-6.png', 'media\settings-6.png',
-        'frontend\LICENSES.txt', 'assets\firmware_update\LICENSE.avrdude.txt',
-        'assets\firmware_update\THIRD-PARTY-NOTICES.txt'
-    )
-    foreach ($relative in $supplement) {
-        $dst = Join-Path $stage $relative
-        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
-        Copy-Item -LiteralPath (Join-Path $root $relative) -Destination $dst
-    }
+    # The archived guide uses PNGs. Its old GIF and film do not belong in Silune 6.
+    $screens = New-Item -ItemType Directory -Path (Join-Path $stage 'assets\screenshots')
+    Get-ChildItem -LiteralPath (Join-Path $root 'assets\screenshots') -File -Filter '*.png' |
+        ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $screens.FullName }
+
+    # Keep both the root install.cmd entry and the scripts/ mirror.
+    $installScripts = @('install.ps1', 'install.cmd') + $PupueScripts
+    $scripts = New-Item -ItemType Directory -Path (Join-Path $stage 'scripts')
     foreach ($name in $installScripts) {
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $stage ('scripts\' + $name)) -Force
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $stage
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $scripts.FullName
     }
 
     if (-not (Test-Path -LiteralPath $OutputDir)) { New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null }
@@ -87,7 +70,7 @@ try {
     $check = Join-Path $env:TEMP ('silune-portable-check-' + [guid]::NewGuid().ToString('N'))
     try {
         Expand-Archive -LiteralPath $zip -DestinationPath $check -Force
-        foreach ($name in ($fromDist + $fromRoot + $installScripts + $supplement)) {
+        foreach ($name in ($PupueBinaries + $fromRoot + $installScripts)) {
             if (-not (Test-Path -LiteralPath (Join-Path $check $name) -PathType Leaf)) { throw "Portable archive is missing $name" }
         }
         $insideHash = (Get-FileHash -LiteralPath (Join-Path $check 'Silune.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -96,7 +79,6 @@ try {
         # Exercise the actual allowlist and inventory without shell integration.
         & (Join-Path $PSScriptRoot 'test_install_links.ps1') -Directory $check
         & {
-            . (Join-Path $PSScriptRoot 'install_files.ps1')
             $installed = Join-Path $check 'isolated-install'
             Install-PupueFiles -Directory $installed -Source $check -Scripts $check
             & (Join-Path $PSScriptRoot 'test_install_links.ps1') -Directory $installed

@@ -84,6 +84,7 @@ export function Showcase({ lang, id }) {
   }
   const mouse = tab !== "display";
   const model = mouse ? "Finalmouse ULX" : "ZOWIE XL2586X";
+  const editorLink = id === "features" ? "#editor" : link("features");
   const controls = [
     { value: "mouse", label: t("Mouse", "Мышь"), icon: <Mouse /> },
     { value: "display", label: t("Display", "Экран"), icon: <Monitor /> },
@@ -145,7 +146,7 @@ export function Showcase({ lang, id }) {
               <input aria-label={t("Zoom", "Масштаб")} type="range" min="75" max="125" value={zoom}
                 onChange={(e) => setZoom(e.target.valueAsNumber)} /></label>
           </div>}
-        <a className="studio-link text-link" href={link(tab === "profile" ? "features" : "devices/" + (mouse ? "ulx" : "xl2586x"))}>
+        <a className="studio-link text-link" href={tab === "profile" ? editorLink : link("devices/" + (mouse ? "ulx" : "xl2586x"))}>
           {tab === "profile" ? t("See editor features", "Возможности редактора") : t("Check device status", "Статус устройства")} <ArrowUpRight />
         </a>
       </div>
