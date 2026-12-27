@@ -24,7 +24,7 @@ Silune проверяет мышь, экран и связь с подключё
 
 У MSI и приложения нет подписи издателя Authenticode. Windows может показать предупреждение. Сравните результат `Get-FileHash` с SHA-256 ниже и [проверьте происхождение файла через GitHub](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-7.md#verify).
 
-<!-- msi-sha256 -->
+`f0f0fbab2094dc84b29d5a72959e8f2808493f5dbd93254a930598810edbf495`
 
 [Подписанный манифест, список зависимостей и контрольная сумма MSI](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v7.0.2)
 

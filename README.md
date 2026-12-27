@@ -2,7 +2,7 @@
 <h1 align="center">Silune</h1>
 <p align="center"><strong>Проверка мыши и экрана, профили и диагностика Arduino Leonardo для Windows</strong></p>
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v7.0.1/Silune-7.0.1-windows-x64.msi"><strong>Скачать Silune 7.0.1 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v7.0.2/Silune-7.0.2-windows-x64.msi"><strong>Скачать Silune 7.0.2 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
 
 [![Обзор Silune 7.0.0 с демонстрационными данными](media/overview-7.png)](docs/SILUNE-7.md#ru)
 
@@ -17,9 +17,9 @@
 При подключении совместимой платы Arduino Leonardo приложение работает в трее. Компьютер читает выбранную область экрана, а плата обрабатывает сигналы мыши. В «Обзоре» видны состояние соединения, версия прошивки и протокол.
 
 <!-- downloads -->
-## Скачать Silune 7.0.1
+## Скачать Silune 7.0.2
 
-[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v7.0.1/Silune-7.0.1-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск». Для редактора нужен Microsoft Edge WebView2 Runtime.
+[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v7.0.2/Silune-7.0.2-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск». Для редактора нужен Microsoft Edge WebView2 Runtime.
 
 **Обновляетесь с Pupue?** Сохраните изменения и завершите сеанс через «STOP и выход» в трее. Сделайте приватную копию `%LOCALAPPDATA%\Pupue` и сохраните старый установщик. [Как обновиться и вернуться к прежней версии](#обновление-и-возврат)
 
@@ -30,14 +30,14 @@
 У MSI нет подписи издателя Authenticode. Откройте PowerShell в папке загрузки и проверьте файл перед запуском.
 
 ```powershell
-$file = ".\Silune-7.0.1-windows-x64.msi"
-$expected = '506df5ad5179020eb0539162f8c0cd381ff2e0fc9082f05b65005250b6443bae'
+$file = ".\Silune-7.0.2-windows-x64.msi"
+$expected = 'f0f0fbab2094dc84b29d5a72959e8f2808493f5dbd93254a930598810edbf495'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Сумма не совпала. Не запускайте файл." }
 "SHA-256 совпадает"
 ```
 
-Проверьте происхождение сборки через GitHub CLI командой `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v7.0.1`. В [репозитории](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v7.0.1) сохранены подписанный манифест сборки, список зависимостей и контрольная сумма MSI.
+Проверьте происхождение сборки через GitHub CLI командой `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v7.0.2`. В [репозитории](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v7.0.2) сохранены подписанный манифест сборки, список зависимостей и контрольная сумма MSI.
 
 </details>
 <!-- /downloads -->
