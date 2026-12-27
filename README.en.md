@@ -2,7 +2,7 @@
 <h1 align="center">Silune</h1>
 <p align="center"><strong>Mouse and display tests, profiles and Arduino Leonardo diagnostics for Windows</strong></p>
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi"><strong>Download Silune 6.0.0 · Windows x64</strong></a>　·　<a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip">Portable ZIP</a>　·　<a href="README.md">Русский</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.msi"><strong>Download Silune 7.0.0 · Windows x64</strong></a>　·　<a href="https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.zip">Portable ZIP</a>　·　<a href="README.md">Русский</a></p>
 
 [![Silune 7.0.0 desktop overview with sample data](media/overview-7.png)](docs/SILUNE-7.md#en)
 
@@ -17,15 +17,15 @@
 With a compatible Arduino Leonardo, Silune runs in the Windows notification area. The PC reads a selected region of the screen and the board handles mouse input. Overview shows the connection state, firmware version and protocol.
 
 <!-- downloads -->
-## Download Silune 6.0.0
+## Download Silune 7.0.0
 
 **Stable release for Windows x64.** The graphical editor requires Microsoft Edge WebView2 Runtime. Choose one package.
 
 | Download | Best for | Verify |
 | --- | --- | --- |
-| [**MSI installer**](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi) | A regular installation or an upgrade. Open Silune from Start | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi.sha256) |
-| [Portable ZIP](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip) | Running from a folder. Extract the whole archive to keep the guides and video available offline | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip.sha256) |
-| [Silune.exe](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune.exe) | Launching the app as a single file without the installer or extra materials | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune.exe.sha256) |
+| [**MSI installer**](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.msi) | A regular installation or an upgrade. Open Silune from Start | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.msi.sha256) |
+| [Portable ZIP](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.zip) | Running from a folder. Extract the whole archive to keep the guides and video available offline | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.zip.sha256) |
+| [Silune.exe](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune.exe) | Launching the app as a single file without the installer or extra materials | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune.exe.sha256) |
 
 **Upgrading from Pupue?** Save your changes, quit through **STOP и выход** in the tray menu and make a private backup of `%LOCALAPPDATA%\Pupue`. Keep your previous installer. [Upgrade and recovery](#upgrade-and-recovery)
 
@@ -36,14 +36,14 @@ With a compatible Arduino Leonardo, Silune runs in the Windows notification area
 The Windows files have no Authenticode publisher signature. Save the matching SHA-256 file from the table alongside your download. Open PowerShell in that folder. For the ZIP or EXE, change the filename on the first line.
 
 ```powershell
-$file = ".\Silune-6.0.0-windows-x64.msi"
+$file = ".\Silune-7.0.0-windows-x64.msi"
 $expected = ((Get-Content -Raw -LiteralPath "$file.sha256" -ErrorAction Stop).Trim() -split '\s+')[0]
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Checksum mismatch. Do not run this file." }
 "SHA-256 matches"
 ```
 
-The checksum verifies file integrity. To verify build provenance with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune`. The [6.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0) also provides the signed `pupue.release.json` manifest and the `pupue.sbom.json` dependency inventory.
+The checksum verifies file integrity. To verify build provenance with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune`. The [7.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v7.0.0) also provides the signed `pupue.release.json` manifest and the `pupue.sbom.json` dependency inventory.
 
 </details>
 <!-- /downloads -->

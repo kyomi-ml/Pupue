@@ -2,7 +2,7 @@
 <h1 align="center">Silune</h1>
 <p align="center"><strong>Проверка мыши и экрана, профили и диагностика Arduino Leonardo для Windows</strong></p>
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi"><strong>Скачать Silune 6.0.0 · Windows x64</strong></a>　·　<a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip">Версия в ZIP</a>　·　<a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.msi"><strong>Скачать Silune 7.0.0 · Windows x64</strong></a>　·　<a href="https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.zip">Версия в ZIP</a>　·　<a href="README.en.md">English</a></p>
 
 [![Обзор Silune 7.0.0 с демонстрационными данными](media/overview-7.png)](docs/SILUNE-7.md#ru)
 
@@ -17,15 +17,15 @@
 При подключении совместимой платы Arduino Leonardo приложение работает в трее. Компьютер читает выбранную область экрана, а плата обрабатывает сигналы мыши. В «Обзоре» видны состояние соединения, версия прошивки и протокол.
 
 <!-- downloads -->
-## Скачать Silune 6.0.0
+## Скачать Silune 7.0.0
 
 **Стабильный выпуск для Windows x64.** Для графического редактора нужен Microsoft Edge WebView2 Runtime. Выберите один из трёх файлов.
 
 | Файл | Когда выбрать | Проверка |
 | --- | --- | --- |
-| [**Установщик MSI**](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi) | Для обычной установки или обновления. В меню «Пуск» появится Silune | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi.sha256) |
-| [Архив ZIP](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip) | Для запуска из папки. Распакуйте архив целиком, чтобы читать инструкции и смотреть ролик локально | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip.sha256) |
-| [Silune.exe](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune.exe) | Для запуска одним файлом без установки и сопроводительных материалов | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune.exe.sha256) |
+| [**Установщик MSI**](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.msi) | Для обычной установки или обновления. В меню «Пуск» появится Silune | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.msi.sha256) |
+| [Архив ZIP](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.zip) | Для запуска из папки. Распакуйте архив целиком, чтобы читать инструкции и смотреть ролик локально | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.zip.sha256) |
+| [Silune.exe](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune.exe) | Для запуска одним файлом без установки и сопроводительных материалов | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune.exe.sha256) |
 
 **Обновляетесь с Pupue?** Сохраните изменения и завершите сеанс через «STOP и выход» в трее. Сделайте приватную копию `%LOCALAPPDATA%\Pupue` и сохраните старый установщик. [Как обновиться и вернуться к прежней версии](#обновление-и-возврат)
 
@@ -36,14 +36,14 @@
 У файлов Windows нет подписи издателя Authenticode. Скачайте контрольную сумму из нужной строки таблицы и положите оба файла в одну папку. Откройте в ней PowerShell. Если вы выбрали ZIP или EXE, замените имя файла в первой строке.
 
 ```powershell
-$file = ".\Silune-6.0.0-windows-x64.msi"
+$file = ".\Silune-7.0.0-windows-x64.msi"
 $expected = ((Get-Content -Raw -LiteralPath "$file.sha256" -ErrorAction Stop).Trim() -split '\s+')[0]
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Сумма не совпала. Не запускайте файл." }
 "SHA-256 совпадает"
 ```
 
-Сумма проверяет целостность файла. Для проверки происхождения сборки через GitHub CLI выполните `gh attestation verify $file --repo kyomi-ml/Silune`. В [выпуске 6.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0) также доступны подписанный манифест `pupue.release.json` и перечень зависимостей `pupue.sbom.json`.
+Сумма проверяет целостность файла. Для проверки происхождения сборки через GitHub CLI выполните `gh attestation verify $file --repo kyomi-ml/Silune`. В [выпуске 7.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v7.0.0) также доступны подписанный манифест `pupue.release.json` и перечень зависимостей `pupue.sbom.json`.
 
 </details>
 <!-- /downloads -->
