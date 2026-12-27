@@ -12,6 +12,9 @@ on:
         type: string
         required: false
   push:
+    # GitHub ignores path filters on a tag push. At that point the release
+    # does not exist yet, and its reviewed download digests are unavailable.
+    branches: ['**']
     paths:
       - .github/workflows/verify-published.yml
 
