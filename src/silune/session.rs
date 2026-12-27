@@ -23,10 +23,16 @@ impl SessionOrder {
     pub fn accept(&mut self, command: &Command) -> Result<(), String> {
         match command {
             Command::Pause(true, id, _) => self.paused_at = self.paused_at.max(*id),
-            Command::Pause(false, id, _) if *id <= self.paused_at => {
+            Command::Pause(false, id, _)
+            | Command::ResumeSession(id, _)
+            | Command::PixelStart(id, _, _)
+                if *id <= self.paused_at =>
+            {
                 return Err("Более новая команда паузы уже выполнена.".into());
             }
             Command::Pause(false, _, epoch)
+            | Command::ResumeSession(_, epoch)
+            | Command::PixelStart(_, epoch, _)
             | Command::Trigger(_, epoch)
             | Command::Flash(epoch)
             | Command::Apply(_, epoch)
@@ -65,6 +71,8 @@ mod tests {
         assert_eq!(after["connection"], 2);
         for command in [
             Command::Pause(false, 8, 0),
+            Command::ResumeSession(8, 0),
+            Command::PixelStart(8, 0, "ru".into()),
             Command::Trigger(true, 0),
             Command::Flash(0),
         ] {
@@ -72,6 +80,10 @@ mod tests {
         }
         assert!(order.accept(&Command::Pause(true, 9, 0)).is_ok());
         assert!(order.accept(&Command::Pause(false, 8, 2)).is_err());
+        assert!(order.accept(&Command::ResumeSession(8, 2)).is_err());
+        assert!(order
+            .accept(&Command::PixelStart(8, 2, "en".into()))
+            .is_err());
         assert!(order.accept(&Command::Pause(false, 10, 2)).is_ok());
         order.new_window();
         assert!(order.accept(&Command::Pause(false, 1, 2)).is_ok());

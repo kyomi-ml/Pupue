@@ -1,5 +1,13 @@
 # Changelog
 
+## 7.0.1 · Windows desktop
+
+- Fixed a false board timeout on the first status poll after a long pause. The client now starts a new 3.5-second response window on resume and records the age of actual replies separately.
+- The main window and tray show when Silune is monitoring without sending clicks. After a timeout, release the activation button and choose **Check and resume**. The client verifies STOP, the USB host, the mouse and fresh board status before resuming.
+- **Silune Lab → Pixel** opens a small, silent window on demand. The six stages check a blank area, one pixel outside the detection zone and two appearances at the center. Results include clicks per stage, false clicks, first-click times and the interval between repeated clicks. A live board and XButton 2 are required.
+- Automated tests no longer play a Windows beep. The Windows file version now follows the Cargo package version.
+- The GitHub release offers a single Windows x64 MSI. The desktop edition includes no firmware image or writer. The release manifest and dependency list remain available in the repository.
+
 ## 7.0.0 · Windows desktop
 
 The work from the 6.2.0 review through 7.0.0 ships together. Intermediate milestones below describe development work.

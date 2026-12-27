@@ -12,7 +12,7 @@ try {
     # Enable accessibility at renderer creation for the test process only.
     # Otherwise UI Automation can attach to the native frame before WebView2
     # publishes its first accessibility tree on a cold Windows runner.
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "$previousBrowserArgs --force-renderer-accessibility".Trim()
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "$previousBrowserArgs --force-renderer-accessibility --mute-audio".Trim()
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
     if ($UpgradeProfile) {
@@ -116,6 +116,8 @@ try {
             $pattern.Invoke()
         } elseif ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
             $pattern.Toggle()
+        } elseif ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+            $pattern.Select()
         } else {
             throw "No Invoke or Toggle pattern on $name ($($el.Current.ControlType.ProgrammaticName))"
         }
@@ -159,6 +161,9 @@ try {
      Test-SiluneCorners
      Invoke-SiluneClick 'Silune Lab'
      [void](Find-SiluneControl 'Начать')
+     Invoke-SiluneClick 'Пиксель'
+     $launch = Find-SiluneControl 'Открыть окно теста'
+     if ($launch.Current.IsEnabled) { throw 'Offline Lab must keep the board test disabled.' }
      Write-Host "Lab ready without device access"
      Invoke-SiluneClick 'Обзор'
      Assert-No3DButtons 'Обзор' 'Цветовой триггер'

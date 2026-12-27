@@ -338,5 +338,17 @@
   "Ключ": "Clé",
   "используется стандартный ключ штатной платы": "Clé de carte par défaut",
   "Предупреждение": "Avertissement",
-  "Ответ платы на момент снимка": "Âge de la réponse à la capture"
+  "Ответ платы на момент снимка": "Âge de la réponse à la capture",
+  "Наблюдение": "Observation seule",
+  "Плата не ответила за 3,5 с. Клики остановлены.": "La carte n’a pas répondu en 3,5 s. Les clics ont été interrompus.",
+  "Проверьте подключение мыши к плате.": "Vérifiez la connexion de la souris à la carte.",
+  "Ожидание отпускания кнопки активации.": "Relâchez le bouton d’activation pour continuer.",
+  "Сеанс остановлен. Клики отключены.": "Session interrompue. Clics désactivés.",
+  "Отпустите кнопку активации.": "Relâchez le bouton d’activation.",
+  "Проверить и возобновить": "Vérifier et reprendre",
+  "Плата и мышь проверены. Сеанс возобновлён.": "Carte et souris vérifiées. Session reprise.",
+  "Состояние сеанса изменилось. Проверьте подключение.": "La session a changé. Vérifiez la connexion.",
+  "Нет свежего ответа платы. Повторите проверку.": "Pas de réponse récente de la carte. Réessayez.",
+  "Отпустите кнопку активации и повторите проверку.": "Relâchez le bouton d’activation et réessayez.",
+  "Не удалось открыть окно теста.": "Impossible d’ouvrir la fenêtre de test."
 }

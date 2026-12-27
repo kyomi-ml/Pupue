@@ -13,7 +13,85 @@
 .silune-lab .lab-tabs {
   margin: 2px auto 24px;
   transform: none;
-  width: min(660px, 100%);
+  width: min(850px, 100%);
+}
+.pixel-test {
+  display: grid;
+  gap: 18px;
+}
+.pixel-test .lab-row h2 {
+  flex-basis: 260px;
+}
+.pixel-test h2 svg, .pixel-info > svg {
+  flex: none;
+}
+.pixel-test .pixel-info, .pixel-spec {
+  display: flex;
+  align-items: center;
+  gap: 10px 15px;
+  font-size: 18px;
+}
+.pixel-test .pixel-info {
+  border-top: 1px solid var(--lab-stroke);
+  padding-top: 15px;
+}
+.pixel-spec {
+  flex-wrap: wrap;
+  color: #e5e6e9;
+}
+.pixel-spec span {
+  border-radius: 12px;
+  padding: 6px 12px;
+  background: #0a0a0c70;
+  box-shadow: var(--hairline);
+}
+.pixel-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+}
+.pixel-summary dt {
+  color: #c4c6cc;
+  font-size: 17px;
+}
+.pixel-summary dd {
+  margin: 4px 0 0;
+  font-size: 25px;
+  font-weight: 580;
+  letter-spacing: -0.02em;
+}
+.pixel-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 18px;
+  line-height: 1.3;
+}
+.pixel-table th, .pixel-table td {
+  text-align: right;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--lab-stroke);
+}
+.pixel-table th:first-child {
+  text-align: left;
+  width: 50%;
+}
+.pixel-table th {
+  font-weight: 480;
+  overflow-wrap: anywhere;
+}
+.pixel-table thead th, .pixel-table small {
+  font-size: 16px;
+  color: #b7bac2;
+}
+.pixel-table small {
+  display: inline-block;
+  margin-right: 14px;
+}
+.pixel-table [data-target="true"] {
+  background: var(--lab-control);
+}
+.pixel-table td:last-child {
+  font-weight: 650;
 }
 .silune-lab .lab-panel {
   background: linear-gradient(160deg, #212226, #18191c);

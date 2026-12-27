@@ -45,6 +45,21 @@ fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let resource = out_dir.join("pupue-resource.res");
+    // Explorer and Windows Installer both read the PE version. Generate the
+    // numeric and text fields from the same package version as --version.
+    let version = concat!(
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_MINOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_PATCH"),
+        ".0"
+    );
+    let rc = out_dir.join("silune.rc");
+    let source = include_str!("assets/app.rc")
+        .replace("SILUNE_VERSION_TUPLE", &version.replace('.', ","))
+        .replace("SILUNE_VERSION_STRING", version);
+    std::fs::write(&rc, source).expect("write versioned Silune Windows resources");
 
     let mut candidates: Vec<OsString> = Vec::new();
     if let Some(explicit) = env::var_os("RC") {
@@ -59,7 +74,7 @@ fn main() {
             .arg("/nologo")
             .arg("/fo")
             .arg(&resource)
-            .arg(manifest.join("assets").join("app.rc"))
+            .arg(&rc)
             .current_dir(&manifest)
             .status();
         match attempt {

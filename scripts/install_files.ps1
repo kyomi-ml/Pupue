@@ -18,6 +18,7 @@ $PupueDocs = @(
     'media\silune-6.gif', 'media\silune-6.mp4', 'media\overview-6.png', 'media\lab-6.png',
     'media\capture-6.png', 'media\settings-6.png',
     'media\overview-7.png', 'media\lab-7.png', 'media\profiles-7.png', 'media\settings-7.png',
+    'media\pixel-7.png', 'media\pixel-window-7.png', 'media\observation-7.png',
     'docs\CLI.en.md', 'docs\CLI.ru.md', 'docs\DESKTOP.md', 'docs\DEVICES.md',
     'docs\GUIDE.ru.md', 'docs\LAB.md', 'docs\SILUNE-6.md', 'docs\SILUNE-7.md', 'docs\ULX.md', 'docs\ZOWIE.md',
     'docs\engineering\ARCHITECTURE.md', 'docs\engineering\QA-5.0.0.md', 'docs\engineering\STATUS.md'

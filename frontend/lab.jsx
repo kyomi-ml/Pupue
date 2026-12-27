@@ -33,6 +33,7 @@ import {
 } from "./lab-core.mjs";
 import { download, makeExport, setupText } from "./lab-export.mjs";
 import { Display } from "./lab-display";
+import { PixelTest, pixelText } from "./pixel-test";
 
 const storageKey = "silune.lab.history.1";
 // The editor remounts sections on navigation. Retain the last unsaved
@@ -848,7 +849,8 @@ export function Lab({ ui }) {
   const options = unsaved ? [result, ...reports] : reports;
   const selected = options.find((r) => r.created === primary) ?? result ?? reports[0];
   const second = options.find((r) => r.created === other && r.created !== selected?.created);
-  const labels = t.tabs;
+  const pixel = pixelText(ui.lang);
+  const labels = [...t.tabs, pixel.tab];
   const date = (r) =>
     (r.conditions ? t.fields[0] + " " + r.conditions.slot + " · " : "") +
     new Date(r.created).toLocaleString(t.locale) +
@@ -955,6 +957,7 @@ export function Lab({ ui }) {
         </div>
       )}
       {tab === 1 && <Display t={t} ui={ui} />}
+      {tab === 3 && <PixelTest ui={ui} t={pixel} />}
       {tab === 2 && (
         <>
           <div className="lab-panel">

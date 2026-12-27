@@ -31,6 +31,8 @@ use crate::screen::{CaptureEnvironment, EnvEvent, ScreenCapture};
 use crate::simple::{self, ColorTracker, DisarmReason, GatePolicy, SessionState};
 use crate::terminal_panel::{Row, TerminalPanel};
 use crate::wintimer;
+mod pixel_lab;
+mod session_control;
 
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_FAIL: i32 = 1;
@@ -43,6 +45,7 @@ const WATCHDOG_STALL_S: f64 = 2.0;
 /// not evidence that the board stopped answering STATS. The gap is excluded
 /// from the 3.5 s board-status freshness check.
 const STATS_LOCAL_GRACE_S: f64 = 1.0;
+const STATUS_TIMEOUT_S: f64 = 3.5;
 /// Minimum interval between repeated "board still unavailable" startup logs.
 const STARTUP_RETRY_LOG_S: f64 = 10.0;
 
@@ -375,6 +378,7 @@ struct Runner<'a> {
     capture: ScreenCapture,
     aim: Option<AimRuntime>,
     motion_session: MotionSession,
+    pixels: pixel_lab::PixelLab,
     next_config_check: f64,
     config_retries: u8,
     next_tray_render: f64,
@@ -404,10 +408,9 @@ struct Runner<'a> {
     last_present: Option<bool>,
     last_ratio: f64,
     last_stats: Option<Value>,
-    last_stats_reply: f64,
+    status_window_start: f64,
     actual_stats_at: Option<f64>,
     last_loop_seen: f64,
-    last_stats_timeout_count: usize,
     firmware: Option<u8>,
     protocol: Option<u8>,
     view: View,
@@ -464,6 +467,7 @@ impl<'a> Runner<'a> {
     /// Prepare all fallible resources before swapping the active revision.
     /// No new detector may run against stale capture geometry.
     fn apply_revision(&mut self, next: Config) -> Result<(), String> {
+        self.cancel_pixel_lab(None);
         for key in [
             "dry_run",
             "hid_vid",
@@ -538,7 +542,9 @@ impl<'a> Runner<'a> {
             self.capture_monitor.capture_error = false;
             self.capture_monitor.pipeline_fault.clear();
         }
-        crate::sounds::set_enabled(self.cfg.get_bool("sound_enabled").unwrap_or(true));
+        crate::sounds::set_enabled(
+            self.panel.is_tray() && self.cfg.get_bool("sound_enabled").unwrap_or(true),
+        );
         self.reset_capture_pacing(self.now());
         self.sync_tray_state();
         Ok(())
@@ -571,8 +577,19 @@ impl<'a> Runner<'a> {
     }
 
     fn sync_tray_state(&self) {
+        use crate::tray::MenuSession;
+        let session = if self.session.paused {
+            MenuSession::Paused
+        } else if self.observing() {
+            MenuSession::Observing {
+                resumable: self.can_resume_session(),
+                stop_unconfirmed: self.stop_confirmed == Some(false),
+            }
+        } else {
+            MenuSession::Active
+        };
         crate::tray::set_menu_state(
-            self.session.paused,
+            session,
             self.session.trigger_on,
             self.cfg.get_bool("aim_enabled").unwrap_or(false),
             self.cfg.get_bool("aim_recoil_enabled").unwrap_or(false),
@@ -680,6 +697,9 @@ impl<'a> Runner<'a> {
         let mut state = json!({
             "checked":!self.session.dry_run,"connected":self.connected, "paused":self.session.paused,
             "trigger":self.session.trigger_on,"armed":self.session.armed,"stop":self.stop_confirmed,
+            "observation":self.observation_code(), "canResume":self.can_resume_session(),
+            "pixel": self.pixel_state(),
+            "boardAgeMs":self.actual_stats_at.map(|time|((self.now()-time).max(0.0)*1000.0).round()),
             "firmware":self.firmware,"protocol":self.protocol,"capable":self.aim_capable(),
             "blocked":self.aim.as_ref().is_some_and(|rt| !rt.is_enabled()),
             "values":crate::control_center::editor_values(self.cfg),
@@ -714,6 +734,9 @@ impl<'a> Runner<'a> {
                 }
             }
             Command::Reconnect => self.reconnect_now(),
+            Command::ResumeSession(..) => self.resume_session().map_err(str::to_string)?,
+            Command::PixelStart(id, _, lang) => self.open_pixel_lab(id, lang)?,
+            Command::PixelCancel(id) => self.cancel_pixel_lab(Some(id)),
             Command::Apply(next, _) => {
                 if !self.session.paused || self.stop_confirmed == Some(false) {
                     return Err("Пауза изменилась во время сохранения. Проверьте состояние.".into());
@@ -742,6 +765,7 @@ impl<'a> Runner<'a> {
             return;
         };
         if ui.finished() {
+            self.cancel_pixel_lab(None);
             if let Some(ui) = self.desktop.take() {
                 if let Err(e) = ui.finish() {
                     self.log("WARN", e);
@@ -977,12 +1001,10 @@ impl<'a> Runner<'a> {
         self.protocol = info.proto;
         self.order.connection_changed();
         self.connected = true;
+        self.stop_confirmed = (!arm || self.session.paused).then_some(true);
         self.watchdog.set_link(Some(link.clone()));
         self.watchdog.beat();
-        self.last_stats = None;
-        self.actual_stats_at = None;
-        self.last_stats_reply = self.now();
-        self.last_stats_timeout_count = link.stats_timeout_count();
+        self.restart_status_polling();
         if self.session.paused {
             self.stop_confirmed = Some(true);
         } else if arm {
@@ -1023,13 +1045,13 @@ impl<'a> Runner<'a> {
         self.protocol = None;
         self.last_stats = None;
         self.actual_stats_at = None;
-        self.last_stats_reply = self.now();
+        self.status_window_start = self.now();
     }
 
     fn close_link(&mut self) {
         if let Some(link) = self.link.as_mut() {
             if link.connected() {
-                let _ = hidlink::confirm_stop(&**link);
+                self.stop_confirmed = Some(hidlink::confirm_stop(&**link));
             }
         }
         self.force_close_link();
@@ -1051,7 +1073,8 @@ impl<'a> Runner<'a> {
         let now = self.now();
         match event {
             EnvEvent::Resume => {
-                if self.session.armed {
+                let was_armed = self.session.armed;
+                if was_armed {
                     self.session.disarm(DisarmReason::WindowsResumed);
                 }
                 self.session.auto_resume_after_reconnect = false;
@@ -1063,6 +1086,9 @@ impl<'a> Runner<'a> {
                 self.tracker_reset();
                 self.log("INFO", "Windows resumed from sleep. Reopening capture.");
                 self.environment.acknowledge_resume();
+                if was_armed && self.observing() {
+                    self.log("WARN", "Наблюдение. Windows вышла из сна. Проверьте подключение перед возобновлением.");
+                }
             }
             EnvEvent::Display => {
                 let disarm = self
@@ -1080,15 +1106,18 @@ impl<'a> Runner<'a> {
                     };
                     if was_armed {
                         self.session.disarm(DisarmReason::DisplayLayoutChanged);
+                        self.stop_confirmed = Some(confirmed);
                         self.priority.restore();
                         self.tracker_reset();
                     }
                     if was_armed && !confirmed {
-                        self.close_link();
+                        self.force_close_link();
                         self.firmware = None;
                         self.protocol = None;
                         self.next_reconnect = now + RECONNECT_S;
-                        self.log("WARN", "Display layout changed; controller stop was not confirmed. Link closed.");
+                        self.log("WARN", "Наблюдение. Экран изменился, STOP не подтверждён. Проверьте подключение.");
+                    } else if was_armed && self.observing() {
+                        self.log("WARN", "Наблюдение. Экран изменился. Проверьте зону захвата перед возобновлением.");
                     } else {
                         self.log("INFO", "Display layout changed. Reopening capture.");
                     }
@@ -1166,13 +1195,29 @@ impl<'a> Runner<'a> {
         }
     }
 
+    /// Pause keeps pumping UI messages but suspends STATS. The first
+    /// nonblocking poll after resume only queues a request. Deadline and
+    /// telemetry are separate: granting time to reply is not a measurement.
+    fn restart_status_polling(&mut self) {
+        let now = self.now();
+        self.next_stats = now;
+        self.status_window_start = now;
+        self.last_stats = None;
+        self.actual_stats_at = None;
+    }
+
     fn note_loop_progress(&mut self, now: f64) {
         let gap = if self.last_loop_seen > 0.0 {
             now - self.last_loop_seen
         } else {
             0.0
         };
-        grant_stats_grace(&mut self.last_stats_reply, &mut self.next_stats, gap, now);
+        grant_stats_grace(
+            &mut self.status_window_start,
+            &mut self.next_stats,
+            gap,
+            now,
+        );
         self.last_loop_seen = now;
     }
 
@@ -1186,7 +1231,7 @@ impl<'a> Runner<'a> {
         // window; a genuinely unresponsive board still times out after 3.5 s
         // because normal loop iterations advance last_loop_seen every tick.
         grant_stats_grace(
-            &mut self.last_stats_reply,
+            &mut self.status_window_start,
             &mut self.next_stats,
             now - self.last_loop_seen,
             now,
@@ -1199,11 +1244,8 @@ impl<'a> Runner<'a> {
             return;
         };
         let stats = link.poll_stats(request);
-        let current_timeouts = link.stats_timeout_count();
-        let timeouts_increased = current_timeouts > self.last_stats_timeout_count;
-        self.last_stats_timeout_count = current_timeouts;
         if let Some(stats) = stats {
-            self.last_stats_reply = now;
+            self.status_window_start = now;
             self.last_stats = Some(stats.to_json());
             self.actual_stats_at = Some(now);
             if self.session.armed && !stats.trigger_on {
@@ -1217,21 +1259,19 @@ impl<'a> Runner<'a> {
                 self.session.disarm(reason);
                 self.priority.restore();
                 self.tracker_reset();
-                self.log("WARN", format!("Controller disarmed: {}", reason.label()));
+                self.log("WARN", "Наблюдение. Плата остановила сеанс. Проверьте подключение мыши и возобновите работу.");
             } else if !self.session.armed && stats.trigger_on && !self.session.paused {
                 // The board still reports an armed policy while the PC believes
                 // it is disarmed. Ask it to stop; do not trust the stale state.
+                self.stop_confirmed = None;
                 if let Some(link) = self.link.as_ref() {
                     let _ = link.trigger_stop();
                 }
                 self.tracker_reset();
             }
-        } else if timeouts_increased && self.session.armed {
-            // A missing status reply is only fatal after several misses; the
-            // 3.5 s freshness check below handles that without closing a link
-            // that merely had one lost reply.
         }
-        if self.connected && self.session.armed && now - self.last_stats_reply > 3.5 {
+        if self.connected && self.session.armed && now - self.status_window_start > STATUS_TIMEOUT_S
+        {
             self.session.disarm(DisarmReason::BoardStatusTimeout);
             self.priority.restore();
             self.close_link();
@@ -1239,7 +1279,12 @@ impl<'a> Runner<'a> {
             self.protocol = None;
             self.next_reconnect = now + RECONNECT_S;
             self.tracker_reset();
-            self.log("WARN", "Board status timeout. Reconnecting.");
+            let message = if self.stop_confirmed == Some(true) {
+                "Наблюдение. Плата не ответила за 3,5 с. После подключения отпустите кнопку мыши и выберите «Проверить и возобновить»."
+            } else {
+                "Наблюдение. Плата не ответила за 3,5 с. STOP не подтверждён. Проверьте подключение."
+            };
+            self.log("WARN", message);
         }
     }
 
@@ -1271,11 +1316,14 @@ impl<'a> Runner<'a> {
         let held = value.get("gate_held").and_then(Value::as_bool);
         self.last_stats = Some(value);
         self.actual_stats_at = Some(self.now());
-        self.last_stats_reply = self.now();
+        self.status_window_start = self.now();
         held
     }
 
     fn tick_aim(&mut self, now: f64) {
+        if self.pixels.busy() {
+            return;
+        }
         if self.aim.is_none() || (!self.connected && !self.session.dry_run) {
             return;
         }
@@ -1337,6 +1385,7 @@ impl<'a> Runner<'a> {
                         if simple::auto_arm_ready(&self.session, gate_held) {
                             if self.push_policy(true) {
                                 self.session.mark_armed();
+                                self.stop_confirmed = None;
                                 self.priority.raise_for_trigger();
                                 self.tracker_reset();
                                 self.next_noise = self.now() + self.cfg.noise_gap_s();
@@ -1368,8 +1417,10 @@ impl<'a> Runner<'a> {
                 }
             }
             Err((error, _code)) => {
-                self.last_error = error.clone();
-                self.log("WARN", format!("Reconnect failed: {error}"));
+                if self.last_error != error {
+                    self.last_error = error.clone();
+                    self.log("WARN", format!("Reconnect failed: {error}"));
+                }
             }
         }
     }
@@ -1499,12 +1550,14 @@ impl<'a> Runner<'a> {
             "Активен".to_string()
         } else if self.session.armed {
             "Триггер выключен".to_string()
-        } else if let Some(reason) = self.session.disarmed_reason.strip_prefix("") {
-            if reason.is_empty() {
-                "Наблюдение".to_string()
+        } else if self.observation_code() == Some("timeout") {
+            if self.stop_confirmed == Some(false) {
+                "Наблюдение · тайм-аут платы · STOP не подтверждён".to_string()
             } else {
-                format!("Наблюдение · {}", self.session.disarmed_reason)
+                "Наблюдение · тайм-аут платы".to_string()
             }
+        } else if !self.session.disarmed_reason.is_empty() {
+            format!("Наблюдение · {}", self.session.disarmed_reason)
         } else {
             "Наблюдение".to_string()
         };
@@ -1976,6 +2029,13 @@ impl<'a> Runner<'a> {
             self.session.running = false;
             return true;
         }
+        if self.panel.is_tray() && key.code == KeyCode::Char('v') {
+            match self.resume_session() {
+                Ok(()) => self.panel.session_resumed(),
+                Err(reason) => self.log("WARN", reason),
+            }
+            return false;
+        }
         match self.view {
             View::Help => {
                 if matches!(key.code, KeyCode::Esc | KeyCode::Enter)
@@ -2252,6 +2312,7 @@ impl<'a> Runner<'a> {
     }
 
     fn toggle_pause(&mut self, now: f64) {
+        self.cancel_pixel_lab(None);
         if !self.session.paused {
             self.session.enter_pause();
             if self.startup_failed {
@@ -2303,10 +2364,14 @@ impl<'a> Runner<'a> {
                     self.session.mark_armed();
                 } else if self.connected && self.push_policy(true) {
                     self.session.mark_armed();
+                    self.stop_confirmed = None;
                     self.priority.raise_for_trigger();
                 }
             }
             self.session.apply_pause_outcome(outcome);
+            if self.connected && !self.session.paused {
+                self.restart_status_polling();
+            }
             if self.session.paused {
                 self.log("WARN", "Не удалось выйти из паузы.");
             } else {
@@ -2485,6 +2550,8 @@ impl<'a> Runner<'a> {
                 }
             }
 
+            self.poll_pixel_lab();
+
             // Finish a reconnect auto-resume only after a real gate-release
             // observation. Unknown/hardware-held gates keep the session disarmed.
             if self.connected
@@ -2497,6 +2564,7 @@ impl<'a> Runner<'a> {
                 if simple::auto_arm_ready(&self.session, gate_held) {
                     if self.push_policy(true) {
                         self.session.mark_armed();
+                        self.stop_confirmed = None;
                         self.priority.raise_for_trigger();
                         self.tracker_reset();
                         self.next_noise = now + self.cfg.noise_gap_s();
@@ -2630,13 +2698,16 @@ impl<'a> Runner<'a> {
                     match grabbed {
                         Ok((_width, _height)) => {
                             let detect_started = Instant::now();
-                            let (mut present, ratio) =
-                                self.detector.ratio_present(&self.frame_pixels);
+                            let (count, ratio) = self.detector.count_and_ratio(&self.frame_pixels);
+                            let mut present = count > 0;
                             let detect_ms = detect_started.elapsed().as_secs_f64() * 1000.0;
                             self.last_capture_ms = capture_ms;
                             self.last_detect_ms = detect_ms;
                             self.last_ratio = ratio;
                             self.detected_present = Some(present);
+                            if self.pixels.busy() {
+                                present &= self.pixels.frame(&self.frame_pixels, count);
+                            }
                             // Re-check the PC keyboard gate after the blocking
                             // capture: a key released while grabbing must not
                             // produce a true frame.
@@ -2729,6 +2800,7 @@ impl<'a> Runner<'a> {
     }
 
     fn cleanup(&mut self) {
+        self.cancel_pixel_lab(None);
         self.watchdog.shutdown();
         if self.connected {
             self.close_link();
@@ -2776,13 +2848,13 @@ impl<'a> Runner<'a> {
 /// board was not asked for STATS during that time. Reset the freshness origin
 /// and request a poll immediately. Returns true when grace was granted.
 fn grant_stats_grace(
-    last_stats_reply: &mut f64,
+    status_window_start: &mut f64,
     next_stats: &mut f64,
     loop_gap: f64,
     now: f64,
 ) -> bool {
     if loop_gap > STATS_LOCAL_GRACE_S {
-        *last_stats_reply = now.max(*last_stats_reply);
+        *status_window_start = now.max(*status_window_start);
         *next_stats = now;
         true
     } else {
@@ -2816,6 +2888,111 @@ fn capture_report_json(
     value
 }
 
+impl<'a> Runner<'a> {
+    fn new(
+        cfg: &'a mut Config,
+        panel: TerminalPanel,
+        capture: ScreenCapture,
+        seconds: Option<f64>,
+        allow_flash: bool,
+        timer_started: bool,
+    ) -> Self {
+        let dry_run = cfg.get_bool("dry_run").unwrap_or(false);
+        let detector = Detector::from_config(cfg);
+        let gate = GatePolicy::from_gate(
+            &cfg.gate_button(),
+            cfg.get_bool("always_enabled").unwrap_or(false),
+        );
+
+        let started = Instant::now();
+        let session = SessionState::new(dry_run, !dry_run, false, false, Some((true, false)));
+        let capture_hz = capture_rate(cfg.get_i64("capture_fps").unwrap_or(60));
+        let poll_ms = cfg.get_i64("poll_ms").unwrap_or(2);
+        let pacer = FramePacer::new(capture_hz);
+        let mut capture_monitor = CaptureMonitor::new(capture_hz, poll_ms);
+        capture_monitor.frame_pacer = Some(pacer.clone());
+        capture_monitor.start_watch(0.0);
+        let watchdog = StallWatchdog::new(Duration::from_secs_f64(WATCHDOG_STALL_S));
+        let (zone_w, zone_h) = cfg.zone_px(true);
+        let frame_pixels = Vec::with_capacity(zone_w as usize * zone_h as usize * 4);
+        let config_watch = ConfigWatch::new(cfg.path.clone());
+
+        Self {
+            cfg,
+            config_watch,
+            desktop: None,
+            panel,
+            capture,
+            aim: None,
+            motion_session: MotionSession::default(),
+            pixels: pixel_lab::PixelLab::default(),
+            next_config_check: 0.0,
+            config_retries: 0,
+            next_tray_render: 0.0,
+            desktop_page: None,
+            order: crate::silune::SessionOrder::default(),
+            sound_job: None,
+            report_job: None,
+            detector,
+            gate,
+            environment: CaptureEnvironment::new(),
+            session,
+            link: None,
+            connected: false,
+            watchdog,
+            capture_monitor,
+            pacer,
+            frame_pixels,
+            priority: ProcessPriority::new(),
+            timer_started,
+            started,
+            measurements: Measurements::new(),
+            events: VecDeque::new(),
+            frames: 0,
+            errors: 0,
+            noise_sent: 0,
+            presents: 0,
+            last_present: None,
+            last_ratio: 0.0,
+            last_stats: None,
+            status_window_start: 0.0,
+            actual_stats_at: None,
+            last_loop_seen: 0.0,
+            firmware: None,
+            protocol: None,
+            view: View::Main,
+            settings_index: 0,
+            settings_snapshot: None,
+            seconds,
+            allow_flash: allow_flash && !cfg!(feature = "desktop-only"),
+            flash_requested: false,
+            zone_dirty: false,
+            exit_code: EXIT_OK,
+            last_error: String::new(),
+            next_capture: 0.0,
+            next_stats: 0.0,
+            next_noise: 0.0,
+            next_reconnect: 0.0,
+            next_auto_arm: 0.0,
+            last_frame_at: None,
+            last_capture_ms: 0.0,
+            last_detect_ms: 0.0,
+            last_gap_ms: None,
+            last_sent_at: 0.0,
+            stop_confirmed: None,
+            startup_failed: false,
+            startup_retry_attempts: 0,
+            last_startup_log_at: 0.0,
+            reconnect_attempts: 0,
+            detected_present: None,
+            fps: 0.0,
+            fps_window_start: 0.0,
+            fps_window_frames: 0,
+            fps_history: VecDeque::new(),
+        }
+    }
+}
+
 /// Run the terminal app. The caller owns config loading, single-instance and
 /// profile verification. Exit codes match the Python launcher.
 pub fn run_simple(
@@ -2843,7 +3020,7 @@ pub fn run_simple(
     } else {
         TerminalPanel::open_headless()
     };
-    crate::sounds::set_enabled(cfg.get_bool("sound_enabled").unwrap_or(true));
+    crate::sounds::set_enabled(panel.is_tray() && cfg.get_bool("sound_enabled").unwrap_or(true));
     if panel.is_tray() {
         crate::sounds::play(crate::sounds::Sound::AppOpen);
     }
@@ -2862,100 +3039,10 @@ pub fn run_simple(
             return EXIT_FAIL;
         }
     };
-    let detector = Detector::from_config(cfg);
-    let gate = GatePolicy::from_gate(
-        &cfg.gate_button(),
-        cfg.get_bool("always_enabled").unwrap_or(false),
-    );
     let timer_started = wintimer::begin(1);
-    let started = Instant::now();
-    let session = SessionState::new(dry_run, !dry_run, false, false, Some((true, false)));
-    let capture_hz = capture_rate(cfg.get_i64("capture_fps").unwrap_or(60));
-    let poll_ms = cfg.get_i64("poll_ms").unwrap_or(2);
-    let pacer = FramePacer::new(capture_hz);
-    let mut capture_monitor = CaptureMonitor::new(capture_hz, poll_ms);
-    capture_monitor.frame_pacer = Some(pacer.clone());
-    capture_monitor.start_watch(0.0);
-    let watchdog = StallWatchdog::new(Duration::from_secs_f64(WATCHDOG_STALL_S));
-    let (zone_w, zone_h) = cfg.zone_px(true);
-    let frame_pixels = Vec::with_capacity(zone_w as usize * zone_h as usize * 4);
     console_input::reset_shutdown_requested();
     let _ = console_input::install_shutdown_handler();
-    let config_watch = ConfigWatch::new(cfg.path.clone());
-
-    let mut runner = Runner {
-        cfg,
-        config_watch,
-        desktop: None,
-        panel,
-        capture,
-        aim: None,
-        motion_session: MotionSession::default(),
-        next_config_check: 0.0,
-        config_retries: 0,
-        next_tray_render: 0.0,
-        desktop_page: None,
-        order: crate::silune::SessionOrder::default(),
-        sound_job: None,
-        report_job: None,
-        detector,
-        gate,
-        environment: CaptureEnvironment::new(),
-        session,
-        link: None,
-        connected: false,
-        watchdog,
-        capture_monitor,
-        pacer,
-        frame_pixels,
-        priority: ProcessPriority::new(),
-        timer_started,
-        started,
-        measurements: Measurements::new(),
-        events: VecDeque::new(),
-        frames: 0,
-        errors: 0,
-        noise_sent: 0,
-        presents: 0,
-        last_present: None,
-        last_ratio: 0.0,
-        last_stats: None,
-        last_stats_reply: 0.0,
-        actual_stats_at: None,
-        last_loop_seen: 0.0,
-        last_stats_timeout_count: 0,
-        firmware: None,
-        protocol: None,
-        view: View::Main,
-        settings_index: 0,
-        settings_snapshot: None,
-        seconds,
-        allow_flash: allow_flash && !cfg!(feature = "desktop-only"),
-        flash_requested: false,
-        zone_dirty: false,
-        exit_code: EXIT_OK,
-        last_error: String::new(),
-        next_capture: 0.0,
-        next_stats: 0.0,
-        next_noise: 0.0,
-        next_reconnect: 0.0,
-        next_auto_arm: 0.0,
-        last_frame_at: None,
-        last_capture_ms: 0.0,
-        last_detect_ms: 0.0,
-        last_gap_ms: None,
-        last_sent_at: 0.0,
-        stop_confirmed: None,
-        startup_failed: false,
-        startup_retry_attempts: 0,
-        last_startup_log_at: 0.0,
-        reconnect_attempts: 0,
-        detected_present: None,
-        fps: 0.0,
-        fps_window_start: 0.0,
-        fps_window_frames: 0,
-        fps_history: VecDeque::new(),
-    };
+    let mut runner = Runner::new(cfg, panel, capture, seconds, allow_flash, timer_started);
 
     if runner.cfg.get_bool("aim_enabled").unwrap_or(false)
         || runner.cfg.get_bool("aim_recoil_enabled").unwrap_or(false)
@@ -3173,6 +3260,148 @@ fn desktop_firmware(runner: &mut Runner<'_>, ui: &crate::silune::Desktop) -> i32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn simulated_session(cfg: &mut Config) -> (Runner<'_>, crate::hidlink::tests::SessionBoard) {
+        let panel = TerminalPanel::open_headless();
+        let capture = ScreenCapture::new(cfg).unwrap();
+        let mut runner = Runner::new(cfg, panel, capture, None, false, false);
+        let (link, board) = crate::hidlink::tests::session_link();
+        runner.link = Some(Arc::new(link));
+        runner.connected = true;
+        runner.started = Instant::now() - Duration::from_secs(1);
+        runner.note_loop_progress(runner.now());
+        runner.collect_stats(runner.now());
+        runner.collect_stats(runner.now());
+        assert!(runner.last_stats.is_some());
+        (runner, board)
+    }
+
+    #[test]
+    fn modal_gap_and_quick_pause_keep_fresh_link() {
+        let mut cfg = Config::new("unused.json", crate::config::defaults());
+        let (mut runner, _) = simulated_session(&mut cfg);
+        runner.started -= Duration::from_secs(8);
+        runner.collect_stats(runner.now());
+        assert!(runner.connected && runner.session.armed);
+        runner.collect_stats(runner.now());
+        exercise_pause(&mut runner, 20);
+    }
+
+    fn exercise_pause(runner: &mut Runner<'_>, ticks: u32) {
+        runner.toggle_pause(runner.now());
+        assert!(runner.session.paused && runner.stop_confirmed == Some(true));
+        // A paused runner still pumps the UI every 25ms, but skips STATS.
+        for _ in 0..ticks {
+            runner.started -= Duration::from_millis(25);
+            runner.note_loop_progress(runner.now());
+        }
+        runner.toggle_pause(runner.now());
+        assert!(runner.session.armed);
+        assert!(runner.actual_stats_at.is_none() && runner.last_stats.is_none());
+        runner.collect_stats(runner.now());
+        runner.priority.restore();
+        assert!(
+            runner.connected && runner.session.armed,
+            "{}",
+            runner.status_line()
+        );
+        runner.collect_stats(runner.now());
+        assert!(runner.connected && runner.session.armed);
+        assert!(runner.actual_stats_at.is_some());
+    }
+
+    #[test]
+    fn long_pause_does_not_report_board_status_timeout_on_first_poll() {
+        let mut cfg = Config::new("unused.json", crate::config::defaults());
+        let (mut runner, _) = simulated_session(&mut cfg);
+        exercise_pause(&mut runner, 200);
+    }
+
+    #[test]
+    fn fresh_link_then_silent_still_times_out_and_stops() {
+        let mut cfg = Config::new("unused.json", crate::config::defaults());
+        let (mut runner, board) = simulated_session(&mut cfg);
+        board.silent(true);
+        for _ in 0..15 {
+            runner.started -= Duration::from_millis(250);
+            runner.note_loop_progress(runner.now());
+            runner.collect_stats(runner.now());
+        }
+        assert!(!runner.session.armed && !runner.connected && !board.armed());
+        assert_eq!(runner.session.disarmed_reason, "board status timeout");
+        assert!(!runner.session.auto_resume_after_reconnect);
+        let stopped = runner.desktop_state();
+        assert_eq!(stopped["stop"], false);
+        assert_eq!(stopped["canResume"], false);
+        assert!(stopped["boardAgeMs"].is_null());
+        assert!(runner.status_line().contains("STOP не подтверждён"));
+        // A new connection can confirm STOP, but an ordinary STATS reply
+        // must never turn a timeout into permission to arm.
+        board.silent(false);
+        runner.next_reconnect = 0.0;
+        runner.try_reconnect();
+        runner.collect_stats(runner.now());
+        runner.collect_stats(runner.now());
+        let verified = runner.desktop_state();
+        assert_eq!(verified["observation"], "timeout");
+        assert_eq!(verified["stop"], true);
+        assert_eq!(verified["canResume"], true);
+        assert!(!runner.session.armed && !board.armed());
+        assert!(runner
+            .desktop_command(crate::silune::Command::ResumeSession(1, 0))
+            .is_err());
+        let epoch = verified["connection"].as_u64().unwrap();
+        let result = runner.desktop_command(crate::silune::Command::ResumeSession(2, epoch));
+        runner.priority.restore();
+        assert_eq!(result.unwrap()["armed"], true);
+        assert!(board.armed());
+    }
+
+    #[test]
+    fn observation_waits_for_explicit_fresh_recovery_and_released_gate() {
+        let mut cfg = Config::new("unused.json", crate::config::defaults());
+        let (mut runner, board) = simulated_session(&mut cfg);
+        assert!(runner.resume_session().is_err());
+        runner.session.disarm(DisarmReason::BoardStatusTimeout);
+        let state = runner.desktop_state();
+        assert_eq!(state["observation"], "timeout");
+        assert_eq!(state["canResume"], true);
+        assert!(runner.session.trigger_on && !runner.session.armed);
+        board.held(true);
+        assert!(runner.resume_session().is_err());
+        assert!(!runner.session.armed && !board.armed());
+        board.held(false);
+        board.offline(true);
+        assert!(runner.resume_session().is_err());
+        assert!(!runner.session.armed && !board.armed());
+        board.offline(false);
+        let resumed = runner.desktop_command(crate::silune::Command::ResumeSession(1, 0));
+        runner.priority.restore();
+        let state = resumed.unwrap();
+        assert!(runner.session.armed && board.armed());
+        assert!(state["observation"].is_null());
+        assert_eq!(state["canResume"], false);
+        assert!(runner.actual_stats_at.is_some());
+        assert!(runner.resume_session().is_err());
+    }
+
+    #[test]
+    fn recovery_never_arms_a_paused_unverified_or_silent_controller() {
+        let mut cfg = Config::new("unused.json", crate::config::defaults());
+        let (mut runner, board) = simulated_session(&mut cfg);
+        runner.session.disarm(DisarmReason::BoardStatusTimeout);
+        runner.toggle_pause(runner.now());
+        assert!(runner.resume_session().is_err());
+        runner.toggle_pause(runner.now());
+        runner.cfg.profile_restricted = true;
+        assert!(runner.resume_session().is_err());
+        runner.cfg.profile_restricted = false;
+        assert!(!runner.session.armed && !board.armed());
+        board.silent(true);
+        assert!(runner.resume_session().is_err());
+        assert!(!runner.session.armed && !runner.connected && !board.armed());
+        assert_eq!(runner.stop_confirmed, Some(false));
+    }
 
     #[test]
     fn capture_health_report_is_nonzero_on_error_and_reopen() {

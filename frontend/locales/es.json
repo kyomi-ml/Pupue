@@ -338,5 +338,17 @@
   "Ключ": "Clave",
   "используется стандартный ключ штатной платы": "Se usa la clave de fábrica de la placa",
   "Предупреждение": "Advertencia",
-  "Ответ платы на момент снимка": "Antigüedad de respuesta al capturar"
+  "Ответ платы на момент снимка": "Antigüedad de respuesta al capturar",
+  "Наблюдение": "Solo observación",
+  "Плата не ответила за 3,5 с. Клики остановлены.": "La placa no respondió en 3,5 s. Se han detenido los clics.",
+  "Проверьте подключение мыши к плате.": "Comprueba la conexión del ratón a la placa.",
+  "Ожидание отпускания кнопки активации.": "Esperando a que sueltes el botón de activación.",
+  "Сеанс остановлен. Клики отключены.": "Sesión detenida. Clics desactivados.",
+  "Отпустите кнопку активации.": "Suelta el botón de activación.",
+  "Проверить и возобновить": "Comprobar y reanudar",
+  "Плата и мышь проверены. Сеанс возобновлён.": "Placa y ratón verificados. Sesión reanudada.",
+  "Состояние сеанса изменилось. Проверьте подключение.": "La sesión cambió. Comprueba la conexión.",
+  "Нет свежего ответа платы. Повторите проверку.": "La placa aún no responde. Vuelve a comprobarlo.",
+  "Отпустите кнопку активации и повторите проверку.": "Suelta el botón de activación y vuelve a comprobarlo.",
+  "Не удалось открыть окно теста.": "No se pudo abrir la ventana de prueba."
 }

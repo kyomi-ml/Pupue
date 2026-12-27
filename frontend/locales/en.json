@@ -338,5 +338,17 @@
   "Ключ": "Key",
   "используется стандартный ключ штатной платы": "Using the default board key",
   "Предупреждение": "Warning",
-  "Ответ платы на момент снимка": "Board reply age at capture"
+  "Ответ платы на момент снимка": "Board reply age at capture",
+  "Наблюдение": "Monitoring only",
+  "Плата не ответила за 3,5 с. Клики остановлены.": "No response from the board for 3.5 s. Clicks have stopped.",
+  "Проверьте подключение мыши к плате.": "Check the mouse connection to the board.",
+  "Ожидание отпускания кнопки активации.": "Waiting for the activation button to be released.",
+  "Сеанс остановлен. Клики отключены.": "Session stopped. Clicks are disabled.",
+  "Отпустите кнопку активации.": "Release the activation button.",
+  "Проверить и возобновить": "Check and resume",
+  "Плата и мышь проверены. Сеанс возобновлён.": "Board and mouse verified. Session resumed.",
+  "Состояние сеанса изменилось. Проверьте подключение.": "The session changed. Check the connection.",
+  "Нет свежего ответа платы. Повторите проверку.": "No fresh response from the board. Check again.",
+  "Отпустите кнопку активации и повторите проверку.": "Release the activation button and check again.",
+  "Не удалось открыть окно теста.": "Could not open the test window."
 }

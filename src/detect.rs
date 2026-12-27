@@ -84,11 +84,17 @@ impl Detector {
         matched
     }
 
-    /// (present, ratio) — present means ANY pixel in the zone matched.
-    pub fn ratio_present(&self, frame: &[u8]) -> (bool, f64) {
+    /// The capture loop and Lab use one pass over the same BGRA buffer.
+    pub(crate) fn count_and_ratio(&self, frame: &[u8]) -> (usize, f64) {
         let matched = self.matching_pixels(frame);
         let total = (frame.len() / 4).max(1);
-        (matched > 0, matched as f64 / total as f64)
+        (matched, matched as f64 / total as f64)
+    }
+
+    /// (present, ratio) — present means ANY pixel in the zone matched.
+    pub fn ratio_present(&self, frame: &[u8]) -> (bool, f64) {
+        let (matched, ratio) = self.count_and_ratio(frame);
+        (matched > 0, ratio)
     }
 
     /// Rising-edge latch used by the legacy PC-side edge trigger.

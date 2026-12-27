@@ -36,6 +36,7 @@ jobs:
       tagged_commit: ${{ steps.review.outputs.tagged_commit }}
       hashes: ${{ steps.pin.outputs.hashes }}
       signed: ${{ steps.pin.outputs.signed }}
+      records: ${{ steps.pin.outputs.records }}
       release_id: ${{ steps.publish.outputs.release_id }}
       previous_id: ${{ steps.publish.outputs.previous_id }}
     steps:
@@ -434,6 +435,7 @@ jobs:
           $files = Get-SiluneReleaseHashes $env:RELEASE_TAG.Substring(1)
           "hashes=$($files | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
           "signed=$env:EXPECTED_SIGNING" >> $env:GITHUB_OUTPUT
+          "records=silune-records-$env:RELEASE_TAG-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4
@@ -449,7 +451,18 @@ jobs:
             dist/Silune-*-windows-x64.zip.sha256
             media/silune-6.mp4
 
-      - name: Upload a draft, check every download and publish without moving latest
+      - name: Preserve the signed manifest, dependency list and MSI digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.pin.outputs.records }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            dist/pupue.release.json
+            dist/pupue.sbom.json
+            dist/Silune-*-windows-x64.msi.sha256
+
+      - name: Upload the MSI, verify the draft and publish without moving latest
         id: publish
         shell: pwsh
         env:
@@ -471,6 +484,7 @@ jobs:
       published_tag: ${{ needs.release.outputs.tag }}
       tagged_commit: ${{ needs.release.outputs.tagged_commit }}
       reviewed_files: ${{ needs.release.outputs.hashes }}
+      records: ${{ needs.release.outputs.records }}
       signed: ${{ needs.release.outputs.signed }}
 
   latest:

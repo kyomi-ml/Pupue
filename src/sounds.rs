@@ -57,6 +57,9 @@ impl Sound {
 
 #[cfg(windows)]
 fn play_bytes(bytes: &'static [u8], flags: u32) -> bool {
+    if cfg!(test) {
+        return false;
+    }
     use windows_sys::Win32::Media::Audio::PlaySoundW;
     use windows_sys::Win32::Media::Audio::{SND_MEMORY, SND_NODEFAULT};
     let flags = flags | SND_MEMORY | SND_NODEFAULT;

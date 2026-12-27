@@ -22,7 +22,7 @@ function Assert-SiluneChannelReview([string]$Root) {
 }
 
 function Assert-SiluneReleaseNotes([string]$Version, [string]$Text) {
-    $assets = @(Get-SiluneReleaseNames $Version)
+    $assets = @(Get-SilunePublicNames $Version)
     $heading = '^#{1,2}\s+Silune\s+v?' + [regex]::Escape($Version) + '(?=\s|$)'
     if ($Text.TrimStart() -cnotmatch $heading -or
         $Text -match '(?i)\b(?:candidate|beta|pre-?release|rc[ .-]*\d*|qa|кандидат\w*|бета|предрелиз\w*)\b') {
@@ -107,6 +107,13 @@ function Get-SiluneReleaseNames([string]$Version) {
     $package = "Silune-$Version-windows-x64"
     @('Silune.exe', 'Silune.exe.sha256', 'pupue.release.json', 'pupue.sbom.json',
       "$package.msi", "$package.msi.sha256", "$package.zip", "$package.zip.sha256", 'silune-6.mp4')
+}
+
+# Build and attest the complete set; publish only the supported installer.
+function Get-SilunePublicNames([string]$Version) {
+    $names = @(Get-SiluneReleaseNames $Version)
+    if ([version]$Version -lt [version]'7.0.1') { return $names }
+    return ($names | Where-Object { $_ -clike '*.msi' })
 }
 
 function Assert-SiluneReleaseHashes([string]$Version, [hashtable]$Hashes) {

@@ -156,10 +156,11 @@ try {
   await page.waitForFunction(() => window.labHost.switches.length === 2);
   assert.deepEqual(await page.evaluate(() => window.labHost.switches), [[2, 1920, 1080], null]);
   await page.setViewportSize({ width: 480, height: 640 });
-  for (const name of ["Мышь", "Экран", "Отчёты"]) {
+  for (const name of ["Мышь", "Экран", "Отчёты", "Пиксель"]) {
     await tab(name);
     assert.equal(await page.locator(".silune-lab").evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, name);
   }
+  assert.ok(await button("Открыть окно теста").isDisabled());
   assert.deepEqual(errors, []);
   console.log("Lab manual motion, display request, frame pattern, restore and narrow layout OK");
 } finally {

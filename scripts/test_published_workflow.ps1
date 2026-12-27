@@ -75,17 +75,19 @@ Write-Host 'PASS distribution review, independent QA, signing channels, publishe
 # The publishing path runs against isolated files and a simulated GitHub API.
 & {
     Set-StrictMode -Version Latest
-    $version = '7.0.0'
+    $version = '7.0.1'
     $tag = "v$version"
     $base = "https://github.com/kyomi-ml/Silune/releases/download/$tag"
     $notes = "## Silune $version · Windows x64`n"
-    $notes += "[MSI]($base/Silune-$version-windows-x64.msi) [ZIP]($base/Silune-$version-windows-x64.zip) [EXE]($base/Silune.exe)"
+    $notes += "[MSI]($base/Silune-$version-windows-x64.msi) <!-- msi-sha256 -->"
     Assert-SiluneReleaseNotes $version $notes
+    Assert-Rejected { Assert-SiluneReleaseNotes $version "$notes [ZIP]($base/Silune-$version-windows-x64.zip)" }
+    Assert-Rejected { Assert-SiluneReleaseNotes $version "$notes [EXE]($base/Silune.exe)" }
     foreach ($flag in 'RC2','Кандидат','candidate','QA','beta',"$base/Silune-6.0.0-windows-x64.msi",
         'https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0','https://github.com/kyomi-ml/Silune/releases/latest') {
         Assert-Rejected { Assert-SiluneReleaseNotes $version "$notes $flag" }
     }
-    Assert-Rejected { Assert-SiluneReleaseNotes $version ($notes.Replace('Silune.exe', 'other.exe')) }
+    Assert-Rejected { Assert-SiluneReleaseNotes $version ($notes.Replace('.msi', '.exe')) }
     Assert-Rejected { Assert-SiluneReleaseNotes $version ($notes.Replace('## Silune 7', '## Silune 6')) }
     $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
     $work = Join-Path $temp ('silune-publish-test-' + [guid]::NewGuid().ToString('N'))
@@ -160,6 +162,19 @@ Write-Host 'PASS distribution review, independent QA, signing channels, publishe
         $state.corrupt = $false
         Publish-SiluneDraft $tag $fixture ('a' * 40) 6>$null
         if ($state.release.draft -or $state.latest -ne 11 -or $state.checked -ne 9) { throw 'Public checks were bypassed.' }
+        $msi = "Silune-$version-windows-x64.msi"
+        if ($state.uploaded.Count -ne 1 -or $state.release.assets[0].name -cne $msi -or
+            !$state.release.body.Contains($fixture[$msi].ToLowerInvariant())) {
+            throw 'The public release needs one MSI and its exact digest in the notes.'
+        }
+        $extra = $state.release.Clone()
+        $extra.assets += @{ name='Silune.exe'; id=2; state='uploaded'; digest="sha256:$($fixture['Silune.exe'])" }
+        Assert-Rejected { Assert-SiluneServerAssets $extra $tag $fixture $false }
+        $extra.assets = @($extra.assets[1])
+        Assert-Rejected { Assert-SiluneServerAssets $extra $tag $fixture $false }
+        $extra = $state.release.Clone()
+        $extra.body = $notes
+        Assert-Rejected { Assert-SiluneServerAssets $extra $tag $fixture $false }
         $id = $state.release.id
         $commit = 'a' * 40
         Assert-Rejected { Complete-SilunePublication $id 11 $tag $fixture $true ('b' * 40) }

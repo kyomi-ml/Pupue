@@ -4,9 +4,9 @@ This guide covers local QA and publication of a signed Silune manifest. Substitu
 
 Cargo builds `target/release/pupue.exe`. Packaging copies that binary to `dist/Silune.exe` before hashing. The metadata files `pupue.release.json` and `pupue.sbom.json` keep their established names. The [5.0.0 instructions](https://github.com/kyomi-ml/Silune/blob/v5.0.0/RELEASING.md) apply to the older package layout.
 
-## Public download for v7.0.0
+## Public downloads since v7.0.1
 
-The [published release](https://github.com/kyomi-ml/Silune/releases/tag/v7.0.0) retains only the original Windows x64 MSI. The [release workflow](https://github.com/kyomi-ml/Silune/actions/runs/52111566175) verified the full build before the download list was reduced. The tagged guides and the guides inside the original installer predate this change. Use the [current MSI verification steps](docs/SILUNE-7.md#verify) and [preserved metadata](docs/releases/v7.0.0/) for this release. The full-bundle verification below requires all nine build artifacts and cannot be rerun against the reduced public list.
+A stable release lists one Windows x64 MSI. The workflow retains the signed final manifest, SBOM and MSI checksum as `silune-records-vX.Y.Z-<attempt>` for 14 days. After the public download passes, copy those exact three files to `docs/releases/vX.Y.Z/` on master. See [the verification steps](docs/SILUNE-7.md#verify). The [7.0.0 records](docs/releases/v7.0.0/) were preserved after the original nine-file publication.
 
 ## One-time setup
 
@@ -74,11 +74,11 @@ Set the repository Actions variable `SILUNE_REQUIRE_AUTHENTICODE=true` to requir
 
 ## Release steps
 
-1. Prepare `CHANGELOG.md`, `RELEASE_NOTES.md`, both READMEs, `assets/app.rc`, `Cargo.toml` and `Cargo.lock`. The release heading starts with `## Silune X.Y.Z`. Include three direct GitHub download URLs under `/kyomi-ml/Silune/releases/download/vX.Y.Z/` for the MSI, ZIP and EXE. The [preflight](scripts/release_checks.ps1) rejects candidate labels, previous-release URLs and floating latest links in the notes. Specify the actual Windows signing status and scope of hardware tests.
-2. Run the checks below and the clean QA job. The hosted MSI test deliberately installs earlier releases. The 6.0.0 route tries a conflicting ZIP registration, upgrades the MSI and opens the actual editor twice on the same synthetic profile. It verifies all checksums in `upgrade-backups/before-v<major>.<minor>`, confirms the first snapshot survives a preference change and runs `--restore-desktop` into an unused directory. It compares all portable settings, two named presets, notes and the draft before uninstall and rollback.
+1. Prepare `CHANGELOG.md`, `RELEASE_NOTES.md`, both READMEs, `Cargo.toml` and `Cargo.lock`. The Windows resource compiler now receives the Cargo version. Start the notes with `## Silune X.Y.Z`, link only the versioned MSI and put `<!-- msi-sha256 -->` on its own line. The publication job replaces this marker with the reviewed digest. The [preflight](scripts/release_checks.ps1) rejects candidate labels, previous-release URLs and floating latest links. Specify the Windows signing status and scope of hardware tests.
+2. Run the checks below and the clean QA job. Hosted Windows tests install 4.0.0, 5.0.0, 6.0.0 and 7.0.0 in turn. They verify upgrade, restart, removal and rollback using synthetic profiles. The 6.0.0 path checks conflicting ZIP registration. The 7.0.0 path opens that editor first and preserves its `before-v7.0` checkpoint. Both modern paths test the upgraded editor, a preference change, two named presets, notes, a draft and `--restore-desktop` into an unused directory.
 3. After approval, tag the exact commit with `git tag vX.Y.Z` and push that tag with `git push origin vX.Y.Z`. The [release workflow](.github/workflows/release.yml) checks the source, review, version, notes and secrets. It rebuilds the editor, tests both feature configurations, checks the selected EXE and packages it. The EXE and MSI are Authenticode-signed when configured. Both Ed25519 manifests and GitHub build attestations are mandatory. The workflow rechecks the EXE, tests the MSI upgrade and exercises ZIP installation.
-4. The workflow creates a private GitHub draft, uploads exactly nine files and downloads all of them through the [release assets API](https://docs.github.com/en/rest/releases/assets#get-a-release-asset). It compares the asset set, GitHub digests, downloaded hashes, provenance and release notes before publishing. The files are `Silune.exe`, `Silune-X.Y.Z-windows-x64.msi`, `Silune-X.Y.Z-windows-x64.zip`, their three matching `.sha256` files, `pupue.release.json`, `pupue.sbom.json` and `silune-6.mp4`.
-5. The release becomes public with [`make_latest` disabled](https://docs.github.com/en/rest/releases/releases#update-a-release). A separate read-only runner verifies all public downloads and exercises the editor. Only after success does the final job promote this release and verify the resulting latest pointer. Check the versioned download links, site record and release page before announcing it.
+4. The workflow checks nine files and attests each one. The private draft contains only `Silune-X.Y.Z-windows-x64.msi`. The publisher checks the uploaded bytes against the reviewed SHA-256, verifies provenance, rejects any extra attachment and compares the release notes before making it public.
+5. The release becomes public with latest promotion disabled. A separate read-only runner downloads and installs the verified MSI, validates the installed EXE and manifests and exercises the editor. Only a successful run can promote the release. Preserve the three records, synchronize the site and both READMEs following [the site guide](site/README.md), then confirm the live versioned download and latest release page.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -102,19 +102,19 @@ powershell -NoProfile -File scripts/test_package_payload.ps1
 
 ## Published download check
 
-The release job records the tag, source commit, signing decision and SHA-256 of all nine checked files before upload. After publication it [calls the verification workflow](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows) directly on a separate read-only runner. This avoids relying on a new [event generated by the workflow token](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). The runner checks out the original tagged UI test and compares every download to its pre-upload digest. Each GitHub attestation must match the repository, release workflow, invoking source revision and source ref. The verifier then compares both EXEs, checks the Windows file version and signing policy, validates the final signed manifest and exercises the downloaded editor. No publication credentials are passed to the executable.
+The release job records the tag, source commit, signing decision and SHA-256 of all nine checked files before upload. A separate [verification job](.github/workflows/verify-published.yml) gets only read permissions. It verifies the public MSI digest, build provenance and signing policy before starting Windows Installer on a disposable machine. The installed EXE, its checksum and the SBOM must match the signed records. The verifier checks the installed payload and final manifest, version resources and WebView2 interface. The full portable archive remains covered by the original build checks. No extra executables are published.
 
-For a separate audit of a normal tag release, supply the independently reviewed EXE and ZIP digests. Each value must contain 64 hexadecimal digits without a filename or prefix.
+For a separate audit of an ordinary tagged MSI release, first preserve the three attested files on master. Use independently reviewed 64-character hexadecimal digests for the installed EXE and MSI.
 
 ```powershell
-$tag = Read-Host 'Published tag, e.g. v7.0.0'
+$tag = Read-Host 'Published tag, e.g. v7.0.1'
 $exeHash = Read-Host 'Reviewed SHA-256 for Silune.exe'
-$zipHash = Read-Host 'Reviewed SHA-256 for the corresponding Windows x64 ZIP'
-gh workflow run verify-published.yml --ref $tag -f "exe_sha256=$exeHash" -f "zip_sha256=$zipHash"
+$msiHash = Read-Host 'Reviewed SHA-256 for the corresponding Windows x64 MSI'
+gh workflow run verify-published.yml --ref $tag -f "exe_sha256=$exeHash" -f "msi_sha256=$msiHash"
 gh run list --workflow verify-published.yml --branch $tag --limit 3
 ```
 
-A [manual check](https://github.com/kyomi-ml/Silune/actions/workflows/verify-published.yml) takes its workflow from the selected tag. The original v6.0.0 check still covers EXE and ZIP. Tags carrying the current workflow also verify the attestations of all nine downloads. An emergency release dispatched from master has a different attestation. Use **Re-run failed jobs** on the original release run for its post-upload check to preserve the trusted source revision and digests. The release preflight rejects existing releases and drafts.
+The [manual check](https://github.com/kyomi-ml/Silune/actions/workflows/verify-published.yml) uses the workflow at the selected tag. Historical v6.0.0 checks use EXE and ZIP digests. The original v7.0.0 workflow expected the full bundle before its download list was reduced. For an emergency release dispatched from master, re-run the failed jobs on the original release run to preserve the trusted source revision and digests.
 `scripts/sign_pe.ps1` records `PUPUE_SIGNED=1` after signing or `PUPUE_SIGNED=0` when the certificate is absent. The release compares this output to the decision made before building. It requires `Valid` for both signatures in signed mode and `NotSigned` for both in unsigned mode. Unexpected signature states stop publication.
 For the [5.0.0 archive](docs/engineering/QA-5.0.0.md), explicitly run `gh workflow run verify-published.yml --ref master -f archive_5=true` without hashes. This selects the pinned 5.0.0 hashes and historical UI test. A branch push runs only the local workflow regression tests. Run `pwsh -NoProfile -File scripts/test_published_workflow.ps1` to exercise the selection rules offline.
 

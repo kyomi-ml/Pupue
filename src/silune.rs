@@ -26,6 +26,9 @@ pub(crate) enum Command {
     SetSound(bool),
     Report,
     Pause(bool, u64, u64),
+    ResumeSession(u64, u64),
+    PixelStart(u64, u64, String),
+    PixelCancel(u64),
     Trigger(bool, u64),
     Reconnect,
     Apply(Box<Config>, u64),
@@ -255,6 +258,19 @@ impl Backend {
             }
             "state" => self.state(),
             "pause" => self.command(Command::Pause(enabled()?, id()?, epoch()?)),
+            "resumeSession" if data["confirmed"] == true => {
+                self.command(Command::ResumeSession(id()?, epoch()?))
+            }
+            "pixelStart" if data["confirmed"] == true => {
+                let lang = data["lang"]
+                    .as_str()
+                    .filter(|v| v.len() == 2 && v.bytes().all(|c| c.is_ascii_lowercase()))
+                    .unwrap_or("en");
+                self.command(Command::PixelStart(id()?, epoch()?, lang.into()))
+            }
+            "pixelCancel" => self.command(Command::PixelCancel(
+                data["run"].as_u64().ok_or("Нет номера проверки.")?,
+            )),
             "trigger" => self.command(Command::Trigger(enabled()?, epoch()?)),
             "reconnect" => self.command(Command::Reconnect),
             "firmwareInfo" => {

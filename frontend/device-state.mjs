@@ -15,6 +15,11 @@ export function describeDevice(s, now = Date.now()) {
   if (s.stop === false) return { text: "STOP не подтверждён", kind: "danger" };
   if (!s.checked) return { text: "Плата не проверялась", kind: "idle" };
   if (!s.connected) return { text: "Нет ответа платы", kind: "offline" };
+  if (!s.paused && (s.armed === false || s.observation))
+    return {
+      text: "Наблюдение",
+      kind: "observing", firmware: s.firmware, protocol: s.protocol,
+    };
   return {
     text: s.paused ? "На паузе" : "Подключено",
     kind: s.paused ? "paused" : "live", firmware: s.firmware, protocol: s.protocol,

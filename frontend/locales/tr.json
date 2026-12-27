@@ -338,5 +338,17 @@
   "Ключ": "Anahtar",
   "используется стандартный ключ штатной платы": "Kartın varsayılan anahtarı kullanılıyor",
   "Предупреждение": "Uyarı",
-  "Ответ платы на момент снимка": "Kayıt sırasında yanıt yaşı"
+  "Ответ платы на момент снимка": "Kayıt sırasında yanıt yaşı",
+  "Наблюдение": "Yalnızca izleme",
+  "Плата не ответила за 3,5 с. Клики остановлены.": "Kart 3,5 saniye içinde yanıt vermedi. Tıklamalar durduruldu.",
+  "Проверьте подключение мыши к плате.": "Farenin karta bağlı olduğunu kontrol edin.",
+  "Ожидание отпускания кнопки активации.": "Etkinleştirme düğmesinin bırakılması bekleniyor.",
+  "Сеанс остановлен. Клики отключены.": "Oturum durdu. Tıklamalar devre dışı.",
+  "Отпустите кнопку активации.": "Etkinleştirme düğmesini bırakın.",
+  "Проверить и возобновить": "Kontrol et ve sürdür",
+  "Плата и мышь проверены. Сеанс возобновлён.": "Kart ve fare doğrulandı. Oturum devam ediyor.",
+  "Состояние сеанса изменилось. Проверьте подключение.": "Oturum değişti. Bağlantıyı kontrol edin.",
+  "Нет свежего ответа платы. Повторите проверку.": "Karttan yeni yanıt yok. Yeniden kontrol edin.",
+  "Отпустите кнопку активации и повторите проверку.": "Etkinleştirme düğmesini bırakıp tekrar kontrol edin.",
+  "Не удалось открыть окно теста.": "Test penceresi açılamadı."
 }

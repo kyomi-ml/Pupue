@@ -51,7 +51,7 @@ Keep English and Russian strings together. If a source PNG changes, check its di
 Verify the published MSI, its SHA-256, GitHub build provenance and publisher status. Check that the signed manifest is available at `docs/releases/vX.Y.Z/pupue.release.json` in the repository. Run these PowerShell commands from the repository root with the published version. Only add `--authenticode` after the version in the sync command when the installer has a verified Windows publisher signature.
 
 ```powershell
-$version = '7.0.0'
+$version = '7.0.1'
 gh api "repos/kyomi-ml/Silune/releases/tags/v$version" | node site/sync-release.mjs $version
 node scripts/sync_downloads.mjs --write
 node scripts/sync_downloads.mjs --check

@@ -11,7 +11,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
     ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_ERROR,
-    NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    NIIF_INFO, NIIF_NOSOUND, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -83,6 +83,7 @@ const ID_CONTROL_CENTER: u32 = 118;
 const ID_AIM_TOGGLE: u32 = 119;
 const ID_RECOIL_TOGGLE: u32 = 120;
 const ID_AIM_PREVIEW: u32 = 121;
+const ID_RESUME_SESSION: u32 = 122;
 
 // Cached runner state for check marks. Updated by Runner::sync_tray_state
 // before every render; the tray does not keep a second copy of session state.
@@ -91,13 +92,50 @@ const MENU_PAUSED: u32 = 1 << 0;
 const MENU_TRIGGER_ON: u32 = 1 << 1;
 const MENU_AIM_ENABLED: u32 = 1 << 2;
 const MENU_RECOIL_ENABLED: u32 = 1 << 3;
+const MENU_OBSERVING: u32 = 1 << 4;
+const MENU_RESUMABLE: u32 = 1 << 5;
+const MENU_STOP_UNCONFIRMED: u32 = 1 << 6;
 
-pub fn set_menu_state(paused: bool, trigger_on: bool, aim_enabled: bool, recoil_enabled: bool) {
-    let mut bits = 0u32;
-    if paused {
-        bits |= MENU_PAUSED;
-    }
-    if trigger_on {
+pub enum MenuSession {
+    Active,
+    Paused,
+    Observing {
+        resumable: bool,
+        stop_unconfirmed: bool,
+    },
+}
+
+pub fn set_menu_state(
+    session: MenuSession,
+    trigger_on: bool,
+    aim_enabled: bool,
+    recoil_enabled: bool,
+) {
+    MENU_STATE.store(
+        menu_flags(session, trigger_on, aim_enabled, recoil_enabled),
+        Ordering::SeqCst,
+    );
+}
+
+fn menu_flags(
+    session: MenuSession,
+    trigger_on: bool,
+    aim_enabled: bool,
+    recoil_enabled: bool,
+) -> u32 {
+    let mut bits = match session {
+        MenuSession::Active => 0,
+        MenuSession::Paused => MENU_PAUSED,
+        MenuSession::Observing {
+            stop_unconfirmed: true,
+            ..
+        } => MENU_OBSERVING | MENU_STOP_UNCONFIRMED,
+        MenuSession::Observing {
+            resumable: true, ..
+        } => MENU_OBSERVING | MENU_RESUMABLE,
+        MenuSession::Observing { .. } => MENU_OBSERVING,
+    };
+    if trigger_on && bits & MENU_OBSERVING == 0 {
         bits |= MENU_TRIGGER_ON;
     }
     if aim_enabled {
@@ -106,7 +144,33 @@ pub fn set_menu_state(paused: bool, trigger_on: bool, aim_enabled: bool, recoil_
     if recoil_enabled {
         bits |= MENU_RECOIL_ENABLED;
     }
-    MENU_STATE.store(bits, Ordering::SeqCst);
+    bits
+}
+
+#[test]
+fn observation_tray_never_marks_the_trigger_live_or_offers_an_unsafe_resume() {
+    let flags = |stop_unconfirmed, resumable| {
+        menu_flags(
+            MenuSession::Observing {
+                stop_unconfirmed,
+                resumable,
+            },
+            true,
+            false,
+            false,
+        )
+    };
+    assert_eq!(flags(true, true), MENU_OBSERVING | MENU_STOP_UNCONFIRMED);
+    assert_eq!(flags(false, false), MENU_OBSERVING);
+    assert_eq!(flags(false, true), MENU_OBSERVING | MENU_RESUMABLE);
+    assert_eq!(
+        menu_flags(MenuSession::Active, true, false, false),
+        MENU_TRIGGER_ON
+    );
+    assert_eq!(
+        menu_flags(MenuSession::Paused, false, false, false),
+        MENU_PAUSED
+    );
 }
 
 const fn checked_if(bits: u32, mask: u32) -> u32 {
@@ -121,6 +185,7 @@ const fn checked_if(bits: u32, mask: u32) -> u32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
     Pause,
+    ResumeSession,
     Trigger,
     NextGate,
     Reconnect,
@@ -321,7 +386,7 @@ impl Tray {
             &mut data.szInfo,
             &body.chars().take(240).collect::<String>(),
         );
-        data.dwInfoFlags = NIIF_INFO;
+        data.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
         unsafe {
             Shell_NotifyIconW(NIM_MODIFY, &data);
         }
@@ -342,11 +407,12 @@ impl Tray {
             &mut data.szInfo,
             &body.chars().take(240).collect::<String>(),
         );
-        data.dwInfoFlags = match level {
-            "ERROR" => NIIF_ERROR,
-            "WARN" => NIIF_WARNING,
-            _ => NIIF_INFO,
-        };
+        data.dwInfoFlags = NIIF_NOSOUND
+            | match level {
+                "ERROR" => NIIF_ERROR,
+                "WARN" => NIIF_WARNING,
+                _ => NIIF_INFO,
+            };
         unsafe {
             Shell_NotifyIconW(NIM_MODIFY, &data);
         }
@@ -393,6 +459,27 @@ impl Tray {
         }
         let menu_state = MENU_STATE.load(Ordering::SeqCst);
         Self::append(menu, MF_STRING, ID_CONTROL_CENTER, "Silune");
+        let observing = menu_state & MENU_OBSERVING != 0;
+        if observing {
+            Self::append(
+                menu,
+                MF_STRING | windows_sys::Win32::UI::WindowsAndMessaging::MF_GRAYED,
+                0,
+                if menu_state & MENU_STOP_UNCONFIRMED != 0 {
+                    "Наблюдение · STOP не подтверждён"
+                } else {
+                    "Наблюдение · клики остановлены"
+                },
+            );
+            if menu_state & MENU_RESUMABLE != 0 {
+                Self::append(
+                    menu,
+                    MF_STRING,
+                    ID_RESUME_SESSION,
+                    "Проверить и возобновить",
+                );
+            }
+        }
         Self::append(
             menu,
             checked_if(menu_state, MENU_PAUSED),
@@ -406,7 +493,12 @@ impl Tray {
         Self::append(menu, MF_SEPARATOR, 0, "");
         Self::append(
             menu,
-            checked_if(menu_state, MENU_TRIGGER_ON),
+            checked_if(menu_state, MENU_TRIGGER_ON)
+                | if observing {
+                    windows_sys::Win32::UI::WindowsAndMessaging::MF_GRAYED
+                } else {
+                    0
+                },
             ID_TRIGGER,
             "Триггер",
         );
@@ -490,6 +582,7 @@ impl Tray {
         PostMessageW(self.hwnd, WM_NULL, 0, 0);
         match selected {
             ID_PAUSE => Some(TrayCommand::Pause),
+            ID_RESUME_SESSION => Some(TrayCommand::ResumeSession),
             ID_TRIGGER => Some(TrayCommand::Trigger),
             ID_NEXT_GATE => Some(TrayCommand::NextGate),
             ID_RECONNECT => Some(TrayCommand::Reconnect),
@@ -560,11 +653,12 @@ pub fn notify_global(title: &str, body: &str, level: &str) -> bool {
         &mut data.szInfo,
         &body.chars().take(240).collect::<String>(),
     );
-    data.dwInfoFlags = match level {
-        "ERROR" => NIIF_ERROR,
-        "WARN" => NIIF_WARNING,
-        _ => NIIF_INFO,
-    };
+    data.dwInfoFlags = NIIF_NOSOUND
+        | match level {
+            "ERROR" => NIIF_ERROR,
+            "WARN" => NIIF_WARNING,
+            _ => NIIF_INFO,
+        };
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) != 0 }
 }
 

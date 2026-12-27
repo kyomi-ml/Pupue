@@ -14,6 +14,9 @@ on:
       reviewed_files:
         type: string
         required: true
+      records:
+        type: string
+        required: true
       signed:
         type: string
         required: true
@@ -21,6 +24,10 @@ on:
     inputs:
       exe_sha256:
         description: 'Reviewed Silune.exe SHA-256 for the selected tag'
+        type: string
+        required: false
+      msi_sha256:
+        description: 'Reviewed Windows MSI SHA-256 for a single-installer release'
         type: string
         required: false
       zip_sha256:
@@ -54,6 +61,7 @@ jobs:
             scripts/published_target.ps1
             scripts/release_checks.ps1
             scripts/verify_published.ps1
+            scripts/verify_installer.ps1
             scripts/test_silune.ps1
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -68,11 +76,19 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
+      - name: Retrieve signed records from this release run
+        if: inputs.records
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.records }}
+          path: ${{ runner.temp }}/silune-records
+
       - name: Download and verify published files
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           EXE_SHA256: ${{ inputs.exe_sha256 }}
+          MSI_SHA256: ${{ inputs.msi_sha256 }}
           ZIP_SHA256: ${{ inputs.zip_sha256 }}
           ARCHIVE_5: ${{ inputs.archive_5 }}
           PUBLISHED_TAG: ${{ inputs.published_tag }}

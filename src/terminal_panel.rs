@@ -174,10 +174,18 @@ impl TerminalPanel {
         self.interactive
     }
 
+    pub fn session_resumed(&mut self) {
+        if let Some(tray) = self.tray.as_mut() {
+            tray.notify("Silune", "Плата и мышь проверены. Сеанс возобновлён.");
+        }
+    }
+
     pub fn push_log(&mut self, message: impl Into<String>, level: &str) {
         let message = message.into();
         if let Some(tray) = self.tray.as_mut() {
-            if level == "WARN" || level == "ERROR" {
+            if message.starts_with("Наблюдение.") {
+                tray.notify("Silune — наблюдение", &message);
+            } else if level == "WARN" || level == "ERROR" {
                 let title = if level == "ERROR" {
                     "Silune — ошибка"
                 } else {
@@ -334,6 +342,7 @@ impl TerminalPanel {
                 };
                 let key_char = match command {
                     crate::tray::TrayCommand::Pause => Some('p'),
+                    crate::tray::TrayCommand::ResumeSession => Some('v'),
                     crate::tray::TrayCommand::Trigger => Some('t'),
                     crate::tray::TrayCommand::NextGate => Some('g'),
                     crate::tray::TrayCommand::Reconnect => Some('c'),

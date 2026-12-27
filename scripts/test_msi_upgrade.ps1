@@ -18,8 +18,12 @@ $previous = [ordered]@{
     '4.0.0' = 'dde123b7a60e7ee3c43db03ba3fc85a49ff6261000e7a842cb703c1a7339529c'
     '5.0.0' = '2f49bda9e9c2f593384a6f89589bb98b4052a8fbbfea3828b9efecee18e441cd'
     '6.0.0' = 'bde099f0f9c6632b7d38e39c1c791c38a1495dda53d26383a7927f99cc532cb9'
+    '7.0.0' = '4d5b3b264a003e17fa7b4f0f44372596a48322e52c8432bc3cdc1463e22b18a3'
 }
-$published6Exe = '0bc5fc055052833269ceb4d6620f98b14d23d5f880dcdb7eae31c4c0290b8535'
+$previousExe = @{
+    '6.0.0' = '0bc5fc055052833269ceb4d6620f98b14d23d5f880dcdb7eae31c4c0290b8535'
+    '7.0.0' = '0586156eeacf903914056ec9841381fd41f5c637cc90c97f70f1bf026eca000a'
+}
 
 function Get-PupueProductCode([string]$File, [string]$Expected) {
     $database = $installer.OpenDatabase($File, 0)
@@ -53,8 +57,8 @@ function Test-PupueStart([string]$Expected) {
     $v = (Get-Item -LiteralPath $exe).VersionInfo
     $actual = "$($v.ProductMajorPart).$($v.ProductMinorPart).$($v.ProductBuildPart)"
     if ($actual -ne $Expected) { throw "Expected installed $Expected, found $actual" }
-    if ($Expected -eq '6.0.0' -and (Get-FileHash -LiteralPath $exe).Hash -ne $published6Exe) {
-        throw 'Installed 6.0.0 does not match the reviewed public executable.'
+    if ($previousExe.ContainsKey($Expected) -and (Get-FileHash -LiteralPath $exe).Hash -ne $previousExe[$Expected]) {
+        throw "Installed $Expected does not match the reviewed public executable."
     }
     $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -WorkingDirectory $install -WindowStyle Hidden -PassThru
     if (-not $p.WaitForExit(60000)) {
@@ -143,10 +147,12 @@ function Test-SiluneCheckpoint([string]$Path, [string]$Previous) {
     return (Get-FileHash -LiteralPath $manifest).Hash
 }
 
-function Test-SiluneUpgradedEditor {
+function Test-SiluneUpgradedEditor([string]$ExistingCheckpoint) {
     if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) { throw 'An interactive desktop is required.' }
     $checkpoint = Join-Path $data "upgrade-backups/before-v$(([version]$target).ToString(2))"
-    if (Test-Path -LiteralPath $checkpoint) { throw 'The checkpoint must be created by the upgraded editor.' }
+    if ($ExistingCheckpoint) {
+        if ((Test-SiluneCheckpoint $checkpoint $backup) -ne $ExistingCheckpoint) { throw 'The original checkpoint changed on upgrade.' }
+    } elseif (Test-Path -LiteralPath $checkpoint) { throw 'The checkpoint must be created by the upgraded editor.' }
     $preferences = Join-Path $data 'silune-ui.json'
     try {
         & (Join-Path $PSScriptRoot 'test_silune.ps1') -Exe $exe -UpgradeProfile
@@ -234,7 +240,14 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
             Copy-Item -LiteralPath $file -Destination $backup
         }
         Test-PupueProfile $backup 'Rollback copy'
-        if ($sameName) { Test-SilunePreviousOwner $work $exe }
+        if ($Version -eq '6.0.0') { Test-SilunePreviousOwner $work $exe }
+        $first70 = $null
+        if ($Version -eq '7.0.0') {
+            # A patch must preserve the checkpoint created by the original 7.0 editor.
+            & (Join-Path $PSScriptRoot 'test_silune.ps1') -Exe $exe -UpgradeProfile
+            Test-PupueProfile $data 'Original 7.0.0 editor'
+            $first70 = Test-SiluneCheckpoint (Join-Path $data 'upgrade-backups/before-v7.0') $backup
+        }
         Invoke-PupueInstaller /i $current
         $installed = $current
         # INSTALLSTATE_DEFAULT (5) means a product is installed for this user.
@@ -243,7 +256,7 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         }
         if (Test-Path -LiteralPath (Join-Path $install 'pupue.exe')) { throw 'Legacy executable survived upgrade' }
         $exe = Join-Path $install 'Silune.exe'
-        if ($sameName -and (Get-FileHash -LiteralPath $exe).Hash -eq $published6Exe) {
+        if ($sameName -and (Get-FileHash -LiteralPath $exe).Hash -eq $previousExe[$Version]) {
             throw 'The old Silune.exe was not replaced.'
         }
         Test-PupueProfile $data 'Upgrade'
@@ -252,8 +265,11 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         Test-PupueStart $target
         Test-PupueProfile $data 'Restart'
         if ($sameName) {
-            Test-SiluneUpgradedEditor
+            Test-SiluneUpgradedEditor $first70
             Test-PupueProfile $data 'Editor restart and isolated restore'
+            if ($Version -eq '7.0.0' -and (Test-SiluneCheckpoint (Join-Path $data 'upgrade-backups/before-v7.0') $backup) -ne $first70) {
+                throw 'Patch upgrade replaced the 7.0.0 checkpoint.'
+            }
         }
         Invoke-PupueInstaller /x $current
         $installed = $null

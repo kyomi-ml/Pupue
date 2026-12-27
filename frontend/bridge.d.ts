@@ -82,6 +82,30 @@ export interface OfflineState extends StateBase {
   paused: true;
   lastProbe: Probe | null;
 }
+interface PixelConditions {
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+  monitor: number;
+  rgb: string;
+  tolerance: number;
+  captureFps: number;
+}
+type Six = [number, number, number, number, number, number];
+type PixelResult = { conditions: PixelConditions } & (
+  | { outcome: "geometry" | "contrast" }
+  | {
+    outcome: "pass" | "missed" | "unverified" | "falseClicks" | "early"
+      | "expired" | "interrupted" | "cancelled";
+    clicks: Six;
+    falseClicks: number;
+    firstMs: [number | null, number | null];
+    interval: { count: number; meanMs: number; minMs: number; maxMs: number } | null;
+    frames: Six;
+    invalid: Six;
+  }
+);
 export interface LiveState extends StateBase {
   standalone?: false;
   revision?: number;
@@ -90,6 +114,15 @@ export interface LiveState extends StateBase {
   protocol?: number | null;
   stop?: boolean | null;
   armed?: boolean;
+  boardAgeMs?: number | null;
+  observation?: "waiting" | "timeout" | "mouse" | "display" | "stopped" | null;
+  canResume?: boolean;
+  pixel?: {
+    active: number | null;
+    blocked: "offline" | "inactive" | "gate" | "interrupted" | "release" | null;
+    conditions: PixelConditions;
+    last: PixelResult | null;
+  };
   blocked?: boolean;
   capable?: boolean;
   canFlash?: boolean;
@@ -276,6 +309,9 @@ export interface BridgeActions {
   autostart: [Toggle, Toggle];
   sound: [Toggle, Toggle];
   pause: [Toggle, LiveState];
+  resumeSession: [Confirmation, LiveState];
+  pixelStart: [Confirmation & { lang: PreferenceLanguage }, LiveState];
+  pixelCancel: [{ run: number }, LiveState];
   trigger: [Toggle, LiveState];
   reconnect: [void, LiveState];
   firmwareInfo: [void, { verified: boolean; summary: string }];

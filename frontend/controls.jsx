@@ -13,6 +13,8 @@ import {
   Crosshair,
   Zap,
   FlaskConical,
+  CirclePause,
+  RefreshCw,
   ChevronRight,
 } from "lucide-react";
 import { GlassTabs } from "./glass/glass-tabs";
@@ -90,6 +92,33 @@ export function PauseButton({ s, command, busy }) {
     </button>
   );
 }
+export function SessionNotice({ ui }) {
+  const { s, busy, command } = ui;
+  if (!s.observation || s.standalone || s.paused) return null;
+  const message = s.stop === false
+    ? tr("STOP не подтверждён. Проверьте подключение.")
+    : s.observation === "timeout"
+      ? tr("Плата не ответила за 3,5 с. Клики остановлены.")
+      : s.observation === "mouse"
+        ? tr("Проверьте подключение мыши к плате.")
+        : s.observation === "waiting"
+          ? tr("Ожидание отпускания кнопки активации.")
+          : tr("Сеанс остановлен. Клики отключены.");
+  return (
+    <div className="sessionNotice glass" role="status">
+      <CirclePause size={27} aria-hidden />
+      <div>
+        <strong>{tr("Наблюдение")}</strong>
+        <p>{message} {s.canResume && tr("Отпустите кнопку активации.")}</p>
+      </div>
+      {s.canResume && (
+        <Action disabled={busy} onClick={() => command("resumeSession")}>
+          <RefreshCw size={18} aria-hidden />{tr("Проверить и возобновить")}
+        </Action>
+      )}
+    </div>
+  );
+}
 const actions = () => [
   [tr("Цветовой триггер"), Zap],
   [tr("Наведение"), Eye],
@@ -143,7 +172,7 @@ export function Overview({ ui }) {
         {actions().map(([label, Icon], i) => (
           <Row key={label} title={label} icon={Icon} onOpen={() => go(i + 1)}>
             {i !== 0 && s.blocked && <small>{tr("Выключено F2")}</small>}
-            {i === 0 && offline ? <ChevronRight aria-hidden /> : <Switch
+            {i === 0 && (offline || state.kind === "observing") ? <ChevronRight aria-hidden /> : <Switch
               name={label}
               disabled={busy || (i === 0 && (s.standalone || !s.connected))}
               value={[s.trigger, base.aim_enabled, base.aim_recoil_enabled][i]}
@@ -182,6 +211,7 @@ export function Overview({ ui }) {
 export function DeviceStatus({ state }) {
   const mark = {
     paused: "Ⅱ",
+    observing: "Ⅱ",
     idle: "–",
     stale: "…",
     offline: "×",

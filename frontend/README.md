@@ -28,6 +28,8 @@ With the same exported fixture and an existing Playwright installation, run `nod
 
 Run `node frontend/motion-test.mjs (Join-Path $env:TEMP 'Silune-preview.html')` with that preview to measure rapid navigation, tab reversals, a drag and one second after the highlight settles. The script reports frame callback intervals and the delay from pointer down to the next animation callback at 888 × 575 (DPR 1) and 1100 × 740 (DPR 1.5). These measurements describe the local Chromium run. For WebView2 timings use **Diagnostics → Interface performance → Measure** in the application, switch sections for three seconds and return to Diagnostics. Neither test measures the physical display’s response time.
 
+Run `node frontend/session-browser-test.mjs $env:SILUNE_TEST_SCHEMA` to check the observation banner, rejected and successful recovery, and Lab pixel results in all ten languages. The browser test uses a mock host. The Rust tests in `cargo test --locked --lib runner::` use a simulated board, a hidden HWND and offscreen GDI buffers. No test in that group requires mouse input, changes the installed profile or plays a beep. See [the Lab guide](../docs/LAB.md) for a separate, interactive run with an active session.
+
 ## Components and input
 
 - `src/silune.rs` validates commands and exposes only editable profile fields. The runner owns live controller operations.

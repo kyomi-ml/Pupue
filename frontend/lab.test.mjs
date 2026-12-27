@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import pixelCopy from "./locales/pixel.json" with { type: "json" };
 import {
   MAX_HISTORY,
   MouseRun,
@@ -14,6 +15,16 @@ import {
   validReport,
 } from "./lab-core.mjs";
 import { imagePdf, setupText } from "./lab-export.mjs";
+
+test("native prompts and pixel reports share complete language catalogs", () => {
+  assert.deepEqual(Object.keys(pixelCopy).sort(), ["de", "en", "es", "fr", "ja", "ko", "pt", "ru", "tr", "zh"]);
+  const keys = Object.keys(pixelCopy.ru).sort();
+  for (const [language, catalog] of Object.entries(pixelCopy)) {
+    assert.deepEqual(Object.keys(catalog).sort(), keys, language);
+    for (const value of Object.values(catalog)) assert.ok(value.trim(), language);
+    for (const key of ["ready", "hold", "release"]) assert.match(catalog[key], /XButton 2/, language);
+  }
+});
 import { labLocales, labMessages } from "./lab-i18n.mjs";
 
 test("each Lab catalog provides all labels and ordered chart dimensions", () => {

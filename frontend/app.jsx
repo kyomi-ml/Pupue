@@ -24,7 +24,7 @@ import {
 import { describeDevice } from "./device-state.mjs";
 import { reconcileDraft, draftRecord, recover, rebaseHistory } from "./draft.mjs";
 import { GlassLens } from "./glass/glass-lens";
-import { Overview, Editor, PauseButton, Action, DraftActions } from "./controls";
+import { Overview, Editor, PauseButton, Action, DraftActions, SessionNotice } from "./controls";
 import { useMeasurement } from "./performance";
 import { Lab } from "./lab";
 import { Welcome, Compact } from "./studio";
@@ -164,11 +164,13 @@ function App({ data }) {
     }));
   const [lastRead, setLastRead] = useState(() => data.state.standalone
     ? (data.state.lastProbe?.ok ? data.state.lastProbe.atMs : null)
-    : data.state.checked && data.state.connected && !window.preview ? Date.now() : null);
+    : data.state.connected && Number.isFinite(data.state.boardAgeMs)
+      ? Date.now() - data.state.boardAgeMs : null);
   const { sound } = s;
   function setState(next) {
     if (next?.standalone && next.lastProbe?.ok) setLastRead(next.lastProbe.atMs);
-    if (!window.preview && next?.connected && next.checked) setLastRead(Date.now());
+    if (!window.preview && next?.connected && next.checked && Number.isFinite(next.boardAgeMs))
+      setLastRead(Date.now() - next.boardAgeMs);
     replaceState((old) => {
       const state = typeof next === "function" ? next(old) : next;
       return {
@@ -471,12 +473,17 @@ function App({ data }) {
         });
     }
     return perform(async () => {
-      const state = await call(action, { enabled });
+      const args = action === "resumeSession" || action === "pixelStart"
+        ? { confirmed: true, lang }
+        : action === "pixelCancel" ? { run: enabled } : { enabled };
+      const state = await call(action, args);
       setState(state);
       if (state.stop === false)
         notify(tr("STOP не подтверждён. Проверьте подключение."));
       else if (action === "pause" && state.paused !== enabled)
         notify(tr("Не удалось изменить состояние паузы."));
+      else if (action === "resumeSession" && state.armed)
+        notify(tr("Плата и мышь проверены. Сеанс возобновлён."));
       else if (action === "reconnect")
         notify(
           state.connected
@@ -1105,6 +1112,7 @@ function App({ data }) {
                 <PauseButton {...ui} />
               )}
             </header>
+            <SessionNotice ui={ui} />
             <article
               aria-labelledby="section-title"
               ref={scroller}

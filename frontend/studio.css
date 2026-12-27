@@ -730,6 +730,42 @@ nav button[data-section="8"] svg {
   min-width: 0;
   width: 100%;
 }
+.sessionNotice {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  margin: 0 34px 20px 39px;
+  padding: 17px 20px;
+  border-radius: 22px;
+  box-shadow: var(--hairline), var(--edge);
+  background: linear-gradient(132deg, #303237, #1a1b1f);
+  font-size: 19px;
+  line-height: 1.35;
+}
+.sessionNotice > div {
+  flex: 1 1 270px;
+  min-width: 0;
+}
+.sessionNotice p {
+  font-size: 18px;
+  color: #d7d8dc;
+  margin: 3px 0 0;
+}
+.sessionNotice button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  max-width: 100%;
+  font-size: 18px;
+}
+.widget .signal.observing {
+  background: transparent;
+  border: 2px solid currentColor;
+}
 .deviceStatus {
   display: inline-flex;
   align-items: center;

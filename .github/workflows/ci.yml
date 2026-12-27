@@ -187,6 +187,7 @@ jobs:
           if (!(Test-Path -LiteralPath $env:SILUNE_CHROME -PathType Leaf)) { throw 'Google Chrome is required.' }
           node frontend/browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
           node frontend/lab-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
+          node frontend/session-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
           node frontend/vault-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
           node frontend/motion-test.mjs (Join-Path $env:RUNNER_TEMP 'preview.html')
           node site/browser-test.mjs

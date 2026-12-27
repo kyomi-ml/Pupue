@@ -192,11 +192,19 @@ pub fn foreground_process() -> String {
 /// Non-blocking beep: `Beep()` sleeps for the duration, so it runs on a named
 /// daemon thread and never stalls the trigger loop.
 pub fn beep(freq: u32, duration_ms: u32) {
+    if cfg!(test) {
+        return;
+    }
+    queue_beep(move || {
+        // SAFETY: Beep takes only integer values and borrows no memory.
+        unsafe { Beep(freq, duration_ms) };
+    });
+}
+
+fn queue_beep(play: impl FnOnce() + Send + 'static) {
     let _ = std::thread::Builder::new()
         .name("pupue-beep".into())
-        .spawn(move || unsafe {
-            let _ = Beep(freq, duration_ms);
-        });
+        .spawn(play);
 }
 
 #[cfg(test)]
@@ -300,12 +308,18 @@ mod tests {
 
     #[test]
     fn beep_does_not_block_and_foreground_is_a_string() {
+        // Exercise the real queue without playing a tone on the user's PC.
+        let (tx, rx) = std::sync::mpsc::channel();
         let start = std::time::Instant::now();
-        beep(880, 120);
+        queue_beep(move || {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            let _ = tx.send(());
+        });
         assert!(
             start.elapsed().as_millis() < 60,
             "beep must return immediately"
         );
+        rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
         let _ = foreground_process(); // must never panic; contents depend on focus
     }
 }

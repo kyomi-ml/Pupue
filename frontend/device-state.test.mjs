@@ -2,6 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { describeDevice as status } from "./device-state.mjs";
 const offline = { standalone: true, checked: false };
+test("the trigger preference never overrides an unarmed controller", () => {
+  const idle = { checked: true, connected: true, armed: false, trigger: true };
+  assert.equal(status(idle).kind, "observing");
+  assert.equal(status({ ...idle, observation: "timeout" }).kind, "observing");
+  assert.equal(status({ ...idle, paused: true }).kind, "paused");
+  assert.equal(status({ ...idle, connected: false }).kind, "offline");
+  assert.equal(status({ ...idle, stop: false }).kind, "danger");
+  assert.equal(status({ ...idle, armed: true }).kind, "live");
+});
 const probed = { ...offline, checked: true, lastProbe: { ok: true, atMs: 100, firmware: 8, protocol: 5 } };
 test("one-shot status is useful but cannot imply a live connection", () => {
   assert.equal(status(offline).kind, "idle");

@@ -29,12 +29,16 @@ function Invoke-SiluneReleaseApi {
 function Assert-SiluneServerAssets {
     param($Release, [string]$Tag, [hashtable]$Hashes, [bool]$Draft)
     Assert-SiluneReleaseHashes $Tag.Substring(1) $Hashes
+    $public = @(Get-SilunePublicNames $Tag.Substring(1))
     if ($Release.tag_name -cne $Tag -or $Release.name -cne "Silune $Tag" -or $Release.draft -ne $Draft -or
-        $Release.prerelease -or $Release.assets.Count -ne $Hashes.Count) { throw 'Unexpected GitHub release or asset count.' }
+        $Release.prerelease -or $Release.assets.Count -ne $public.Count) { throw 'Unexpected GitHub release or asset count.' }
     Assert-SiluneReleaseNotes $Tag.Substring(1) $Release.body
+    if ($public.Count -eq 1 -and !$Release.body.Contains($Hashes[$public[0]].ToLowerInvariant())) {
+        throw 'The verified MSI digest is missing from the release notes.'
+    }
     $ids = @{}
     foreach ($asset in $Release.assets) {
-        if ($asset.name -cnotin $Hashes.Keys -or $asset.state -cne 'uploaded' -or
+        if ($asset.name -cnotin $public -or $asset.state -cne 'uploaded' -or
             $asset.id -notmatch '^[1-9][0-9]*$' -or $asset.digest -ne "sha256:$($Hashes[$asset.name])") {
             throw 'The GitHub release differs from the verified set of files.'
         }
@@ -64,7 +68,13 @@ function Restore-SiluneLatest([long]$ReleaseId, [long]$PreviousId) {
 function Publish-SiluneDraft([string]$Tag, [hashtable]$Hashes, [string]$Commit) {
     $version = $Tag.Substring(1)
     Assert-SiluneReleaseHashes $version $Hashes
+    $public = @(Get-SilunePublicNames $version)
     $text = Get-Content -LiteralPath 'RELEASE_NOTES.md' -Raw -Encoding utf8
+    if ($public.Count -eq 1) {
+        $digest = $Hashes[$public[0]].ToLowerInvariant()
+        $text = $text.Replace('<!-- msi-sha256 -->', ('`' + $digest + '`'))
+        if (!$text.Contains($digest)) { throw 'The Windows download must show the verified MSI digest.' }
+    }
     Assert-SiluneReleaseNotes $version $text
     $previous = Invoke-SiluneReleaseApi latest
     if ($previous.id -lt 1 -or $previous.tag_name -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or
@@ -82,6 +92,13 @@ function Publish-SiluneDraft([string]$Tag, [hashtable]$Hashes, [string]$Commit) 
     foreach ($name in $Hashes.Keys) {
         $folder = if ($name -eq 'silune-6.mp4') { 'media' } else { 'dist' }
         $file = Join-Path $folder $name
+        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Hashes[$name]) {
+            throw 'A checked file changed before publication.'
+        }
+        if ($name -cnotin $public) {
+            Assert-SiluneAttestation $file
+            continue
+        }
         $uri = "https://uploads.github.com/repos/$env:GITHUB_REPOSITORY/releases/$id/assets?name=$name"
         $type = switch ([IO.Path]::GetExtension($name)) {
             '.mp4' { 'video/mp4' }
@@ -96,7 +113,7 @@ function Publish-SiluneDraft([string]$Tag, [hashtable]$Hashes, [string]$Commit) 
     $assets = Assert-SiluneServerAssets $remote $Tag $Hashes $true
     $copy = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "silune-draft-$id")).FullName
     $headers.Accept = 'application/octet-stream'
-    foreach ($name in $Hashes.Keys) {
+    foreach ($name in $public) {
         $path = Join-Path $copy $name
         $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/assets/$($assets[$name])"
         Save-SiluneDownload $url $path $Hashes[$name] $headers

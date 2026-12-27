@@ -2035,7 +2035,7 @@ impl HidLink for RawHidLink {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -2112,6 +2112,10 @@ mod tests {
     }
 
     struct FakeBoard {
+        session_armed: Option<bool>,
+        session_silent: bool,
+        session_held: bool,
+        session_mouse_offline: bool,
         key: u32,
         nonce: [u8; 4],
         proto: u8,
@@ -2135,6 +2139,10 @@ mod tests {
     impl FakeBoard {
         fn new() -> Self {
             Self {
+                session_armed: None,
+                session_silent: false,
+                session_held: false,
+                session_mouse_offline: false,
                 key: KEY,
                 nonce: [0; 4],
                 proto: codec::PROTO_VERSION,
@@ -2191,6 +2199,27 @@ mod tests {
             return;
         }
         let verified = codec::verify(payload, board.key, None, &board.nonce);
+        if verified.ok && board.session_armed.is_some() {
+            match verified.cmd {
+                Some(codec::CMD_TRIGGER_STOP) => board.session_armed = Some(false),
+                Some(codec::CMD_SET_GATE) => {
+                    let flags = codec::payload(payload, board.key)[1];
+                    board.session_armed = Some(flags & 1 != 0);
+                }
+                Some(codec::CMD_STATS) if !board.session_silent => {
+                    let mut frame = extended_stats_frame(0);
+                    frame[24] = 4;
+                    frame[23] = u8::from(board.session_armed == Some(true))
+                        | (u8::from(board.session_held) << 2);
+                    frame[44] = if board.session_held { 16 } else { 0 };
+                    if board.session_mouse_offline {
+                        frame[39] = 0;
+                    }
+                    board.replies.push_back(frame);
+                }
+                _ => {}
+            }
+        }
         if !(verified.ok && verified.cmd == Some(codec::CMD_DIAG)) {
             return;
         }
@@ -2333,6 +2362,31 @@ mod tests {
         cfg.set("auth_key", json!(key));
         cfg.set("hid_serial", json!(serial));
         cfg
+    }
+
+    pub(crate) struct SessionBoard(FakeBackend);
+    impl SessionBoard {
+        pub(crate) fn silent(&self, silent: bool) {
+            self.0.state.lock().unwrap().session_silent = silent;
+        }
+        pub(crate) fn held(&self, held: bool) {
+            self.0.state.lock().unwrap().session_held = held;
+        }
+        pub(crate) fn offline(&self, offline: bool) {
+            self.0.state.lock().unwrap().session_mouse_offline = offline;
+        }
+        pub(crate) fn armed(&self) -> bool {
+            self.0.state.lock().unwrap().session_armed.unwrap()
+        }
+    }
+
+    pub(crate) fn session_link() -> (RawHidLink, SessionBoard) {
+        let backend = FakeBackend::new();
+        backend.state.lock().unwrap().session_armed = Some(true);
+        let link = built(backend.clone());
+        assert!(link.connect());
+        assert!(link.handshake().ok);
+        (link, SessionBoard(backend))
     }
 
     fn built(backend: FakeBackend) -> RawHidLink {

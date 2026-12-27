@@ -1,8 +1,8 @@
 1 ICON "assets/app.ico"
 
 1 VERSIONINFO
-FILEVERSION 7,0,0,0
-PRODUCTVERSION 7,0,0,0
+FILEVERSION SILUNE_VERSION_TUPLE
+PRODUCTVERSION SILUNE_VERSION_TUPLE
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -15,11 +15,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Kyomi-ml"
             VALUE "FileDescription", "Silune - Device Studio"
-            VALUE "FileVersion", "7.0.0.0"
+            VALUE "FileVersion", "SILUNE_VERSION_STRING"
             VALUE "InternalName", "Silune"
             VALUE "OriginalFilename", "Silune.exe"
             VALUE "ProductName", "Silune"
-            VALUE "ProductVersion", "7.0.0.0"
+            VALUE "ProductVersion", "SILUNE_VERSION_STRING"
         END
     END
     BLOCK "VarFileInfo"

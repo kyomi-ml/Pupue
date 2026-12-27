@@ -1,6 +1,6 @@
-# Команды Silune 7.0.0
+# Команды Silune 7.0.1
 
-Откройте PowerShell в папке установки. По умолчанию это `%LOCALAPPDATA%\Programs\Silune`. Для запуска из текущей папки ставьте `.\` перед именем файла, например `.\Silune.exe --version`. Версия 7.0.0 выводит `Silune 7.0.0`. После сборки через Cargo файл называется `pupue.exe`.
+Откройте PowerShell в папке установки. По умолчанию это `%LOCALAPPDATA%\Programs\Silune`. Для запуска из текущей папки ставьте `.\` перед именем файла, например `.\Silune.exe --version`. Версия 7.0.1 выводит `Silune 7.0.1`. После сборки через Cargo файл называется `pupue.exe`.
 
 [Руководство](GUIDE.ru.md) · [Отдельный тестовый профиль](SILUNE-6.md#ru) · [Справка версии 5.0.0](https://github.com/kyomi-ml/Silune/blob/v5.0.0/docs/CLI.ru.md)
 

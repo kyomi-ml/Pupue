@@ -338,5 +338,17 @@
   "Ключ": "Schlüssel",
   "используется стандартный ключ штатной платы": "Standardschlüssel der Platine aktiv",
   "Предупреждение": "Warnung",
-  "Ответ платы на момент снимка": "Alter der Antwort bei Aufnahme"
+  "Ответ платы на момент снимка": "Alter der Antwort bei Aufnahme",
+  "Наблюдение": "Nur Beobachtung",
+  "Плата не ответила за 3,5 с. Клики остановлены.": "Keine Antwort der Platine seit 3,5 s. Klicks wurden gestoppt.",
+  "Проверьте подключение мыши к плате.": "Prüfe die Mausverbindung zur Platine.",
+  "Ожидание отпускания кнопки активации.": "Warte auf das Loslassen der Aktivierungstaste.",
+  "Сеанс остановлен. Клики отключены.": "Sitzung angehalten. Klicks sind deaktiviert.",
+  "Отпустите кнопку активации.": "Lass die Aktivierungstaste los.",
+  "Проверить и возобновить": "Prüfen und fortsetzen",
+  "Плата и мышь проверены. Сеанс возобновлён.": "Platine und Maus geprüft. Sitzung fortgesetzt.",
+  "Состояние сеанса изменилось. Проверьте подключение.": "Die Sitzung hat sich geändert. Prüfe die Verbindung.",
+  "Нет свежего ответа платы. Повторите проверку.": "Keine neue Antwort der Platine. Erneut prüfen.",
+  "Отпустите кнопку активации и повторите проверку.": "Lass die Aktivierungstaste los und prüfe erneut.",
+  "Не удалось открыть окно теста.": "Das Testfenster konnte nicht geöffnet werden."
 }

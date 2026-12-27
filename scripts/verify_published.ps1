@@ -1,5 +1,6 @@
 #requires -Version 7.0
-# GitHub Actions only. This step verifies downloads and never executes them.
+# GitHub Actions only. The MSI path installs on a disposable hosted runner
+# after its named download, SHA-256 and exact workflow attestation all agree.
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/release_checks.ps1"
 
@@ -19,7 +20,16 @@ if ($env:PUBLISHED_TAG) {
     $reviewed = $env:REVIEWED_FILES | ConvertFrom-Json -AsHashtable
     Assert-SiluneReleaseHashes $package $reviewed
     $env:EXE_SHA256 = $reviewed['Silune.exe']
-    $env:ZIP_SHA256 = $reviewed["Silune-$package-windows-x64.zip"]
+    if ([version]$package -ge [version]'7.0.1') {
+        $env:MSI_SHA256 = $reviewed["Silune-$package-windows-x64.msi"]
+    } else {
+        $env:ZIP_SHA256 = $reviewed["Silune-$package-windows-x64.zip"]
+    }
+}
+if ($env:ARCHIVE_5 -eq 'true' -and $env:MSI_SHA256) { throw 'The archived check has its own pinned files.' }
+if ($env:ARCHIVE_5 -ne 'true' -and [version]$package -ge [version]'7.0.1') {
+    & "$PSScriptRoot/verify_installer.ps1" -Version $package -SourceRef $ref -Reviewed $reviewed
+    return
 }
 $target = & "$PSScriptRoot/published_target.ps1" $ref $package $env:EXE_SHA256 $env:ZIP_SHA256 -Archive:($env:ARCHIVE_5 -eq 'true')
 $version = $target.Tag.Substring(1)
