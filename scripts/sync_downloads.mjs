@@ -16,6 +16,14 @@ if (packaging && (!version || process.env.RELEASE_TAG !== "v"+version ||
 const files=release.files;
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error("Invalid release version");
 const base = "https://github.com/kyomi-ml/Silune/releases/download/v"+version+"/";
+const msi = "Silune-"+version+"-windows-x64.msi";
+if (!packaging && (Object.keys(files).length!==1 || files.msi?.name!==msi || !/^[a-f0-9]{64}$/.test(files.msi.sha256)))
+  throw Error("Expected one verified MSI download");
+// An installer cannot embed its own final checksum. Installed copies read the
+// digest for their exact tag. Public READMEs include it for offline checks.
+const checksum = packaging
+  ? `$expected = ((Invoke-RestMethod 'https://api.github.com/repos/kyomi-ml/Silune/releases/tags/v${version}').assets | Where-Object name -eq '${msi}').digest -replace '^sha256:', ''`
+  : `$expected = '${files.msi.sha256}'`;
 for (const name of ["README.md","README.en.md"]) {
   const file=path.join(root,name), original=fs.readFileSync(file,"utf8");
   const marker="<!-- stable-buttons -->";
@@ -24,12 +32,12 @@ for (const name of ["README.md","README.en.md"]) {
   if(start<0 || end<start || original.indexOf("<!-- downloads -->")<start)
     throw Error("Missing download blocks in "+name);
   const blocks=original.slice(start,end).replace(/(<!-- stable-buttons -->\r?\n[^\n]+|<!-- downloads -->[\s\S]*$)/g,
-    region=>region.replace(/\b\d+\.\d+\.\d+\b/g,version).replace(/\/v\d+\.\d+\.\d+\b/g,"/v"+version));
-  for (const ext of ["msi","zip","exe"]) {
-    const expected=ext==="exe" ? "Silune.exe" : "Silune-"+version+"-windows-x64."+ext;
-    if((!packaging && files[ext]?.name!==expected) || !blocks.includes("("+base+expected+")") ||
-      !blocks.includes("("+base+expected+".sha256)")) throw Error(name+" does not link to the expected "+ext+" and checksum");
-  }
+    region=>region.replace(/\b\d+\.\d+\.\d+\b/g,version).replace(/\/v\d+\.\d+\.\d+\b/g,"/v"+version)
+      .replace(/^\$expected = [^\r\n]+/m,()=>checksum));
+  const links=blocks.match(/https:\/\/github\.com\/kyomi-ml\/Silune\/releases\/download\/v[\d.]+\/[^"\s)]+/g) ?? [];
+  if (!blocks.includes("("+base+msi+")") || !blocks.includes('href="'+base+msi+'"') ||
+      !blocks.includes(checksum) || links.some(url=>url.startsWith(base) && url!==base+msi))
+    throw Error(name+" must link to the verified MSI only");
   const next=original.slice(0,start)+blocks+original.slice(end);
   if(checking && next!==original) throw Error(name+" needs node scripts/sync_downloads.mjs --write");
   if(next!==original) fs.writeFileSync(file,next);

@@ -43,6 +43,10 @@ test("all built pages have localized markup, local resources and working interna
       assert.equal((html.match(/<h1(?:\s|>)/g) || []).length, 1, file.href);
       assert.ok(html.includes('hrefLang="en"') && html.includes('hrefLang="ru"'), file.href);
       assert.ok(!html.includes("localhost") && !html.includes("file:///"), file.href);
+      const current = "https://github.com/kyomi-ml/Silune/releases/download/v" + release.version + "/";
+      for (const [, value] of html.matchAll(/ (?:href|src|data-copy)="([^"]+)"/g)) {
+        if (value.startsWith(current)) assert.equal(value, current + release.files.msi.name, file.href);
+      }
       for (const [, kind, value] of html.matchAll(/ (href|src|content)="([^"]+)"/g)) {
         if (kind === "content") continue;
         if (value.startsWith("#")) {
@@ -100,8 +104,6 @@ test("the 6.0.0 tour and image match the release, and old videos stay in the arc
   for (const lang of languages) {
     const home = await readFile(new URL(route(lang,"home"),output),"utf8");
     for (const d of devices) assert.ok(home.includes(d.name) && home.includes(localLabel(d,lang)));
-    const download = await readFile(new URL(route(lang,"download"),output),"utf8");
-    assert.ok(download.includes('/releases/download/v' + release.version + '/Silune.exe"'));
   }
   function localLabel(d,lang){return categories[d.status][lang==="ru"?1:0]}
   for (const asset of ["social-preview.jpg", "silune-short.mp4"]) {
@@ -121,46 +123,49 @@ test("the 6.0.0 tour and image match the release, and old videos stay in the arc
   }
 });
 
-test("three stable downloads, sidecars and copyable hashes agree across locales", async () => {
+test("the sole MSI, its copyable digest and verification instructions agree across locales", async () => {
   const { version, files } = release;
   assert.match(version, /^\d+\.\d+\.\d+$/);
   assert.equal(typeof release.authenticode, "boolean");
+  assert.deepEqual(Object.keys(files), ["msi"]);
+  const { name, size, sha256 } = files.msi;
+  assert.equal(name, "Silune-" + version + "-windows-x64.msi");
+  assert.ok(Number.isSafeInteger(size) && size > 0);
+  assert.match(sha256, /^[a-f0-9]{64}$/);
+  const url = "https://github.com/kyomi-ml/Silune/releases/download/v" + version + "/" + name;
   for (const lang of languages) {
     const html = await readFile(new URL(route(lang, "download"), output), "utf8");
     assert.ok(html.includes("github.com/kyomi-ml/Silune/releases/latest"));
     assert.ok(html.includes('dateTime="' + release.publishedAt + '"'));
-    for (const ext of ["msi", "zip", "exe"]) {
-      const { name, size, sha256 } = files[ext];
-      assert.equal(name, ext === "exe" ? "Silune.exe" : "Silune-" + version + "-windows-x64." + ext);
-      assert.ok(Number.isSafeInteger(size) && size > 0);
-      assert.match(sha256, /^[a-f0-9]{64}$/);
-      const url = "https://github.com/kyomi-ml/Silune/releases/download/v" + version + "/" + name;
-      assert.ok(html.includes('href="' + url + '"'));
-      assert.ok(html.includes('href="' + url + '.sha256"'));
-      assert.ok(html.includes('data-copy="' + url + '"'));
-      assert.ok(html.includes('data-copy="' + sha256 + '"'));
-    }
+    assert.equal(html.split('href="' + url + '"').length - 1, 1);
+    assert.ok(html.includes('data-copy="' + url + '"'));
+    assert.ok(html.includes('data-copy="' + sha256 + '"'));
+    assert.ok(html.includes("<code>" + sha256 + "</code>"));
     assert.match(html, /Authenticode/);
-    assert.doesNotMatch(html, /candidate|кандидат/i);
+    assert.doesNotMatch(html, /candidate|кандидат|\.sha256|\.zip|\.exe/i);
+    const security = await readFile(new URL(route(lang, "security"), output), "utf8");
+    assert.ok(security.includes("Get-FileHash .\\" + name));
+    assert.ok(security.includes(sha256));
+    assert.ok(security.includes("/blob/master/docs/releases/v" + version + "/pupue.release.json"));
+    assert.doesNotMatch(security, /\.sha256/i);
   }
 });
 
-test("a draft, stale tag, missing sidecar or unexpected download source cannot update the site", () => {
+test("only a stable release with one complete, correctly addressed MSI can update the site", () => {
   const { version, files } = release;
   const base = "https://github.com/kyomi-ml/Silune/releases/";
-  const assets = Object.values(files).flatMap(({ name, size, sha256 }) =>
-    [name, name + ".sha256"].map((item) => ({
-      name: item, state: "uploaded", size, digest: "sha256:" + sha256,
-      browser_download_url: base + "download/v" + version + "/" + item,
-    })));
+  const { name, size, sha256 } = files.msi;
+  const msi = { name, state: "uploaded", size, digest: "sha256:" + sha256,
+    browser_download_url: base + "download/v" + version + "/" + name };
   const good = { tag_name: "v" + version, html_url: base + "tag/v" + version,
-    published_at: release.publishedAt, draft: false, prerelease: false, assets };
+    published_at: release.publishedAt, draft: false, prerelease: false, assets: [msi] };
   assert.deepEqual(releaseFromGitHub(good, version, release.authenticode), release);
   for (const bad of [{ draft: true }, { prerelease: true }, { tag_name: "v0.0.0" }, { published_at: null },
-    { assets: assets.slice(0, -1) }, { assets: [...assets, assets[0]] },
-    { assets: [{ ...assets[0], digest: "" }, ...assets.slice(1)] },
-    { assets: [{ ...assets[0], browser_download_url: "https://example.org" }, ...assets.slice(1)] }])
+    { assets: [] }, { assets: [msi, msi] }, { assets: [msi, { name: name + ".sha256" }] }])
     assert.throws(() => releaseFromGitHub({ ...good, ...bad }, version));
+  for (const bad of [{ name: "Silune.exe" }, { size: 0 }, { state: "starter" }, { digest: "" },
+    { digest: "sha256:123" }, { browser_download_url: "https://example.org" }])
+    assert.throws(() => releaseFromGitHub({ ...good, assets: [{ ...msi, ...bad }] }, version));
 });
 
 test("responsive illustrations have local WebP variants and load only the selected model", async () => {

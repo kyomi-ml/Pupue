@@ -13,3 +13,5 @@
 *.exe binary
 *.zip binary
 *.hex binary
+# Preserve the exact bytes of published checksums, including Windows CRLF.
+docs/releases/**/*.sha256 -text whitespace=cr-at-eol

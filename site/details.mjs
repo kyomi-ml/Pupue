@@ -45,8 +45,8 @@ export const information = {
   changelog: {
     title: ["Windows releases", "Выпуски для Windows"],
     intro: [
-      "Compare the Windows releases and find the installer, ZIP and checksums for each version on GitHub.",
-      "Сравните выпуски для Windows. Установщики, архивы и контрольные суммы каждой версии доступны на GitHub.",
+      "Compare Windows releases and find the latest MSI installer on GitHub.",
+      "Сравните версии для Windows и скачайте последнюю версию установщика MSI с GitHub.",
     ],
     rows: [
       ...(version.startsWith("7.") ? [
@@ -128,17 +128,17 @@ export const information = {
       "Check the Authenticode signature on the installer, its checksum and GitHub build provenance.",
       "Проверьте подпись Authenticode установщика, контрольную сумму и сведения о происхождении сборки на GitHub.",
     ] : [
-      "The " + version + " Windows files do not carry an Authenticode publisher signature. GitHub provides checksums and a build provenance record.",
-      "У файлов Windows версии " + version + " нет подписи издателя Authenticode. На GitHub доступны контрольные суммы и сведения о происхождении сборки.",
+      "The " + version + " MSI has no Authenticode publisher signature. Verify its SHA-256 and GitHub build provenance before installing.",
+      "Установщик MSI версии " + version + " выпущен без подписи издателя Authenticode. Перед установкой проверьте SHA-256 и сведения о происхождении сборки на GitHub.",
     ],
     rows: [
       [["Compare the SHA-256 digest", "Сверить SHA-256"],
-       ["Download the MSI and its matching .sha256 file from the same release. Compare the output below to the digest in that file. Stop if they differ.",
-        "Скачайте MSI и файл .sha256 из одного выпуска. Сравните результат команды со значением из файла. Если они различаются, остановите установку."],
-       "Get-FileHash .\\" + files.msi.name + " -Algorithm SHA256"],
+       ["Open PowerShell in your download folder and run this command. True means the checksum matches. If you see False or an error, do not run the MSI.",
+        "Откройте PowerShell в папке загрузки и выполните команду. Если результат True, контрольная сумма совпадает. При False или ошибке не запускайте MSI."],
+       "(Get-FileHash .\\" + files.msi.name + " -Algorithm SHA256).Hash -eq '" + files.msi.sha256 + "'"],
       [["Check the build for " + version, "Проверить сборку " + version],
-       ["Run GitHub CLI in the download folder. For the portable archive or standalone EXE replace the MSI filename with the corresponding filename.",
-        "Выполните команду GitHub CLI в папке загрузки. Для проверки архива или отдельного EXE замените имя MSI соответствующим именем файла."],
+       ["Run this GitHub CLI command in the same folder to check the MSI against the Silune release workflow.",
+        "В той же папке выполните команду GitHub CLI, чтобы убедиться, что MSI собран процессом выпуска Silune."],
        "gh attestation verify .\\" + files.msi.name + " --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml"],
       [["Older downloads · 5.0.0", "Архивный выпуск 5.0.0"],
        ["Run this GitHub CLI command in the folder containing the standalone 5.0.0 EXE. The build certificate records the original repository name, kyomi-ml/Pupue. Keep that name and the exact workflow revision in the command.",
@@ -149,6 +149,7 @@ export const information = {
         "Воспользуйтесь приватной формой GitHub. Исключите ключи, профили, серийные номера и личные пути."]],
     ],
     links: [
+      [["Signed manifest", "Подписанный манифест"], source("docs/releases/v" + version + "/pupue.release.json")],
       [["Report privately", "Сообщить приватно"], repo + "/security/advisories/new"],
       [["Read the security policy", "Политика безопасности"], source("SECURITY.md")],
     ],
@@ -158,7 +159,5 @@ export const information = {
 export const resources = {
   report: source(hardwareReport),
   release: publicRelease,
-  exe: download + files.exe.name,
   msi: download + files.msi.name,
-  zip: download + files.zip.name,
 };

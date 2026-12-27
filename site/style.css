@@ -414,32 +414,22 @@ a,button { display: inline-flex; align-items: center; justify-content: center; g
 .reading h2 { font-size: clamp(34px, 3.4vw,48px) }
 .reading p + h2 { margin-top: 50px }
 .reading p { margin-block: 20px; font-size: 18px }
-.packages,.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px }
-.packages { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+.installer,.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px }
 .signature {
   display: flex; gap: 12px 30px; align-items: center; flex-wrap: wrap;
   border-top: 1px solid var(--rule); padding: 23px 0;
 }
 .signature p { font-size: 16px }
-.packages > div {
-  display: flex; flex-direction: column; min-width: 0;
+.installer {
   padding: clamp(20px,2.1vw,32px);
   border-radius: var(--radius);
   background: linear-gradient(125deg,#1d2025, #101215);
   border: 1px solid var(--rule);
 }
-.packages h2,.info-list h2 { font-weight: 525; font-size: clamp(21px,2.1vw,30px); letter-spacing: -.032em; line-height: 1.21; text-wrap: pretty }
-.packages h2 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 24px }
-.packages code { font-size: .75em; letter-spacing: 0; color: var(--quiet) }
-.packages p { flex: 1; margin-bottom: 24px; overflow-wrap: anywhere }
-.packages .copy-action { align-self: center; max-width: 100%; margin-block: 4px }
-.packages details { border-top: 1px solid var(--rule); margin-top: 8px; padding-top: 16px }
-.packages details code { display: block; overflow-wrap: anywhere; user-select: all; margin-block: 12px; font-size: 14px }
-.packages summary { font-size: 15px; color: var(--quiet) }
-.packages:has(details[open]) { align-items: start }
-@media (max-width: 950px) {
-  .packages { grid-template-columns: 1fr }
-}
+.installer h2,.info-list h2 { font-weight: 525; font-size: clamp(21px,2.1vw,30px); letter-spacing: -.032em; line-height: 1.21; text-wrap: pretty }
+.installer code { display: block; overflow-wrap: anywhere; user-select: all; margin-block: 16px; font-size: 15px; color: var(--quiet) }
+.installer .copy-action { margin-top: 8px }
+.installer + .fine { overflow-wrap: anywhere }
 .info-list article {
   display: grid;
   grid-template-columns: minmax(0,.72fr) minmax(0,1.22fr);
@@ -449,7 +439,7 @@ a,button { display: inline-flex; align-items: center; justify-content: center; g
   padding-block: 36px;
 }
 .info-list article:last-child { border-bottom: 1px solid var(--rule) }
-.info-list p,.packages p { font-size: clamp(17px, 1.3vw,20px) }
+.info-list p { font-size: clamp(17px, 1.3vw,20px) }
 .info-list code {
   display: inline-block;
   max-width: 100%;
@@ -644,7 +634,8 @@ dialog details p { padding-bottom: 8px }
   .numbers { padding-block: 15px }
   .close { padding-block: 68px }
   .close p { font-size: 17px }
-  .packages,.fields,.info-list article { grid-template-columns: 1fr }
+  .installer,.fields,.info-list article { grid-template-columns: 1fr }
+  .installer > div + div { border-top: 1px solid var(--rule); padding-top: 20px }
   .page { padding-block: 38px 68px }
   .device-list a { padding-block: 19px; grid-template-columns: 20px minmax(0,1fr) 17px; gap: 6px 13px }
   .device-list strong { grid-column: 2; font-size: 17px; line-height: 1.25; overflow-wrap: anywhere }

@@ -7,16 +7,6 @@
       "name": "Silune-7.0.0-windows-x64.msi",
       "size": 53521830,
       "sha256": "4d5b3b264a003e17fa7b4f0f44372596a48322e52c8432bc3cdc1463e22b18a3"
-    },
-    "zip": {
-      "name": "Silune-7.0.0-windows-x64.zip",
-      "size": 52975521,
-      "sha256": "6e3a5c1c0a701089d36dbbc93fe2117dc7f294857ffbaeb6277b223fa6ac7f19"
-    },
-    "exe": {
-      "name": "Silune.exe",
-      "size": 8908800,
-      "sha256": "0586156eeacf903914056ec9841381fd41f5c637cc90c97f70f1bf026eca000a"
     }
   }
 }

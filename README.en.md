@@ -2,13 +2,13 @@
 <h1 align="center">Silune</h1>
 <p align="center"><strong>Mouse and display tests, profiles and Arduino Leonardo diagnostics for Windows</strong></p>
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.msi"><strong>Download Silune 7.0.0 · Windows x64</strong></a>　·　<a href="https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.zip">Portable ZIP</a>　·　<a href="README.md">Русский</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.msi"><strong>Download Silune 7.0.0 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
 
 [![Silune 7.0.0 desktop overview with sample data](media/overview-7.png)](docs/SILUNE-7.md#en)
 
 <p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4">6.0 · Video with sound · 48 s · 1080p60</a>　·　<a href="#screenshots">Screenshots</a>　·　<a href="docs/SILUNE-7.md#en">User guide</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
 
-[Website](https://kyomi-ml.github.io/Silune/) · [15-second video with sound](https://kyomi-ml.github.io/Silune/assets/silune-short.mp4) · [Windows CI](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [Download checks](https://github.com/kyomi-ml/Silune/actions/workflows/verify-published.yml)
+[Website](https://kyomi-ml.github.io/Silune/) · [15-second video with sound](https://kyomi-ml.github.io/Silune/assets/silune-short.mp4) · [Windows CI](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [Download checks](#verify)
 
 **Silune 7.0.0 for Windows** brings a 15-second test, report comparison and private desktop backups. The Windows package works with your existing controller and contains no firmware image or programmer. [Guide for 7.0.0](docs/SILUNE-7.md#en) · [Try your mouse in the browser](https://kyomi-ml.github.io/Silune/lab/)
 
@@ -19,13 +19,7 @@ With a compatible Arduino Leonardo, Silune runs in the Windows notification area
 <!-- downloads -->
 ## Download Silune 7.0.0
 
-**Stable release for Windows x64.** The graphical editor requires Microsoft Edge WebView2 Runtime. Choose one package.
-
-| Download | Best for | Verify |
-| --- | --- | --- |
-| [**MSI installer**](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.msi) | A regular installation or an upgrade. Open Silune from Start | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.msi.sha256) |
-| [Portable ZIP](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.zip) | Running from a folder. Extract the whole archive to keep the guides and video available offline | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.zip.sha256) |
-| [Silune.exe](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune.exe) | Launching the app as a single file without the installer or extra materials | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune.exe.sha256) |
+[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.msi) to install or upgrade Silune. Open Silune from Start. The editor requires Microsoft Edge WebView2 Runtime.
 
 **Upgrading from Pupue?** Save your changes, quit through **STOP и выход** in the tray menu and make a private backup of `%LOCALAPPDATA%\Pupue`. Keep your previous installer. [Upgrade and recovery](#upgrade-and-recovery)
 
@@ -33,24 +27,24 @@ With a compatible Arduino Leonardo, Silune runs in the Windows notification area
 <details>
 <summary>Verify a download before you run it</summary>
 
-The Windows files have no Authenticode publisher signature. Save the matching SHA-256 file from the table alongside your download. Open PowerShell in that folder. For the ZIP or EXE, change the filename on the first line.
+The MSI has no Authenticode publisher signature. Open PowerShell in your download folder and check the file before running it.
 
 ```powershell
 $file = ".\Silune-7.0.0-windows-x64.msi"
-$expected = ((Get-Content -Raw -LiteralPath "$file.sha256" -ErrorAction Stop).Trim() -split '\s+')[0]
+$expected = '4d5b3b264a003e17fa7b4f0f44372596a48322e52c8432bc3cdc1463e22b18a3'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Checksum mismatch. Do not run this file." }
 "SHA-256 matches"
 ```
 
-The checksum verifies file integrity. To verify build provenance with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune`. The [7.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v7.0.0) also provides the signed `pupue.release.json` manifest and the `pupue.sbom.json` dependency inventory.
+To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v7.0.0`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v7.0.0) include the signed build manifest, dependency inventory and MSI checksum.
 
 </details>
 <!-- /downloads -->
 
 ## Choose a setup
 
-- **First launch.** Open Silune from Start after installing the MSI, or run `Silune.exe` in the extracted folder. With a fresh profile, the welcome tour lets you choose a language, review detected devices and set the scale.
+- **First launch.** Open Silune from Start after installing the MSI. With a fresh profile, the welcome tour lets you choose a language, review detected devices and set the scale.
 - **Tray session.** A returning user may see Silune in the tray. Left-click its icon to open the editor. Right-click for quick actions.
 - **Offline editor.** Quit any active tray session and run the following command in PowerShell from the application folder. Choose **Connection → Check connection** for a one-time board status check. The [user guide](docs/SILUNE-6.md#en) shows how to use a separate test profile.
 
@@ -90,11 +84,11 @@ The [6.0 video](media/silune-6.mp4) and screenshots use sample data. The Finalmo
 
 Close Silune before upgrading and copy `%LOCALAPPDATA%\Pupue` to a private folder. Silune 7.0.0 also saves `upgrade-backups\before-v7.0` on first normal launch with an existing valid profile. This checkpoint contains portable settings and available desktop preferences, window placement, presets and drafts. Keep a separate full backup for local credentials and Lab results.
 
-Silune uses `Silune.exe`. The MSI installs to `%LOCALAPPDATA%\Programs\Silune` by default. All packages share the existing `%LOCALAPPDATA%\Pupue` data folder. Leave it in place.
+Silune uses `Silune.exe`. The MSI installs to `%LOCALAPPDATA%\Programs\Silune` by default. Silune uses the existing `%LOCALAPPDATA%\Pupue` data folder. Leave it in place.
 
-1. Back up your profile, then run the new MSI over an earlier MSI installation. For a ZIP upgrade, extract the new archive into a separate directory.
+1. Back up your profile, then run the new MSI over an earlier MSI installation.
 2. Run `.\Silune.exe --selftest --deep` in the application folder. Open `.\Silune.exe --silune` to review your profile. If the editor offers to recover a draft, check the changes before applying them.
-3. To roll back, quit Silune and save new work separately. Uninstall the current MSI and reinstall the previous one, or return to the previous ZIP folder. If necessary, restore your backup under the same Windows account. [Version 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) uses `pupue.exe`.
+3. To roll back, quit Silune and save new work separately. Uninstall the current MSI and reinstall the previous one. If necessary, restore your backup under the same Windows account. [Version 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) uses `pupue.exe`.
 
 An application update leaves the board firmware untouched. During a tray session, the red control hides the editor. Choose **STOP и выход** in the tray menu to end the session.
 

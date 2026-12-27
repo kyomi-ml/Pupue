@@ -1,6 +1,6 @@
 # Silune 7.0.0 commands
 
-Open PowerShell in the installation or extracted ZIP folder. Prefix the filename with `.\` when running commands from the current folder. For example, `.\Silune.exe --version` prints `Silune 7.0.0`. The local Cargo build uses `pupue.exe`.
+Open PowerShell in the installation folder (by default, `%LOCALAPPDATA%\Programs\Silune`). Prefix the filename with `.\` when running commands from the current folder. For example, `.\Silune.exe --version` prints `Silune 7.0.0`. The local Cargo build uses `pupue.exe`.
 
 [Silune 6 guide](SILUNE-6.md#en) · [5.0.0 command reference](https://github.com/kyomi-ml/Silune/blob/v5.0.0/docs/CLI.en.md)
 

@@ -147,8 +147,11 @@ try {
   await touchPage.getByRole("link", { name: "Проверить мышь в браузере" }).click();
   await touchPage.waitForURL(/ru\/lab\/index.html$/);
   await go(touchPage, "ru", "download");
-  const card = touchPage.locator(".packages > div").first();
-  await card.locator("summary").click();
+  const card = touchPage.locator(".installer");
+  assert.equal(await card.getByRole("link").count(), 1);
+  assert.ok(await card.getByText(release.files.msi.sha256, { exact: true }).isVisible());
+  await card.getByRole("button", { name: "Скопировать ссылку" }).click();
+  assert.equal(await touchPage.evaluate(() => window.copied), await card.getByRole("link").getAttribute("href"));
   const copy = card.getByRole("button", { name: "Скопировать SHA-256" });
   await copy.click();
   assert.equal(await touchPage.evaluate(() => window.copied), release.files.msi.sha256);

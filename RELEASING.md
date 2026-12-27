@@ -4,6 +4,10 @@ This guide covers local QA and publication of a signed Silune manifest. Substitu
 
 Cargo builds `target/release/pupue.exe`. Packaging copies that binary to `dist/Silune.exe` before hashing. The metadata files `pupue.release.json` and `pupue.sbom.json` keep their established names. The [5.0.0 instructions](https://github.com/kyomi-ml/Silune/blob/v5.0.0/RELEASING.md) apply to the older package layout.
 
+## Public download for v7.0.0
+
+The [published release](https://github.com/kyomi-ml/Silune/releases/tag/v7.0.0) retains only the original Windows x64 MSI. The [release workflow](https://github.com/kyomi-ml/Silune/actions/runs/52111566175) verified the full build before the download list was reduced. The tagged guides and the guides inside the original installer predate this change. Use the [current MSI verification steps](docs/SILUNE-7.md#verify) and [preserved metadata](docs/releases/v7.0.0/) for this release. The full-bundle verification below requires all nine build artifacts and cannot be rerun against the reduced public list.
+
 ## One-time setup
 
 1. **Ed25519 release seed** — 64 hex chars, kept offline and added to GitHub Actions secrets as `PUPUE_RELEASE_SIGNING_KEY`. The matching public key is pinned in `src/release.rs`; `scripts/package_release.mjs` and `scripts/finalize_release.mjs` both refuse a mismatched seed. The release workflow fails in its preflight if the secret is missing or is not 64 hex characters. Back the seed up offline; if it leaks, change the pinned key, rotate the key id and publish a security advisory.

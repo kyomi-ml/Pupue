@@ -2,7 +2,7 @@
 
 Проверьте мышь за 15 секунд, сравните два замера и перенесите выбранные настройки из старого профиля. Silune Lab и редактор работают локально без регистрации и без платы.
 
-**[Скачать установщик MSI](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.msi)** · [Полный ZIP](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.zip) · [Отдельный EXE](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune.exe)
+**[Скачать установщик MSI](https://github.com/kyomi-ml/Silune/releases/download/v7.0.0/Silune-7.0.0-windows-x64.msi)**
 
 ### С чего начать
 
@@ -12,10 +12,16 @@
 
 ### При обновлении
 
-Завершите сеанс через меню в трее и сохраните приватную копию `%LOCALAPPDATA%\Pupue`. Установите MSI и откройте Silune из меню «Пуск». При первом обычном запуске на исправном профиле приложение создаст проверяемую копию настроек. Установщик, ZIP и EXE по умолчанию используют один каталог данных.
+Завершите сеанс через меню в трее и сохраните приватную копию `%LOCALAPPDATA%\Pupue`. Установите MSI и откройте Silune из меню «Пуск». При первом обычном запуске на исправном профиле приложение создаст проверяемую копию настроек.
 
 **Плата с действующей прошивкой остаётся совместимой.** В Windows-версии 7.0.0 нет образа и мастера перепрошивки. Идентификаторы USB на плате не меняются.
 
-У EXE и MSI отсутствует подпись издателя Authenticode. Windows может показать неизвестного издателя. Сверьте файл с одноимённым `.sha256` и проверьте происхождение сборки через GitHub. К выпуску приложены подписанный манифест и список зависимостей.
+### Проверка перед установкой
 
-[Сайт и проверка мыши](https://kyomi-ml.github.io/Silune/ru/) · [Руководство и проверка загрузки](https://github.com/kyomi-ml/Silune/blob/v7.0.0/docs/SILUNE-7.md#ru) · [English guide](https://github.com/kyomi-ml/Silune/blob/v7.0.0/docs/SILUNE-7.md#en) · [Поддержка](https://github.com/kyomi-ml/Silune/blob/v7.0.0/SUPPORT.md)
+У MSI нет подписи Authenticode. Windows может показать неизвестного издателя. Сверьте SHA-256 установщика и [проверьте происхождение сборки через GitHub](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-7.md#verify).
+
+`4d5b3b264a003e17fa7b4f0f44372596a48322e52c8432bc3cdc1463e22b18a3`
+
+[Подписанный манифест сборки, список зависимостей и контрольная сумма MSI](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v7.0.0)
+
+[Сайт и проверка мыши](https://kyomi-ml.github.io/Silune/ru/) · [Руководство и проверка загрузки](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-7.md#ru) · [English guide](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-7.md#en) · [Поддержка](https://github.com/kyomi-ml/Silune/blob/master/SUPPORT.md)

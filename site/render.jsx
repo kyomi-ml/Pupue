@@ -20,7 +20,7 @@ export function render({ lang, id }) {
   const t = (en, translation) => ru ? translation : en;
   const { asset, link } = links(lang, id);
   const { files, version } = release;
-  const size = (ext) => (files[ext].size / 1e6).toLocaleString(lang, {
+  const msiSize = (files.msi.size / 1e6).toLocaleString(lang, {
     minimumFractionDigits: 1, maximumFractionDigits: 1,
   }) + t(" MB", " МБ");
   const device = devices.find((record) => "devices/" + record.slug === id);
@@ -117,7 +117,7 @@ export function render({ lang, id }) {
     <div className="try-lab">
       <a className="text-link" href={link("lab")}>{t("Test your mouse in the browser", "Проверить мышь в браузере")} <ChevronRight /></a>
       <div className="mobile-copy"><CopyAction value={resources.msi}>
-        {t("Copy Windows link", "Скопировать ссылку для Windows")} · {size("msi")}
+        {t("Copy Windows link", "Скопировать ссылку для Windows")} · {msiSize}
       </CopyAction></div>
     </div></>;
   }
@@ -152,8 +152,8 @@ export function render({ lang, id }) {
     return <section className="close section">
       <div className="wrap">
         <h2>{t("Silune for Windows", "Silune для Windows")}</h2>
-        <p>{t("Choose the installer for a Start menu shortcut, or run the portable version from a folder.",
-          "Выберите установщик для ярлыка в меню «Пуск» или запускайте портативную версию из папки.")}</p>
+        <p>{t("Install Silune on Windows x64 and open it from the Start menu.",
+          "Установите Silune на Windows x64 и запустите приложение из меню «Пуск».")}</p>
         <a className="button primary" href={link("download")}><ArrowDownToLine /> {l(downloadText)}</a>
       </div>
     </section>;
@@ -164,20 +164,6 @@ export function render({ lang, id }) {
     </section>;
   }
   function Download() {
-    const packages = [
-      ["msi", t("Installer", "Установщик"), t(
-        "Recommended for most users. Adds a Start menu shortcut. Close Silune and back up your profile before upgrading.",
-        "Рекомендуем для обычной установки. Добавит ярлык в меню «Пуск». Перед обновлением закройте Silune и сделайте копию профиля.",
-      )],
-      ["zip", t("Archive", "Архив"), t(
-        "Extract the whole ZIP to its own folder and start Silune.exe. It shares the installed app’s Windows profile.",
-        "Распакуйте ZIP в отдельную папку и запустите Silune.exe. Программа использует тот же профиль, что и установленная версия.",
-      )],
-      ["exe", t("Standalone", "Один файл"), t(
-        "Start Silune.exe directly. To open the editor without a controller, run .\\Silune.exe --silune in PowerShell.",
-        "Запустите Silune.exe без установки ярлыков. Чтобы открыть редактор без платы, выполните .\\Silune.exe --silune в PowerShell.",
-      )],
-    ];
     return <div className="wrap page">
       <h1>Silune {version} {t("for Windows", "для Windows")}</h1>
       <p className="fine">{t("Released ", "Выпуск от ")}
@@ -186,40 +172,39 @@ export function render({ lang, id }) {
         )}</time>
       </p>
       <p className="intro">{t(
-        "All three options require Windows x64 and Microsoft Edge WebView2. The editor and Silune Lab work without a controller.",
-        "Для всех трёх вариантов нужна Windows x64 с Microsoft Edge WebView2. Редактор и тесты Silune Lab работают без подключения платы.",
+        "Requires Windows x64 and Microsoft Edge WebView2. The editor and Silune Lab work without a controller.",
+        "Нужна Windows x64 с Microsoft Edge WebView2. Редактор и тесты Silune Lab работают без подключения платы.",
       )}</p>
       <aside className="signature">
         <p>{release.authenticode ? t(
           "Before installing, verify the Authenticode signature and SHA-256.",
           "Перед установкой проверьте подпись Authenticode и SHA-256.",
         ) : t(
-          "The Windows files have no Authenticode publisher signature. Check SHA-256 and GitHub build provenance before running them.",
-          "У файлов Windows нет подписи издателя Authenticode. До запуска сверьте SHA-256 и сведения о происхождении сборки на GitHub.",
+          "The installer has no Authenticode publisher signature. Check its SHA-256 and GitHub build provenance before running it.",
+          "Установщик выпущен без подписи издателя Authenticode. До запуска проверьте SHA-256 и сведения о происхождении сборки на GitHub.",
         )}</p>
         <a className="text-link" href={link("security")}>{t("Verify a file", "Проверить файл")} <ChevronRight /></a>
       </aside>
-      <div className="packages">
-        {packages.map(([ext, title, description]) => <div key={ext}>
-          <h2>{title} <code>.{ext}</code></h2>
-          <p>{description}</p>
-          <a className={"button " + (ext === "msi" ? "primary" : "secondary")} href={resources[ext]}>
-            <ArrowDownToLine /> {t("Download ", "Скачать ") + ext.toUpperCase()} · {size(ext)}
+      <div className="installer">
+        <div>
+          <h2>{t("Silune installer", "Установщик Silune")}</h2>
+          <code>{files.msi.name}</code>
+          <a className="button primary" href={resources.msi}>
+            <ArrowDownToLine /> {t("Download MSI", "Скачать MSI")} · {msiSize}
           </a>
-          <CopyAction value={resources[ext]}>{t("Copy link", "Скопировать ссылку")} · {ext.toUpperCase()}</CopyAction>
-          <details>
-            <summary>SHA-256</summary>
-            <code>{files[ext].sha256}</code>
-            <CopyAction value={files[ext].sha256}>{t("Copy SHA-256", "Скопировать SHA-256")}</CopyAction>
-            <a className="text-link" href={resources[ext] + ".sha256"}>{t("Checksum file", "Файл суммы")} <ArrowDownToLine /></a>
-          </details>
-        </div>)}
+          <CopyAction value={resources.msi}>{t("Copy link", "Скопировать ссылку")}</CopyAction>
+        </div>
+        <div>
+          <h2>SHA-256</h2>
+          <code>{files.msi.sha256}</code>
+          <CopyAction value={files.msi.sha256}>{t("Copy SHA-256", "Скопировать SHA-256")}</CopyAction>
+        </div>
       </div>
+      <p className="fine">{t("Before upgrading, close Silune and back up %LOCALAPPDATA%\\Pupue. After installation, open Silune from Start.", "Перед обновлением закройте Silune и сохраните копию папки %LOCALAPPDATA%\\Pupue. После установки откройте Silune из меню «Пуск».")}</p>
       <div className="actions">
-        <a className="button primary" href={resources.release}>{t("Latest release on GitHub", "Последний выпуск на GitHub")} <ArrowUpRight /></a>
+        <a className="button secondary" href={resources.release}>{t("Latest release on GitHub", "Последний выпуск на GitHub")} <ArrowUpRight /></a>
         <a className="button secondary" href={link("lab")}>{t("Test your mouse in the browser", "Проверить мышь в браузере")}</a>
       </div>
-      <p className="fine">{t("Keep a private copy of %LOCALAPPDATA%\\Pupue before restoring settings. Use a separate folder if you switch between MSI and install.cmd.", "Перед восстановлением настроек сохраните приватную копию %LOCALAPPDATA%\\Pupue. Для MSI и install.cmd используйте разные папки.")}</p>
     </div>;
   }
   function LabInfo() {
