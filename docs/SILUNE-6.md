@@ -1,12 +1,12 @@
 # Silune 6.0.0 · локальная проверка / local testing
 
-[Русский](#ru) · [English](#en) · [Стабильная версия / Stable 5.0.0](https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0) · [Каталог / Devices](DEVICES.md)
+[Русский](#ru) · [English](#en) · [Стабильная версия / Stable 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) · [Каталог / Devices](DEVICES.md)
 
 <a id="ru"></a>
 
 ## Русский
 
-**6.0.0 — кандидат для локальной проверки.** Для повседневной работы доступен [публичный выпуск 5.0.0](https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0). У него отдельные [руководство](GUIDE.ru.md), [справка по командам](CLI.ru.md) и [результаты проверки](engineering/QA-5.0.0.md). Эти результаты относятся к 5.0.0.
+**6.0.0 — кандидат для локальной проверки.** Для повседневной работы доступен [публичный выпуск 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0). У него отдельные [руководство](GUIDE.ru.md), [справка по командам](CLI.ru.md) и [результаты проверки](engineering/QA-5.0.0.md). Эти результаты относятся к 5.0.0.
 
 ### Найти установленную Silune
 
@@ -76,13 +76,13 @@ $env:PUPUE_DATA_DIR = (New-Item -ItemType Directory -Path $testDir -ErrorAction 
 
 При возврате закройте приложение, отдельно сохраните новые данные и восстановите предыдущую сборку. При необходимости восстановите прежний каталог данных из своей копии под той же учётной записью Windows. Возврат приложения не меняет прошивку. [Подробности](GUIDE.ru.md#обновление-и-возврат)
 
-Для сообщения об ошибке укажите версию, масштаб Windows и интерфейса, способ запуска, шаги и результат. Уберите приватные данные. [Обычная ошибка](https://github.com/kyomi-ml/Pupue/issues/new/choose) · [Отчёт об устройстве](DEVICES.md) · [Уязвимость](../SECURITY.md)
+Для сообщения об ошибке укажите версию, масштаб Windows и интерфейса, способ запуска, шаги и результат. Уберите приватные данные. [Обычная ошибка](https://github.com/kyomi-ml/Silune/issues/new/choose) · [Отчёт об устройстве](DEVICES.md) · [Уязвимость](../SECURITY.md)
 
 <a id="en"></a>
 
 ## English
 
-**6.0.0 is a local release candidate.** For everyday use, install the [public 5.0.0 release](https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0). Its [command reference](CLI.en.md) and [verification report](engineering/QA-5.0.0.md) cover 5.0.0 only.
+**6.0.0 is a local release candidate.** For everyday use, install the [public 5.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0). Its [command reference](CLI.en.md) and [verification report](engineering/QA-5.0.0.md) cover 5.0.0 only.
 
 ### Find the installed app
 
@@ -152,4 +152,4 @@ When a release build opens a valid existing profile, it attempts a one-time snap
 
 To return to the previous version, close the app, preserve new work separately and reinstall the previous build. Restore your original profile backup under the same Windows account if needed. Application rollback leaves firmware unchanged. [Recovery guide](../README.en.md#upgrade-and-recovery)
 
-When filing a report, include the version, Windows and editor scaling, launch mode, steps and outcome. Remove private details. [Bug report](https://github.com/kyomi-ml/Pupue/issues/new/choose) · [Device report](DEVICES.md) · [Private security report](../SECURITY.md)
+When filing a report, include the version, Windows and editor scaling, launch mode, steps and outcome. Remove private details. [Bug report](https://github.com/kyomi-ml/Silune/issues/new/choose) · [Device report](DEVICES.md) · [Private security report](../SECURITY.md)

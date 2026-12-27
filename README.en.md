@@ -9,7 +9,7 @@
 
 | Choose a version | Where to get it | What you can do |
 | --- | --- | --- |
-| **5.0.0 · stable** | [MSI, ZIP and checksums](https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0) | Install the app, edit a profile offline or open a tray session |
+| **5.0.0 · stable** | [MSI, ZIP and checksums](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) | Install the app, edit a profile offline or open a tray session |
 | **6.0.0 · candidate** | [Build from source](#development) · [Test locally](docs/SILUNE-6.md#en) | Try Silune Lab, interactive models, widgets and personalisation. The candidate has no public release yet |
 
 **Silune** runs in the Windows notification area. The PC reads a configured region of the screen and communicates with a Leonardo over RawHID. The firmware handles physical mouse input and device timing. The profile editor and Silune Lab work without a controller or an account.
@@ -31,11 +31,11 @@ Quit any active tray session with **STOP и выход**. Open PowerShell in the
 The 5.0.0 release uses the former name **Pupue** for the Start menu shortcut and `pupue.exe` for its executable. Its profile editor is called Silune.
 
 <p align="center">
-  <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi"><img alt="Download 5.0.0 MSI for Windows x64" src="https://img.shields.io/badge/Windows_x64-Download_MSI-e9eaec?style=for-the-badge&amp;labelColor=25272b"></a>
-  <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip"><img alt="Download portable 5.0.0 ZIP" src="https://img.shields.io/badge/Portable-ZIP-383a40?style=for-the-badge&amp;labelColor=25272b"></a>
+  <a href="https://github.com/kyomi-ml/Silune/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi"><img alt="Download 5.0.0 MSI for Windows x64" src="https://img.shields.io/badge/Windows_x64-Download_MSI-e9eaec?style=for-the-badge&amp;labelColor=25272b"></a>
+  <a href="https://github.com/kyomi-ml/Silune/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip"><img alt="Download portable 5.0.0 ZIP" src="https://img.shields.io/badge/Portable-ZIP-383a40?style=for-the-badge&amp;labelColor=25272b"></a>
 </p>
 
-[Watch 5.0.0 with sound · 18 seconds · MP4 1080p60](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4) · [Animated preview](assets/screenshots/silune.gif) · [Still image](assets/screenshots/overview.png)
+[Watch 5.0.0 with sound · 18 seconds · MP4 1080p60](https://github.com/kyomi-ml/Silune/releases/download/v5.0.0/silune.mp4) · [Animated preview](assets/screenshots/silune.gif) · [Still image](assets/screenshots/overview.png)
 
 The 5.0.0 editor is in Russian. The labels below match what you will see on screen.
 
@@ -47,7 +47,7 @@ The 5.0.0 editor is in Russian. The labels below match what you will see on scre
 - **Tray session** — install the MSI and open Pupue from Start. Left-click the tray icon for the editor. Right-click for pause, reconnect and other quick actions. The red control hides the editor in tray mode. Use **STOP и выход** to end the session.
 - **Classic editor** — quit the tray session and run `.\pupue.exe --control-center`. This fallback does not require WebView2.
 
-Before installing, download the matching `.sha256` sidecar from [the release](https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0). The Windows packages have no Authenticode publisher signature. Checksum verification compares the local bytes with the published digest.
+Before installing, download the matching `.sha256` sidecar from [the release](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0). The Windows packages have no Authenticode publisher signature. Checksum verification compares the local bytes with the published digest.
 
 ```powershell
 $file = ".\pupue-5.0.0-windows-x64.msi"
@@ -86,7 +86,7 @@ For 5.0.0, substitute `pupue.exe` for `Silune.exe` in the commands below.
 
 ## Development
 
-Use Windows x64, stable Rust MSVC, Visual Studio C++ Build Tools, Windows SDK and Node.js with npm. Firmware builds use PlatformIO. The following commands build the current checkout. To reproduce 5.0.0, use the [v5.0.0 tag](https://github.com/kyomi-ml/Pupue/tree/v5.0.0) and its instructions. Run from the repository root.
+Use Windows x64, stable Rust MSVC, Visual Studio C++ Build Tools, Windows SDK and Node.js with npm. Firmware builds use PlatformIO. The following commands build the current checkout. To reproduce 5.0.0, use the [v5.0.0 tag](https://github.com/kyomi-ml/Silune/tree/v5.0.0) and its instructions. Run from the repository root.
 
 ```powershell
 npm ci --prefix frontend

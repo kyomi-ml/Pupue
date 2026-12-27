@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a security vulnerability privately
-    url: https://github.com/kyomi-ml/Pupue/security/advisories/new
+    url: https://github.com/kyomi-ml/Silune/security/advisories/new
     about: Do not open a public issue for an exploit or a secret leak.
   - name: Support and troubleshooting
-    url: https://github.com/kyomi-ml/Pupue/blob/master/SUPPORT.md
+    url: https://github.com/kyomi-ml/Silune/blob/master/SUPPORT.md
     about: Read SUPPORT.md before opening an issue.

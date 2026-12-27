@@ -10,8 +10,8 @@ use std::process::Command;
 
 use serde_json::Value;
 
-pub const RELEASES_PAGE: &str = "https://github.com/kyomi-ml/Pupue/releases/latest";
-const LATEST_RELEASE_API: &str = "https://api.github.com/repos/kyomi-ml/Pupue/releases/latest";
+pub const RELEASES_PAGE: &str = "https://github.com/kyomi-ml/Silune/releases/latest";
+const LATEST_RELEASE_API: &str = "https://api.github.com/repos/kyomi-ml/Silune/releases/latest";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseInfo {
@@ -87,7 +87,7 @@ pub fn check_latest() -> Result<Option<ReleaseInfo>, String> {
         .arg("--max-filesize")
         .arg("262144")
         .arg("--header")
-        .arg(format!("User-Agent: Pupue/{}", crate::VERSION))
+        .arg(format!("User-Agent: Silune/{}", crate::VERSION))
         .arg("--header")
         .arg("Accept: application/vnd.github+json")
         .arg(LATEST_RELEASE_API)

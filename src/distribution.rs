@@ -9,8 +9,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-const STABLE: &str = "https://api.github.com/repos/kyomi-ml/Pupue/releases/latest";
-const PREVIEW: &str = "https://api.github.com/repos/kyomi-ml/Pupue/releases?per_page=20";
+const STABLE: &str = "https://api.github.com/repos/kyomi-ml/Silune/releases/latest";
+const PREVIEW: &str = "https://api.github.com/repos/kyomi-ml/Silune/releases?per_page=20";
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 const MANIFEST: &str = "pupue.release.json";
 const INVALID: &str = "invalid";
@@ -133,7 +133,7 @@ fn metadata(preview: bool) -> Result<Value> {
             "--header",
             "Accept: application/vnd.github+json",
             "--user-agent",
-            concat!("Pupue/", env!("CARGO_PKG_VERSION")),
+            concat!("Silune/", env!("CARGO_PKG_VERSION")),
             if preview { PREVIEW } else { STABLE },
         ])
         .stdin(Stdio::null())

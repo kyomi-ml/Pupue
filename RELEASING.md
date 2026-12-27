@@ -2,7 +2,7 @@
 
 This is the owner checklist for a signed Silune release. The v6.0.0 examples below describe publishing after approval. A local QA build does not publish a release or create a tag.
 
-Cargo builds `target/release/pupue.exe`. Packaging copies that binary to `dist/Silune.exe` before hashing. The metadata files `pupue.release.json` and `pupue.sbom.json` keep their established names. The [5.0.0 instructions](https://github.com/kyomi-ml/Pupue/blob/v5.0.0/RELEASING.md) apply to the older package layout.
+Cargo builds `target/release/pupue.exe`. Packaging copies that binary to `dist/Silune.exe` before hashing. The metadata files `pupue.release.json` and `pupue.sbom.json` keep their established names. The [5.0.0 instructions](https://github.com/kyomi-ml/Silune/blob/v5.0.0/RELEASING.md) apply to the older package layout.
 
 ## One-time setup
 
@@ -10,7 +10,7 @@ Cargo builds `target/release/pupue.exe`. Packaging copies that binary to `dist/S
 2. **Authenticode certificate** — a publicly trusted code-signing certificate exported as password-protected PFX. Add base64 of the PFX as `WINDOWS_CERT_PFX_BASE64` and its password as `WINDOWS_CERT_PFX_PASSWORD`. Both secrets are optional; set both or neither (preflight fails on a partial pair). Without them, the workflow still builds an unsigned release, Windows shows an unknown publisher and SmartScreen reputation is not established. With them, the signing step must produce a certificate that `Get-AuthenticodeSignature` reports as `Valid`, otherwise the release job fails before publishing. Authenticode is the publisher-identity anchor; the hash/Ed25519 checks are not a substitute for it.
 3. **GitHub repository** — branch protection for `master` requires the `test` and `firmware` check runs (already configured); keep it enabled, enable private vulnerability reporting, and optionally add environments/branch protection for `v*` tags. The working branch is `master`; `.github/workflows/ci.yml` runs on pushes to every branch (including feature branches), on pull requests and on manual dispatch.
 4. **GitHub Pages / screenshots** — optional; update README images and the release notes before public launch.
-5. **Remote** — `origin` points to `https://github.com/kyomi-ml/Pupue.git`; the repository is public. Push only after reviewing `git status` and `git ls-files`. Never force-push a published release tag unless intentionally rebuilding unpublished assets.
+5. **Remote** — `origin` points to `https://github.com/kyomi-ml/Silune.git`; the repository is public. Push only after reviewing `git status` and `git ls-files`. Never force-push a published release tag unless intentionally rebuilding unpublished assets.
 
 ## Release steps
 

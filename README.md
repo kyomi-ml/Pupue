@@ -9,7 +9,7 @@
 
 | Какой выпуск выбрать | Где взять | Для чего |
 | --- | --- | --- |
-| **5.0.0 · стабильная версия** | [MSI, ZIP и контрольные суммы](https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0) | Установить приложение, открыть редактор без платы или запустить сеанс из трея |
+| **5.0.0 · стабильная версия** | [MSI, ZIP и контрольные суммы](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) | Установить приложение, открыть редактор без платы или запустить сеанс из трея |
 | **6.0.0 · кандидат** | [Сборка из исходников](#сборка-из-исходников) · [Локальная проверка](docs/SILUNE-6.md#ru) | Попробовать Silune Lab, интерактивные модели, виджеты и новые настройки. Публичный выпуск ещё не опубликован |
 
 **Silune** работает в трее Windows. Компьютер читает выбранную область экрана, а плата Leonardo обрабатывает сигналы мыши. Редактор профилей и тесты Silune Lab можно открыть без платы. Учётная запись не нужна.
@@ -31,20 +31,20 @@
 Выпуск 5.0.0 опубликован под прежним именем **Pupue**. В нём ярлык в меню «Пуск» называется Pupue, а редактор — Silune. В командах для этой версии используйте `pupue.exe`.
 
 <p align="center">
-  <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi"><img alt="Установить 5.0.0 для Windows x64" src="https://img.shields.io/badge/Windows_x64-Скачать_MSI-e9eaec?style=for-the-badge&amp;labelColor=25272b"></a>
-  <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip"><img alt="Загрузить ZIP 5.0.0" src="https://img.shields.io/badge/Portable-ZIP-383a40?style=for-the-badge&amp;labelColor=25272b"></a>
+  <a href="https://github.com/kyomi-ml/Silune/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi"><img alt="Установить 5.0.0 для Windows x64" src="https://img.shields.io/badge/Windows_x64-Скачать_MSI-e9eaec?style=for-the-badge&amp;labelColor=25272b"></a>
+  <a href="https://github.com/kyomi-ml/Silune/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip"><img alt="Загрузить ZIP 5.0.0" src="https://img.shields.io/badge/Portable-ZIP-383a40?style=for-the-badge&amp;labelColor=25272b"></a>
 </p>
 
-[Видео 5.0.0 со звуком · 18 секунд · MP4 1080p60](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/silune.mp4) · [Анимация](assets/screenshots/silune.gif) · [Статичный кадр](assets/screenshots/overview.png)
+[Видео 5.0.0 со звуком · 18 секунд · MP4 1080p60](https://github.com/kyomi-ml/Silune/releases/download/v5.0.0/silune.mp4) · [Анимация](assets/screenshots/silune.gif) · [Статичный кадр](assets/screenshots/overview.png)
 
 | Задача | Что понадобится |
 | --- | --- |
-| Посмотреть интерфейс и настроить профиль | Windows x64, Microsoft Edge WebView2 Runtime и [архив ZIP](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip). Распакуйте его и выполните `.\pupue.exe --silune` |
-| Пользоваться приложением из трея | [Установщик MSI](https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi), совместимая плата и мышь. Откройте Pupue из меню «Пуск» |
+| Посмотреть интерфейс и настроить профиль | Windows x64, Microsoft Edge WebView2 Runtime и [архив ZIP](https://github.com/kyomi-ml/Silune/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip). Распакуйте его и выполните `.\pupue.exe --silune` |
+| Пользоваться приложением из трея | [Установщик MSI](https://github.com/kyomi-ml/Silune/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi), совместимая плата и мышь. Откройте Pupue из меню «Пуск» |
 | Проверить плату без запуска рабочего сеанса | Откройте автономный редактор и выберите **Подключение → Проверить подключение** |
 | Обновить версию 4.x | Завершите Pupue через трей. Сохраните копию `%LOCALAPPDATA%\Pupue` и установщик предыдущей версии. [Порядок обновления и возврата](docs/GUIDE.ru.md#обновление-и-возврат) |
 
-**Перед установкой** скачайте рядом с MSI или ZIP одноимённый файл `.sha256` из [выпуска](https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0). У файлов Windows нет подписи издателя Authenticode. Контрольная сумма позволяет проверить целостность скачанного файла.
+**Перед установкой** скачайте рядом с MSI или ZIP одноимённый файл `.sha256` из [выпуска](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0). У файлов Windows нет подписи издателя Authenticode. Контрольная сумма позволяет проверить целостность скачанного файла.
 
 ```powershell
 $file = ".\pupue-5.0.0-windows-x64.msi"
@@ -100,7 +100,7 @@ if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -
 
 ## Сборка из исходников
 
-Понадобятся Windows x64, Rust stable для MSVC, Visual Studio Build Tools с C++ и Windows SDK. Для изменения Silune нужен Node.js с npm. Для сборки прошивки используется PlatformIO. Все команды выполняются из корня репозитория. Сборка использует текущую ветку. Для воспроизведения 5.0.0 используйте исходники [тега v5.0.0](https://github.com/kyomi-ml/Pupue/tree/v5.0.0) и инструкции из этого тега.
+Понадобятся Windows x64, Rust stable для MSVC, Visual Studio Build Tools с C++ и Windows SDK. Для изменения Silune нужен Node.js с npm. Для сборки прошивки используется PlatformIO. Все команды выполняются из корня репозитория. Сборка использует текущую ветку. Для воспроизведения 5.0.0 используйте исходники [тега v5.0.0](https://github.com/kyomi-ml/Silune/tree/v5.0.0) и инструкции из этого тега.
 
 ```powershell
 npm ci --prefix frontend
@@ -130,7 +130,7 @@ cargo build --locked --release --bin pupue
 - [Руководство пользователя](docs/GUIDE.ru.md) · [CLI](docs/CLI.ru.md) · [Поддержка](SUPPORT.md) · [Конфиденциальность](PRIVACY.md)
 - [Отчёт по версии 5.0.0](docs/engineering/QA-5.0.0.md) · [Производительность](PERFORMANCE.md) · [Архитектура](docs/engineering/ARCHITECTURE.md)
 - [Сборка интерфейса и тест мыши](frontend/README.md) · [MSI](packaging/msi/README.md) · [Подготовка выпуска](RELEASING.md) · [Вклад в проект](CONTRIBUTING.md)
-- [Сообщить об ошибке](https://github.com/kyomi-ml/Pupue/issues/new/choose) · [Приватное сообщение об уязвимости](SECURITY.md)
+- [Сообщить об ошибке](https://github.com/kyomi-ml/Silune/issues/new/choose) · [Приватное сообщение об уязвимости](SECURITY.md)
 
 ## Лицензии
 

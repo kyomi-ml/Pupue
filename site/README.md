@@ -19,7 +19,7 @@ The build uses React, esbuild, the glass tabs and Inter from the desktop fronten
 ## What to check
 
 - On the home page, drag the mouse or monitor image, adjust the lighting, switch tabs with the arrow keys and reset the demo. These changes affect the illustration on this page only.
-- Open **Watch 5.0**. Playback starts on request. Press Escape and check that sound stops and focus returns. This film shows 5.0.0 with sample values. The download link opens the [current stable release](https://github.com/kyomi-ml/Pupue/releases/latest). The development version has no public download button.
+- Open **Watch 5.0**. Playback starts on request. Press Escape and check that sound stops and focus returns. This film shows 5.0.0 with sample values. The download link opens the [current stable release](https://github.com/kyomi-ml/Silune/releases/latest). The development version has no public download button.
 - On the Features page, open **Preview 6.0** to play the [48-second film](../media/silune-6.mp4) with sound. Use `site/dist/features/index.html` or `site/dist/ru/features/index.html` locally. The desktop model references are [Finalmouse ULX Lion / Medium](../docs/ULX.md) and [ZOWIE XL2586X](../docs/ZOWIE.md).
 - Start the browser test. Move, press and scroll inside the grid. Pause and resume, then clear the result. The grid retains up to 720 trace points in memory. Counts measure browser events and cannot establish USB polling rate. Hiding the tab pauses collection.
 - Filter the device catalogue by model and evidence type. Follow a result, change language and check its source. See [device guidance](../docs/DEVICES.md) for the distinction between bench tests, reference hardware and illustrations.

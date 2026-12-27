@@ -18,7 +18,7 @@ Silune is the new Windows editor. This release includes the work from the 4.1.x 
 
 - Left-click the tray icon for eight sections, searchable settings and an editable draft. A standalone window supports one-time USB status checks without starting a session.
 - Select 90%, 100% or 110% under Settings. Choose reduced motion, reduced transparency or an independent pause for the background.
-- Windows packages carry the release inventory, license notices and upgrade checks. See [release notes](https://github.com/kyomi-ml/Pupue/blob/v5.0.0/RELEASE_NOTES.md) and [verification](docs/engineering/QA-5.0.0.md).
+- Windows packages carry the release inventory, license notices and upgrade checks. See [release notes](https://github.com/kyomi-ml/Silune/blob/v5.0.0/RELEASE_NOTES.md) and [verification](docs/engineering/QA-5.0.0.md).
 
 ### Changes developed in 4.2.0
 

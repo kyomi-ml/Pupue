@@ -51,7 +51,13 @@ function Start-Process {
     return @{ ExitCode = 0 }
 }
 
-$temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+# A hosted runner's TEMP can use an 8.3 alias while WScript returns a long
+# shortcut target. Use the runner's canonical work directory for the fixtures.
+$temp = if ($env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_TEMP) {
+    [IO.Path]::GetFullPath($env:RUNNER_TEMP)
+} else {
+    [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+}
 $id = 'pupue-T01-' + [guid]::NewGuid().ToString('N')
 $sandbox = [IO.Path]::Combine($temp, $id)
 $sourceDir = Join-Path $sandbox 'fake portable'

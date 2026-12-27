@@ -1,6 +1,6 @@
 // Device claims in one place. A drawing, a reference setup and a bench test
 // have distinct meanings. Keep the labels paired with their evidence.
-export const repo = "https://github.com/kyomi-ml/Pupue";
+export const repo = "https://github.com/kyomi-ml/Silune";
 export const source = (path) => repo + "/blob/master/" + path;
 export const publicRelease = repo + "/releases/latest";
 export const hardwareReport = "docs/engineering/QA-5.0.0.md";

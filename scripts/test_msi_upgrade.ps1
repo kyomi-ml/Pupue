@@ -75,7 +75,7 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
     $data = Join-Path $work 'profile'
     $backup = Join-Path $work 'rollback'
     New-Item -ItemType Directory -Path $work,$data,$backup | Out-Null
-    $url = "https://github.com/kyomi-ml/Pupue/releases/download/v$Version/pupue-$Version-windows-x64.msi"
+    $url = "https://github.com/kyomi-ml/Silune/releases/download/v$Version/pupue-$Version-windows-x64.msi"
     Invoke-WebRequest -Uri $url -OutFile $old -MaximumRetryCount 3
     if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne $ExpectedHash) {
         throw "Unexpected previous MSI for $Version. Aborting before install."

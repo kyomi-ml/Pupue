@@ -2,7 +2,7 @@
 
 Для версии 6.0.0 используйте [инструкции по запуску Silune](SILUNE-6.md#ru). В них учтено новое имя `Silune.exe` и описан запуск с сохранением прежнего профиля.
 
-[Главная](../README.md) · [Скачать](https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0) · [Команды](CLI.ru.md) · [Журнал изменений](../CHANGELOG.md)
+[Главная](../README.md) · [Скачать](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) · [Команды](CLI.ru.md) · [Журнал изменений](../CHANGELOG.md)
 
 ## Два режима
 

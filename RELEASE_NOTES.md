@@ -1,10 +1,10 @@
 ## Silune 6.0.0 для Windows x64 · предварительная версия
 
-[![Демонстрация Silune 6](https://raw.githubusercontent.com/kyomi-ml/Pupue/master/media/silune-6.gif)](https://github.com/kyomi-ml/Pupue/blob/master/media/silune-6.mp4)
+[![Демонстрация Silune 6](https://raw.githubusercontent.com/kyomi-ml/Silune/master/media/silune-6.gif)](https://github.com/kyomi-ml/Silune/blob/master/media/silune-6.mp4)
 
-[Фильм со звуком · 48 секунд · 1080p60](https://github.com/kyomi-ml/Pupue/blob/master/media/silune-6.mp4) · [Руководство](https://github.com/kyomi-ml/Pupue/blob/master/docs/SILUNE-6.md#ru) · [English guide](https://github.com/kyomi-ml/Pupue/blob/master/docs/SILUNE-6.md#en)
+[Фильм со звуком · 48 секунд · 1080p60](https://github.com/kyomi-ml/Silune/blob/master/media/silune-6.mp4) · [Руководство](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-6.md#ru) · [English guide](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-6.md#en)
 
-Приложение теперь называется **Silune**. Это имя появилось в меню «Пуск», трее и списке установленных программ. В составе сборки 6.0.0 исполняемый файл называется `Silune.exe`. Профиль остался по прежнему пути. Если вам нужен стабильный выпуск, откройте [страницу 5.0.0](https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0) или [заметки к нему](https://github.com/kyomi-ml/Pupue/blob/v5.0.0/RELEASE_NOTES.md).
+Приложение теперь называется **Silune**. Это имя появилось в меню «Пуск», трее и списке установленных программ. В составе сборки 6.0.0 исполняемый файл называется `Silune.exe`. Профиль остался по прежнему пути. Если вам нужен стабильный выпуск, откройте [страницу 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) или [заметки к нему](https://github.com/kyomi-ml/Silune/blob/v5.0.0/RELEASE_NOTES.md).
 
 ### Что попробовать
 
@@ -25,4 +25,4 @@
 
 У локальной сборки для проверки нет подписи издателя Authenticode. Сверьте хеши EXE, MSI и ZIP с `SHA256SUMS.txt` из той же сборки. Обновление приложения не перепрошивает плату.
 
-[Проверенные устройства](https://github.com/kyomi-ml/Pupue/blob/master/docs/DEVICES.md) · [Сообщить об ошибке](https://github.com/kyomi-ml/Pupue/issues/new/choose) · [Конфиденциальность](https://github.com/kyomi-ml/Pupue/blob/master/PRIVACY.md)
+[Проверенные устройства](https://github.com/kyomi-ml/Silune/blob/master/docs/DEVICES.md) · [Сообщить об ошибке](https://github.com/kyomi-ml/Silune/issues/new/choose) · [Конфиденциальность](https://github.com/kyomi-ml/Silune/blob/master/PRIVACY.md)

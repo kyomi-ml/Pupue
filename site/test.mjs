@@ -22,7 +22,7 @@ test("records have stable unique routes, evidence sources and a scope in both la
       assert.equal(values.length, 2);
       assert.ok(values.every((entry) => entry.trim()));
     }
-    for (const href of d.source) assert.match(href, /^https:\/\/github\.com\/kyomi-ml\/Pupue\//i);
+    for (const href of d.source) assert.match(href, /^https:\/\/github\.com\/kyomi-ml\/Silune\//i);
   }
   assert.throws(() => route("ru", "no-such-page"));
 });
@@ -47,6 +47,7 @@ test("all built pages have localized markup, local resources and working interna
         if (target.protocol === "https:") {
           assert.equal(kind, "href", value);
           assert.ok(["github.com", "docs.github.com"].includes(target.hostname));
+          assert.doesNotMatch(target.pathname, /^\/kyomi-ml\/Pupue(?:\/|$)/i);
           continue;
         }
         assert.ok(target.href.startsWith(output.href), value);
@@ -70,7 +71,15 @@ test("the help page separates current Silune and legacy package names", async ()
     assert.ok(guide.includes("/blob/master/docs/SILUNE-6.md"));
     const footer = guide.match(/<footer\b[^>]*>([\s\S]+?)<\/footer>/)?.[1];
     assert.match(footer, /Silune (on|на) GitHub/);
-    assert.ok(footer.includes('href="https://github.com/kyomi-ml/Pupue"'));
+    assert.ok(footer.includes('href="https://github.com/kyomi-ml/Silune"'));
+  }
+});
+
+test("the 5.0.0 attestation keeps the original workflow identity and build revision", async () => {
+  for (const lang of languages) {
+    const security = await readFile(new URL(route(lang, "security"), output), "utf8");
+    assert.ok(security.includes("gh attestation verify .\\pupue.exe --owner kyomi-ml --signer-workflow kyomi-ml/Pupue/.github/workflows/release.yml --source-digest 62851746815e8c15e58ad79496b2c399a93e0837"));
+    assert.ok(security.includes("https://github.com/kyomi-ml/Silune/security/advisories/new"));
   }
 });
 
@@ -84,7 +93,7 @@ test("the two supplied films retain their versions and the download points to st
     const features = await readFile(new URL(route(lang, "features"), output), "utf8");
     assert.ok(features.includes("silune-5.mp4") && features.includes("silune-6.mp4"));
     const html = await readFile(new URL(route(lang, "download"), output), "utf8");
-    assert.ok(html.includes("github.com/kyomi-ml/Pupue/releases/latest"));
+    assert.ok(html.includes("github.com/kyomi-ml/Silune/releases/latest"));
     assert.doesNotMatch(html, /\/download\/v6\./);
   }
 });

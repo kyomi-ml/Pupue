@@ -8,7 +8,7 @@ Silune — редактор профилей и устройства. Коман
 
 | Материал | Где посмотреть |
 | --- | --- |
-| Замечания к выпуску | [5.0.0](https://github.com/kyomi-ml/Pupue/blob/v5.0.0/RELEASE_NOTES.md) |
+| Замечания к выпуску | [5.0.0](https://github.com/kyomi-ml/Silune/blob/v5.0.0/RELEASE_NOTES.md) |
 | Проверки и границы поддержки | [QA](QA-5.0.0.md) |
 | Установка, обновление, возврат | [Руководство](../GUIDE.ru.md) |
 | Исходный план и исполнение | [Прогресс](../../planning/pupue-5/PROGRESS.md) |

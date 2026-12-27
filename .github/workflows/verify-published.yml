@@ -20,8 +20,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      # Use the reviewed UI test from v5.0.0. The current editor has extra controls.
+      - name: Check out the published version's UI test
+        uses: actions/checkout@v7
         with:
+          ref: 6f56fd3c1f02084db7ac1e90fe6c7889c48f0a07
+          sparse-checkout: scripts/test_silune.ps1
+          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Download and verify published files
@@ -54,4 +59,4 @@ jobs:
           if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) {
             throw 'Silune requires an interactive desktop for this test.'
           }
-          & .\scripts\test_silune.ps1 -Exe (Join-Path $env:RUNNER_TEMP 'portable/pupue.exe')
+          & (Join-Path $env:GITHUB_WORKSPACE 'scripts/test_silune.ps1') -Exe (Join-Path $env:RUNNER_TEMP 'portable/pupue.exe')

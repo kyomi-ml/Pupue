@@ -18,7 +18,7 @@
                   AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize" />
     <Icon Id="SiluneAppIcon" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="SiluneAppIcon" />
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/kyomi-ml/Pupue" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/kyomi-ml/Silune" />
     <Property Id="ARPCOMMENTS" Value="Local mouse tests, profiles and hardware diagnostics" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="both" />
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />

@@ -1,6 +1,6 @@
 # Silune device catalogue / Каталог устройств
 
-[Browse the records](../site/catalog.mjs) · [Run the local site](../site/README.md) · [Submit a device report](https://github.com/kyomi-ml/Pupue/issues/new?template=device.yml)
+[Browse the records](../site/catalog.mjs) · [Run the local site](../site/README.md) · [Submit a device report](https://github.com/kyomi-ml/Silune/issues/new?template=device.yml)
 
 ## What the status means
 
@@ -26,11 +26,11 @@ Use the same connection type when comparing runs. Keep direct USB, wireless rece
 
 ## Submit a result
 
-1. Check the [existing reports](https://github.com/kyomi-ml/Pupue/issues?q=is%3Aissue%20%22%5Bdevice%5D%22). Select one exact model and connection type.
+1. Check the [existing reports](https://github.com/kyomi-ml/Silune/issues?q=is%3Aissue%20%22%5Bdevice%5D%22). Select one exact model and connection type.
 2. Record the Silune version and build, Windows version, board and firmware if used, and whether the mouse was connected directly or through an adapter.
 3. List the minimum steps, expected result and observed result, including failures and limitations. A short repeatable observation is more useful than a score.
 4. Remove device serials, names, private paths, full profiles, keys and raw logs. Review any screenshots. Submit only the details you want public. Report vulnerabilities through [the private channel](../SECURITY.md).
-5. File a [device report](https://github.com/kyomi-ml/Pupue/issues/new?template=device.yml). The optional form on the community page prepares text locally. It never submits on your behalf.
+5. File a [device report](https://github.com/kyomi-ml/Silune/issues/new?template=device.yml). The optional form on the community page prepares text locally. It never submits on your behalf.
 
 To propose a catalogue change, edit `site/catalog.mjs` and add a unique lower-case slug, model name, type, evidence category, source, short result and scope. Provide both English and Russian copy. Scope the result to the tested setup. Link to evidence that someone else can inspect. Build the site and run its link checks before opening the pull request. Never promote an illustration to tested status based solely on a brand match.
 
@@ -54,6 +54,6 @@ To propose a catalogue change, edit `site/catalog.mjs` and add a unique lower-ca
 
 Прямое USB-подключение, беспроводной приёмник и подключение через плату описывайте отдельно. Сетка на сайте помогает увидеть события браузера. Для подтверждения совместимости с платой нужна отдельная проверка. Выбор модели в 3D-просмотре меняет только иллюстрацию.
 
-Уберите серийные номера, ключи, персональные пути, полные профили и сырые журналы. Проверьте снимки экрана. Черновик на странице сообщества формируется в браузере. В [форму GitHub](https://github.com/kyomi-ml/Pupue/issues/new?template=device.yml) данные переносит сам автор. Уязвимости отправляйте [приватно](../SECURITY.md).
+Уберите серийные номера, ключи, персональные пути, полные профили и сырые журналы. Проверьте снимки экрана. Черновик на странице сообщества формируется в браузере. В [форму GitHub](https://github.com/kyomi-ml/Silune/issues/new?template=device.yml) данные переносит сам автор. Уязвимости отправляйте [приватно](../SECURITY.md).
 
 Чтобы предложить изменение каталога, дополните [site/catalog.mjs](../site/catalog.mjs). Добавьте уникальный идентификатор в нижнем регистре, тип, модель, статус и ссылку на воспроизводимую проверку или документацию. Кратко опишите результат и границы проверки на русском и английском языках. Затем [пересоберите сайт и проверьте ссылки](../site/README.md).

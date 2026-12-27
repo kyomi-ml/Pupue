@@ -7,9 +7,19 @@
 | 5.0.0 | yes |
 | 4.x and older | no |
 
+## Verify the 5.0.0 Windows executable
+
+Download `pupue.exe` from the [5.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) and run this command in the download directory with GitHub CLI.
+
+```powershell
+gh attestation verify .\pupue.exe --owner kyomi-ml --signer-workflow kyomi-ml/Pupue/.github/workflows/release.yml --source-digest 62851746815e8c15e58ad79496b2c399a93e0837
+```
+
+The [5.0.0 release workflow](https://github.com/kyomi-ml/Silune/actions/runs/51987543419) ran before the repository was renamed. Its certificate records `kyomi-ml/Pupue` and the revision that dispatched the build. Keep both values as written for this version. If verification fails, stop before running the file.
+
 ## Reporting a vulnerability
 
-Please use GitHub's [Security → Report a vulnerability](https://github.com/kyomi-ml/Pupue/security/advisories/new) private advisory for this repository. Do not open a public issue for an exploit or a secret leak. Include:
+Please use GitHub's [Security → Report a vulnerability](https://github.com/kyomi-ml/Silune/security/advisories/new) private advisory for this repository. Do not open a public issue for an exploit or a secret leak. Include:
 
 - affected version and Windows build;
 - minimal reproduction (config, command, board/firmware state);
