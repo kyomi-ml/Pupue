@@ -107,6 +107,8 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         if ($installer.ProductState($oldCode) -eq 5 -or $installer.ProductState($newCode) -ne 5) {
             throw 'Windows Installer did not replace the previous product'
         }
+        if (Test-Path -LiteralPath $exe) { throw 'Old executable survived upgrade' }
+        $exe = Join-Path $install 'Silune.exe'
         Test-PupueProfile $data 'Upgrade'
         Test-PupueStart $target
         Test-PupueProfile $data 'First startup'
@@ -117,6 +119,7 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         if (Test-Path -LiteralPath $exe) { throw 'Executable survived uninstall' }
         Test-PupueProfile $data 'Uninstall'
 
+        $exe = Join-Path $install 'pupue.exe'
         $env:PUPUE_DATA_DIR = $backup
         Invoke-PupueInstaller /i $old
         $installed = $old

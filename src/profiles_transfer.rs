@@ -10,7 +10,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{codec, config, hotkeys, profiles};
 
-pub const FILENAME: &str = "Pupue.settings.json";
+pub const FILENAME: &str = "Silune.settings.json";
+const LEGACY_FILENAME: &str = "Pupue.settings.json";
 pub const LIMIT: usize = 16 * 1024;
 pub const FORMAT: &str = "pupue.settings";
 pub const VERSION: i64 = 2;
@@ -103,13 +104,16 @@ pub fn portable(data: &Map<String, Value>) -> Result<Map<String, Value>, String>
     Ok(fields)
 }
 
-fn exchange_file(path: &Path) -> Result<PathBuf, String> {
+fn exchange_file(path: &Path, filename: &str) -> Result<PathBuf, String> {
     let primary = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let file = primary
         .parent()
         .unwrap_or_else(|| Path::new("."))
-        .join(FILENAME);
-    if primary == file {
+        .join(filename);
+    if primary
+        .file_name()
+        .is_some_and(|s| s.eq_ignore_ascii_case(std::ffi::OsStr::new(filename)))
+    {
         return Err("Settings exchange file conflicts with the active profile".to_string());
     }
     Ok(file)
@@ -117,15 +121,17 @@ fn exchange_file(path: &Path) -> Result<PathBuf, String> {
 
 /// Read a portable settings document next to the active profile.
 pub fn read(path: &Path) -> Result<Map<String, Value>, String> {
-    let file = exchange_file(path)?;
-    let meta = fs::symlink_metadata(&file).map_err(|e| e.to_string())?;
+    existing(path)?.ok_or_else(|| "No portable settings file found".to_string())
+}
+
+fn read_file(file: &Path, meta: fs::Metadata) -> Result<Map<String, Value>, String> {
     if meta.file_type().is_symlink() || !meta.is_file() {
         return Err("Expected a regular local settings file".to_string());
     }
     if meta.len() > LIMIT as u64 {
         return Err("Oversize settings file".to_string());
     }
-    let raw = fs::read(&file).map_err(|e| e.to_string())?;
+    let raw = fs::read(file).map_err(|e| e.to_string())?;
     let text = String::from_utf8(raw).map_err(|_| "Unexpected settings format".to_string())?;
     decode_text(&text)
 }
@@ -179,16 +185,16 @@ pub(crate) fn decode_text(text: &str) -> Result<Map<String, Value>, String> {
 
 /// Like read, but a missing file returns None.
 pub fn existing(path: &Path) -> Result<Option<Map<String, Value>>, String> {
-    match read(path) {
-        Ok(fields) => Ok(Some(fields)),
-        Err(error)
-            if error.to_lowercase().contains("no such file")
-                || error.to_lowercase().contains("cannot find") =>
-        {
-            Ok(None)
+    // Only absence allows fallback. Never mask a corrupt or inaccessible new export.
+    for name in [FILENAME, LEGACY_FILENAME] {
+        let file = exchange_file(path, name)?;
+        match fs::symlink_metadata(&file) {
+            Ok(meta) => return read_file(&file, meta).map(Some),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.to_string()),
         }
-        Err(error) => Err(error),
     }
+    Ok(None)
 }
 
 /// Encode only the portable subset. The UI never chooses a path on the host.
@@ -210,11 +216,38 @@ pub fn write(
     previous: Option<&Map<String, Value>>,
 ) -> Result<(), String> {
     let raw = encode_text(fields)?.into_bytes();
-    let file = exchange_file(path)?;
+    let file = exchange_file(path, FILENAME)?;
     let _lock = config::ProfileLock::acquire(&file).map_err(|e| e.to_string())?;
-    let now = existing(&file)?;
+    let now = existing(path)?;
     if now.as_ref() != previous {
         return Err("Export destination changed".to_string());
     }
     config::replace_file(&file, &raw).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_exports_preserve_and_outweigh_legacy_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().join("config.json");
+        let legacy = dir.path().join(LEGACY_FILENAME);
+        let current = dir.path().join(FILENAME);
+        let fields = portable(&config::defaults()).unwrap();
+        let legacy_body = encode_text(&fields).unwrap();
+        assert_eq!(existing(&profile).unwrap(), None);
+        fs::write(&legacy, &legacy_body).unwrap();
+        assert_eq!(read(&profile).unwrap(), fields);
+        let mut next = fields.clone();
+        next.insert("monitor".to_string(), json!(2));
+        write(&profile, &next, Some(&fields)).unwrap();
+        assert_eq!(read(&profile).unwrap(), next);
+        assert!(write(&profile, &next, Some(&fields)).is_err());
+        assert_eq!(fs::read_to_string(&legacy).unwrap(), legacy_body);
+        fs::write(&current, "{}").unwrap();
+        assert!(read(&profile).is_err());
+        assert!(write(&current, &fields, None).is_err());
+    }
 }

@@ -1,4 +1,4 @@
-//! Command-line surface of Pupue, kept compatible with the Python 3.1.11 launcher.
+//! Command-line surface of Silune, kept compatible with the Python 3.1.11 launcher.
 //!
 //! The original launcher used argparse with one mutually-exclusive group for
 //! every action-like flag. Clap expresses the same shape with an ArgGroup;
@@ -59,12 +59,13 @@ pub enum MouseBenchMode {
     Board,
 }
 
-/// Pupue Simple terminal panel.
+/// Silune desktop editor and device diagnostics.
 #[derive(Debug, Parser, Default)]
 #[command(
-    name = "Pupue",
+    name = "Silune",
+    bin_name = "Silune",
     version,
-    about = "Pupue Simple terminal panel",
+    about = "Silune desktop editor and device diagnostics",
     allow_external_subcommands = false,
     disable_help_subcommand = true,
     group = ArgGroup::new("action").multiple(false).args(ACTION_ARGS),
@@ -175,7 +176,7 @@ pub struct Cli {
     #[arg(long, value_name = "BACKUP")]
     pub rollback_firmware: Option<PathBuf>,
 
-    /// Register a standard Pupue Leonardo for recovery.
+    /// Register a standard Silune Leonardo for recovery.
     #[arg(long)]
     pub register_board: bool,
 
@@ -211,7 +212,7 @@ pub struct Cli {
     #[arg(long, num_args = 2, value_names = ["VOLTAGE_CSV", "HEALTH_CSV"])]
     pub power_compare: Option<Vec<PathBuf>>,
 
-    /// Compare latency in two local Pupue diagnostics reports.
+    /// Compare latency in two local Silune diagnostics reports.
     #[arg(long, num_args = 2, value_names = ["BEFORE", "AFTER"])]
     pub compare_reports: Option<Vec<PathBuf>>,
 
@@ -259,7 +260,7 @@ pub struct Cli {
     #[arg(long, value_name = "BMP")]
     pub aim_preview: Option<PathBuf>,
 
-    /// Open the native settings window (requires that no Pupue instance is running).
+    /// Open the native settings window (requires that no Silune instance is running).
     #[arg(long)]
     pub control_center: bool,
 
@@ -313,7 +314,7 @@ mod tests {
     #[test]
     fn json_requires_one_supported_report() {
         for report in ["--doctor", "--aim-bench"] {
-            let args = Cli::try_parse_from(["Pupue", report, "--json"]).unwrap();
+            let args = Cli::try_parse_from(["Silune", report, "--json"]).unwrap();
             assert!(args.json);
         }
         for args in [
@@ -322,7 +323,7 @@ mod tests {
             vec!["--json", "--doctor", "--aim-bench"],
         ] {
             assert!(
-                Cli::try_parse_from(std::iter::once("Pupue").chain(args.iter().copied())).is_err(),
+                Cli::try_parse_from(std::iter::once("Silune").chain(args.iter().copied())).is_err(),
                 "unexpected success for {args:?}"
             );
         }
@@ -331,29 +332,30 @@ mod tests {
     #[test]
     fn accepts_the_documented_examples() {
         for argv in [
-            vec!["Pupue"],
-            vec!["Pupue", "--dry-run"],
-            vec!["Pupue", "--selftest"],
-            vec!["Pupue", "--flash"],
-            vec!["Pupue", "--mouse-check", "--seconds", "10"],
-            vec!["Pupue", "--mouse-test"],
-            vec!["Pupue", "--mouse-buttons-direct", "--mouse-device", "1"],
-            vec!["Pupue", "--compare-reports", "before.txt", "after.txt"],
-            vec!["Pupue", "--report-trends"],
+            vec!["Silune"],
+            vec!["Silune", "--dry-run"],
+            vec!["Silune", "--selftest"],
+            vec!["Silune", "--flash"],
+            vec!["Silune", "--mouse-check", "--seconds", "10"],
+            vec!["Silune", "--mouse-test"],
+            vec!["Silune", "--mouse-buttons-direct", "--mouse-device", "1"],
+            vec!["Silune", "--compare-reports", "before.txt", "after.txt"],
+            vec!["Silune", "--report-trends"],
             vec![
-                "Pupue",
+                "Silune",
                 "--rollback-firmware",
                 r"C:\path\to\backup.pupue-fw.json",
             ],
-            vec!["Pupue", "--licenses"],
-            vec!["Pupue", "--check-release"],
-            vec!["Pupue", "--enable-aim"],
-            vec!["Pupue", "--disable-aim"],
-            vec!["Pupue", "--aim-bench", "--seconds", "1"],
-            vec!["Pupue", "--aim-preview", r"C:\temp\aim.bmp"],
-            vec!["Pupue", "--control-center"],
-            vec!["Pupue", "--board-status"],
-            vec!["Pupue", "--config", r"C:\path\to\config.json"],
+            vec!["Silune", "--licenses"],
+            vec!["Silune", "--check-release"],
+            vec!["Silune", "--enable-aim"],
+            vec!["Silune", "--disable-aim"],
+            vec!["Silune", "--aim-bench", "--seconds", "1"],
+            vec!["Silune", "--aim-preview", r"C:\temp\aim.bmp"],
+            vec!["Silune", "--control-center"],
+            vec!["Silune", "--silune"],
+            vec!["Silune", "--board-status"],
+            vec!["Silune", "--config", r"C:\path\to\config.json"],
         ] {
             Cli::try_parse_from(argv).expect("documented arguments must parse");
         }
@@ -361,33 +363,33 @@ mod tests {
 
     #[test]
     fn action_flags_are_mutually_exclusive() {
-        assert!(Cli::try_parse_from(["Pupue", "--selftest", "--doctor"]).is_err());
-        assert!(Cli::try_parse_from(["Pupue", "--flash", "--history"]).is_err());
-        assert!(Cli::try_parse_from(["Pupue", "--check-release", "--selftest"]).is_err());
+        assert!(Cli::try_parse_from(["Silune", "--selftest", "--doctor"]).is_err());
+        assert!(Cli::try_parse_from(["Silune", "--flash", "--history"]).is_err());
+        assert!(Cli::try_parse_from(["Silune", "--check-release", "--selftest"]).is_err());
         assert!(
-            Cli::try_parse_from(["Pupue", "--replay", "--mouse-check", "--seconds", "3"]).is_err()
+            Cli::try_parse_from(["Silune", "--replay", "--mouse-check", "--seconds", "3"]).is_err()
         );
     }
 
     #[test]
     fn replay_and_optional_values_work() {
-        let cli = Cli::try_parse_from(["Pupue", "--replay"]).unwrap();
+        let cli = Cli::try_parse_from(["Silune", "--replay"]).unwrap();
         assert_eq!(cli.replay.as_deref(), Some("latest"));
-        let cli = Cli::try_parse_from(["Pupue", "--replay", "abc"]).unwrap();
+        let cli = Cli::try_parse_from(["Silune", "--replay", "abc"]).unwrap();
         assert_eq!(cli.replay.as_deref(), Some("abc"));
-        let cli = Cli::try_parse_from(["Pupue", "--report-trends"]).unwrap();
+        let cli = Cli::try_parse_from(["Silune", "--report-trends"]).unwrap();
         assert_eq!(cli.report_trends, Some(vec![]));
-        let cli = Cli::try_parse_from(["Pupue", "--check-update"]).unwrap();
+        let cli = Cli::try_parse_from(["Silune", "--check-update"]).unwrap();
         assert_eq!(cli.check_update.as_deref(), Some(""));
     }
 
     #[test]
     fn rejects_negative_or_nonfinite_seconds() {
-        assert!(Cli::try_parse_from(["Pupue", "--seconds", "-1"]).is_err());
-        assert!(Cli::try_parse_from(["Pupue", "--seconds", "nan"]).is_err());
-        assert!(Cli::try_parse_from(["Pupue", "--seconds", "inf"]).is_err());
+        assert!(Cli::try_parse_from(["Silune", "--seconds", "-1"]).is_err());
+        assert!(Cli::try_parse_from(["Silune", "--seconds", "nan"]).is_err());
+        assert!(Cli::try_parse_from(["Silune", "--seconds", "inf"]).is_err());
         assert_eq!(
-            Cli::try_parse_from(["Pupue", "--seconds", "0"])
+            Cli::try_parse_from(["Silune", "--seconds", "0"])
                 .unwrap()
                 .seconds,
             Some(0.0)

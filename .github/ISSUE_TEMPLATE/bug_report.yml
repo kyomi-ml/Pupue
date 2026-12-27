@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Pupue, the tray menu, flashing or docs is wrong.
+description: Report a problem in Silune, the tray menu, firmware tools or documentation.
 title: "[bug] "
 labels: ["bug"]
 body:
@@ -9,8 +9,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: Pupue version
-      placeholder: "4.0.0 (pupue.exe --version)"
+      label: Silune version
+      description: "Use Silune.exe --version for an installed 6.0 build or pupue.exe --version for older packages."
+      placeholder: "6.0.0"
     validations:
       required: true
   - type: input
@@ -24,7 +25,7 @@ body:
     id: area
     attributes:
       label: Area
-      options: ["Tray menu / icon", "Capture / trigger", "Firmware flashing", "Config / first run", "CLI", "Docs / build"]
+      options: ["Editor / 3D viewer", "Silune Lab", "Tray menu / icon", "Capture / trigger", "Firmware flashing", "Config / first run", "CLI", "Docs / build"]
     validations:
       required: true
   - type: textarea
@@ -50,5 +51,5 @@ body:
     attributes:
       label: Checks
       options:
-        - label: I killed the old pupue.exe before testing the new build.
+        - label: I closed the previous version before testing this build.
         - label: I searched existing issues and SUPPORT.md.

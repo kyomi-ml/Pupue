@@ -1,5 +1,5 @@
 #![recursion_limit = "512"]
-//! Pupue — native Rust rewrite of the Pupue 3.1.11 Windows host application.
+//! Silune — native Rust rewrite of the Pupue 3.1.11 Windows host application.
 //!
 //! The library is split by responsibility: pure protocol/config logic first, then
 //! Windows platform adapters, then the runtime and terminal UI. The binary entry

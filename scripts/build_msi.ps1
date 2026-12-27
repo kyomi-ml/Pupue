@@ -10,8 +10,13 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $DistDir) { $DistDir = Join-Path $root 'dist' }
 $DistDir = [IO.Path]::GetFullPath($DistDir)
-$sourceExe = Join-Path $DistDir 'pupue.exe'
-if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) { throw "pupue.exe not found in $DistDir; build the release first." }
+$sourceExe = Join-Path $DistDir 'Silune.exe'
+# Cargo retains its original binary target. Stage only one executable in the MSI.
+if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) {
+    $sourceExe = Join-Path $DistDir 'pupue.exe'
+    if (-not (Test-Path -LiteralPath $sourceExe -PathType Leaf)) { throw "Build the release first." }
+    if (Test-Path -LiteralPath (Join-Path $DistDir 'pupue.release.json')) { throw 'Repackage the signed payload with Silune.exe first.' }
+}
 
 if (-not $Version) {
     $manifestPath = Join-Path $DistDir 'pupue.release.json'
@@ -57,10 +62,11 @@ if (-not (Test-Path -LiteralPath $heat -PathType Leaf)) { throw "heat.exe missin
 $tempRoot = Join-Path $env:TEMP ('pupue-msi-build-' + [guid]::NewGuid().ToString('N'))
 $stage = Join-Path $tempRoot 'payload'
 $work = Join-Path $tempRoot 'work'
-$msi = Join-Path $DistDir ("pupue-$Version-windows-x64.msi")
+$msi = Join-Path $DistDir ("Silune-$Version-windows-x64.msi")
 New-Item -ItemType Directory -Path $stage, $work -Force | Out-Null
 try {
-    foreach ($name in @('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json')) {
+    Copy-Item -LiteralPath $sourceExe -Destination (Join-Path $stage 'Silune.exe')
+    foreach ($name in @('Silune.exe.sha256', 'pupue.release.json', 'pupue.sbom.json')) {
         $src = Join-Path $DistDir $name
         if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage $name) -Force }
     }

@@ -16,7 +16,7 @@ if (Test-Path -LiteralPath $shaFile -PathType Leaf) {
 
 $install = Join-Path $env:TEMP ('pupue-msi-smoke-' + [guid]::NewGuid().ToString('N'))
 $programs = [Environment]::GetFolderPath('Programs')
-$startMenuLink = Join-Path $programs 'Pupue\Silune.lnk'
+$startMenuLink = Join-Path $programs 'Silune\Silune.lnk'
 if (Test-Path -LiteralPath $startMenuLink) { throw "Refusing to test: Start Menu shortcut already exists at $startMenuLink" }
 $dataMarker = Join-Path $env:LOCALAPPDATA 'Pupue\config.json'
 $dataBefore = Test-Path -LiteralPath $dataMarker
@@ -28,21 +28,21 @@ try {
     if ($installProcess.ExitCode -ne 0) { throw "msiexec install failed with exit code $($installProcess.ExitCode)." }
     $installed = $true
 
-    foreach ($relative in @('pupue.exe', 'README.md', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md', 'docs\engineering\ARCHITECTURE.md', 'assets\screenshots\board-status.png')) {
+    foreach ($relative in @('Silune.exe', 'README.md', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md', 'docs\engineering\ARCHITECTURE.md', 'assets\screenshots\board-status.png')) {
         if (-not (Test-Path -LiteralPath (Join-Path $install $relative) -PathType Leaf)) { throw "MSI payload is missing $relative" }
     }
     if (-not (Test-Path -LiteralPath $startMenuLink -PathType Leaf)) { throw 'Start Menu shortcut was not created.' }
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($startMenuLink)
-    $exe = Join-Path $install 'pupue.exe'
+    $exe = Join-Path $install 'Silune.exe'
     if (-not (Test-Path -LiteralPath $shortcut.TargetPath -PathType Leaf)) { throw "Start Menu shortcut target is missing: $($shortcut.TargetPath)" }
     # Windows may store the shortcut target with the long 8.3 spelling while $install uses the short spelling (RUNNER~1); compare the actual file instead of raw path text.
     $shortcutHash = (Get-FileHash -LiteralPath $shortcut.TargetPath -Algorithm SHA256).Hash
     $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
     if ($shortcutHash -ne $exeHash) { throw "Start Menu shortcut targets a different file: $($shortcut.TargetPath)" }
     $v = Start-Process -FilePath $exe -ArgumentList '--version' -PassThru -Wait -RedirectStandardOutput $versionOut
-    if ($v.ExitCode -ne 0) { throw "Installed pupue.exe --version failed with exit code $($v.ExitCode)" }
-    if (((Get-Content -LiteralPath $versionOut -Raw).Trim()) -notmatch '^Pupue\s+\d+\.\d+\.\d+') { throw 'Installed pupue.exe reported an unexpected version string.' }
+    if ($v.ExitCode -ne 0) { throw "Installed Silune.exe --version failed with exit code $($v.ExitCode)" }
+    if (((Get-Content -LiteralPath $versionOut -Raw).Trim()) -notmatch '^Silune\s+\d+\.\d+\.\d+') { throw 'Installed Silune.exe reported an unexpected version string.' }
 
     $uninstall = Start-Process msiexec.exe -ArgumentList @('/x', ('"' + $resolved + '"'), '/qn', '/norestart') -PassThru -Wait
     if ($uninstall.ExitCode -ne 0) { throw "msiexec uninstall failed with exit code $($uninstall.ExitCode)." }

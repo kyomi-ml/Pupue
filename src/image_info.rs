@@ -213,7 +213,7 @@ pub fn board_rows(
         match resource_comparison(image, observation) {
             "mismatch" => rows.push((
                 "Память платы".to_string(),
-                "Размеры отличаются от образа в Pupue".to_string(),
+                "Размеры отличаются от образа в Silune".to_string(),
                 Some("warn"),
             )),
             "match" => rows.push((

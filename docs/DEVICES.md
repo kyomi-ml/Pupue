@@ -27,7 +27,7 @@ Use the same connection type when comparing runs. Keep direct USB, wireless rece
 ## Submit a result
 
 1. Check the [existing reports](https://github.com/kyomi-ml/Pupue/issues?q=is%3Aissue%20%22%5Bdevice%5D%22). Select one exact model and connection type.
-2. Record the Silune/Pupue build, Windows version, board and firmware if used, and whether the mouse was connected directly or through an adapter.
+2. Record the Silune version and build, Windows version, board and firmware if used, and whether the mouse was connected directly or through an adapter.
 3. List the minimum steps, expected result and observed result, including failures and limitations. A short repeatable observation is more useful than a score.
 4. Remove device serials, names, private paths, full profiles, keys and raw logs. Review any screenshots. Submit only the details you want public. Report vulnerabilities through [the private channel](../SECURITY.md).
 5. File a [device report](https://github.com/kyomi-ml/Pupue/issues/new?template=device.yml). The optional form on the community page prepares text locally. It never submits on your behalf.

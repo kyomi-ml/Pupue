@@ -10,19 +10,20 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $installDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$exe = Join-Path $installDir 'pupue.exe'
 . (Join-Path $installDir 'install_files.ps1')
 # Validate before stopping a process or modifying any shell integration.
 $inventory = Read-PupueInventory $installDir
+$exe = Join-Path $installDir $inventory.Exe
+$appName = [IO.Path]::GetFileNameWithoutExtension($inventory.Exe)
 $knownExe = (Test-PupueRegularFile $exe) -and
-    (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $inventory.Files['pupue.exe']
+    (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -eq $inventory.Files[$inventory.Exe]
 
-$running = @(Get-CimInstance Win32_Process -Filter "Name = 'pupue.exe'" -ErrorAction SilentlyContinue | Where-Object {
+$running = @(Get-CimInstance Win32_Process -Filter "Name = 'Silune.exe' OR Name = 'pupue.exe'" -ErrorAction SilentlyContinue | Where-Object {
     $knownExe -and $_.ExecutablePath -and $_.ExecutablePath -ieq $exe
 })
 if ($running.Count -gt 0) {
     if (-not $Force -and -not $Quiet) {
-        $answer = Read-Host 'Pupue is running. Stop it and continue? [y/N]'
+        $answer = Read-Host 'Silune is running. Stop it and continue? [y/N]'
         if ($answer -notmatch '^(?i:y|yes|д|да)$') { throw 'Uninstall cancelled.' }
     }
     foreach ($proc in $running) { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -43,17 +44,24 @@ function Remove-PupueShortcut {
 }
 
 if (-not $NoShellIntegration) {
-    Remove-PupueShortcut (Join-Path ([Environment]::GetFolderPath('Programs')) 'Pupue.lnk')
-    Remove-PupueShortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Pupue.lnk')
-    Remove-PupueShortcut (Join-Path ([Environment]::GetFolderPath('Startup')) 'Pupue.lnk')
-    $unkey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pupue'
+    $programs = [Environment]::GetFolderPath('Programs')
+    if ($appName -ieq 'Silune') {
+        $folder = Join-Path $programs 'Silune'
+        Assert-PupueDirectory $folder
+        Remove-PupueShortcut (Join-Path $folder 'Silune.lnk')
+    } else {
+        Remove-PupueShortcut (Join-Path $programs 'Pupue.lnk')
+    }
+    Remove-PupueShortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) "$appName.lnk")
+    Remove-PupueShortcut (Join-Path ([Environment]::GetFolderPath('Startup')) "$appName.lnk")
+    $unkey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$appName"
     if ((Get-ItemPropertyValue -LiteralPath $unkey -Name InstallLocation -ErrorAction SilentlyContinue) -ieq $installDir) {
         Remove-Item -LiteralPath $unkey -ErrorAction SilentlyContinue
     }
     $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-    $run = Get-ItemPropertyValue -LiteralPath $runKey -Name 'Pupue' -ErrorAction SilentlyContinue
+    $run = Get-ItemPropertyValue -LiteralPath $runKey -Name $appName -ErrorAction SilentlyContinue
     if ($run -ieq $exe -or $run -ieq ('"' + $exe + '"')) {
-        Remove-ItemProperty -LiteralPath $runKey -Name 'Pupue'
+        Remove-ItemProperty -LiteralPath $runKey -Name $appName
     }
 }
 
@@ -61,7 +69,7 @@ if ($RemoveData) { Remove-PupueProfileData -LocalAppData $env:LOCALAPPDATA }
 Remove-PupueFiles -Directory $installDir
 
 if (-not $Quiet) {
-    Write-Host 'Pupue uninstalled.'
+    Write-Host 'Silune uninstalled.'
     if (-not $RemoveData) { Write-Host 'Profile and logs were kept. Use -RemoveData to reset these during uninstall.' }
     Write-Host 'Firmware backups, signing material and unrelated files were kept.'
 }

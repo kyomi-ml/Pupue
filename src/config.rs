@@ -505,11 +505,12 @@ impl Config {
     }
 
     pub fn app_name(&self) -> String {
-        let name = py_scalar_str(self.data.get("app_name")).unwrap_or_else(|| "Pupue".to_string());
+        // Preserve the sealed profile on disk, including the historical default name.
+        let name = py_scalar_str(self.data.get("app_name")).unwrap_or_default();
         let trimmed = name.trim();
         let cut: String = trimmed.chars().take(40).collect();
-        if cut.is_empty() {
-            "Pupue".to_string()
+        if cut.is_empty() || cut.eq_ignore_ascii_case("Pupue") {
+            "Silune".to_string()
         } else {
             cut
         }
@@ -1871,6 +1872,17 @@ mod tests {
             fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
         }
         (dir, path)
+    }
+
+    #[test]
+    fn legacy_display_name_is_updated_without_touching_profile_or_custom_names() {
+        let mut cfg = Config::from_defaults("offline.json");
+        cfg.set("app_name", json!("Pupue"));
+        let original = cfg.data.clone();
+        assert_eq!(cfg.app_name(), "Silune");
+        assert_eq!(cfg.data, original);
+        cfg.set("app_name", json!("  Моя мышь  "));
+        assert_eq!(cfg.app_name(), "Моя мышь");
     }
 
     #[test]

@@ -72,7 +72,7 @@ export function render({ lang, id }) {
       <div className="legal">
         <a href={asset("LICENSE.txt")}>GPL-3.0-or-later</a>
         <a href={asset("LICENSES.txt")}>{t("Component licenses", "Лицензии компонентов")}</a>
-        <a href={repo}>kyomi-ml / Pupue <ArrowUpRight /></a>
+        <a href={repo}>{t("Silune on GitHub", "Silune на GitHub")} <ArrowUpRight /></a>
       </div>
     </div></footer>;
   }
@@ -148,8 +148,8 @@ export function render({ lang, id }) {
             "Создаёт ярлык в меню «Пуск». Перед обновлением закройте запущенную копию и сохраните резервную копию профиля.")}</p>
         </div>
         <div><h2>{t("Portable", "Архив")} <code>.zip</code></h2>
-          <p>{t("Extract the entire archive and keep its files together. Version 5.0.0 uses the per-user Pupue profile in AppData.",
-            "Распакуйте архив целиком и держите файлы вместе. Версия 5.0.0 использует профиль текущего пользователя Pupue в AppData.")}</p>
+          <p>{t("Extract the entire archive and keep its files together. Version 5.0.0 and the Silune 6 candidate share your Windows profile settings.",
+            "Распакуйте архив целиком и держите файлы вместе. Версия 5.0.0 и кандидат Silune 6 используют общий профиль текущего пользователя Windows.")}</p>
         </div>
       </div>
       <div className="actions">

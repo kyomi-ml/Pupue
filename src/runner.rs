@@ -1788,7 +1788,7 @@ impl<'a> Runner<'a> {
         let mut rows = vec![
             Row::toned(
                 "Справка",
-                "Pupue — терминальное управление цветовым триггером на плате.",
+                "Silune — терминальное управление цветовым триггером на плате.",
                 "brand",
             ),
             Row::new(
@@ -2185,7 +2185,7 @@ impl<'a> Runner<'a> {
             },
         );
         crate::tray::notify_global(
-            "Pupue — звуки",
+            "Silune — звуки",
             if next {
                 "Звуки включены."
             } else {
@@ -3010,8 +3010,8 @@ pub fn run_simple(
                     break;
                 }
                 let _ = crate::tray::notify_global(
-                    "Pupue — прошивка не завершена",
-                    "Доступны «Прошивка Leonardo…» (повтор) и «Закрыть Pupue» (выход). Остальные действия — после перезапуска.",
+                    "Silune — прошивка не завершена",
+                    "Доступны «Прошивка Leonardo…» (повтор) и «Закрыть Silune» (выход). Остальные действия — после перезапуска.",
                     "WARN",
                 );
             }
@@ -3033,9 +3033,9 @@ pub fn run_simple(
     }
     if was_interactive && !was_tray {
         if code != EXIT_OK || startup_failed {
-            println!("Pupue startup failed: {last_error}");
+            println!("Silune startup failed: {last_error}");
         } else {
-            println!("Pupue stopped · {total_frames} frames · {total_errors} errors");
+            println!("Silune stopped · {total_frames} frames · {total_errors} errors");
         }
     } else if !was_tray && code != EXIT_OK && !last_error.is_empty() {
         eprintln!("{last_error}");

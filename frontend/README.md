@@ -10,9 +10,9 @@ cargo build --release --locked --bin pupue
 pwsh -NoProfile -File scripts/test_silune.ps1
 ```
 
-The Windows executable embeds `frontend/silune.html`, `frontend/LICENSES.txt` and the images under `assets/silune`. Regenerate the HTML and notices after source changes. The UI runs locally in WebView2. An up-to-date WebView2 Runtime is required for the new window. Use `pupue.exe --control-center` for the older Win32 editor.
+The installer packages the Cargo binary as Silune.exe. The Windows executable embeds `frontend/silune.html`, `frontend/LICENSES.txt` and the images under `assets/silune`. Regenerate the HTML and notices after source changes. The UI runs locally in WebView2. An up-to-date WebView2 Runtime is required for the new window. Use `Silune.exe --control-center` for the older Win32 editor.
 
-Use `pupue.exe --silune` to edit the normal local profile without a controller. Use «Подключение» in the title bar for an optional one-time read-only check. Settings stores the editor scale independently of the profile. The profile path follows the existing Pupue rules. Set `PUPUE_DATA_DIR` to an empty temporary directory for isolated QA. The UI Automation test creates a unique test directory and uses a separate process. Run it on an interactive Windows desktop with Pupue closed. The test checks the four native corner masks at the active DPI, full-screen restoration, mini mode, navigation and profile and display preference writes, restart after a move and fallback from a simulated unavailable monitor.
+Use `Silune.exe --silune` to edit the normal local profile without a controller. Use «Подключение» in the title bar for an optional one-time read-only check. Settings stores the editor scale independently of the profile. The profile path follows the existing Silune rules. Set `PUPUE_DATA_DIR` to an empty temporary directory for isolated QA. The UI Automation test creates a unique test directory and uses a separate process. Run it on an interactive Windows desktop with Silune closed. The test checks the four native corner masks at the active DPI, full-screen restoration, mini mode, navigation and profile and display preference writes, restart after a move and fallback from a simulated unavailable monitor.
 
 ## Offline design preview
 
@@ -42,7 +42,7 @@ node scripts/compare_silune.mjs (Join-Path $env:TEMP 'Silune-preview.html') (Joi
 
 ## Physical XButton 2 acceptance check
 
-Close Pupue first. This opt-in test expects a board and mouse, uses the bundled configuration and requests STOP. The helper does not start capture, change the gate policy, send clicks or flash firmware. Use an interactive Windows desktop.
+Close Silune first. This opt-in test expects a board and mouse, uses the bundled configuration and requests STOP. The helper does not start capture, change the gate policy, send clicks or flash firmware. Use an interactive Windows desktop.
 
 ```powershell
 cargo build --locked --example xbutton2

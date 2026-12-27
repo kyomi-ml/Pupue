@@ -74,7 +74,7 @@ jobs:
           $work = Join-Path $env:RUNNER_TEMP ('pupue-first-run-' + [guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $work | Out-Null
           $env:PUPUE_DATA_DIR = Join-Path $work 'clean profile'
-          $exe = Join-Path $work 'pupue.exe'
+          $exe = Join-Path $work 'Silune.exe'
           Copy-Item -LiteralPath .\target\release\pupue.exe -Destination $exe
           $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { throw 'Cannot read package version.' }
@@ -101,7 +101,7 @@ jobs:
           }
           $before = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
           $version = Invoke-PupueSmoke -Case version -Arguments '--version'
-          if ($version.Trim() -ne "Pupue $expected") { throw 'Release EXE version mismatch.' }
+          if ($version.Trim() -ne "Silune $expected") { throw 'Release EXE version mismatch.' }
           $usage = Invoke-PupueSmoke -Case help -Arguments '--help'
           if ($usage -notmatch '--selftest') { throw 'CLI help is incomplete.' }
           Invoke-PupueSmoke -Case second -Arguments '--selftest' | Out-Null
@@ -123,7 +123,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           & .\scripts\build_msi.ps1 -DistDir .\target\release
-          $msi = @(Get-ChildItem -Path .\target\release\pupue-*-windows-x64.msi)
+          $msi = @(Get-ChildItem -Path .\target\release\Silune-*-windows-x64.msi)
           if ($msi.Count -ne 1) { throw 'Expected exactly one built MSI.' }
           Write-Host "MSI built: $($msi[0].Name) ($($msi[0].Length) bytes)"
 
@@ -131,7 +131,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $msi = @(Get-ChildItem -Path .\target\release\pupue-*-windows-x64.msi)
+          $msi = @(Get-ChildItem -Path .\target\release\Silune-*-windows-x64.msi)
           & .\scripts\test_msi.ps1 -MsiPath $msi[0].FullName
           & .\scripts\test_msi_upgrade.ps1 -MsiPath $msi[0].FullName
 

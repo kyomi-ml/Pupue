@@ -36,7 +36,7 @@ fn collect(profile: &Path, live: Option<&Value>, human: bool) -> Snapshot {
     let cfg: Config = config::load(profile, &mut |w| warnings.push(w.to_string()));
     let mut rows: Vec<Row> = Vec::new();
     rows.push((
-        "Pupue".to_string(),
+        "Silune".to_string(),
         if human {
             format!("{} · {}", crate::VERSION, crate::paths::describe())
         } else {
@@ -205,12 +205,12 @@ fn collect(profile: &Path, live: Option<&Value>, human: bool) -> Snapshot {
     let image_missing = image.is_err();
     match image {
         Ok(image) => rows.push((
-            "Образ в Pupue".to_string(),
+            "Образ в Silune".to_string(),
             format!("{} · SHA-256 {}", image.short_id, image.application_sha256),
             Some("good"),
         )),
         Err(_) => rows.push((
-            "Образ в Pupue".to_string(),
+            "Образ в Silune".to_string(),
             "проверенный комплект прошивки не найден".to_string(),
             Some("muted"),
         )),

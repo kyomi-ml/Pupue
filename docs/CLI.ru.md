@@ -1,5 +1,7 @@
 # Команды Pupue 5.0.0
 
+Справка относится к выпуску 5.0.0. В установленной и распакованной версии Silune 6.0.0 файл называется `Silune.exe`. См. [руководство Silune 6](SILUNE-6.md#ru).
+
 ```text
 pupue.exe --selftest [--deep] | --dry-run --seconds N | --config PATH | --stock
 pupue.exe --doctor [--json] | --board-status | --support-bundle | --history | --replay [SESSION] | --recovery

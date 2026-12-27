@@ -31,13 +31,13 @@ fs.mkdirSync(dist, { recursive: true });
 for (const stale of ['pupue-tray.exe', 'pupue-tray.exe.sha256', 'config.json', 'firmware_update_notices.txt']) fs.rmSync(path.join(dist, stale), { force: true });
 fs.rmSync(path.join(dist, 'firmware_update'), { recursive: true, force: true });
 for (const stale of fs.readdirSync(dist)) {
-  if (stale.endsWith('.exe') && stale !== EXE) fs.rmSync(path.join(dist, stale), { force: true });
+  if (stale === 'pupue.exe' || stale === 'pupue.exe.sha256') fs.rmSync(path.join(dist, stale), { force: true });
   // Containers are rebuilt from scratch after signing; never let a stale one be finalized.
-  if (/^pupue-.*-windows-x64\.(?:msi|zip)(?:\.sha256)?$/.test(stale)) fs.rmSync(path.join(dist, stale), { force: true });
+  if (/^(?:pupue|Silune)-.*-windows-x64\.(?:msi|zip)(?:\.sha256)?$/.test(stale)) fs.rmSync(path.join(dist, stale), { force: true });
 }
-fs.copyFileSync(path.join(release, EXE), path.join(dist, EXE));
+fs.copyFileSync(path.join(release, "pupue.exe"), path.join(dist, EXE));
 const exeSha = sha256File(path.join(dist, EXE));
-fs.writeFileSync(path.join(dist, EXE_SHA), exeSha + '  pupue.exe\n');
+fs.writeFileSync(path.join(dist, EXE_SHA), exeSha + '  ' + EXE + '\n');
 assertSidecar(path.join(dist, EXE));
 
 // Minimal CycloneDX SBOM from the locked crate graph (no external tools).
@@ -53,7 +53,7 @@ for (const block of lock.split('[[package]]').slice(1)) {
   components.push(c);
 }
 components.sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
-const sbom = { bomFormat: 'CycloneDX', specVersion: '1.5', version: 1, metadata: { component: { type: 'application', name: 'Pupue', version } }, components };
+const sbom = { bomFormat: 'CycloneDX', specVersion: '1.5', version: 1, metadata: { component: { type: 'application', name: 'Silune', version } }, components };
 fs.writeFileSync(path.join(dist, SBOM), JSON.stringify(sbom, null, 2) + '\n');
 
 // Payload-stage manifest: covers everything that exists before MSI/ZIP build.

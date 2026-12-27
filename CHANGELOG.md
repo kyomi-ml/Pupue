@@ -1,10 +1,11 @@
 # Changelog
 
-All notable changes to Pupue are documented here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
+This changelog covers Silune and earlier releases under the Pupue name. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
 ## 6.0.0 · release candidate
 
-- The Windows editor gains a first-run tour, ten language choices, sound preferences and three smaller window sizes. The existing profile and technical executable name stay compatible.
+- The Windows application, installer and shortcuts now use Silune. Packaged builds launch `Silune.exe` and keep the existing profile in `%LOCALAPPDATA%\Pupue`. See the [candidate notes](RELEASE_NOTES.md).
+- The Windows editor gains a first-run tour, ten language choices, sound preferences and three smaller window sizes.
 - Inspect the Finalmouse UltralightX Lion and ZOWIE XL2586X in 3D with front, side, top and rear projections. These reconstructions use published dimensions and approximate local contours.
 - [Silune Lab](docs/LAB.md) records local mouse and display tests, compares saved results and exports PDF, PNG, CSV or JSON summaries. Observed application event intervals cannot measure the physical USB polling rate.
 - Organise presets with notes and tags, compare changes field by field and recover compatible draft fields. The desktop creates a local backup of supported settings before a major upgrade.
@@ -17,7 +18,7 @@ Silune is the new Windows editor. This release includes the work from the 4.1.x 
 
 - Left-click the tray icon for eight sections, searchable settings and an editable draft. A standalone window supports one-time USB status checks without starting a session.
 - Select 90%, 100% or 110% under Settings. Choose reduced motion, reduced transparency or an independent pause for the background.
-- Windows packages carry the release inventory, license notices and upgrade checks. See [release notes](RELEASE_NOTES.md) and [verification](docs/engineering/QA-5.0.0.md).
+- Windows packages carry the release inventory, license notices and upgrade checks. See [release notes](https://github.com/kyomi-ml/Pupue/blob/v5.0.0/RELEASE_NOTES.md) and [verification](docs/engineering/QA-5.0.0.md).
 
 ### Changes developed in 4.2.0
 

@@ -1,4 +1,4 @@
-//! Native Win32 Control Center for Pupue settings.
+//! Native Win32 Control Center for Silune settings.
 //!
 //! A compact top-level window edits the trigger and aim values that used to
 //! require hand-editing config.json. The window owns no HID or capture state:
@@ -1171,7 +1171,7 @@ mod platform {
     // Layout is expressed in logical pixels (96 dpi) and scaled through
     // Geometry::px using the system DPI and the available work area.
     pub(super) const CLASS_NAME: &str = "PupueControlCenterWindow";
-    pub(super) const CAPTION: &str = "Pupue — Control Center";
+    pub(super) const CAPTION: &str = "Silune — Control Center";
     const BASE_W: i32 = 1024;
     const BASE_H: i32 = 672;
     const MARGIN: i32 = 18;

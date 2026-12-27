@@ -47,7 +47,7 @@ jobs:
         run: |
           git merge-base --is-ancestor HEAD $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'The requested tag is not on master.' }
-          git diff --exit-code --quiet HEAD $env:GITHUB_SHA -- . ':(exclude).github/workflows/release.yml' ':(exclude)RELEASING.md' ':(exclude)README.md' ':(exclude)README.en.md' ':(exclude)RELEASE_NOTES.md' ':(exclude)assets/branding/silune.svg' ':(exclude)assets/screenshots/silune.gif' ':(exclude)assets/screenshots/silune.mp4'
+          git diff --exit-code --quiet HEAD $env:GITHUB_SHA -- . ':(exclude).github/workflows/release.yml' ':(exclude)RELEASING.md' ':(exclude)README.md' ':(exclude)README.en.md' ':(exclude)RELEASE_NOTES.md' ':(exclude)assets/branding/silune.svg' ':(exclude)assets/screenshots/silune.gif' ':(exclude)media/silune-6.mp4'
           if ($LASTEXITCODE -ne 0) { throw 'Application or packaging sources differ from the tagged revision.' }
 
       - name: Validate release tag, version and secrets
@@ -159,12 +159,12 @@ jobs:
           if ([int]$manifest.schema_version -ne 2) { throw "pupue.release.json schema_version is '$($manifest.schema_version)', expected 2." }
           if ($manifest.version -ne $version) { throw "pupue.release.json version '$($manifest.version)' does not match tag version '$version'; package_release.mjs reads Cargo.toml, so check that version." }
           if ($sbom.metadata.component.version -ne $version) { throw "pupue.sbom.json version '$($sbom.metadata.component.version)' does not match tag version '$version'." }
-          $manifestExe = [string]$manifest.files.'pupue.exe'
-          $actualExe = (Get-FileHash -LiteralPath .\dist\pupue.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($manifestExe -ne $actualExe) { throw 'pupue.release.json exe hash does not match dist/pupue.exe.' }
-          $manifestSidecar = [string]$manifest.files.'pupue.exe.sha256'
-          $actualSidecar = (Get-FileHash -LiteralPath .\dist\pupue.exe.sha256 -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($manifestSidecar -ne $actualSidecar) { throw 'pupue.release.json exe sidecar hash does not match dist/pupue.exe.sha256.' }
+          $manifestExe = [string]$manifest.files.'Silune.exe'
+          $actualExe = (Get-FileHash -LiteralPath .\dist\Silune.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($manifestExe -ne $actualExe) { throw 'pupue.release.json exe hash does not match dist/Silune.exe.' }
+          $manifestSidecar = [string]$manifest.files.'Silune.exe.sha256'
+          $actualSidecar = (Get-FileHash -LiteralPath .\dist\Silune.exe.sha256 -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($manifestSidecar -ne $actualSidecar) { throw 'pupue.release.json exe sidecar hash does not match dist/Silune.exe.sha256.' }
           $manifestSbom = [string]$manifest.files.'pupue.sbom.json'
           $actualSbom = (Get-FileHash -LiteralPath .\dist\pupue.sbom.json -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($manifestSbom -ne $actualSbom) { throw 'pupue.release.json SBOM hash does not match dist/pupue.sbom.json.' }
@@ -174,7 +174,7 @@ jobs:
         if: github.ref == 'refs/heads/master'
         shell: pwsh
         run: |
-          git restore --source=$env:GITHUB_SHA --worktree -- README.md README.en.md RELEASE_NOTES.md assets/branding/silune.svg assets/screenshots/silune.gif assets/screenshots/silune.mp4
+          git restore --source=$env:GITHUB_SHA --worktree -- README.md README.en.md RELEASE_NOTES.md assets/branding/silune.svg assets/screenshots/silune.gif media/silune-6.mp4
           if ($LASTEXITCODE -ne 0) { throw 'Could not load presentation files from the workflow revision.' }
 
       - name: Build MSI installer
@@ -182,7 +182,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           & .\scripts\build_msi.ps1
-          $msi = @(Get-ChildItem -Path .\dist\pupue-*-windows-x64.msi)
+          $msi = @(Get-ChildItem -Path .\dist\Silune-*-windows-x64.msi)
           if ($msi.Count -ne 1) { throw 'Expected exactly one built MSI.' }
           Write-Host "MSI built: $($msi[0].Name) ($($msi[0].Length) bytes)"
 
@@ -192,7 +192,7 @@ jobs:
           PUPUE_WINDOWS_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           PUPUE_WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
         run: |
-          $msi = @(Get-ChildItem -Path .\dist\pupue-*-windows-x64.msi)
+          $msi = @(Get-ChildItem -Path .\dist\Silune-*-windows-x64.msi)
           if ($msi.Count -ne 1) { throw 'Expected exactly one built MSI.' }
           .\scripts\sign_pe.ps1 -Path $msi[0].FullName
 
@@ -200,7 +200,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $msi = @(Get-ChildItem -Path .\dist\pupue-*-windows-x64.msi)
+          $msi = @(Get-ChildItem -Path .\dist\Silune-*-windows-x64.msi)
           if ($msi.Count -ne 1) { throw 'Expected exactly one built MSI.' }
           # sign_pe.ps1 changes the MSI bytes when a certificate is configured (and
           # is a no-op without one, so the sidecar is refreshed in both cases).
@@ -225,21 +225,21 @@ jobs:
             param([string]$Name, [string[]]$Arguments)
             $stdout = Join-Path $env:RUNNER_TEMP "pupue-$Name.out"
             $stderr = Join-Path $env:RUNNER_TEMP "pupue-$Name.err"
-            $exe = (Resolve-Path -LiteralPath '.\dist\pupue.exe').Path
+            $exe = (Resolve-Path -LiteralPath '.\dist\Silune.exe').Path
             $process = Start-Process -FilePath $exe -ArgumentList $Arguments -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
             if (Test-Path -LiteralPath $stdout) { Get-Content -LiteralPath $stdout }
             if ((Test-Path -LiteralPath $stderr) -and (Get-Item -LiteralPath $stderr).Length -gt 0) { Get-Content -LiteralPath $stderr }
-            if ($process.ExitCode -ne 0) { throw "pupue.exe $($Arguments -join ' ') failed with exit code $($process.ExitCode)" }
+            if ($process.ExitCode -ne 0) { throw "Silune.exe $($Arguments -join ' ') failed with exit code $($process.ExitCode)" }
           }
-          # pupue.exe is a GUI-subsystem executable. Start-Process -Wait is required so PowerShell waits for it and returns its exit code.
+          # Silune.exe is a GUI-subsystem executable. Start-Process -Wait is required so PowerShell waits for it and returns its exit code.
           Invoke-PupueCli -Name 'selftest' -Arguments @('--selftest', '--deep')
           Invoke-PupueCli -Name 'check-update' -Arguments @('--check-update', 'dist')
 
-          $expectedExe = (Get-Content -LiteralPath .\dist\pupue.exe.sha256 -Raw).Trim().Split(' ')[0].ToLowerInvariant()
-          $actualExe = (Get-FileHash -LiteralPath .\dist\pupue.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($expectedExe -ne $actualExe) { throw 'pupue.exe.sha256 does not match dist/pupue.exe.' }
+          $expectedExe = (Get-Content -LiteralPath .\dist\Silune.exe.sha256 -Raw).Trim().Split(' ')[0].ToLowerInvariant()
+          $actualExe = (Get-FileHash -LiteralPath .\dist\Silune.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($expectedExe -ne $actualExe) { throw 'Silune.exe.sha256 does not match dist/Silune.exe.' }
 
-          $archives = @(Get-Item -Path .\dist\pupue-*-windows-x64.zip)
+          $archives = @(Get-Item -Path .\dist\Silune-*-windows-x64.zip)
           if ($archives.Count -ne 1) { throw "Expected exactly one portable archive in dist, found $($archives.Count)." }
           $archive = $archives[0]
           $archiveHashFile = $archive.FullName + '.sha256'
@@ -251,15 +251,15 @@ jobs:
           $zip = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
           try {
             $entries = @($zip.Entries.FullName)
-            foreach ($name in @('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md', 'install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd')) {
+            foreach ($name in @('Silune.exe', 'Silune.exe.sha256', 'pupue.release.json', 'pupue.sbom.json', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md', 'install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd')) {
               if ($entries -notcontains $name) { throw "Portable archive is missing $name" }
             }
           } finally { $zip.Dispose() }
-          $previewHash = (Get-FileHash -LiteralPath .\assets\screenshots\silune.mp4 -Algorithm SHA256).Hash
+          $previewHash = (Get-FileHash -LiteralPath .\media\silune-6.mp4 -Algorithm SHA256).Hash
           Write-Host "Preview SHA-256: $previewHash"
           Write-Host "Portable archive: $($archive.Name) ($actualZip)"
 
-          $msis = @(Get-Item -Path .\dist\pupue-*-windows-x64.msi)
+          $msis = @(Get-Item -Path .\dist\Silune-*-windows-x64.msi)
           if ($msis.Count -ne 1) { throw "Expected exactly one MSI in dist, found $($msis.Count)." }
           $msi = $msis[0]
           $msiHashFile = $msi.FullName + '.sha256'
@@ -271,7 +271,7 @@ jobs:
           $manifest = Get-Content -LiteralPath .\dist\pupue.release.json -Raw | ConvertFrom-Json
           if ([int]$manifest.schema_version -ne 2) { throw "Final manifest schema_version is '$($manifest.schema_version)', expected 2." }
           if ($manifest.version -ne $env:RELEASE_TAG.Substring(1)) { throw "Final manifest version '$($manifest.version)' does not match the tag version '$($env:RELEASE_TAG.Substring(1))'." }
-          $expectedCovered = @('pupue.exe', 'pupue.exe.sha256', 'pupue.sbom.json', $msi.Name, ($msi.Name + '.sha256'), $archive.Name, ($archive.Name + '.sha256'))
+          $expectedCovered = @('Silune.exe', 'Silune.exe.sha256', 'pupue.sbom.json', $msi.Name, ($msi.Name + '.sha256'), $archive.Name, ($archive.Name + '.sha256'))
           $covered = @($manifest.files.PSObject.Properties | ForEach-Object { $_.Name })
           foreach ($name in $expectedCovered) {
             if ($covered -notcontains $name) { throw "Final manifest does not cover $name." }
@@ -289,7 +289,7 @@ jobs:
           if ($env:PUPUE_SIGNED -eq '1' -and $msiSignature.Status -ne 'Valid') { throw "Expected a valid Authenticode signature for MSI, got $($msiSignature.Status)." }
           Write-Host "MSI: $($msi.Name) ($actualMsi), Authenticode=$($msiSignature.Status)"
 
-          $signature = Get-AuthenticodeSignature -FilePath .\dist\pupue.exe
+          $signature = Get-AuthenticodeSignature -FilePath .\dist\Silune.exe
           if ($env:PUPUE_SIGNED -eq '1') {
             if ($signature.Status -ne 'Valid') { throw "Expected a valid Authenticode signature, got $($signature.Status)." }
             Write-Host "Authenticode: Valid ($($signature.SignerCertificate.Subject))"
@@ -303,7 +303,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $msi = @(Get-ChildItem -Path .\dist\pupue-*-windows-x64.msi)
+          $msi = @(Get-ChildItem -Path .\dist\Silune-*-windows-x64.msi)
           & .\scripts\test_msi.ps1 -MsiPath $msi[0].FullName
           & .\scripts\test_msi_upgrade.ps1 -MsiPath $msi[0].FullName
 
@@ -311,7 +311,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $archives = @(Get-ChildItem -Path .\dist\pupue-*-windows-x64.zip)
+          $archives = @(Get-ChildItem -Path .\dist\Silune-*-windows-x64.zip)
           if ($archives.Count -ne 1) { throw 'Expected exactly one portable archive.' }
           $root = Join-Path $env:RUNNER_TEMP 'pupue-portable-smoke'
           $installDir = Join-Path $env:RUNNER_TEMP 'pupue-portable-install'
@@ -321,9 +321,9 @@ jobs:
           foreach ($path in @($root, $installDir, $env:PUPUE_DATA_DIR)) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
           try {
             Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $root -Force
-            $video = Join-Path $root 'assets\screenshots\silune.mp4'
-            if ((Get-FileHash -LiteralPath $video).Hash -ne (Get-FileHash -LiteralPath '.\assets\screenshots\silune.mp4').Hash) { throw 'Wrong preview in portable archive.' }
-            $exe = (Resolve-Path -LiteralPath (Join-Path $root 'pupue.exe')).Path
+            $video = Join-Path $root 'media\silune-6.mp4'
+            if ((Get-FileHash -LiteralPath $video).Hash -ne (Get-FileHash -LiteralPath '.\media\silune-6.mp4').Hash) { throw 'Wrong preview in portable archive.' }
+            $exe = (Resolve-Path -LiteralPath (Join-Path $root 'Silune.exe')).Path
             # The ZIP embeds the signed payload-stage manifest (a container cannot hash itself).
             $p = Start-Process -FilePath $exe -ArgumentList @('--check-update', $root) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $checkOut -RedirectStandardError $checkErr
             if (Test-Path -LiteralPath $checkOut) { Get-Content -LiteralPath $checkOut }
@@ -332,7 +332,7 @@ jobs:
             # Use a child process so LASTEXITCODE belongs to this install, even when the script returns implicitly.
             pwsh -NoLogo -NoProfile -NonInteractive -File (Join-Path $root 'install.ps1') -SourceDir $root -InstallDir $installDir -NoStartMenu -NoRegistry -NoLaunch
             if ($LASTEXITCODE -ne 0) { throw "Portable install.ps1 failed with exit code $LASTEXITCODE." }
-            foreach ($name in @('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md')) {
+            foreach ($name in @('Silune.exe', 'Silune.exe.sha256', 'pupue.release.json', 'pupue.sbom.json', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md')) {
               if (-not (Test-Path -LiteralPath (Join-Path $installDir $name) -PathType Leaf)) { throw "Portable install is missing $name" }
             }
             Write-Host 'Portable install smoke: manifest check, install and GPL payload OK.'
@@ -345,29 +345,29 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
-            dist/pupue.exe
-            dist/pupue.exe.sha256
+            dist/Silune.exe
+            dist/Silune.exe.sha256
             dist/pupue.release.json
             dist/pupue.sbom.json
-            dist/pupue-*-windows-x64.msi
-            dist/pupue-*-windows-x64.msi.sha256
-            dist/pupue-*-windows-x64.zip
-            dist/pupue-*-windows-x64.zip.sha256
+            dist/Silune-*-windows-x64.msi
+            dist/Silune-*-windows-x64.msi.sha256
+            dist/Silune-*-windows-x64.zip
+            dist/Silune-*-windows-x64.zip.sha256
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           files: |
-            dist/pupue.exe
-            dist/pupue.exe.sha256
+            dist/Silune.exe
+            dist/Silune.exe.sha256
             dist/pupue.release.json
             dist/pupue.sbom.json
-            dist/pupue-*-windows-x64.zip
-            dist/pupue-*-windows-x64.zip.sha256
-            dist/pupue-*-windows-x64.msi
-            dist/pupue-*-windows-x64.msi.sha256
-            assets/screenshots/silune.mp4
+            dist/Silune-*-windows-x64.zip
+            dist/Silune-*-windows-x64.zip.sha256
+            dist/Silune-*-windows-x64.msi
+            dist/Silune-*-windows-x64.msi.sha256
+            media/silune-6.mp4
           body_path: RELEASE_NOTES.md
-          name: Silune · Pupue ${{ env.RELEASE_TAG }}
+          name: Silune ${{ env.RELEASE_TAG }}
           fail_on_unmatched_files: true

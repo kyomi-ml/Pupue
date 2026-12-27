@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune</h1>
-<p align="center"><strong>Мышь, экран и профили Pupue в одном окне Windows</strong><br>Проверьте ввод, настройте профиль и посмотрите состояние Arduino Leonardo.</p>
+<p align="center"><strong>Мышь, экран и профили в одном окне Windows</strong><br>Проверьте ввод, настройте профиль и посмотрите состояние Arduino Leonardo.</p>
 <p align="center"><a href="README.en.md">English</a> · <a href="docs/SILUNE-6.md#ru">Что нового в 6.0.0</a> · <a href="docs/GUIDE.ru.md">Руководство 5.0.0</a> · <a href="docs/DEVICES.md">Устройства</a> · <a href="CHANGELOG.md">История</a></p>
 
 [![Silune 6.0.0 · предварительный показ редактора](media/silune-6.gif)](media/silune-6.mp4)
@@ -12,19 +12,23 @@
 | **5.0.0 · стабильная версия** | [MSI, ZIP и контрольные суммы](https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0) | Установить приложение, открыть редактор без платы или запустить сеанс из трея |
 | **6.0.0 · кандидат** | [Сборка из исходников](#сборка-из-исходников) · [Локальная проверка](docs/SILUNE-6.md#ru) | Попробовать Silune Lab, интерактивные модели, виджеты и новые настройки. Публичный выпуск ещё не опубликован |
 
-**Pupue** работает в трее Windows. Компьютер читает выбранную область экрана, а плата Leonardo обрабатывает сигналы мыши. **Silune** открывает редактор профилей даже без подключённой платы. Учётная запись не нужна.
+**Silune** работает в трее Windows. Компьютер читает выбранную область экрана, а плата Leonardo обрабатывает сигналы мыши. Редактор профилей и тесты Silune Lab можно открыть без платы. Учётная запись не нужна.
+
+С версии 6.0.0 приложение, ярлык в меню «Пуск» и установщик носят одно имя — **Silune**. Исполняемый файл называется `Silune.exe`. Профиль остался в `%LOCALAPPDATA%\Pupue`, поэтому при переходе с 5.0.0 переносить настройки вручную не нужно.
 
 В ролике показаны демонстрационные данные. В редакторе 6.0.0 модели [Finalmouse ULX Lion / Medium](docs/ULX.md) и [ZOWIE XL2586X](docs/ZOWIE.md) воссозданы по размерам без заводских CAD-файлов. Приложение получает частоту дисплея от Windows. Базовая аппаратная конфигурация проекта — SteelSeries Rival 3, Arduino Leonardo и USB Host Shield 2.0. [Какие устройства проверены](docs/DEVICES.md)
 
 ## Попробовать 6.0.0 без платы
 
-Завершите запущенный Pupue через «STOP и выход». Для знакомства с кандидатом достаточно автономного редактора. [Пошаговая инструкция](docs/SILUNE-6.md#ru) показывает запуск `pupue.exe --silune` в отдельном тестовом профиле из `dist\Silune-6.0.0-QA` или после сборки из исходников. Без отдельного профиля установленная и распакованная версии используют один каталог данных.
+Завершите активный сеанс через «STOP и выход». В папке установленной или распакованной версии выполните `.\Silune.exe --silune`. Если хотите попробовать настройки в отдельном профиле, следуйте [пошаговой инструкции](docs/SILUNE-6.md#ru). В ней также описан запуск из исходников.
 
 1. В **Silune Lab → Мышь** начните 15-секундный тест. Двигайте мышь внутри поля, нажимайте кнопки и прокручивайте колесо. В отчётах можно сравнить два результата и сохранить сводку в JSON, CSV, PNG или PDF. Частота событий окна зависит от системы и не определяет частоту опроса USB.
 2. В **Silune Lab → Экран** посмотрите на однотонные заливки, градиент и движущуюся полосу. Нажмите `Esc`, чтобы выйти из развёрнутого режима.
 3. В **Настройках** выберите язык, размер виджета и звуки интерфейса. Откройте 3D-модель мыши и поверните её перетаскиванием или стрелками. Клавиша `Home` вернёт исходный ракурс.
 
 ## Скачать стабильную 5.0.0
+
+Выпуск 5.0.0 опубликован под прежним именем **Pupue**. В нём ярлык в меню «Пуск» называется Pupue, а редактор — Silune. В командах для этой версии используйте `pupue.exe`.
 
 <p align="center">
   <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi"><img alt="Установить 5.0.0 для Windows x64" src="https://img.shields.io/badge/Windows_x64-Скачать_MSI-e9eaec?style=for-the-badge&amp;labelColor=25272b"></a>
@@ -84,15 +88,15 @@ if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -
 
 ## Если что-то пошло не так
 
-Перед запуском отдельной команды завершите второй экземпляр Pupue. В PowerShell перейдите в каталог с `pupue.exe`.
+Завершите сеанс через трей. В PowerShell перейдите в каталог с `Silune.exe`. Для версии 5.0.0 замените имя файла в командах ниже на `pupue.exe`.
 
 ```powershell
-.\pupue.exe --selftest --deep
-.\pupue.exe --doctor
-.\pupue.exe --board-status
+.\Silune.exe --selftest --deep
+.\Silune.exe --doctor
+.\Silune.exe --board-status
 ```
 
-Первые две команды помогают проверить локальное состояние. Последняя отдельно запрашивает состояние платы. Если WebView2 не запускается, откройте классический редактор командой `.\pupue.exe --control-center`. При сообщении «STOP не подтверждён» оставьте сеанс на паузе, проверьте USB и дождитесь подтверждения состояния платы. [Разбор ошибок](SUPPORT.md) · [Команды CLI](docs/CLI.ru.md)
+Первые две команды помогают проверить локальное состояние. Последняя отдельно запрашивает состояние платы. Если WebView2 не запускается, откройте классический редактор командой `.\Silune.exe --control-center`. При сообщении «STOP не подтверждён» оставьте сеанс на паузе, проверьте USB и дождитесь подтверждения состояния платы. [Разбор ошибок](SUPPORT.md) · [Команды CLI](docs/CLI.ru.md)
 
 ## Сборка из исходников
 
@@ -100,7 +104,7 @@ if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -
 
 ```powershell
 npm ci --prefix frontend
-node --test frontend/draft.test.mjs frontend/device-state.test.mjs frontend/locale.test.mjs frontend/lab.test.mjs
+node --test (Get-ChildItem frontend -File -Filter *.test.mjs).FullName
 npm run build --prefix frontend
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
@@ -108,6 +112,8 @@ cargo test --locked --all-targets
 cargo build --locked --release --bin pupue
 .\target\release\pupue.exe --version | Out-String
 ```
+
+Для совместимости Cargo оставляет имя `pupue`. При упаковке файл получает имя `Silune.exe`. Обе сборки 6.0.0 выводят `Silune 6.0.0` по команде `--version`.
 
 [Откройте собранный редактор в отдельном профиле](docs/SILUNE-6.md#ru). Для локальной проверки сайта выполните `node site/build.mjs`, затем `node --test site/test.mjs` и откройте `site/dist/ru/index.html`. [Как устроен сайт](site/README.md)
 
@@ -128,4 +134,4 @@ cargo build --locked --release --bin pupue
 
 ## Лицензии
 
-Pupue распространяется по [GPL-3.0-or-later](LICENSE). Условия исходного кода Pupue и порта Unibot приведены в [MIT](LICENSE-MIT-PUPUE.txt) и [NOTICE-UNIBOT](NOTICE-UNIBOT.md). См. также [сторонние компоненты](THIRD_PARTY_NOTICES.md) и [лицензии интерфейса](frontend/LICENSES.txt). Локальная копия доступна через `pupue.exe --licenses`.
+Silune распространяется по [GPL-3.0-or-later](LICENSE). Условия исходного кода Pupue и порта Unibot приведены в [MIT](LICENSE-MIT-PUPUE.txt) и [NOTICE-UNIBOT](NOTICE-UNIBOT.md). См. также [сторонние компоненты](THIRD_PARTY_NOTICES.md) и [лицензии интерфейса](frontend/LICENSES.txt). Локальная копия доступна через `Silune.exe --licenses`.

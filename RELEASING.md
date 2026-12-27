@@ -1,6 +1,8 @@
-# Releasing Pupue
+# Releasing Silune
 
-This is the owner checklist for a signed GitHub release.
+This is the owner checklist for a signed Silune release. The v6.0.0 examples below describe publishing after approval. A local QA build does not publish a release or create a tag.
+
+Cargo builds `target/release/pupue.exe`. Packaging copies that binary to `dist/Silune.exe` before hashing. The metadata files `pupue.release.json` and `pupue.sbom.json` keep their established names. The [5.0.0 instructions](https://github.com/kyomi-ml/Pupue/blob/v5.0.0/RELEASING.md) apply to the older package layout.
 
 ## One-time setup
 
@@ -15,15 +17,15 @@ This is the owner checklist for a signed GitHub release.
 1. Update `CHANGELOG.md`, `RELEASE_NOTES.md`, the Windows resources in `assets/app.rc` and the version in `Cargo.toml` / `Cargo.lock`. `scripts/package_release.mjs` and `scripts/finalize_release.mjs` read the version from the `[package]` section of `Cargo.toml` and derive the manifest, SBOM and MSI/ZIP filenames from it; no script hard-codes the version. The workflow checks the manifest and SBOM versions against the tag and fails if they differ.
 2. Run locally: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --all-targets`, `cargo build --release`, export the signing seed, then `node scripts\package_release.mjs`, `powershell -File scripts\build_msi.ps1` (downloads checksum-pinned WiX 3.14.1 to `%TEMP%` on first run), optional MSI Authenticode signing followed by `scripts\write_sha256.ps1`, `powershell -File scripts\package_portable.ps1` and `node scripts\finalize_release.mjs`. Verify with `--selftest --deep` and `--check-update dist` (the commands are listed under “Manual local release”).
 3. Optional firmware check: `python scripts/stage_firmware_update.py` must leave the pinned manifest hash consistent with `assets/firmware_update/`. Both the CI `firmware` job and the release workflow rebuild the firmware and fail if staging changes any tracked file under `assets/firmware_update/` or `src/firmware_update.rs`.
-4. Commit the clean tree, tag the release commit `v5.0.0` (tag must be `v` + the exact `Cargo.toml` package version) and push the tag: `git tag v5.0.0` then `git push origin v5.0.0`. A `v*` tag push runs `.github/workflows/release.yml`. It checks the tag/version pair and secrets, runs `cargo fmt --all -- --check` and `cargo clippy --all-targets -- -D warnings`, stages firmware, tests, builds `target/release/pupue.exe`, optionally Authenticode-signs the exe, runs `package_release.mjs` (payload manifest), builds `dist/pupue-<version>-windows-x64.msi`, optionally Authenticode-signs it, **recomputes `.msi.sha256` with `scripts/write_sha256.ps1` after signing**, builds the ZIP plus `.sha256`, runs `finalize_release.mjs` (final Ed25519 manifest covering exe, exe.sha256, SBOM, MSI, MSI.sha256, ZIP, ZIP.sha256), runs `--selftest --deep` and `--check-update dist`, verifies hashes/signature state/ZIP+MSI GPL payload, smoke-tests the MSI and the portable `install.ps1`, attests build provenance for the artifacts, manifest, SBOM and sidecars, and publishes the GitHub Release with `RELEASE_NOTES.md` as its body.
-5. The release includes `silune.mp4` for the preview and these package files — `pupue.exe` + `.sha256`, `pupue.release.json`, `pupue.sbom.json`, `pupue-<version>-windows-x64.zip` + `.sha256`, `pupue-<version>-windows-x64.msi` + `.sha256`. Documentation lives in the repository, inside the ZIP/MSI, and in the release notes; do not upload duplicate docs as release assets. The ZIP additionally contains `README.md`, `README.en.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `PERFORMANCE.md`, `SUPPORT.md`, `THIRD_PARTY_NOTICES.md`, `LICENSE`, `LICENSE-MIT-PUPUE.txt`, `LICENSE-UNIBOT-GPL-3.0.txt`, `NOTICE-UNIBOT.md`, the docs and screenshots, and `install.ps1`, `install.cmd`, `uninstall.ps1`, `uninstall.cmd`.
+4. Commit the clean tree, tag the release commit `v6.0.0` (tag must be `v` + the exact `Cargo.toml` package version) and push the tag: `git tag v6.0.0` then `git push origin v6.0.0`. A `v*` tag push runs `.github/workflows/release.yml`. It checks the tag/version pair and secrets, runs `cargo fmt --all -- --check` and `cargo clippy --all-targets -- -D warnings`, stages firmware, tests, builds `target/release/pupue.exe`, optionally Authenticode-signs the exe, runs `package_release.mjs` (payload manifest), builds `dist/Silune-<version>-windows-x64.msi`, optionally Authenticode-signs it, **recomputes `.msi.sha256` with `scripts/write_sha256.ps1` after signing**, builds the ZIP plus `.sha256`, runs `finalize_release.mjs` (final Ed25519 manifest covering exe, exe.sha256, SBOM, MSI, MSI.sha256, ZIP, ZIP.sha256), runs `--selftest --deep` and `--check-update dist`, verifies hashes/signature state/ZIP+MSI GPL payload, smoke-tests the MSI and the portable `install.ps1`, attests build provenance for the artifacts, manifest, SBOM and sidecars, and publishes the GitHub Release with `RELEASE_NOTES.md` as its body.
+5. The release includes `silune-6.mp4` for the preview and these package files — `Silune.exe` + `.sha256`, `pupue.release.json`, `pupue.sbom.json`, `Silune-<version>-windows-x64.zip` + `.sha256`, `Silune-<version>-windows-x64.msi` + `.sha256`. Documentation lives in the repository, inside the ZIP/MSI, and in the release notes; do not upload duplicate docs as release assets. The ZIP additionally contains `README.md`, `README.en.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `PERFORMANCE.md`, `SUPPORT.md`, `THIRD_PARTY_NOTICES.md`, `LICENSE`, `LICENSE-MIT-PUPUE.txt`, `LICENSE-UNIBOT-GPL-3.0.txt`, `NOTICE-UNIBOT.md`, the docs and screenshots, and `install.ps1`, `install.cmd`, `uninstall.ps1`, `uninstall.cmd`.
 6. To retry an unpublished release with the original workflow, dispatch on the tag using `gh workflow run release.yml --ref vX.Y.Z`. If the workflow itself needs a fix, merge it into `master` and run `gh workflow run release.yml --ref master -f release_tag=vX.Y.Z`. This preserves the tag. The job checks ancestry and restricts differences to the release workflow, this guide, both READMEs, release notes, logo and two preview files. It builds the executable from the tagged tree and takes the reviewed presentation from the dispatch commit before packaging. The attestation identifies that workflow commit. Verify the archive's video against the standalone MP4 and inspect the release page before announcing it.
-7. Verify the workflow output: download all assets, compare `pupue.exe`, portable-zip and MSI hashes with their `.sha256` files, run `pupue.exe --check-update <folder-with-release-json>` (on `dist` it verifies every listed file that is present, including MSI/ZIP/SBOM), and check `Get-AuthenticodeSignature` on exe and MSI (the workflow requires `Valid` when signed; unsigned builds report `NotSigned`). Extract the zip and check `install.cmd`; it carries the exe, sidecar, manifest, SBOM, GPL/MIT notices, docs and install/uninstall scripts, and `install.ps1` refuses to run without `pupue.exe.sha256` and `pupue.release.json`. For the MSI, check a silent per-user install to a temp `INSTALLFOLDER` with `ADDLOCAL=MainFeature`, then uninstall; the installed folder must contain the GPL/MIT notice files.
+7. Verify the workflow output: download all assets, compare `Silune.exe`, portable-zip and MSI hashes with their `.sha256` files, run `Silune.exe --check-update <folder-with-release-json>` (on `dist` it verifies every listed file that is present, including MSI/ZIP/SBOM), and check `Get-AuthenticodeSignature` on exe and MSI (the workflow requires `Valid` when signed; unsigned builds report `NotSigned`). Extract the zip and check `install.cmd`; it carries the exe, sidecar, manifest, SBOM, GPL/MIT notices, docs and install/uninstall scripts, and `install.ps1` refuses to run without `Silune.exe.sha256` and `pupue.release.json`. For the MSI, check a silent per-user install to a temp `INSTALLFOLDER` with `ADDLOCAL=MainFeature`, then uninstall; the installed folder must contain the GPL/MIT notice files.
 8. Add release notes with breaking changes, migration notes and the hardware test matrix.
 
 ## Manifest stages
 
-`scripts/package_release.mjs` signs a payload-stage schema 2 manifest covering `pupue.exe`, `pupue.exe.sha256` and `pupue.sbom.json`; that manifest is embedded in the MSI and ZIP so `install.ps1` can verify the payload. A container cannot contain a signed hash of itself. After the MSI is signed/re-hashed and the ZIP is built, `scripts/finalize_release.mjs` replaces `dist/pupue.release.json` with the final schema 2 manifest covering exe, exe.sha256, SBOM, MSI, MSI.sha256, ZIP and ZIP.sha256. Only that final manifest is the published release asset and is used by `--check-update dist`; do not rebuild the MSI/ZIP after finalization. `install.ps1` in an extracted ZIP or MSI installation uses the embedded payload-stage manifest, which legitimately does not list the container itself.
+`scripts/package_release.mjs` signs a payload-stage schema 2 manifest covering `Silune.exe`, `Silune.exe.sha256` and `pupue.sbom.json`; that manifest is embedded in the MSI and ZIP so `install.ps1` can verify the payload. A container cannot contain a signed hash of itself. After the MSI is signed/re-hashed and the ZIP is built, `scripts/finalize_release.mjs` replaces `dist/pupue.release.json` with the final schema 2 manifest covering exe, exe.sha256, SBOM, MSI, MSI.sha256, ZIP and ZIP.sha256. Only that final manifest is the published release asset and is used by `--check-update dist`; do not rebuild the MSI/ZIP after finalization. `install.ps1` in an extracted ZIP or MSI installation uses the embedded payload-stage manifest, which legitimately does not list the container itself.
 
 ## Manual local release (no CI)
 
@@ -36,12 +38,12 @@ cargo build --release
 $env:PUPUE_RELEASE_SIGNING_KEY = (Get-Content "$env:LOCALAPPDATA\Pupue\release-signing-key.hex" -Raw).Trim()
 node scripts\package_release.mjs
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_msi.ps1
-# optional MSI Authenticode: .\scripts\sign_pe.ps1 -Path .\dist\pupue-<version>-windows-x64.msi
-.\scripts\write_sha256.ps1 -Path .\dist\pupue-<version>-windows-x64.msi   # always refresh after build/sign
+# optional MSI Authenticode: .\scripts\sign_pe.ps1 -Path .\dist\Silune-<version>-windows-x64.msi
+.\scripts\write_sha256.ps1 -Path .\dist\Silune-<version>-windows-x64.msi   # always refresh after build/sign
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package_portable.ps1
 node scripts\finalize_release.mjs
-.\dist\pupue.exe --selftest --deep
-.\dist\pupue.exe --check-update dist
+.\dist\Silune.exe --selftest --deep
+.\dist\Silune.exe --check-update dist
 ```
 
 `scripts\package_release.mjs` and `scripts\finalize_release.mjs` read the version from `Cargo.toml` and validate the seed against the key pinned in `src/release.rs`. `scripts\write_sha256.ps1` is the single writer for `<sha256>  <filename>` sidecars; run it again after every byte-changing step, in particular after Authenticode signing an MSI. Without a certificate, `sign_pe.ps1` skips signing (exit 0) and `write_sha256.ps1` simply rewrites the pre-signature hash, so the verification path is identical for unsigned builds.
@@ -55,14 +57,14 @@ Never commit the seed, PFX or its password. The workflow reads secrets only from
 For checking the pipeline without a CA certificate:
 
 ```powershell
-$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=DR1XX Pupue (TEST ONLY)" -CertStoreLocation Cert:\CurrentUser\My
+$cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Silune (TEST ONLY)" -CertStoreLocation Cert:\CurrentUser\My
 $pfxPwd = ConvertTo-SecureString -String 'test-only' -AsPlainText -Force
-Export-PfxCertificate -Cert $cert -FilePath "$env:TEMP\pupue-test.pfx" -Password $pfxPwd | Out-Null
-$env:PUPUE_WINDOWS_PFX_BASE64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:TEMP\pupue-test.pfx"))
+Export-PfxCertificate -Cert $cert -FilePath "$env:TEMP\silune-test.pfx" -Password $pfxPwd | Out-Null
+$env:PUPUE_WINDOWS_PFX_BASE64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:TEMP\silune-test.pfx"))
 $env:PUPUE_WINDOWS_PFX_PASSWORD = 'test-only'
 .\scripts\sign_pe.ps1 -Path .\target\release\pupue.exe
 # for an MSI, sign it and then refresh its sidecar:
-.\scripts\write_sha256.ps1 -Path .\dist\pupue-<version>-windows-x64.msi
+.\scripts\write_sha256.ps1 -Path .\dist\Silune-<version>-windows-x64.msi
 ```
 
 A self-signed signature verifies cryptographically but is **not trusted** on other PCs; do not ship it as a trusted release. The release workflow's `Valid` check is therefore only appropriate for a publicly trusted certificate; it will reject a self-signed PFX secret. `install.ps1` also refuses a present-but-not-Valid Authenticode signature; unsigned development builds only produce a warning.
@@ -73,7 +75,7 @@ A self-signed signature verifies cryptographically but is **not trusted** on oth
 - [ ] Legal review recorded for the USB Host Shield 2.0 GPL-2.0 row before a public release; that row is left unchanged from upstream sources and is not silently reclassified.
 - [ ] CI green on Windows: required contexts `test` and `firmware` both pass (branch protection requires them on `master`).
 - [ ] Release workflow green; exactly the minimal assets are attached: exe + sha, release manifest, SBOM, ZIP + sha, MSI + sha. No duplicate documentation assets.
-- [ ] Final manifest is schema 2 and covers exe, exe.sha256, SBOM, MSI, MSI.sha256, ZIP and ZIP.sha256; `--check-update dist` verifies the present MSI/ZIP/SBOM hashes; exe and MSI SHA-256 match their sidecars (the MSI sidecar was refreshed after signing); portable archive extracts and its `pupue.exe` hash matches `dist/pupue.exe`; MSI silent install/uninstall smoke passed.
+- [ ] Final manifest is schema 2 and covers exe, exe.sha256, SBOM, MSI, MSI.sha256, ZIP and ZIP.sha256; `--check-update dist` verifies the present MSI/ZIP/SBOM hashes; exe and MSI SHA-256 match their sidecars (the MSI sidecar was refreshed after signing); portable archive extracts and its `Silune.exe` hash matches `dist/Silune.exe`; MSI silent install/uninstall smoke passed.
 - [ ] GPL/MIT notices (`LICENSE`, `LICENSE-MIT-PUPUE.txt`, `LICENSE-UNIBOT-GPL-3.0.txt`, `NOTICE-UNIBOT.md`, `THIRD_PARTY_NOTICES.md`) are present in the repo, MSI payload, ZIP and installed folder; `install.ps1` refuses missing sidecar/manifest and passes its hash plus additional `--check-update` checks on the extracted ZIP.
 - [ ] Authenticode: `Valid` with the expected publisher when certificate secrets are configured; documented as unsigned otherwise.
 - [ ] Real hardware flash smoke on a clean Windows VM + current board; notes added to `docs/engineering/STATUS.md`.

@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 export const KEY_ID = 'pupue-release-1';
 export const SCHEMA_VERSION = 2;
-export const EXE = 'pupue.exe';
-export const EXE_SHA = 'pupue.exe.sha256';
+export const EXE = 'Silune.exe';
+export const EXE_SHA = EXE + '.sha256';
 export const SBOM = 'pupue.sbom.json';
 
 export function repoRoot(metaUrl) {
@@ -26,7 +26,7 @@ export function readPackageVersion(root) {
 }
 
 export function artifactNames(version) {
-  const base = `pupue-${version}-windows-x64`;
+  const base = `Silune-${version}-windows-x64`;
   return {
     exe: EXE,
     exeSha: EXE_SHA,

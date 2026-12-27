@@ -1,5 +1,5 @@
 // Finalize the signed release manifest after MSI and ZIP exist.
-// Covers: pupue.exe, pupue.exe.sha256, MSI, MSI.sha256, ZIP, ZIP.sha256, SBOM.
+// Covers: Silune.exe, Silune.exe.sha256, MSI, MSI.sha256, ZIP, ZIP.sha256, SBOM.
 // The manifest embedded in the MSI/ZIP is the signed payload-stage manifest
 // written by package_release.mjs; a container cannot carry the hash of itself.
 // Usage: node scripts/finalize_release.mjs  (run after MSI signing/re-hash and ZIP)
@@ -22,7 +22,7 @@ for (const name of ordered) {
 }
 const expected = new Set(ordered);
 for (const name of fs.readdirSync(dist)) {
-  if (/^pupue-.*-windows-x64\.(?:msi|zip)(?:\.sha256)?$/.test(name) && !expected.has(name)) {
+  if (/^(?:pupue|Silune)-.*-windows-x64\.(?:msi|zip)(?:\.sha256)?$/.test(name) && !expected.has(name)) {
     throw new Error('unexpected release container in dist: ' + name + '; prepare with scripts/package_release.mjs first');
   }
 }

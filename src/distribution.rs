@@ -270,9 +270,11 @@ fn prepare(
         // launches the app and refuses an existing destination.
         release::restore_app(name, &payload).map_err(|_| INVALID)?;
     }
-    let has_msi = payload
-        .join(format!("pupue-{name}-windows-x64.msi"))
-        .is_file();
+    let has_msi = ["Silune", "pupue"].iter().any(|prefix| {
+        payload
+            .join(format!("{prefix}-{name}-windows-x64.msi"))
+            .is_file()
+    });
     if safeio::has_reparse_component(&dest) || dest.try_exists().map_err(|_| STORAGE)? {
         return Err("exists");
     }

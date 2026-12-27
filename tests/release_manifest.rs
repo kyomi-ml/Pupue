@@ -275,3 +275,41 @@ fn legacy_schema1_manifest_is_still_accepted_for_existing_installs() {
     let checked = verify(dir.path()).unwrap();
     assert_eq!(checked["schema_version"], 1);
 }
+
+#[test]
+fn silune_six_accepts_its_signed_files_and_rejects_mixed_brands() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let names = [
+        "Silune.exe",
+        "Silune.exe.sha256",
+        SBOM,
+        "Silune-6.0.0-windows-x64.msi",
+        "Silune-6.0.0-windows-x64.msi.sha256",
+        "Silune-6.0.0-windows-x64.zip",
+        "Silune-6.0.0-windows-x64.zip.sha256",
+    ];
+    for artifact in [names[0], names[3], names[5]] {
+        fs::write(root.join(artifact), artifact.as_bytes()).unwrap();
+        write_sidecar(root, artifact);
+    }
+    fs::write(root.join(SBOM), b"{}").unwrap();
+    let mut m = manifest_v2_for(root, &names);
+    m["version"] = json!("6.0.0");
+    write_signed(root, m);
+    let check = || {
+        pupue::release::verify_release_with_key(
+            root,
+            Some("6.0.0"),
+            Some("pupue"),
+            &test_public_hex(),
+            TEST_KEY_ID,
+        )
+    };
+    check().unwrap();
+    fs::write(root.join(EXE), b"unlisted legacy payload").unwrap();
+    assert!(check().is_err());
+    fs::remove_file(root.join(EXE)).unwrap();
+    fs::write(root.join(names[0]), b"changed").unwrap();
+    assert!(check().is_err());
+}

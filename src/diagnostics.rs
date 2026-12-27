@@ -32,7 +32,7 @@ pub const REPORT_SCHEMA_VERSION: i64 = 1;
 
 const EVENT_LIMIT: usize = 256;
 const REPORT_MAX_BYTES: usize = 65536;
-const REPORT_NAME: &str = r"^pupue-\d{8}-\d{6}-\d{6}$";
+const REPORT_NAME: &str = r"^(?:silune|pupue)-([0-9]{8}-[0-9]{6}-[0-9]{6})$";
 const REPORT_LINE: &str = r"^p50 (\d{1,9}\.\d{2}) ms · p95 (\d{1,9}\.\d{2}) ms(?: · p99 \d{1,9}\.\d{2} ms)? · n=(\d{1,6})$";
 
 /// Stage identifiers and their display labels, in report order.
@@ -820,7 +820,7 @@ fn image_board_rows(image: Option<&Value>, observation: &Value, post: Option<&Va
         match resource_comparison_value(image, observation) {
             "mismatch" => rows.push((
                 "Память платы".to_string(),
-                "Размеры отличаются от образа в Pupue".to_string(),
+                "Размеры отличаются от образа в Silune".to_string(),
                 Some("warn"),
             )),
             "match" => rows.push((
@@ -985,13 +985,13 @@ fn performance_rows(data: &Value, brief: bool) -> Vec<Row> {
             .and_then(Value::as_f64)
             .unwrap_or(0.0);
         result.push((
-            "CPU · Pupue".to_string(),
+            "CPU · Silune".to_string(),
             format!("{} % одного ядра", fmt2(total)),
             Some("brand"),
         ));
     } else if !brief {
         result.push((
-            "CPU · Pupue".to_string(),
+            "CPU · Silune".to_string(),
             "Первый замер через 5 секунд".to_string(),
             Some("muted"),
         ));
@@ -1503,7 +1503,7 @@ pub fn rows(snapshot: &Value, summary: &SummaryMap) -> Vec<Row> {
     if truthy(local_image) {
         if let Some(short_id) = local_image.and_then(|image| image.get("short_id")) {
             info.push((
-                "Образ в Pupue".to_string(),
+                "Образ в Silune".to_string(),
                 format!("SHA-256 · {}", value_text(short_id)),
                 Some("muted"),
             ));
@@ -1911,7 +1911,7 @@ fn trend_report_lines(points: &Value) -> Vec<String> {
     let mut lines = vec![
         String::new(),
         "Динамика сеанса · время от запуска в минутах и секундах".to_string(),
-        "Период | Активно, с | Лимит | FPS | P95, мс | P99, мс | Пик, мс | Кадр >100 мс | Панель >100 мс | CPU Pupue, % ядра | CPU ПК, % | МиБ | Дескрипторы".to_string(),
+        "Период | Активно, с | Лимит | FPS | P95, мс | P99, мс | Пик, мс | Кадр >100 мс | Панель >100 мс | CPU Silune, % ядра | CPU ПК, % | МиБ | Дескрипторы".to_string(),
     ];
     let Some(items) = points.as_array() else {
         return lines;
@@ -1993,7 +1993,7 @@ pub fn save_report_to(
     }
     let now = Local::now();
     let stamp = now.format("%Y%m%d-%H%M%S-%6f").to_string();
-    let output = folder.join(format!("pupue-{}.txt", stamp));
+    let output = folder.join(format!("silune-{}.txt", stamp));
     let machine_readable = output.with_extension("json");
     let saved_at_full = if now.timestamp_subsec_micros() == 0 {
         now.fixed_offset()
@@ -2007,7 +2007,7 @@ pub fn save_report_to(
         .to_rfc3339_opts(SecondsFormat::Secs, false);
     let display_rows = rows(snapshot, summary);
     let mut lines: Vec<String> = vec![
-        format!("Pupue {} · Diagnostics", crate::VERSION),
+        format!("Silune {} · Diagnostics", crate::VERSION),
         format!("Saved {}", saved_at_seconds),
         String::new(),
     ];
@@ -2218,9 +2218,13 @@ pub fn save_report(
 // Reading reports
 // ---------------------------------------------------------------------------
 
-fn regex_report_name() -> &'static Regex {
+/// Sort current and legacy reports together by timestamp, regardless of prefix.
+fn report_stamp(stem: &str) -> Option<&str> {
     static CELL: OnceLock<Regex> = OnceLock::new();
     CELL.get_or_init(|| Regex::new(REPORT_NAME).expect("report name regex"))
+        .captures(stem)?
+        .get(1)
+        .map(|s| s.as_str())
 }
 
 fn regex_report_line() -> &'static Regex {
@@ -2279,7 +2283,7 @@ fn utc_from_system_time(time: std::time::SystemTime) -> DateTime<Utc> {
 }
 
 fn read_json_report(text: &str) -> Result<ParsedReport, String> {
-    let invalid = || "Expected a valid Pupue diagnostics JSON report".to_string();
+    let invalid = || "Expected a valid Silune diagnostics JSON report".to_string();
     let report: Value = serde_json::from_str(text).map_err(|_| invalid())?;
     let Some(object) = report.as_object() else {
         return Err(invalid());
@@ -2351,8 +2355,10 @@ fn read_text_report(path: &Path, text: &str) -> Result<ParsedReport, String> {
         Some((header, body)) => (header.strip_suffix('\r').unwrap_or(header), body),
         None => (text, ""),
     };
-    if !header.starts_with("Pupue ") || !header.trim_end().ends_with(" · Diagnostics") {
-        return Err("Expected a Pupue diagnostics report".to_string());
+    if !(header.starts_with("Silune ") || header.starts_with("Pupue "))
+        || !header.trim_end().ends_with(" · Diagnostics")
+    {
+        return Err("Expected a Silune diagnostics report".to_string());
     }
     let date_line = body
         .split('\n')
@@ -2368,8 +2374,8 @@ fn read_text_report(path: &Path, text: &str) -> Result<ParsedReport, String> {
         .file_stem()
         .and_then(|value| value.to_str())
         .unwrap_or("");
-    if regex_report_name().is_match(stem) && stem.len() > 6 {
-        if let Ok(naive) = NaiveDateTime::parse_from_str(&stem[6..], "%Y%m%d-%H%M%S-%f") {
+    if let Some(stamp) = report_stamp(stem) {
+        if let Ok(naive) = NaiveDateTime::parse_from_str(stamp, "%Y%m%d-%H%M%S-%f") {
             if let Some(local) = Local.from_local_datetime(&naive).earliest() {
                 saved_at = local.with_timezone(&Utc);
             }
@@ -2598,12 +2604,6 @@ pub fn report_files_in(folder: &Path) -> Vec<PathBuf> {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
-            continue;
-        };
-        if !name.starts_with("pupue-") {
-            continue;
-        }
         let is_json = path
             .extension()
             .and_then(|value| value.to_str())
@@ -2620,15 +2620,18 @@ pub fn report_files_in(folder: &Path) -> Vec<PathBuf> {
         let Some(stem) = path.file_stem().and_then(|value| value.to_str()) else {
             continue;
         };
-        if !regex_report_name().is_match(stem) || !path.is_file() {
+        let Some(stamp) = report_stamp(stem) else {
+            continue;
+        };
+        if !path.is_file() {
             continue;
         }
-        let replace = match reports.get(stem) {
+        let replace = match reports.get(stamp) {
             None => true,
             Some((_, existing_json)) => is_json && !*existing_json,
         };
         if replace {
-            reports.insert(stem.to_string(), (path, is_json));
+            reports.insert(stamp.to_string(), (path, is_json));
         }
     }
     reports.into_values().map(|(path, _)| path).rev().collect()
@@ -2644,7 +2647,10 @@ fn stem_slice(path: &Path) -> String {
         .file_stem()
         .and_then(|value| value.to_str())
         .unwrap_or("");
-    stem.get(6..21).unwrap_or(stem).to_string()
+    report_stamp(stem)
+        .and_then(|stamp| stamp.get(..15))
+        .unwrap_or(stem)
+        .to_string()
 }
 
 /// Compare the two newest saved reports.
@@ -2912,7 +2918,12 @@ mod tests {
         assert!(!report.contains("Expired"));
         assert!(!report.contains("PRIVATE_"));
         assert!(!report.contains("RAW_MOUSE_REPORT"));
-        assert!(report.starts_with("Pupue "));
+        assert!(report.starts_with("Silune "));
+        assert!(output
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("silune-"));
         assert!(report.lines().next().unwrap().ends_with(" · Diagnostics"));
         let structured = output.with_extension("json");
         let exported: Value =
@@ -3214,7 +3225,7 @@ mod tests {
         fs::write(&invalid, "Another application\n").unwrap();
         assert_eq!(
             compare_reports(&invalid, &after).unwrap_err(),
-            "Expected a Pupue diagnostics report"
+            "Expected a Silune diagnostics report"
         );
         let oversized = folder.path().join("oversized.txt");
         fs::write(&oversized, vec![b'x'; 65537]).unwrap();
@@ -3460,6 +3471,21 @@ mod tests {
             ]
         );
         assert!(report_files_in(&folder.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn current_and_legacy_reports_share_one_chronological_history() {
+        let folder = tempdir().unwrap();
+        let latest = folder.path().join("pupue-20261224-190000-000000.txt");
+        let current = folder.path().join("silune-20261223-080205-000002.json");
+        let text = current.with_extension("txt");
+        let old = folder.path().join("pupue-20261222-080205-000002.json");
+        for file in [&old, &current, &text, &latest] {
+            fs::write(file, "sample").unwrap();
+        }
+        assert_eq!(stem_slice(&latest), "20261224-190000");
+        assert_eq!(stem_slice(&current), "20261223-080205");
+        assert_eq!(report_files_in(folder.path()), vec![latest, current, old]);
     }
 
     #[test]

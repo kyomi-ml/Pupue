@@ -15,9 +15,9 @@
              Description="Silune - Mouse lab and device profiles for Windows" />
     <MediaTemplate EmbedCab="yes" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of Silune is already installed. Uninstall it first."
-                  AllowSameVersionUpgrades="yes" />
-    <Icon Id="PupueAppIcon" SourceFile="$(var.IconPath)" />
-    <Property Id="ARPPRODUCTICON" Value="PupueAppIcon" />
+                  AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize" />
+    <Icon Id="SiluneAppIcon" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="SiluneAppIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/kyomi-ml/Pupue" />
     <Property Id="ARPCOMMENTS" Value="Local mouse tests, profiles and hardware diagnostics" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="both" />
@@ -26,42 +26,42 @@
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="LocalAppDataFolder">
         <Directory Id="ProgramsFolder" Name="Programs">
-          <Directory Id="INSTALLFOLDER" Name="Pupue" />
+          <Directory Id="INSTALLFOLDER" Name="Silune" />
         </Directory>
       </Directory>
       <Directory Id="ProgramMenuFolder">
-        <Directory Id="PupueProgramMenuFolder" Name="Pupue">
-          <Component Id="StartMenuShortcutComponent" Guid="313B3D49-BB87-4769-9675-3C67051D3823" Win64="yes">
+        <Directory Id="SiluneProgramMenuFolder" Name="Silune">
+          <Component Id="StartMenuShortcutComponent" Guid="93B1C0ED-42A5-49A8-BB33-19CFA9DF3319" Win64="yes">
             <Shortcut Id="StartMenuShortcutLink" Name="Silune"
-                      Description="Pupue - tray-first colour trigger controller"
-                      Target="[INSTALLFOLDER]pupue.exe" WorkingDirectory="INSTALLFOLDER"
-                      Icon="PupueAppIcon" />
-            <RemoveFolder Id="RemovePupueProgramMenuFolder" On="uninstall" Directory="PupueProgramMenuFolder" />
-            <RegistryValue Root="HKCU" Key="Software\DR1XX\Pupue" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+                      Description="Silune - Device Studio"
+                      Target="[INSTALLFOLDER]Silune.exe" WorkingDirectory="INSTALLFOLDER"
+                      Icon="SiluneAppIcon" />
+            <RemoveFolder Id="RemoveSiluneProgramMenuFolder" On="uninstall" Directory="SiluneProgramMenuFolder" />
+            <RegistryValue Root="HKCU" Key="Software\Kyomi-ml\Silune" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
           </Component>
         </Directory>
       </Directory>
       <Directory Id="DesktopFolder">
-        <Component Id="DesktopShortcutComponent" Guid="67384C0D-75E0-46D7-A5AF-5A7155E54E0F" Win64="yes">
+        <Component Id="DesktopShortcutComponent" Guid="2F7034EA-7B69-414A-9B9A-C7A370C979F9" Win64="yes">
           <Shortcut Id="DesktopShortcutLink" Name="Silune"
-                    Description="Pupue - tray-first colour trigger controller"
-                    Target="[INSTALLFOLDER]pupue.exe" WorkingDirectory="INSTALLFOLDER"
-                    Icon="PupueAppIcon" />
-          <RegistryValue Root="HKCU" Key="Software\DR1XX\Pupue" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+                    Description="Silune - Device Studio"
+                    Target="[INSTALLFOLDER]Silune.exe" WorkingDirectory="INSTALLFOLDER"
+                    Icon="SiluneAppIcon" />
+          <RegistryValue Root="HKCU" Key="Software\Kyomi-ml\Silune" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
         </Component>
       </Directory>
       <Directory Id="StartupFolder">
-        <Component Id="AutostartComponent" Guid="8912C46D-C6DB-4662-BFB1-C5935108B9DD" Win64="yes">
-          <Shortcut Id="AutostartShortcutLink" Name="Pupue"
-                    Description="Start Pupue in the notification area"
-                    Target="[INSTALLFOLDER]pupue.exe" WorkingDirectory="INSTALLFOLDER"
-                    Icon="PupueAppIcon" />
-          <RegistryValue Root="HKCU" Key="Software\DR1XX\Pupue" Name="AutostartShortcut" Type="integer" Value="1" KeyPath="yes" />
+        <Component Id="AutostartComponent" Guid="B3B19CE6-F6AF-4524-886A-89AEE4CC3AB4" Win64="yes">
+          <Shortcut Id="AutostartShortcutLink" Name="Silune"
+                    Description="Start Silune in the notification area"
+                    Target="[INSTALLFOLDER]Silune.exe" WorkingDirectory="INSTALLFOLDER"
+                    Icon="SiluneAppIcon" />
+          <RegistryValue Root="HKCU" Key="Software\Kyomi-ml\Silune" Name="AutostartShortcut" Type="integer" Value="1" KeyPath="yes" />
         </Component>
       </Directory>
     </Directory>
 
-    <Feature Id="MainFeature" Title="Pupue" Description="Tray application, profile metadata, documentation and firmware tools."
+    <Feature Id="MainFeature" Title="Silune" Description="Tray application, profile metadata, documentation and firmware tools."
              Level="1" Absent="disallow" AllowAdvertise="no" InstallDefault="local">
       <ComponentGroupRef Id="PayloadFiles" />
     </Feature>
@@ -73,20 +73,20 @@
              Level="0" AllowAdvertise="no">
       <ComponentRef Id="DesktopShortcutComponent" />
     </Feature>
-    <Feature Id="AutostartFeature" Title="Start with Windows" Description="Start Pupue in the notification area after sign-in."
+    <Feature Id="AutostartFeature" Title="Start with Windows" Description="Start Silune in the notification area after sign-in."
              Level="0" AllowAdvertise="no">
       <ComponentRef Id="AutostartComponent" />
     </Feature>
 
-    <CustomAction Id="RemovePupueRunValue" Directory="TARGETDIR"
-                  ExeCommand="reg.exe DELETE &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v Pupue /f"
+    <CustomAction Id="RemoveSiluneRunValue" Directory="TARGETDIR"
+                  ExeCommand="reg.exe DELETE &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v Silune /f"
                   Execute="deferred" Impersonate="yes" Return="ignore" />
     <InstallExecuteSequence>
-      <Custom Action="RemovePupueRunValue" Before="RemoveFiles">REMOVE~=&quot;ALL&quot;</Custom>
+      <Custom Action="RemoveSiluneRunValue" Before="RemoveFiles">REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE</Custom>
     </InstallExecuteSequence>
 
     <UIRef Id="WixUI_InstallDir" />
     <UIRef Id="WixUI_ErrorProgressText" />
-    <Condition Message="Pupue requires a 64-bit Windows installation.">VersionNT64</Condition>
+    <Condition Message="Silune requires a 64-bit Windows installation.">VersionNT64</Condition>
   </Product>
 </Wix>

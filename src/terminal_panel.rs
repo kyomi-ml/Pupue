@@ -179,13 +179,13 @@ impl TerminalPanel {
         if let Some(tray) = self.tray.as_mut() {
             if level == "WARN" || level == "ERROR" {
                 let title = if level == "ERROR" {
-                    "Pupue — ошибка"
+                    "Silune — ошибка"
                 } else {
-                    "Pupue — внимание"
+                    "Silune — внимание"
                 };
                 tray.notify_level(level, title, &message);
             } else if message.contains("Отчёт сохранён") {
-                tray.notify("Pupue — отчёт", &message);
+                tray.notify("Silune — отчёт", &message);
             }
         }
         self.logs.push_back((level.to_string(), message));
@@ -251,7 +251,7 @@ impl TerminalPanel {
         let height = lines.max(12) as usize;
         let mut text = String::new();
         text.push_str("\x1b[38;5;80m");
-        text.push_str(&fit(&format!("  Pupue {}", crate::VERSION), width));
+        text.push_str(&fit(&format!("  Silune {}", crate::VERSION), width));
         text.push_str("\x1b[0m");
         text.push('\n');
         let title_line = format!("  {title}");
@@ -397,7 +397,7 @@ impl TerminalPanel {
                                 crate::sounds::play(crate::sounds::Sound::Success);
                                 if let Some(tray) = self.tray.as_mut() {
                                     tray.notify(
-                                        "Pupue — автозапуск",
+                                        "Silune — автозапуск",
                                         if was {
                                             "Автозапуск выключен."
                                         } else {
@@ -408,7 +408,7 @@ impl TerminalPanel {
                             }
                             Err(error) => {
                                 if let Some(tray) = self.tray.as_mut() {
-                                    tray.notify_level("ERROR", "Pupue — автозапуск", &error);
+                                    tray.notify_level("ERROR", "Silune — автозапуск", &error);
                                 }
                             }
                         }
@@ -423,14 +423,14 @@ impl TerminalPanel {
                     crate::tray::TrayCommand::ShowStatus => {
                         let body = self.tray_tooltip.clone();
                         if let Some(tray) = self.tray.as_mut() {
-                            tray.notify("Pupue — состояние", &body);
+                            tray.notify("Silune — состояние", &body);
                         }
                         None
                     }
                     crate::tray::TrayCommand::Help => {
-                        let body = "Меню иконки Pupue: пауза (P), триггер (T), Aim (A), отдача (J), Silune (N), следующая кнопка-гейт, переподключить плату (C), диагностический отчёт, config.json, отчёты, flash.log, support bundle, прошивка, обновления, звуки, автозапуск и выход. F2 временно выключает наведение и отдачу. «STOP и выход» отправляет STOP, закрывает HID и удаляет иконку. Состояние — во всплывающей подсказке.";
+                        let body = "Меню иконки Silune: пауза (P), триггер (T), Aim (A), отдача (J), Silune (N), следующая кнопка-гейт, переподключить плату (C), диагностический отчёт, config.json, отчёты, flash.log, support bundle, прошивка, обновления, звуки, автозапуск и выход. F2 временно выключает наведение и отдачу. «STOP и выход» отправляет STOP, закрывает HID и удаляет иконку. Состояние — во всплывающей подсказке.";
                         if let Some(tray) = self.tray.as_mut() {
-                            tray.notify("Pupue — как пользоваться", body);
+                            tray.notify("Silune — как пользоваться", body);
                         }
                         None
                     }

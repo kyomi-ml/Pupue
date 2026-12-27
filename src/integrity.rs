@@ -357,7 +357,7 @@ pub fn check(data: &Map<String, Value>) -> (bool, String) {
         Some(Value::Bool(false)) | Some(Value::Null) | None => {
             return (
                 false,
-                "config.json is not sealed yet - run 'python pupue.py --seal-config' to lock the current settings in".to_string(),
+                "config.json is not sealed yet - run 'Silune.exe --seal-config' to lock the current settings in".to_string(),
             );
         }
         Some(other) => {

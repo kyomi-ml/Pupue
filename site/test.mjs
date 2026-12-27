@@ -61,6 +61,19 @@ test("all built pages have localized markup, local resources and working interna
   }
 });
 
+test("the help page separates current Silune and legacy package names", async () => {
+  for (const lang of languages) {
+    const guide = await readFile(new URL(route(lang, "docs"), output), "utf8");
+    assert.ok(guide.includes(".\\Silune.exe --silune"));
+    assert.ok(guide.includes(".\\pupue.exe --silune"));
+    assert.ok(guide.includes("%LOCALAPPDATA%\\Pupue"));
+    assert.ok(guide.includes("/blob/master/docs/SILUNE-6.md"));
+    const footer = guide.match(/<footer\b[^>]*>([\s\S]+?)<\/footer>/)?.[1];
+    assert.match(footer, /Silune (on|на) GitHub/);
+    assert.ok(footer.includes('href="https://github.com/kyomi-ml/Pupue"'));
+  }
+});
+
 test("the two supplied films retain their versions and the download points to stable releases", async () => {
   const video = await readFile(new URL("assets/silune-5.mp4", output));
   const shipped = await readFile(new URL("../assets/screenshots/silune.mp4", import.meta.url));

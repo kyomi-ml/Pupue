@@ -1665,7 +1665,7 @@ impl RawHidLink {
                     .join(", ")
             };
             info.hint = format!(
-                "the board enumerates ({pages}) but has NO RawHID command interface (usage_page >= 0xFF00). A vendor driver is very likely claiming that interface: Windows then reports Code 10 for it and hidapi cannot open it. Run 'python pupue.py --check-identity' - it names the offending INF/filter and suggests a free PID."
+                "the board enumerates ({pages}) but has NO RawHID command interface (usage_page >= 0xFF00). A vendor driver is very likely claiming that interface: Windows then reports Code 10 for it and hidapi cannot open it. Run 'Silune.exe --usb-info' to review the expected USB identity and check the device status in Windows Device Manager."
             );
             for d in &info.driver_info {
                 if !d.lower_filters.is_empty() || !d.upper_filters.is_empty() {
@@ -3246,7 +3246,7 @@ mod tests {
         assert!(info.device_present);
         assert!(!info.vendor_present);
         assert!(
-            info.hint.contains("RawHID") && info.hint.contains("check-identity"),
+            info.hint.contains("RawHID") && info.hint.contains("Silune.exe --usb-info"),
             "{}",
             info.hint
         );

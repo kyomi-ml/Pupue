@@ -1,4 +1,4 @@
-// Pupue — native Rust launcher.
+// Silune — native Rust launcher.
 // Usage and dispatch mirror the Python 3.1.11 launcher; offline commands load
 // only the modules they need.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -17,7 +17,7 @@ use pupue::{
 };
 
 fn usage_error(message: &str) -> i32 {
-    eprintln!("Pupue: error: {message}");
+    eprintln!("Silune: error: {message}");
     2
 }
 
@@ -106,7 +106,7 @@ fn acquire_single_instance() -> Result<Option<InstanceLock>, String> {
     Ok(Some(InstanceLock))
 }
 
-/// Probe for a running Pupue instance without taking ownership of its mutex.
+/// Probe for a running Silune instance without taking ownership of its mutex.
 #[cfg(windows)]
 fn another_instance_running() -> bool {
     use windows_sys::Win32::Foundation::CloseHandle;
@@ -137,7 +137,7 @@ fn refuse_if_instance_running(command: &str) -> Option<i32> {
         return None;
     }
     eprintln!(
-        "Another Pupue instance is already running; close it before using {command}. The running instance owns the controller session and profile."
+        "Another Silune instance is already running; close it before using {command}. The running instance owns the controller session and profile."
     );
     Some(3)
 }
@@ -420,13 +420,13 @@ fn run() -> i32 {
         return match pupue::update_check::check_latest() {
             Ok(Some(release)) => {
                 println!(
-                    "Доступна новая версия Pupue {}: {}",
+                    "Доступна новая версия Silune {}: {}",
                     release.version, release.url
                 );
                 0
             }
             Ok(None) => {
-                println!("Pupue {} — актуальная версия.", pupue::VERSION);
+                println!("Silune {} — актуальная версия.", pupue::VERSION);
                 0
             }
             Err(error) => {
@@ -546,7 +546,7 @@ fn run() -> i32 {
         }
         if cli.control_center || cli.silune || first_run {
             if !cfg.source_ok {
-                eprintln!("No readable primary profile. Start Pupue once so it can create the default config, then use --control-center.");
+                eprintln!("No readable primary profile. Start Silune once so it can create the default config, then use --control-center.");
                 return 1;
             }
             if !cfg.seal_ok {
@@ -558,7 +558,7 @@ fn run() -> i32 {
             let _instance = match acquire_single_instance() {
                 Ok(Some(lock)) => lock,
                 Ok(None) => {
-                    eprintln!("Another Pupue instance is already running. Use its tray menu to open the Control Center.");
+                    eprintln!("Another Silune instance is already running. Use its tray menu to open the Control Center.");
                     return 3;
                 }
                 Err(error) => {
@@ -702,7 +702,7 @@ fn run() -> i32 {
     let _instance = match acquire_single_instance() {
         Ok(Some(lock)) => lock,
         Ok(None) => {
-            eprintln!("Another Pupue instance is already running.");
+            eprintln!("Another Silune instance is already running.");
             return 3;
         }
         Err(error) => {

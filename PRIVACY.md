@@ -16,12 +16,12 @@ Silune 6.0.0 works locally without an account. It does not collect usage analyti
 | `%LOCALAPPDATA%\Pupue\flash.log`, `pupue.log` and its `.1` and `.2` rotations | Diagnostic logs. Relative `log_file` names resolve in the data directory. An absolute path is respected. |
 | `%LOCALAPPDATA%\Pupue\crash.log` | Local panic records can include paths, timestamps and stack symbols. Support bundles omit the file and its contents. |
 | `%LOCALAPPDATA%\Pupue\restore-points\` | Optional local restore-point sets. |
-| `%LOCALAPPDATA%\Pupue\support\pupue-support-*\` | A support folder created on request. Check the inventory and contents before sharing. |
-| `%LOCALAPPDATA%\Programs\Pupue\` | Default installation folder for the MSI and for `install.ps1`. The ZIP installer writes `.pupue-install.json` with the absolute installation path, a flag for directory creation and hashes of copied files. Keep this inventory local. |
-| Start Menu / optional Desktop and Startup shortcuts, Windows Installer registration, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pupue`, and optionally `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Pupue` when the tray Autostart toggle is enabled | Current-user shortcuts and the Settings → Apps entry written by the MSI, and by `install.ps1` (unless `-NoStartMenu`/`-NoRegistry` is used). |
+| `%LOCALAPPDATA%\Pupue\support\silune-support-*\` | A support folder created on request. Check the inventory and contents before sharing. |
+| `%LOCALAPPDATA%\Programs\Silune\` | Default installation folder for the MSI and for `install.ps1`. The ZIP installer writes `.pupue-install.json` with the absolute installation path, a flag for directory creation and hashes of copied files. Keep this inventory local. |
+| Start Menu / optional Desktop and Startup shortcuts, Windows Installer registration, `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Silune`, and optionally `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Silune` when the tray Autostart toggle is enabled | Current-user shortcuts and the Settings → Apps entry written by the MSI, and by `install.ps1` (unless `-NoStartMenu`/`-NoRegistry` is used). |
 | `%LOCALAPPDATA%\Pupue\release-signing-key.hex` | Developer signing seed only, if the release builder stored one locally. **Users should never have this file; it is not part of a release.** |
 
-Silune also stores editor state in the same data directory. The profile path can be isolated with `PUPUE_DATA_DIR`.
+The installation directory changed in Silune 6. Existing profiles, reports and backups remain in the original data directory. Previous releases may have created `pupue-support-*` folders there. The app also stores editor state in this directory. The profile path can be isolated with `PUPUE_DATA_DIR`.
 
 | File or directory | Purpose |
 | --- | --- |
@@ -33,7 +33,7 @@ Silune also stores editor state in the same data directory. The profile path can
 
 ## Reviewing a support bundle
 
-Run `pupue.exe --support-bundle` or use the tray action to save a local folder. The export contains structured diagnostics in `doctor.json` and selected numeric or Boolean settings in `config.redacted.json`. When available, it includes measurements from the latest session and up to two recent structured reports. Exports retain diagnostic details such as timestamps, performance metrics and capture dimensions.
+Run `Silune.exe --support-bundle` or use the tray action to save a local folder. The export contains structured diagnostics in `doctor.json` and selected numeric or Boolean settings in `config.redacted.json`. When available, it includes measurements from the latest session and up to two recent structured reports. Exports retain diagnostic details such as timestamps, performance metrics and capture dimensions.
 
 The exporter skips raw logs and their tails, screenshots, free-form text reports, usernames, serial numbers, keys and private file paths. It builds new JSON objects from approved fields. Local data such as `crash.log`, `flash.log`, `pupue.log`, full profiles and raw reports can contain identifying details. Keep those originals private.
 

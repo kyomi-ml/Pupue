@@ -54,7 +54,7 @@ fn version_and_help_are_available() {
     assert!(version.status.success());
     let text = String::from_utf8_lossy(&version.stdout);
     assert!(
-        text.contains(concat!("Pupue ", env!("CARGO_PKG_VERSION"))),
+        text.contains(concat!("Silune ", env!("CARGO_PKG_VERSION"))),
         "{text}"
     );
     assert!(text.contains(pupue::VERSION));
@@ -62,7 +62,10 @@ fn version_and_help_are_available() {
     let help = Command::new(exe()).arg("--help").output().unwrap();
     assert!(help.status.success());
     let text = String::from_utf8_lossy(&help.stdout);
+    assert!(text.contains("Silune"));
+    assert!(!text.contains("Pupue"));
     for flag in [
+        "--silune",
         "--dry-run",
         "--selftest",
         "--flash",
@@ -320,7 +323,7 @@ fn mutating_commands_refuse_while_another_instance_holds_the_mutex() {
             "{command:?} was not refused: {stderr}"
         );
         assert!(
-            stderr.contains("Another Pupue instance"),
+            stderr.contains("Another Silune instance"),
             "{command:?}: {stderr}"
         );
         assert_eq!(

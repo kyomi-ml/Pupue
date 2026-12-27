@@ -8,19 +8,32 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if (-not $OutputDir) { $OutputDir = Join-Path $root 'dist' }
 $dist = Join-Path $root 'dist'
-$exe = Join-Path $dist 'pupue.exe'
+$exe = Join-Path $dist 'Silune.exe'
 $manifestPath = Join-Path $dist 'pupue.release.json'
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Build and package first: $exe is missing." }
 if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw "Release manifest missing: $manifestPath" }
 
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 $version = [string]$manifest.version
-if ([string]::IsNullOrWhiteSpace($version)) { throw 'release manifest has no version' }
+if ($version -notmatch '\A\d+\.\d+\.\d+\z') { throw 'Invalid release manifest version.' }
 
-$stage = Join-Path $env:TEMP ('pupue-portable-' + [guid]::NewGuid().ToString('N'))
+function Remove-SiluneZipWorkspace {
+    param([string]$Path)
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return }
+    $temp = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
+    if (-not $item.PSIsContainer -or $item.Parent.FullName.TrimEnd('\') -ine $temp -or
+        $item.Name -cnotmatch '^silune-portable-(check-)?[a-f0-9]{32}$' -or
+        ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected portable staging directory.'
+    }
+    Remove-Item -LiteralPath $item.FullName -Recurse -Force
+}
+
+$stage = Join-Path $env:TEMP ('silune-portable-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 try {
-    $fromDist = @('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json')
+    $fromDist = @('Silune.exe', 'Silune.exe.sha256', 'pupue.release.json', 'pupue.sbom.json')
     $fromRoot = @('LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'README.md', 'README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'PRIVACY.md', 'SUPPORT.md', 'CONTRIBUTING.md', 'PERFORMANCE.md', 'THIRD_PARTY_NOTICES.md')
     foreach ($name in ($fromDist + $fromRoot)) {
         $src = if ($fromDist -contains $name) { Join-Path $dist $name } else { Join-Path $root $name }
@@ -44,12 +57,22 @@ try {
             Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stage ('assets\' + $sub + '\' + $_.Name)) -Force
         }
     }
+    $supplement = @(
+        'media\silune-6.gif', 'media\silune-6.mp4', 'media\overview-6.png', 'media\lab-6.png',
+        'frontend\LICENSES.txt', 'assets\firmware_update\LICENSE.avrdude.txt',
+        'assets\firmware_update\THIRD-PARTY-NOTICES.txt'
+    )
+    foreach ($relative in $supplement) {
+        $dst = Join-Path $stage $relative
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
+        Copy-Item -LiteralPath (Join-Path $root $relative) -Destination $dst
+    }
     foreach ($name in $installScripts) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $stage ('scripts\' + $name)) -Force
     }
 
     if (-not (Test-Path -LiteralPath $OutputDir)) { New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null }
-    $zip = Join-Path ([IO.Path]::GetFullPath($OutputDir)) ("pupue-$version-windows-x64.zip")
+    $zip = Join-Path ([IO.Path]::GetFullPath($OutputDir)) ("Silune-$version-windows-x64.zip")
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
 
@@ -57,20 +80,20 @@ try {
     if (-not (Test-Path -LiteralPath ($zip + '.sha256') -PathType Leaf)) { throw 'Portable archive .sha256 was not written.' }
 
     # Verify extraction, the required payload and that the archive carries the exact release exe.
-    $check = Join-Path $env:TEMP ('pupue-portable-check-' + [guid]::NewGuid().ToString('N'))
-    Expand-Archive -LiteralPath $zip -DestinationPath $check -Force
+    $check = Join-Path $env:TEMP ('silune-portable-check-' + [guid]::NewGuid().ToString('N'))
     try {
-        foreach ($name in (@('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md') + $installScripts)) {
+        Expand-Archive -LiteralPath $zip -DestinationPath $check -Force
+        foreach ($name in ($fromDist + $fromRoot + $installScripts + $supplement)) {
             if (-not (Test-Path -LiteralPath (Join-Path $check $name) -PathType Leaf)) { throw "Portable archive is missing $name" }
         }
-        $insideHash = (Get-FileHash -LiteralPath (Join-Path $check 'pupue.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+        $insideHash = (Get-FileHash -LiteralPath (Join-Path $check 'Silune.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
         $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
         if ($insideHash -ne $exeHash) { throw 'Portable archive exe hash mismatch.' }
     } finally {
-        Remove-Item -LiteralPath $check -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-SiluneZipWorkspace $check
     }
     Write-Host "Portable archive: $zip"
     Write-Host "SHA-256: $((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant())"
 } finally {
-    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    Remove-SiluneZipWorkspace $stage
 }

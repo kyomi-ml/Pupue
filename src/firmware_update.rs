@@ -240,9 +240,9 @@ pub fn encode_application_hex(application: &[u8]) -> Vec<u8> {
 
 pub fn board_record(board_id: &str) -> Result<Vec<u8>, FirmwareUpdateError> {
     let value = hex::decode(board_id)
-        .map_err(|_| FirmwareUpdateError::new("invalid Pupue board identifier"))?;
+        .map_err(|_| FirmwareUpdateError::new("invalid Silune board identifier"))?;
     if board_id.len() != 32 || !crate::codec::valid_board_id(&value) {
-        return Err(FirmwareUpdateError::new("invalid Pupue board identifier"));
+        return Err(FirmwareUpdateError::new("invalid Silune board identifier"));
     }
     let mut body = BOARD_ID_HEADER.to_vec();
     body.extend_from_slice(&value);
@@ -591,7 +591,7 @@ pub fn show_notices() -> i32 {
 pub fn usb_summary() -> Result<String, FirmwareUpdateError> {
     match bundle_manifest() {
         Ok((_, _, candidate)) => Ok(format!(
-            "Windows · {} · USB {:04X}:{:04X}\nРабочий режим · одно USB-устройство, одна HID-мышь и служебный HID Pupue, без COM-порта.\nRESET · загрузчик Caterina временно открывает отдельный COM-порт.\nБез Pupue мышь работает самостоятельно.",
+            "Windows · {} · USB {:04X}:{:04X}\nРабочий режим · одно USB-устройство, одна HID-мышь и служебный HID Silune, без COM-порта.\nRESET · загрузчик Caterina временно открывает отдельный COM-порт.\nБез Silune мышь работает самостоятельно.",
             candidate.usb_product, candidate.usb_vid, candidate.usb_pid
         )),
         Err(error) => {
@@ -600,7 +600,7 @@ pub fn usb_summary() -> Result<String, FirmwareUpdateError> {
             // bundle. Report it as unverified rather than pretending.
             let (vid, pid) = BUNDLED_USB;
             Ok(format!(
-                "Windows · Rival 3 · USB {vid:04X}:{pid:04X}\nРабочий режим · одно USB-устройство, одна HID-мышь и служебный HID Pupue, без COM-порта.\nRESET · загрузчик Caterina временно открывает отдельный COM-порт.\nБез Pupue мышь работает самостоятельно.\nПроверенный комплект прошивки не найден: {error}"
+                "Windows · Rival 3 · USB {vid:04X}:{pid:04X}\nРабочий режим · одно USB-устройство, одна HID-мышь и служебный HID Silune, без COM-порта.\nRESET · загрузчик Caterina временно открывает отдельный COM-порт.\nБез Silune мышь работает самостоятельно.\nПроверенный комплект прошивки не найден: {error}"
             ))
         }
     }
@@ -673,7 +673,7 @@ pub fn save_backup(backup: &Backup) -> Result<PathBuf, FirmwareUpdateError> {
 pub fn load_backup(backup: &Path) -> Result<Backup, FirmwareUpdateError> {
     let bad = || {
         FirmwareUpdateError::new(
-            "Restore requires a valid application-only backup from the local Pupue backup folder.",
+            "Restore requires a valid application-only backup from the local Silune backup folder.",
         )
     };
     crate::safeio::regular_file(backup, false).map_err(|_| bad())?;
@@ -1059,7 +1059,7 @@ fn write_preflight(
     restoring: bool,
 ) {
     if !restoring && candidate.is_some_and(|c| (c.usb_vid, c.usb_pid) == BUNDLED_USB) {
-        println!("Windows: one SteelSeries Rival 3 USB device with one HID mouse and the Pupue control HID.");
+        println!("Windows: one SteelSeries Rival 3 USB device with one HID mouse and the Silune control HID.");
         println!("During RESET the Caterina bootloader exposes a temporary COM port.");
     }
     for (label, application) in [
@@ -1232,11 +1232,11 @@ pub fn run_wizard(cfg: Option<&Config>, rollback: Option<&Path>) -> i32 {
         );
         println!("The wizard saves the previous application before writing. Caterina and EEPROM stay on the board.");
         if let Some(id) = &current_id {
-            println!("Current Pupue board identifier: {id}");
+            println!("Current Silune board identifier: {id}");
         }
         if let Some(backup) = &backup {
             if let Some(id) = &backup.board_id {
-                println!("Required Pupue board identifier for this backup: {id}");
+                println!("Required Silune board identifier for this backup: {id}");
                 if current_id.as_deref().is_some_and(|cur| cur != id) {
                     return Err(FirmwareUpdateError::new(
                         "The running board identifier does not match the saved backup.",
@@ -1291,7 +1291,7 @@ pub fn run_wizard(cfg: Option<&Config>, rollback: Option<&Path>) -> i32 {
             ));
         }
         if let Some(id) = &observed_id {
-            println!("Pupue board identifier verified through Caterina: {id}");
+            println!("Silune board identifier verified through Caterina: {id}");
         }
         if previous.iter().all(|b| *b == 0xff) {
             println!("The application region is empty. There is no previous application to save.");
@@ -1379,7 +1379,7 @@ pub fn run_wizard(cfg: Option<&Config>, rollback: Option<&Path>) -> i32 {
             if kind == "restore" {
                 println!("The saved application was restored and verified on {port}.");
             } else {
-                println!("Firmware written and verified on {port}. Launch Pupue normally on the next run.");
+                println!("Firmware written and verified on {port}. Launch Silune normally on the next run.");
             }
             EXIT_OK
         }
@@ -1424,7 +1424,7 @@ pub(crate) fn run_wizard_observed(cfg: &Config, progress: Option<&Progress>) -> 
     let temp = match tempfile::tempdir() {
         Ok(dir) => dir,
         Err(error) => {
-            notify("Pupue — ошибка прошивки", &error.to_string(), "ERROR");
+            notify("Silune — ошибка прошивки", &error.to_string(), "ERROR");
             if progress.is_none() {
                 std::thread::sleep(Duration::from_secs(5));
             }
@@ -1443,7 +1443,7 @@ pub(crate) fn run_wizard_observed(cfg: &Config, progress: Option<&Progress>) -> 
             || cfg.auth_key() != DEFAULT_AUTH_KEY
         {
             notify(
-                "Pupue — внимание",
+                "Silune — внимание",
                 "Профиль отличается от встроенной прошивки (USB identity или auth_key). После прошивки клиент может не подключиться — проверьте config.json.",
                 "WARN",
             );
@@ -1457,13 +1457,13 @@ pub(crate) fn run_wizard_observed(cfg: &Config, progress: Option<&Progress>) -> 
             .is_some_and(|candidate| candidate.port.is_some());
         if has_ready_bootloader {
             notify(
-                "Pupue — прошивка Leonardo",
+                "Silune — прошивка Leonardo",
                 "Bootloader уже открыт — продолжаю прошивку без RESET.",
                 "INFO",
             );
         } else {
             notify(
-                "Pupue — прошивка Leonardo",
+                "Silune — прошивка Leonardo",
                 &format!(
                     "Подготовка завершена. Нажмите физическую кнопку RESET на плате и держите USB подключённым. Жду до {DISCOVERY_TIMEOUT_S:.0} секунд…"
                 ),
@@ -1542,7 +1542,7 @@ pub(crate) fn run_wizard_observed(cfg: &Config, progress: Option<&Progress>) -> 
         }
         step("second", "Нажмите RESET ещё раз на той же плате.")?;
         notify(
-            "Pupue — прошивка Leonardo",
+            "Silune — прошивка Leonardo",
             &format!(
                 "Bootloader {port} подтверждён, {backup_status}. Нажмите RESET на той же плате ещё раз — жду до 90 секунд…"
             ),
@@ -1597,9 +1597,9 @@ pub(crate) fn run_wizard_observed(cfg: &Config, progress: Option<&Progress>) -> 
         Ok(port) => {
             flog(&format!("result ok port={port}"));
             notify(
-                "Pupue — прошивка завершена",
+                "Silune — прошивка завершена",
                 &format!(
-                    "Прошивка записана и проверена на {port}. Запустите Pupue заново: иконка в трее сейчас закроется."
+                    "Прошивка записана и проверена на {port}. После закрытия значка в трее запустите Silune заново."
                 ),
                 "INFO",
             );
@@ -1636,7 +1636,7 @@ pub(crate) fn run_wizard_observed(cfg: &Config, progress: Option<&Progress>) -> 
                 ""
             };
             notify(
-                "Pupue — ошибка прошивки",
+                "Silune — ошибка прошивки",
                 &format!("{prefix}{human}"),
                 "ERROR",
             );
@@ -1648,23 +1648,23 @@ pub(crate) fn run_wizard_observed(cfg: &Config, progress: Option<&Progress>) -> 
     }
 }
 
-/// Assign a stable, project-owned identifier to a supported Pupue board.
+/// Assign a stable, project-owned identifier to a supported Silune board.
 pub fn register_board() -> i32 {
     let link = RawHidLink::new(&bundled_profile());
     let result: Result<i32, FirmwareUpdateError> = (|| {
         if !link.connect() {
             return Err(FirmwareUpdateError::new(
-                "Connect exactly one board running the bundled Pupue application.",
+                "Connect exactly one board running the bundled Silune application.",
             ));
         }
         let report = link.handshake();
         if !report.ok || report.capabilities & crate::codec::CAP_BOARD_ID == 0 {
             return Err(FirmwareUpdateError::new(
-                "This application does not support Pupue board identification.",
+                "This application does not support Silune board identification.",
             ));
         }
         if let Some(existing) = &report.board_id {
-            println!("Pupue board identifier: {existing}");
+            println!("Silune board identifier: {existing}");
             return Ok(EXIT_OK);
         }
         let stats = link.read_stats(400);
@@ -1692,7 +1692,7 @@ pub fn register_board() -> i32 {
             return Err(FirmwareUpdateError::new("Registration could not be verified. Reopen this command to check the stored identifier."));
         }
         println!(
-            "Pupue board identifier saved and verified: {}",
+            "Silune board identifier saved and verified: {}",
             hex::encode(value)
         );
         Ok(EXIT_OK)

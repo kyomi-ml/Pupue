@@ -145,10 +145,18 @@ pub fn verify_release_with_key(
         .get("files")
         .and_then(Value::as_object)
         .ok_or("Incomplete package")?;
-    if files.len() > 64
-        || !files.contains_key("pupue.exe")
-        || !files.contains_key("pupue.exe.sha256")
-    {
+    // Keep signed legacy payloads readable. The new name is valid only for
+    // schema 2 releases starting with Silune 6. Never mix the two file sets.
+    let schema_v2 = schema_version == Some(2);
+    let branded = schema_v2 && major >= 6 && files.contains_key("Silune.exe");
+    let (prefix, other) = if branded {
+        ("Silune", "pupue")
+    } else {
+        ("pupue", "Silune")
+    };
+    let exe = format!("{prefix}.exe");
+    let sidecar = format!("{exe}.sha256");
+    if files.len() > 64 || !files.contains_key(&exe) || !files.contains_key(&sidecar) {
         return Err("Incomplete package".to_string());
     }
     let digest_re = Regex::new(r"^[a-f0-9]{64}$").expect("static regex");
@@ -161,12 +169,11 @@ pub fn verify_release_with_key(
     // Schema 1 is the legacy two-file manifest (exe + sidecar). Schema 2 also
     // covers the SBOM and the MSI/ZIP containers with their sidecars. Names for
     // containers are bound to the signed version, not accepted as arbitrary files.
-    let schema_v2 = schema_version == Some(2);
     let schema2_names: Vec<String> = if schema_v2 {
-        let base = format!("pupue-{release_version}-windows-x64");
+        let base = format!("{prefix}-{release_version}-windows-x64");
         vec![
-            "pupue.exe".to_string(),
-            "pupue.exe.sha256".to_string(),
+            exe.clone(),
+            sidecar.clone(),
             "pupue.sbom.json".to_string(),
             format!("{base}.msi"),
             format!("{base}.msi.sha256"),
@@ -197,7 +204,7 @@ pub fn verify_release_with_key(
             Err(_) => return Err("External package entry".to_string()),
         };
         if !present {
-            let required = name == "pupue.exe" || name == "pupue.exe.sha256";
+            let required = name == &exe || name == &sidecar;
             if schema_v2 && !required {
                 continue;
             }
@@ -209,7 +216,7 @@ pub fn verify_release_with_key(
         }
         crate::safeio::regular_file(&path, false)
             .map_err(|_| "External package entry".to_string())?;
-        if name == "pupue.exe.sha256" || (schema_v2 && name.ends_with(".sha256")) {
+        if name == &sidecar || (schema_v2 && name.ends_with(".sha256")) {
             let raw = crate::safeio::read_limited(&path, 512, false)
                 .map_err(|_| "External package entry".to_string())?;
             let text = String::from_utf8(raw.clone())
@@ -239,7 +246,16 @@ pub fn verify_release_with_key(
         // A container or SBOM sitting next to the manifest must be covered by it,
         // otherwise --check-update could bless a release while silently ignoring
         // an unlisted MSI/ZIP/SBOM in the same folder.
-        for name in schema2_names.iter().skip(2) {
+        let alternate = format!("{other}-{release_version}-windows-x64");
+        let other_names = [
+            format!("{other}.exe"),
+            format!("{other}.exe.sha256"),
+            format!("{alternate}.msi"),
+            format!("{alternate}.msi.sha256"),
+            format!("{alternate}.zip"),
+            format!("{alternate}.zip.sha256"),
+        ];
+        for name in schema2_names.iter().skip(2).chain(&other_names) {
             if files.contains_key(name) {
                 continue;
             }

@@ -38,7 +38,7 @@ export function call(action, args = {}) {
   if (window.preview) return simulate(action, args);
   if (!host)
     return Promise.reject(
-      Error(tr("Откройте редактор через pupue.exe --silune")),
+      Error(tr("Откройте редактор через Silune.exe --silune")),
     );
   const seq = ++next;
   return new Promise((resolve, reject) => {

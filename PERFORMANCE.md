@@ -1,5 +1,9 @@
 # Performance notes
 
+## Silune 6.0 desktop editor
+
+Open **Diagnostics** in the Windows app to measure frame intervals and the host process for three seconds. See [Silune Lab](docs/LAB.md) for what the counters include. The earlier measurements below apply to the named builds only.
+
 ## 5.0.0 desktop editor
 
 The Windows WebView2 test used 290 section and tab selections in 60 seconds at 888 × 576. On this host the p99 frame interval changed from 15.6 to 10.9 ms and the worst interval from 116.8 to 30.0 ms. The p95 time from a scripted click to the next animation frame increased from 16.6 to 17.7 ms. Each build was measured once. See [conditions and limits](docs/engineering/QA-5.0.0.md).
@@ -32,11 +36,13 @@ The `--aim-bench` number includes the GDI capture of the FOV and the real HSV/di
 
 ## How to measure
 
+Run these commands from the installed Silune 6.0 directory. Earlier packages and unpackaged Cargo builds use `pupue.exe`.
+
 ```powershell
-.\pupue.exe --aim-bench --seconds 5 --json
-.\pupue.exe --aim-preview report\aim-preview.bmp
-.\pupue.exe --dry-run --seconds 10
-.\pupue.exe --doctor --json
+.\Silune.exe --aim-bench --seconds 5 --json
+.\Silune.exe --aim-preview report\aim-preview.bmp
+.\Silune.exe --dry-run --seconds 10
+.\Silune.exe --doctor --json
 ```
 
 `PUPUE_CAPTURE` includes `frames`, `frames_per_s`, gap stats, `capture_limited`, per-stage `measurements` and an `aim` object (`frames`, `targets`, `moves_sent`, `saturated`, `enabled`, `motion_armed`, `has_target`, `last_error`). Runtime reports embed the same real `frame_health` plus `aim`; since 4.1 they are no longer hard-coded zeros. Treat short-run 30 FPS in `--dry-run` as the expected passive cadence, not a regression.

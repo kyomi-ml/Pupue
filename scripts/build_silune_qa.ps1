@@ -73,8 +73,8 @@ function Assert-SiluneQaExecutable([string]$File, [string]$IsolatedDir) {
             $process.Kill()
             throw 'The --version check timed out.'
         }
-        if ($process.ExitCode -ne 0 -or $output.Result.Trim() -ne "Pupue $version") {
-            throw "Expected pupue.exe --version to report Pupue $version."
+        if ($process.ExitCode -ne 0 -or $output.Result.Trim() -ne "Silune $version") {
+            throw "Expected Silune.exe --version to report Silune $version."
         }
     } finally { $process.Dispose() }
 }
@@ -113,7 +113,7 @@ function Write-SiluneQaZip([string]$Path, [hashtable]$Files) {
     $zip = [IO.Compression.ZipFile]::Open($Path, [IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($name in ($Files.Keys | Sort-Object)) {
-            if ($name -notmatch '^(LICENSE|pupue\.exe(\.sha256)?|[a-zA-Z0-9._/-]+\.(md|txt|svg|png))$' -or
+            if ($name -notmatch '^(LICENSE|Silune\.exe(\.sha256)?|[a-zA-Z0-9._/-]+\.(md|txt|svg|png))$' -or
                 $name.StartsWith('/') -or $name.Contains('..')) { throw "Unsafe QA archive entry: $name" }
             $expected[$name] = Get-SiluneQaHash $Files[$name]
             [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
@@ -141,7 +141,7 @@ $scratch = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP "silune-qa-$
 $isolated = (New-Item -ItemType Directory -Path (Join-Path $scratch 'version')).FullName
 $payload = (New-Item -ItemType Directory -Path (Join-Path $scratch 'payload')).FullName
 $sourceHash = Get-SiluneQaHash $sourceExe
-$binary = Join-Path $payload 'pupue.exe'
+$binary = Join-Path $payload 'Silune.exe'
 Copy-SiluneQaFile $sourceExe $binary
 Assert-SiluneQaExecutable $binary $isolated
 if ((Get-SiluneQaHash $binary) -ne $sourceHash) { throw 'The release executable changed while packaging.' }
@@ -183,13 +183,13 @@ if (Test-Path -LiteralPath (Join-Path $root 'media/overview-6.png') -PathType Le
     $archive['media/overview-6.png'] = Join-Path $root 'media/overview-6.png'
 }
 & (Join-Path $tree 'scripts/write_sha256.ps1') -Path $binary
-foreach ($name in @('pupue.exe', 'pupue.exe.sha256')) {
+foreach ($name in @('Silune.exe', 'Silune.exe.sha256')) {
     $path = Join-Path $payload $name
     $msiSizes[$name] = ([IO.FileInfo]$path).Length
     $archive[$name] = $path
 }
 & (Join-Path $tree 'scripts/build_msi.ps1') -DistDir $payload -Version $version -WixDir $WixDir
-$msi = Join-Path $payload "pupue-$version-windows-x64.msi"
+$msi = Join-Path $payload "Silune-$version-windows-x64.msi"
 if ((Get-Content -LiteralPath "$msi.sha256" -Raw).Trim() -ne
     ((Get-SiluneQaHash $msi) + '  ' + [IO.Path]::GetFileName($msi))) { throw 'MSI checksum mismatch.' }
 Assert-SiluneQaMsi $msi $msiSizes
@@ -199,13 +199,13 @@ Assert-SiluneQaMsi $msi $msiSizes
 [void][IO.Directory]::CreateDirectory($dist)
 $stage = (New-Item -ItemType Directory -Path (Join-Path $dist ".$folderName-$uid")).FullName
 Write-SiluneQaZip (Join-Path $stage "$baseName.zip") $archive
-Copy-SiluneQaFile $binary (Join-Path $stage 'pupue.exe')
+Copy-SiluneQaFile $binary (Join-Path $stage 'Silune.exe')
 Copy-SiluneQaFile $msi (Join-Path $stage "$baseName.msi")
-if ((Get-SiluneQaHash (Join-Path $stage 'pupue.exe')) -ne $sourceHash -or
+if ((Get-SiluneQaHash (Join-Path $stage 'Silune.exe')) -ne $sourceHash -or
     (Get-SiluneQaHash (Join-Path $stage "$baseName.msi")) -ne (Get-SiluneQaHash $msi)) {
     throw 'A final artifact differs from its verified input.'
 }
-$lines = foreach ($name in @('pupue.exe', "$baseName.msi", "$baseName.zip")) {
+$lines = foreach ($name in @('Silune.exe', "$baseName.msi", "$baseName.zip")) {
     (Get-SiluneQaHash (Join-Path $stage $name)) + '  ' + $name
 }
 $sums = Join-Path $stage 'SHA256SUMS.txt'

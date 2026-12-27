@@ -648,7 +648,7 @@ pub fn report_lines(points: &[TrendSummary]) -> Vec<String> {
     let mut lines = vec![
         String::new(),
         "Динамика сеанса · время от запуска в минутах и секундах".to_string(),
-        "Период | Активно, с | Лимит | FPS | P95, мс | P99, мс | Пик, мс | Кадр >100 мс | Панель >100 мс | CPU Pupue, % ядра | CPU ПК, % | МиБ | Дескрипторы".to_string(),
+        "Период | Активно, с | Лимит | FPS | P95, мс | P99, мс | Пик, мс | Кадр >100 мс | Панель >100 мс | CPU Silune, % ядра | CPU ПК, % | МиБ | Дескрипторы".to_string(),
     ];
     for point in points {
         let span = format!("{}–{}", fmt_time(point.start_s), fmt_time(point.end_s));

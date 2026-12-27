@@ -1,4 +1,4 @@
-//! Measure aggregate reports for one directly attached mouse or the Pupue
+//! Measure aggregate reports for one directly attached mouse or the Silune
 //! board. Port of \`core/mouse_bench.py\` (schema \`pupue.mouse-bench/1\`).
 //!
 //! The direct path uses Win32 Raw Input: a message-only window receives
@@ -263,7 +263,7 @@ fn enumerate_raw_mouse_paths() -> Result<Vec<(usize, String)>, String> {
     )
 }
 
-/// Enumerate directly attached USB mice in a stable path order. The Pupue
+/// Enumerate directly attached USB mice in a stable path order. The Silune
 /// bridge identities (bundled and configured) are excluded.
 pub fn direct_mice(cfg: Option<&Config>) -> Result<Vec<DirectMouse>, String> {
     let entries = enumerate_raw_mouse_paths()?;
@@ -1089,12 +1089,12 @@ pub fn read_report(path: &Path, source: &str) -> Result<Value, String> {
     }
     let mut report: Value = serde_json::from_slice(&raw).map_err(|error| error.to_string())?;
     let Some(object) = report.as_object() else {
-        return Err(format!("Expected a Pupue {source} mouse bench report."));
+        return Err(format!("Expected a Silune {source} mouse bench report."));
     };
     if object.get("schema").and_then(Value::as_str) != Some(SCHEMA)
         || object.get("source").and_then(Value::as_str) != Some(source)
     {
-        return Err(format!("Expected a Pupue {source} mouse bench report."));
+        return Err(format!("Expected a Silune {source} mouse bench report."));
     }
     for name in [
         "duration_s",
@@ -2058,7 +2058,7 @@ mod tests {
         std::fs::write(&bad, serde_json::to_vec(&wrong_source).unwrap()).unwrap();
         assert!(read_report(&bad, "direct")
             .unwrap_err()
-            .contains("Expected a Pupue direct"));
+            .contains("Expected a Silune direct"));
 
         let mut bad_count = original.clone();
         bad_count["reports"] = json!(1.5);

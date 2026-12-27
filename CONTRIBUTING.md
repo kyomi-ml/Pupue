@@ -2,6 +2,8 @@
 
 Thanks for considering a contribution. Please open an issue first for larger changes; security reports go through GitHub private advisories (see `SECURITY.md`).
 
+For the 6.0.0 candidate, see the [local packaging walkthrough](docs/SILUNE-6.md#en). Cargo retains the binary name `pupue.exe`. The packaged app is `Silune.exe`.
+
 ## Prerequisites
 
 - Windows 10/11 x64.
@@ -9,7 +11,7 @@ Thanks for considering a contribution. Please open an issue first for larger cha
 - Windows SDK with `rc.exe` (`build.rs` compiles `assets/app.rc`).
 - For packaging and installer archives: Node.js 20+ (`scripts/package_release.mjs`), Windows PowerShell and .NET Framework 4.x for WiX (`scripts/build_msi.ps1`, `scripts/package_portable.ps1`, `install.ps1`, `uninstall.ps1`). Network is needed only for the first checksum-pinned WiX 3.14.1 download into `%TEMP%`.
 - For firmware changes: Python 3.10+ and PlatformIO (also needed by `scripts/stage_firmware_update.py`).
-- For flashing changes: a real Pupue/Rival 3-based board; hardware tests cannot run in CI.
+- For flashing changes: a compatible Leonardo board and USB Host Shield; hardware tests cannot run in CI.
 
 ## Build and test
 
@@ -21,18 +23,18 @@ cargo check --all-targets
 cargo build --release
 node scripts\package_release.mjs                 # dist exe/sidecar/SBOM + payload-stage signed manifest (needs the signing seed)
 powershell -File scripts\build_msi.ps1            # per-user MSI via WiX 3.14.1
-# optional Authenticode: .\scripts\sign_pe.ps1 -Path .\dist\pupue-<version>-windows-x64.msi
-# then always refresh the sidecar: .\scripts\write_sha256.ps1 -Path .\dist\pupue-<version>-windows-x64.msi
+# optional Authenticode: .\scripts\sign_pe.ps1 -Path .\dist\Silune-<version>-windows-x64.msi
+# then always refresh the sidecar: .\scripts\write_sha256.ps1 -Path .\dist\Silune-<version>-windows-x64.msi
 powershell -File scripts\package_portable.ps1   # release ZIP with install/uninstall scripts
 node scripts\finalize_release.mjs                # final signed manifest covering exe, MSI, ZIP and SBOM
-.\dist\pupue.exe --check-update dist
+.\dist\Silune.exe --check-update dist
 ```
 
 In this repository a local helper sets a project `CARGO_HOME` and VS 2019/2022 Build Tools environment: `scripts\cargo.ps1 test --all-targets` and `scripts\cargo.ps1 build --release`. `scripts\stage_firmware_update.py` rebuilds the embedded firmware bundle and updates `MANIFEST_SHA256`; run it only when firmware sources/assets intentionally change.
 
 `scripts\package_release.mjs` and `scripts\finalize_release.mjs` read the version from `Cargo.toml` and both validate the signing seed against the key pinned in `src/release.rs`. `package_release.mjs` signs the payload-stage manifest (exe, exe sidecar, SBOM) that is embedded in the MSI and ZIP; `finalize_release.mjs` must run after the MSI is signed/re-hashed and the ZIP is built, and writes the final `dist/pupue.release.json` covering exe, exe.sha256, SBOM, MSI, MSI.sha256, ZIP and ZIP.sha256. A container cannot contain a signed hash of itself, so only the final dist manifest covers the containers. `scripts\write_sha256.ps1` is the single sidecar writer: re-run it after any Authenticode signing, including the MSI.
 
-The installers are current-user PowerShell scripts: `install.ps1` copies the exe, metadata, GPL/MIT notices, docs and uninstallers to `%LOCALAPPDATA%\Programs\Pupue` by default and creates the Start Menu shortcut and the `HKCU\...\Uninstall\Pupue` entry. It requires `pupue.exe.sha256` and `pupue.release.json`, checks the exe hash against both, checks the sidecar hash against the manifest, and then runs the staged executable's `--check-update` for the pinned-key Ed25519 check as an additional step after the hashes. PowerShell does not reimplement Ed25519; Authenticode is the publisher-identity anchor when the exe is signed, and an unsigned development build only gets a warning. A present but invalid Authenticode signature is refused. For an isolated test use `powershell -File scripts\install.ps1 -SourceDir dist -InstallDir "$env:TEMP\pupue-install-test" -NoRegistry -NoStartMenu -NoLaunch` and delete that temporary folder afterwards. `uninstall.ps1` never removes `%LOCALAPPDATA%\Pupue` data unless `-RemoveData` is passed. The MSI is built by `scripts\build_msi.ps1` from `packaging\msi\Pupue.wxs`; its default features and optional switches are documented there. There is no auto-update to maintain.
+The installers are current-user PowerShell scripts: `install.ps1` copies the exe, metadata, GPL/MIT notices, docs and uninstallers to `%LOCALAPPDATA%\Programs\Silune` by default and creates the Start Menu shortcut and the `HKCU\...\Uninstall\Silune` entry. It requires `Silune.exe.sha256` and `pupue.release.json`, checks the exe hash against both, checks the sidecar hash against the manifest, and then runs the staged executable's `--check-update` for the pinned-key Ed25519 check as an additional step after the hashes. PowerShell does not reimplement Ed25519; Authenticode is the publisher-identity anchor when the exe is signed, and an unsigned development build only gets a warning. A present but invalid Authenticode signature is refused. For an isolated test use `powershell -File scripts\install.ps1 -SourceDir dist -InstallDir "$env:TEMP\silune-install-test" -NoRegistry -NoStartMenu -NoLaunch` and delete that temporary folder afterwards. `uninstall.ps1` never removes `%LOCALAPPDATA%\Pupue` data unless `-RemoveData` is passed. The MSI is built by `scripts\build_msi.ps1` from `packaging\msi\Pupue.wxs`; its default features and optional switches are documented there. There is no auto-update to maintain.
 
 ## Coding rules
 

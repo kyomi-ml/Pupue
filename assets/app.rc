@@ -16,8 +16,8 @@ BEGIN
             VALUE "CompanyName", "Kyomi-ml"
             VALUE "FileDescription", "Silune - Device Studio"
             VALUE "FileVersion", "6.0.0.0"
-            VALUE "InternalName", "pupue"
-            VALUE "OriginalFilename", "pupue.exe"
+            VALUE "InternalName", "Silune"
+            VALUE "OriginalFilename", "Silune.exe"
             VALUE "ProductName", "Silune"
             VALUE "ProductVersion", "6.0.0.0"
         END

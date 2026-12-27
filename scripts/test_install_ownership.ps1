@@ -38,7 +38,7 @@ function Install-PupueFixture {
     Install-PupueFiles -Directory $Directory -Source $sourceDir -Scripts $PSScriptRoot
 }
 
-# No real processes, publisher checks, startup changes, shell or registry.
+# No real processes, publisher checks, startup changes, shell folders or registry.
 function Get-CimInstance { param($Filter, $ErrorAction) }
 function Get-AuthenticodeSignature { param($FilePath) return @{ Status = 'NotSigned' } }
 function Start-Process {
@@ -47,7 +47,7 @@ function Start-Process {
     if ($FilePath -ne $srcExe -or $ArgumentList -notlike '--check-update *') {
         throw 'Unexpected process request during synthetic install.'
     }
-    [IO.File]::WriteAllText($RedirectStandardOutput, '{"installed":"4.1.1","verified_version":"4.1.1"}')
+    [IO.File]::WriteAllText($RedirectStandardOutput, '{"installed":"6.0.0","verified_version":"6.0.0"}')
     return @{ ExitCode = 0 }
 }
 
@@ -76,28 +76,113 @@ try {
     foreach ($name in ($PupueBinaries + $PupueDocs)) {
         [void](Write-PupueFixture (Join-Path $sourceDir $name) "v1-$name")
     }
-    $srcExe = Join-Path $sourceDir 'pupue.exe'
+    $srcExe = Join-Path $sourceDir 'Silune.exe'
     $srcHash = (Get-FileHash -LiteralPath $srcExe -Algorithm SHA256).Hash
-    $sidecar = Write-PupueFixture ($srcExe + '.sha256') "$srcHash  pupue.exe"
+    $sidecar = Write-PupueFixture ($srcExe + '.sha256') "$srcHash  Silune.exe"
     $manifest = @{
-        product = 'Pupue'; variant = 'pupue'; platform = 'windows-x64'; schema_version = 2; version = '4.1.1'
+        product = 'Pupue'; variant = 'pupue'; platform = 'windows-x64'; schema_version = 2; version = '6.0.0'
         signature = @{ scheme = 'ed25519'; key_id = 'pupue-release-1'; value = ('0' * 128) }
-        files = @{ 'pupue.exe' = $srcHash; 'pupue.exe.sha256' = $sidecar }
+        files = @{ 'Silune.exe' = $srcHash; 'Silune.exe.sha256' = $sidecar }
     }
     [void](Write-PupueFixture (Join-Path $sourceDir 'pupue.release.json') ($manifest | ConvertTo-Json -Depth 3))
     $fresh = Join-Path $sandbox 'fresh installed'
     & (Join-Path $PSScriptRoot 'install.ps1') -SourceDir $sourceDir -InstallDir $fresh -NoStartMenu -NoLaunch -NoRegistry
-    Assert-PupueFile (Join-Path $fresh 'pupue.exe') $srcHash
+    Assert-PupueFile (Join-Path $fresh 'Silune.exe') $srcHash
+    # Reconstruct a real schema-1 receipt for an installed pre-rebrand ZIP.
+    $upgrading = Join-Path $sandbox 'old portable'
+    Install-PupueFixture $upgrading
+    $receipt = Join-Path $upgrading $PupueReceiptName
+    $oldFiles = (Get-Content -LiteralPath $receipt -Raw -Encoding UTF8 | ConvertFrom-Json).files
+    $doc = [ordered]@{ schema = 1; directory = $upgrading; created_directory = $true; files = $oldFiles }
+    foreach ($suffix in @('', '.sha256')) {
+        $currentFile = 'Silune.exe' + $suffix
+        $oldFile = 'pupue.exe' + $suffix
+        $oldFiles.PSObject.Properties.Remove($currentFile)
+        [IO.File]::Delete((Join-Path $upgrading $currentFile))
+        $legacyHash = Write-PupueFixture (Join-Path $upgrading $oldFile) "legacy-$oldFile"
+        $oldFiles | Add-Member -NotePropertyName $oldFile -NotePropertyValue $legacyHash
+    }
+    [IO.File]::WriteAllText($receipt, ($doc | ConvertTo-Json -Depth 3))
+    $legacyReceipt = Read-PupueInventory $upgrading
+    Assert-PupueTest ($legacyReceipt.Exe -ceq 'pupue.exe') 'Legacy receipt was not recognized.'
+    $locked = [IO.File]::Open((Join-Path $upgrading 'pupue.exe.sha256'), 'Open', 'Read', 'Read')
+    $failed = $false
+    try { Install-PupueFixture $upgrading } catch { $failed = $true } finally { $locked.Dispose() }
+    Assert-PupueTest $failed 'A locked legacy pair was retired.'
+    foreach ($name in $legacyReceipt.Files.Keys) {
+        Assert-PupueFile (Join-Path $upgrading $name) $legacyReceipt.Files[$name]
+    }
+    Assert-PupueTest (-not (Test-Path -LiteralPath (Join-Path $upgrading 'Silune.exe'))) 'Partial migration after a rollback.'
+    & (Join-Path $PSScriptRoot 'install.ps1') -SourceDir $sourceDir -InstallDir $upgrading -NoStartMenu -NoLaunch -NoRegistry
+    Assert-PupueFile (Join-Path $upgrading 'Silune.exe') $srcHash
+    foreach ($name in $LegacyExeFiles) {
+        Assert-PupueTest (-not (Test-Path -LiteralPath (Join-Path $upgrading $name))) "Legacy file survived migration: $name"
+    }
+    $newReceipt = Read-PupueInventory $upgrading
+    Assert-PupueTest ($newReceipt.Exe -ceq 'Silune.exe') 'Migration did not commit the new receipt.'
+    $menu = Join-Path $sandbox 'mock menu'
+    [void][IO.Directory]::CreateDirectory($menu)
+    $legacyExe = Join-Path $upgrading 'pupue.exe'
+    $newExe = Join-Path $upgrading 'Silune.exe'
+    $oldShortcut = Join-Path $menu 'Pupue.lnk'
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut($oldShortcut)
+    $link.TargetPath = $legacyExe
+    $link.Arguments = '--silune'
+    $link.Save()
+    Set-SiluneShortcut $menu 'Silune\Silune.lnk' $newExe $legacyExe $true
+    $link = $shell.CreateShortcut((Join-Path $menu 'Silune\Silune.lnk'))
+    Assert-PupueTest ($link.TargetPath -ieq $newExe -and $link.Arguments -ceq '--silune' -and
+        -not (Test-Path -LiteralPath $oldShortcut)) 'Owned Start menu shortcut was not migrated.'
+    $otherLink = Join-Path $menu 'Silune.lnk'
+    $foreign = $shell.CreateShortcut($otherLink)
+    $foreign.TargetPath = $srcExe
+    $foreign.Save()
+    $otherLinkHash = (Get-FileHash -LiteralPath $otherLink -Algorithm SHA256).Hash
+    Set-SiluneShortcut $menu 'Silune.lnk' $newExe $legacyExe $true
+    Assert-PupueFile $otherLink $otherLinkHash
+    & {
+        # The registry is an in-memory table scoped to this test.
+        . (Join-Path $PSScriptRoot 'install_files.ps1')
+        $values = @{ Pupue = ('"' + $legacyExe + '"') }
+        function Get-ItemPropertyValue { param($LiteralPath, $Name, $ErrorAction) return $values[$Name] }
+        function Set-ItemProperty { param($LiteralPath, $Name, $Value) $values[$Name] = $Value }
+        function Remove-ItemProperty { param($LiteralPath, $Name) $values.Remove($Name) }
+        function Test-Path { param($LiteralPath) return $true }
+        function New-Item { param($Path) throw 'Unexpected registry key creation.' }
+        $startup = Join-Path $sandbox 'mock startup'
+        Set-SiluneStartup $startup $newExe $legacyExe $false $false
+        Assert-PupueTest ($values['Silune'] -ieq ('"' + $newExe + '"') -and -not $values.ContainsKey('Pupue')) 'Legacy Run entry was not migrated.'
+        $values['Silune'] = $srcExe
+        $values['Pupue'] = $srcExe
+        Set-SiluneStartup $startup $newExe $legacyExe $true $false
+        Assert-PupueTest ($values['Silune'] -ieq $srcExe -and $values['Pupue'] -ieq $srcExe) 'Foreign Run entry modified.'
+        $values.Clear()
+        Set-SiluneStartup $startup $newExe '' $true $true
+        Set-SiluneStartup $startup $newExe '' $true $false
+        $startupTarget = $shell.CreateShortcut((Join-Path $startup 'Silune.lnk')).TargetPath
+        Assert-PupueTest ($startupTarget -ieq $newExe -and $values.Count -eq 0) 'Duplicate or missing startup entry.'
+    }
+    Write-Host 'PASS isolated Start menu, startup migration, foreign entries and duplicate prevention'
+
+    $mixed = Get-Content -LiteralPath $receipt -Raw -Encoding UTF8 | ConvertFrom-Json
+    $mixed.files | Add-Member -NotePropertyName 'pupue.exe' -NotePropertyValue $srcHash
+    [IO.File]::WriteAllText($receipt, ($mixed | ConvertTo-Json -Depth 3))
+    Assert-PupueRefusal { Remove-PupueFiles $upgrading } 'Mixed executable names'
+    Assert-PupueFile (Join-Path $upgrading 'Silune.exe') $srcHash
+    Assert-PupueFile $profile $profileHash
+    Write-Host 'PASS legacy portable migration, rollback after a lock, and mixed-inventory refusal'
+
     $hashV2 = Write-PupueFixture $srcExe 'v2'
     # Force the second replacement to fail and check that the first rolls back.
-    $locked = [IO.File]::Open((Join-Path $fresh 'pupue.exe.sha256'), 'Open', 'Read', 'Read')
+    $locked = [IO.File]::Open((Join-Path $fresh 'Silune.exe.sha256'), 'Open', 'Read', 'Read')
     $failed = $false
     try { Install-PupueFixture $fresh } catch { $failed = $true } finally { $locked.Dispose() }
     Assert-PupueTest $failed 'A locked file was replaced.'
-    Assert-PupueFile (Join-Path $fresh 'pupue.exe') $srcHash
+    Assert-PupueFile (Join-Path $fresh 'Silune.exe') $srcHash
     Assert-PupueTest (-not (Get-ChildItem -LiteralPath $fresh -Force -Filter '.pupue-stage-*')) 'Staging directory leaked.'
     Install-PupueFixture $fresh
-    Assert-PupueFile (Join-Path $fresh 'pupue.exe') $hashV2
+    Assert-PupueFile (Join-Path $fresh 'Silune.exe') $hashV2
     & (Join-Path $fresh 'uninstall.ps1') -NoShellIntegration -Quiet
     Assert-PupueTest (-not (Test-Path -LiteralPath $fresh)) 'Own empty directory was not removed.'
     Assert-PupueFile $profile $profileHash
@@ -130,7 +215,7 @@ try {
     $linkedRevision = Join-Path $target (Split-Path -Leaf $entry)
     $protected[$linkedRevision] = Write-PupueFixture $linkedRevision 'synthetic profile'
     & (Join-Path $shared 'uninstall.ps1') -NoShellIntegration -Quiet -RemoveData
-    foreach ($name in @($log, $profile, $entry, (Join-Path $shared 'pupue.exe'))) {
+    foreach ($name in @($log, $profile, $entry, (Join-Path $shared 'Silune.exe'))) {
         Assert-PupueTest (-not (Test-Path -LiteralPath $name)) "Owned file was left behind: $name"
     }
     foreach ($name in $protected.Keys) { Assert-PupueFile $name $protected[$name] }
@@ -150,14 +235,14 @@ try {
     [IO.File]::WriteAllText($receipt, ($doc | ConvertTo-Json -Depth 3))
     Assert-PupueRefusal { Remove-PupueFiles $invalid } 'Unexpected installation inventory entry'
     Assert-PupueFile $legacyExe $legacyHash
-    Assert-PupueFile (Join-Path $invalid 'pupue.exe') $hashV2
+    Assert-PupueFile (Join-Path $invalid 'Silune.exe') $hashV2
     Write-Host 'PASS missing inventory and malformed path rejection before first deletion'
 
     $owned = Join-Path $sandbox 'created then shared'
     Install-PupueFixture $owned
     $canary = Join-Path $owned 'added later.txt'
     $canaryHash = Write-PupueFixture $canary
-    $exe = Join-Path $owned 'pupue.exe'
+    $exe = Join-Path $owned 'Silune.exe'
     $changed = Write-PupueFixture $exe 'user build'
     Assert-PupueRefusal { Install-PupueFixture $owned } 'untracked or modified'
     Remove-PupueFiles $owned

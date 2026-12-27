@@ -1,5 +1,7 @@
 # Pupue 5.0.0 commands
 
+This page describes the 5.0.0 release. In Silune 6.0.0, installed and extracted packages use `Silune.exe`. See the [Silune 6 guide](SILUNE-6.md#en).
+
 ```text
 pupue.exe --selftest [--deep] | --dry-run --seconds N | --config PATH | --stock
 pupue.exe --doctor [--json] | --board-status | --support-bundle | --history | --replay [SESSION] | --recovery

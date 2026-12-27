@@ -95,7 +95,7 @@ pub fn sample() -> Option<ProcessSample> {
 pub fn rows(sample: &ProcessSample) -> Vec<(String, String, Option<&'static str>)> {
     vec![
         (
-            "Память Pupue".to_string(),
+            "Память Silune".to_string(),
             format!(
                 "{:.1} МиБ выделено · {:.1} МиБ рабочего набора",
                 sample.private_mib(),
@@ -105,7 +105,7 @@ pub fn rows(sample: &ProcessSample) -> Vec<(String, String, Option<&'static str>
         ),
         ("Дескрипторы".to_string(), sample.handles.to_string(), None),
         (
-            "CPU Pupue".to_string(),
+            "CPU Silune".to_string(),
             format!(
                 "{:.2} с пользователь · {:.2} с ядро",
                 sample.cpu_user_seconds, sample.cpu_kernel_seconds

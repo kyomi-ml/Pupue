@@ -143,7 +143,7 @@ impl SupportPreview {
         }
         contents.insert(
             "README.txt".into(),
-            "Pupue — local diagnostics. Review each file before sharing.\nOnly selected settings and measurements are included. Logs, images and free-form text are omitted.\nSee manifest.json for included files and omissions. No automatic upload.\n".into(),
+            "Silune — local diagnostics. Review each file before sharing.\nOnly selected settings and measurements are included. Logs, images and free-form text are omitted.\nSee manifest.json for included files and omissions. No automatic upload.\n".into(),
         );
         let mut names: Vec<_> = contents.keys().cloned().collect();
         names.push("manifest.json".to_string());
@@ -190,7 +190,7 @@ impl SupportPreview {
                 .map_err(|e| format!("{name}: {e}"))?;
         }
         let token = Local::now().format("%Y%m%d-%H%M%S-%6f").to_string();
-        let target = root.join(format!("pupue-support-{token}"));
+        let target = root.join(format!("silune-support-{token}"));
         fs::rename(stage.path(), &target).map_err(|e| e.to_string())?;
         Ok(target)
     }

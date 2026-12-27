@@ -466,7 +466,7 @@ pub fn record_health_with(
         };
         if identity.get("ok") != Some(&Value::Bool(true)) {
             return Err(
-                "unable to identify the selected Leonardo running Pupue firmware".to_string(),
+                "unable to identify the selected Leonardo running Silune firmware".to_string(),
             );
         }
         if let Some(observer) = observer.as_deref_mut() {

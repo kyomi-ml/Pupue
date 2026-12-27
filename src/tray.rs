@@ -234,7 +234,7 @@ impl Tray {
                 lpszClassName: class.as_ptr(),
             };
             RegisterClassW(&wc);
-            let title = wide("Pupue");
+            let title = wide("Silune");
             let hwnd = CreateWindowExW(
                 0,
                 class.as_ptr(),

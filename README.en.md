@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune</h1>
-<p align="center"><strong>Mouse input, display tests and Pupue profiles for Windows</strong><br>Inspect an Arduino Leonardo session or open the profile editor offline.</p>
+<p align="center"><strong>Mouse input, display tests and profiles for Windows</strong><br>Inspect an Arduino Leonardo session or open the profile editor offline.</p>
 <p align="center"><a href="README.md">Русский</a> · <a href="docs/SILUNE-6.md#en">Explore 6.0.0</a> · <a href="docs/CLI.en.md">5.0.0 commands</a> · <a href="docs/DEVICES.md">Devices</a> · <a href="CHANGELOG.md">Changelog</a></p>
 
 [![Silune 6.0.0 editor preview](media/silune-6.gif)](media/silune-6.mp4)
@@ -12,19 +12,23 @@
 | **5.0.0 · stable** | [MSI, ZIP and checksums](https://github.com/kyomi-ml/Pupue/releases/tag/v5.0.0) | Install the app, edit a profile offline or open a tray session |
 | **6.0.0 · candidate** | [Build from source](#development) · [Test locally](docs/SILUNE-6.md#en) | Try Silune Lab, interactive models, widgets and personalisation. The candidate has no public release yet |
 
-**Pupue** runs in the Windows notification area. The PC reads a configured region of the screen and communicates with a Leonardo over RawHID. The firmware handles physical mouse input and device timing. The **Silune** profile editor works without a controller or an account.
+**Silune** runs in the Windows notification area. The PC reads a configured region of the screen and communicates with a Leonardo over RawHID. The firmware handles physical mouse input and device timing. The profile editor and Silune Lab work without a controller or an account.
+
+In 6.0.0, the app, installer and Start menu shortcut all use the **Silune** name. The executable is `Silune.exe`. Your profile remains in `%LOCALAPPDATA%\Pupue` so the editor can use existing settings after an upgrade from 5.0.0.
 
 The preview uses sample values. The 6.0.0 editor reconstructs [Finalmouse ULX Lion / Medium](docs/ULX.md) and [ZOWIE XL2586X](docs/ZOWIE.md) from dimensions without manufacturer CAD files. Windows reports the actual display mode. The project's hardware baseline is a SteelSeries Rival 3, Arduino Leonardo and USB Host Shield 2.0. [Review the evidence by device](docs/DEVICES.md).
 
 ## Try 6.0.0 without a controller
 
-Quit any active tray session with **STOP и выход**. The [local walkthrough](docs/SILUNE-6.md#en) shows how to open `pupue.exe --silune` with a separate test profile from `dist\Silune-6.0.0-QA` or a source build. Installed and extracted builds share a profile by default.
+Quit any active tray session with **STOP и выход**. Open PowerShell in the installation folder or extracted ZIP and run `.\Silune.exe --silune`. The [local walkthrough](docs/SILUNE-6.md#en) shows how to use a separate test profile and how to launch a source build.
 
 1. Select **Silune Lab → Mouse**, start a 15-second run and move, press buttons and scroll inside the test area. Compare two runs in Reports, then export a JSON, CSV, PNG or PDF summary. The rate measures events arriving at the window. USB polling requires a separate measurement.
 2. Try solid colours, the gradient and the moving bar under **Silune Lab → Display**. Press `Esc` to exit the expanded view.
 3. In **Settings**, choose a language, a widget size and interface sounds. Open the 3D mouse model and drag to rotate, or use the arrow keys. Press `Home` to reset the view.
 
 ## Download stable 5.0.0
+
+The 5.0.0 release uses the former name **Pupue** for the Start menu shortcut and `pupue.exe` for its executable. Its profile editor is called Silune.
 
 <p align="center">
   <a href="https://github.com/kyomi-ml/Pupue/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi"><img alt="Download 5.0.0 MSI for Windows x64" src="https://img.shields.io/badge/Windows_x64-Download_MSI-e9eaec?style=for-the-badge&amp;labelColor=25272b"></a>
@@ -35,7 +39,9 @@ Quit any active tray session with **STOP и выход**. The [local walkthrough
 
 The 5.0.0 editor is in Russian. The labels below match what you will see on screen.
 
-## Choose a setup
+<a id="choose-a-setup"></a>
+
+## Choose a setup for 5.0.0
 
 - **Offline editor** — extract the ZIP on Windows x64, open PowerShell in that folder and run `.\pupue.exe --silune`. WebView2 Runtime is required. Select **Подключение → Проверить подключение** for a one-time device check. Select **Открыть без платы** to continue offline.
 - **Tray session** — install the MSI and open Pupue from Start. Left-click the tray icon for the editor. Right-click for pause, reconnect and other quick actions. The red control hides the editor in tray mode. Use **STOP и выход** to end the session.
@@ -69,10 +75,12 @@ if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -
 
 ## Upgrade and recovery
 
+For 5.0.0, substitute `pupue.exe` for `Silune.exe` in the commands below.
+
 1. Quit with **STOP и выход**. Keep the previous installer and copy the entire `%LOCALAPPDATA%\Pupue` folder to a private backup. A portable build uses the same profile location by default.
-2. Install the new MSI, or extract a new ZIP into a separate directory. Do not mix files from different packages. Start `pupue.exe --selftest --deep` and inspect the profile with `--silune`.
+2. Install the new MSI, or extract a new ZIP into a separate directory. Do not mix files from different packages. Run `.\Silune.exe --selftest --deep` and inspect the profile with `--silune`.
 3. For rollback, close the app, save any new work separately, uninstall the newer MSI and reinstall the previous version. To restore a profile, preserve the current folder and copy the backup into the original location. Use the same Windows account for protected profiles. Application rollback leaves the firmware unchanged.
-4. If the board is absent, check the USB cable and end other sessions before running `pupue.exe --board-status`. An unconfirmed STOP requires a fresh connection and a confirmed idle state before resuming.
+4. If the board is absent, check the USB cable and end other sessions before running `.\Silune.exe --board-status`. An unconfirmed STOP requires a fresh connection and a confirmed idle state before resuming.
 
 [CLI reference](docs/CLI.en.md) · [Support](SUPPORT.md) · [Privacy](PRIVACY.md) · [Security reports](SECURITY.md) · [Release history](CHANGELOG.md)
 
@@ -82,7 +90,7 @@ Use Windows x64, stable Rust MSVC, Visual Studio C++ Build Tools, Windows SDK an
 
 ```powershell
 npm ci --prefix frontend
-node --test frontend/draft.test.mjs frontend/device-state.test.mjs frontend/locale.test.mjs frontend/lab.test.mjs
+node --test (Get-ChildItem frontend -File -Filter *.test.mjs).FullName
 npm run build --prefix frontend
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
@@ -90,6 +98,8 @@ cargo test --locked --all-targets
 cargo build --locked --release --bin pupue
 .\target\release\pupue.exe --version | Out-String
 ```
+
+Cargo retains the package name `pupue` for compatibility. Packaging gives the executable its installed name, `Silune.exe`. Both builds report `Silune 6.0.0` when run with `--version`.
 
 [Open the built editor with a separate test profile](docs/SILUNE-6.md#en). To preview the website, run `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`. [Website build guide](site/README.md)
 
@@ -105,4 +115,4 @@ Compare both films in `site/dist/features/index.html` with **Watch 5.0** and **P
 
 [Frontend and physical button tests](frontend/README.md) · [MSI packaging](packaging/msi/README.md) · [Release workflow](RELEASING.md) · [Performance](PERFORMANCE.md) · [Verification and limitations](docs/engineering/QA-5.0.0.md)
 
-Pupue is distributed under [GPL-3.0-or-later](LICENSE). See the [original MIT license](LICENSE-MIT-PUPUE.txt), [Unibot attribution](NOTICE-UNIBOT.md), [third-party notices](THIRD_PARTY_NOTICES.md) and [frontend licenses](frontend/LICENSES.txt). Use `pupue.exe --licenses` for a local copy.
+Silune is distributed under [GPL-3.0-or-later](LICENSE). See the [original MIT license](LICENSE-MIT-PUPUE.txt), [Unibot attribution](NOTICE-UNIBOT.md), [third-party notices](THIRD_PARTY_NOTICES.md) and [frontend licenses](frontend/LICENSES.txt). Use `Silune.exe --licenses` for a local copy.

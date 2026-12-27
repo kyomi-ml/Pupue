@@ -28,7 +28,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Silune or Pupue version / Версия Silune или Pupue
+      label: Silune version / Версия Silune
     validations:
       required: true
   - type: input

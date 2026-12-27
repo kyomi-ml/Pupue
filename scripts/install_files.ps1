@@ -1,7 +1,10 @@
 # File operations shared by the ZIP installer and its uninstaller.
 # An inventory is a record of what was copied, never a source of paths.
 $PupueReceiptName = '.pupue-install.json'
-$PupueBinaries = @('pupue.exe', 'pupue.exe.sha256', 'pupue.release.json', 'pupue.sbom.json')
+$SiluneExeFiles = @('Silune.exe', 'Silune.exe.sha256')
+$LegacyExeFiles = @('pupue.exe', 'pupue.exe.sha256')
+$PupueMetadata = @('pupue.release.json', 'pupue.sbom.json')
+$PupueBinaries = $SiluneExeFiles + $PupueMetadata
 $PupueScripts = @('install_files.ps1', 'uninstall.ps1', 'uninstall.cmd')
 $PupueDocs = @(
     'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md',
@@ -29,6 +32,76 @@ function Test-PupueRegularFile {
         -not ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint))
 }
 
+function Set-SiluneShortcut {
+    param(
+        [string]$Base, [ValidateSet('Silune.lnk', 'Silune\Silune.lnk')][string]$RelativePath,
+        [string]$DestExe, [string]$OldPath, [bool]$Requested
+    )
+    if (-not $Requested -and -not $OldPath) { return }
+    if (-not $Base) { throw 'Windows did not provide the shortcut directory.' }
+    Assert-PupueDirectory $Base
+    $path = Join-Path $Base $RelativePath
+    $legacy = Join-Path $Base 'Pupue.lnk'
+    $shell = New-Object -ComObject WScript.Shell
+    $owned = $null
+    if ($OldPath -and (Test-PupueRegularFile $legacy)) {
+        $candidate = $shell.CreateShortcut($legacy)
+        if ($candidate.TargetPath -ieq $OldPath) { $owned = $candidate }
+    }
+    if (-not $Requested -and -not $owned) { return }
+    $parent = Split-Path -Parent $path
+    Assert-PupueDirectory $parent
+    [void][IO.Directory]::CreateDirectory($parent)
+    $existing = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($existing -and (-not (Test-PupueRegularFile $path) -or
+        $shell.CreateShortcut($path).TargetPath -ine $DestExe)) {
+        Write-Warning "Keeping an unrelated shortcut at $path."
+        return
+    }
+    $link = $shell.CreateShortcut($path)
+    $link.TargetPath = $DestExe
+    if ($owned -and -not $existing) { $link.Arguments = $owned.Arguments }
+    $link.WorkingDirectory = [IO.Path]::GetDirectoryName($DestExe)
+    $link.Description = 'Silune - Device Studio'
+    $link.IconLocation = "$DestExe,0"
+    $link.Save()
+    if ($owned -and (Test-PupueRegularFile $legacy) -and $shell.CreateShortcut($legacy).TargetPath -ieq $OldPath) {
+        [IO.File]::Delete($legacy)
+    }
+}
+
+# Keep a single active entry. The app uses Run, while legacy installs and
+# installs explicitly opting out of registry changes use a Startup shortcut.
+function Set-SiluneStartup {
+    param([string]$Base, [string]$DestExe, [string]$OldPath, [bool]$Requested, [bool]$NoRegistry)
+    if ($NoRegistry) {
+        if ($Requested) { Set-SiluneShortcut $Base 'Silune.lnk' $DestExe $OldPath $true }
+        return
+    }
+    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $current = Get-ItemPropertyValue -LiteralPath $runKey -Name 'Silune' -ErrorAction SilentlyContinue
+    $legacy = Get-ItemPropertyValue -LiteralPath $runKey -Name 'Pupue' -ErrorAction SilentlyContinue
+    $wasEnabled = $OldPath -and ($legacy -ieq $OldPath -or $legacy -ieq ('"' + $OldPath + '"'))
+    $command = '"' + $DestExe + '"'
+    if ($OldPath) { Set-SiluneShortcut $Base 'Silune.lnk' $DestExe $OldPath $false }
+    if (-not $Requested -and -not $wasEnabled) { return }
+    Assert-PupueDirectory $Base
+    $path = Join-Path $Base 'Silune.lnk'
+    $hasShortcut = (Test-PupueRegularFile $path) -and
+        (New-Object -ComObject WScript.Shell).CreateShortcut($path).TargetPath -ieq $DestExe
+    if (-not $hasShortcut) {
+        if ($null -ne $current -and $current -ine $command -and $current -ine $DestExe) {
+            Write-Warning 'Keeping an unrelated Silune startup entry. Enable startup manually from the app.'
+            return
+        }
+        if ($null -eq $current) {
+            if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey | Out-Null }
+            Set-ItemProperty -LiteralPath $runKey -Name 'Silune' -Value $command
+        }
+    }
+    if ($wasEnabled) { Remove-ItemProperty -LiteralPath $runKey -Name 'Pupue' }
+}
+
 function Read-PupueInventory {
     param([string]$Directory)
     Assert-PupueDirectory $Directory
@@ -44,16 +117,22 @@ function Read-PupueInventory {
     }
     $hashes = @{}
     foreach ($entry in $doc.files.PSObject.Properties) {
-        if ($entry.Name -cnotin $PupuePayload -or $entry.Value -isnot [string] -or
+        if ($entry.Name -cnotin ($PupuePayload + $LegacyExeFiles) -or $entry.Value -isnot [string] -or
             $entry.Value -notmatch '\A[0-9a-f]{64}\z') {
             throw 'Unexpected installation inventory entry.'
         }
         $hashes.Add($entry.Name, $entry.Value)
     }
-    foreach ($name in ($PupueBinaries + $PupueScripts)) {
+    # A receipt owns one complete executable pair. Never accept hybrids.
+    $legacy = $hashes.ContainsKey('pupue.exe') -or $hashes.ContainsKey('pupue.exe.sha256')
+    if ($legacy -and ($hashes.ContainsKey('Silune.exe') -or $hashes.ContainsKey('Silune.exe.sha256'))) {
+        throw 'Mixed executable names in installation inventory.'
+    }
+    $pair = if ($legacy) { $LegacyExeFiles } else { $SiluneExeFiles }
+    foreach ($name in ($pair + $PupueMetadata + $PupueScripts)) {
         if (-not $hashes.ContainsKey($name)) { throw "Incomplete installation inventory: $name" }
     }
-    return @{ CreatedDirectory = $doc.created_directory; Files = $hashes }
+    return @{ CreatedDirectory = $doc.created_directory; Files = $hashes; Exe = $pair[0] }
 }
 
 function Install-PupueFiles {
@@ -66,6 +145,19 @@ function Install-PupueFiles {
         $prior = Read-PupueInventory $Directory
         $created = $prior.CreatedDirectory
         $old = $prior.Files
+    }
+
+    # An explicit in-place upgrade of a legacy ZIP can retire only files
+    # tracked by that installation and still identical to its receipt.
+    $retire = @()
+    foreach ($name in $LegacyExeFiles) {
+        $path = Join-Path $Directory $name
+        if (-not (Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue)) { continue }
+        if (-not $old.ContainsKey($name) -or -not (Test-PupueRegularFile $path) -or
+            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $old[$name]) {
+            throw "Refusing to replace an untracked or modified legacy file: $path"
+        }
+        $retire += $name
     }
 
     # Check every collision before writing anything. Retain the user's copies of
@@ -122,6 +214,14 @@ function Install-PupueFiles {
             }
             $changes += $item
         }
+        foreach ($name in $retire) {
+            $path = Join-Path $Directory $name
+            if (-not (Test-PupueRegularFile $path) -or
+                (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $old[$name]) {
+                throw "Legacy file changed during installation: $path"
+            }
+            [IO.File]::Move($path, (Join-Path $tmp ($name + '.previous')))
+        }
         if ($old.Count) {
             [IO.File]::Replace($next, $receipt, ($next + '.previous'))
         } else {
@@ -129,6 +229,13 @@ function Install-PupueFiles {
         }
         $committed = $true
     } catch {
+        foreach ($name in $retire) {
+            $path = Join-Path $Directory $name
+            $backup = Join-Path $tmp ($name + '.previous')
+            if ((Test-PupueRegularFile $backup) -and -not (Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue)) {
+                [IO.File]::Move($backup, $path)
+            }
+        }
         foreach ($item in $changes) {
             $backup = (Join-Path $tmp $item.Name) + '.previous'
             if ((Test-PupueRegularFile $item.Target) -and
@@ -143,7 +250,7 @@ function Install-PupueFiles {
         throw
     } finally {
         # A failed rollback keeps its .previous copies for recovery.
-        foreach ($name in ($PupuePayload + $PupueReceiptName)) {
+        foreach ($name in ($PupuePayload + $retire + $PupueReceiptName)) {
             $stage = Join-Path $tmp $name
             [IO.File]::Delete($stage)
             if ($committed) { [IO.File]::Delete($stage + '.previous') }
@@ -161,7 +268,7 @@ function Remove-PupueFiles {
     $inventory = Read-PupueInventory $Directory
     # Leave unrelated files, edited copies, links and directories alone. Using
     # File.Delete prevents a replaced file ever being removed as a directory.
-    foreach ($name in $PupuePayload) {
+    foreach ($name in ($PupuePayload + $LegacyExeFiles)) {
         if (-not $inventory.Files.ContainsKey($name)) { continue }
         $path = Join-Path $Directory $name
         if (-not (Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue)) { continue }
