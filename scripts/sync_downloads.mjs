@@ -5,8 +5,15 @@ import {fileURLToPath} from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const release = JSON.parse(fs.readFileSync(path.join(root,"site","release.json"),"utf8"));
 const checking = process.argv[2] === "--check";
-if (!checking && process.argv[2] !== "--write") throw Error("Use --check or --write");
-const {version,files} = release;
+const packaging = process.argv[2] === "--package";
+if (!checking && !packaging && process.argv[2] !== "--write") throw Error("Use --check, --package or --write");
+// Only inside the isolated release checkout. The installed guides must link to
+// this tag even while Pages still advertises the previous verified download.
+const version = packaging ? process.env.RELEASE_TAG?.replace(/^v/, "") : release.version;
+if (packaging && (!version || process.env.RELEASE_TAG !== "v"+version ||
+  !fs.readFileSync(path.join(root,"Cargo.toml"),"utf8").includes('version = "' + version + '"')))
+  throw Error("Expected the checked-out release version");
+const files=release.files;
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error("Invalid release version");
 const base = "https://github.com/kyomi-ml/Silune/releases/download/v"+version+"/";
 for (const name of ["README.md","README.en.md"]) {
@@ -20,7 +27,7 @@ for (const name of ["README.md","README.en.md"]) {
     region=>region.replace(/\b\d+\.\d+\.\d+\b/g,version).replace(/\/v\d+\.\d+\.\d+\b/g,"/v"+version));
   for (const ext of ["msi","zip","exe"]) {
     const expected=ext==="exe" ? "Silune.exe" : "Silune-"+version+"-windows-x64."+ext;
-    if(files[ext]?.name!==expected || !blocks.includes("("+base+expected+")") ||
+    if((!packaging && files[ext]?.name!==expected) || !blocks.includes("("+base+expected+")") ||
       !blocks.includes("("+base+expected+".sha256)")) throw Error(name+" does not link to the expected "+ext+" and checksum");
   }
   const next=original.slice(0,start)+blocks+original.slice(end);

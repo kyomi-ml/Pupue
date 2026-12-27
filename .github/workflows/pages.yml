@@ -5,6 +5,9 @@ on:
     branches: [master]
     paths:
       - 'site/**'
+      - 'README.md'
+      - 'README.en.md'
+      - 'scripts/sync_downloads.mjs'
       - 'frontend/**'
       - 'media/**'
       - 'assets/silune/**'

@@ -253,6 +253,10 @@ jobs:
           git restore --source=$env:GITHUB_SHA --worktree -- README.md README.en.md RELEASE_NOTES.md assets/branding/silune.svg media/silune-6.gif media/silune-6.mp4
           if ($LASTEXITCODE -ne 0) { throw 'Could not load presentation files from the workflow revision.' }
 
+      - name: Link the packaged guides to the checked release tag
+        shell: pwsh
+        run: node scripts/sync_downloads.mjs --package
+
       - name: Build MSI installer
         shell: pwsh
         run: |

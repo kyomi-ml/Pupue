@@ -34,6 +34,8 @@ try {
       { name: "Ноутбук", folder: "В дороге", tags: "Компактный", icon: 3 },
       { name: "Второй экран", folder: "Работа", tags: "Дополнительный", icon: 1 },
       { name: "Проектор", folder: "Работа", tags: "Презентации", icon: 0 },
+      { name: "Дома", folder: "Личное", tags: "Вечер", icon: 4 },
+      { name: "Телевизор", folder: "Личное", tags: "Гостиная", icon: 5 },
     ];
     const prefs = { lang: "ru", onboarded: true, transparency: 85, uiSounds: true, soundVolume: 40 };
     HTMLMediaElement.prototype.play = () => Promise.resolve();
@@ -48,6 +50,7 @@ try {
             desktopOnly: true, profileName: labels[0].name, firstRun: false,
           });
           case "workspaceLoad": return reply(key === "library" ? labels : null);
+          case "preferences": return reply({});
           case "profiles": return reply({
             presets: labels.map((x) => x.name), revisions: [], limit: 9, profileName: labels[0].name,
           });
@@ -83,12 +86,16 @@ try {
     captures.set(name, png);
   }
   await capture("overview");
+  await nav(7);
+  const scale = page.locator("#ui-scale");
+  await scale.waitFor();
+  await capture("settings");
+  await scale.selectOption("90");
   await nav(4);
-  await page.locator(".presetText").nth(3).waitFor();
+  await page.locator(".presetText").nth(5).waitFor();
   await capture("profiles");
   await nav(7);
-  await page.locator("#ui-scale").waitFor();
-  await capture("settings");
+  await scale.selectOption("100");
   await nav(0);
   await page.getByRole("button", { name: "Проверить мышь за 15 с" }).click();
   const pad = page.locator(".lab-pad[data-active]");
