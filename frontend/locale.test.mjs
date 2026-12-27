@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
 import { displayLabel, language, languageMode, tr, localFields } from "./locale.mjs";
 test("first run keeps Auto separate from the resolved system language", () => {
   const saved = languageMode(undefined, true);
@@ -53,5 +54,19 @@ test("every advertised language has the full base catalog", async () => {
     const catalog = await load(lang);
     assert.deepEqual(Object.keys(catalog).sort(), [...keys].sort());
     for (const key of keys) assert.ok(catalog[key].trim());
+  }
+});
+
+test("the base catalog includes literal UI messages", async () => {
+  const folder = new URL("./", import.meta.url);
+  const base = (await import("./locales/en.json", { with: { type: "json" } })).default;
+  for (const file of await readdir(folder)) {
+    if (!/\.(jsx|js)$/.test(file)) continue;
+    const source = await readFile(new URL(file, folder), "utf8");
+    for (const [, phrase] of source.matchAll(/\btr\(\s*"([^"]+)"/g)) {
+      const key = phrase.trim().replace(/\s+/g, " ");
+      if (/[а-яё]/i.test(key))
+        assert.ok(Object.hasOwn(base, key), file + " · " + key);
+    }
   }
 });

@@ -68,15 +68,24 @@ export function StudioPreferences({ ui }) {
           change={(v) => ui.preference("compactSize", v || undefined)}
         />
       </Row>
+      <Row title={tr("Звуки")}>
+        <Switch
+          disabled={ui.busy}
+          name={tr("Звуки")}
+          value={ui.sound}
+          onChange={(v) => ui.toggleSetting("sound", v)}
+        />
+      </Row>
       <Row title={fx}>
         <Action
-          disabled={!ui.sound || !ui.prefs.uiSounds}
+          disabled={!ui.sound || !ui.prefs.uiSounds || !vol}
           onClick={() => play("complete", vol)}
         >
           {t("listen")}
         </Action>
         <Switch
           name={fx}
+          disabled={!ui.sound}
           value={!!ui.prefs.uiSounds}
           onChange={(v) => ui.preference("uiSounds", v)}
         />
@@ -89,7 +98,7 @@ export function StudioPreferences({ ui }) {
           step="1"
           value={vol}
           disabled={!ui.sound || !ui.prefs.uiSounds}
-          aria-label={fx}
+          aria-label={t("volume")}
           onChange={(e) => volume(+e.target.value)}
           onPointerUp={(e) =>
             ui.preference("soundVolume", +e.currentTarget.value)
@@ -230,13 +239,14 @@ export function Welcome({ ui, done }) {
                 const label = [
                   tr("Уменьшить движение"),
                   tr("Уменьшить прозрачность"),
-                  tr("Звуки"),
+                  t("sounds"),
                 ][i];
                 return (
                   <Row key={key} title={label}>
                     <Switch
                       name={label}
                       value={ui.prefs[key]}
+                        disabled={key === "uiSounds" && !ui.sound}
                       onChange={(v) => ui.preference(key, v)}
                     />
                   </Row>

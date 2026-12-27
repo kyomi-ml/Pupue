@@ -29,6 +29,7 @@ test("frame percentiles use nearest ranks and count only strictly long intervals
     count: 20,
     p50: 8,
     p95: 33.3,
+    max: 100,
     long: 1,
   });
 });
@@ -101,7 +102,7 @@ test("one measurement obtains exactly two counters and releases all callbacks", 
   await flush();
   for (let t = 0; t <= WINDOW_MS; t += 10) scheduler.tick(t);
   const out = await result;
-  assert.deepEqual(out.frames, { count: 300, p50: 10, p95: 10, long: 0 });
+  assert.deepEqual(out.frames, { count: 300, p50: 10, p95: 10, max: 10, long: 0 });
   assert.equal(out.host.cpu, 25);
   assert.equal(snapshots.length, 0);
   scheduler.idle();

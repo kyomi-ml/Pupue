@@ -3,15 +3,12 @@ import { Card, Row, Action } from "./controls";
 import { tr } from "./locale.mjs";
 import { LONG_MS, measure } from "./performance-core.mjs";
 
-export function Performance({ ui }) {
+// The editor owns the measurement so a switch away from Diagnostics can
+// itself be measured. Hiding or closing the window still cancels it.
+export function useMeasurement(call) {
   const active = useRef(null);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState(undefined);
-  const t = text[ui.lang] || text.en;
-  const number = (n) => n.toLocaleString(ui.lang, { maximumFractionDigits: 2 });
-  const time = (n) => number(n) + " " + t.ms;
-  const memory = (n) => number(n) + " MiB";
-  const { frames, host } = result || {};
 
   useEffect(() => {
     function stop() {
@@ -44,28 +41,41 @@ export function Performance({ ui }) {
     setResult(undefined);
     const output = await measure({
       signal: controller.signal,
-      sample: () => (window.preview ? null : ui.call("performanceSample")),
+      sample: () => (window.preview ? null : call("performanceSample")),
     });
     if (active.current !== controller) return;
     active.current = null;
     setResult(output);
     setRunning(false);
   }
+  return { running, run, result };
+}
 
+export function Performance({ ui }) {
+  const { running, run, result } = ui.measurement;
+  const t = text[ui.lang] || text.en;
+  const number = (n) => n.toLocaleString(ui.lang, { maximumFractionDigits: 2 });
+  const time = (n) => number(n) + " " + t.ms;
+  const memory = (n) => number(n) + " MiB";
+  const { frames, host } = result || {};
   return (
-    <Card title={t.title}>
+    <Card title={t.title} className="performance">
       <Row title={running ? t.running : "WebView2 · 3 " + tr("с")}>
         <Action onClick={run} disabled={!running && ui.busy}>
           {running ? tr("Отмена") : t.start}
         </Action>
       </Row>
       <div role="status" aria-live="polite">
-        {result === undefined && <p>{t.hint}</p>}
+        {result === undefined && (
+          <p>
+            {running ? tr("Переключайте разделы. Результат останется в диагностике.") : t.hint}
+          </p>
+        )}
         {result === null && <p>{t.stopped}</p>}
         {frames && (
           <>
             <Row title={t.intervals}>
-              P50 {time(frames.p50)} · P95 {time(frames.p95)}
+              P50 {time(frames.p50)} · P95 {time(frames.p95)} · Max {time(frames.max)}
             </Row>
             <Row title={t.long + " > " + time(LONG_MS)}>
               {frames.long} / {frames.count}

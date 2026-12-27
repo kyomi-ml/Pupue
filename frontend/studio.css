@@ -63,8 +63,10 @@ nav hr {
 nav button:last-child {
   margin-top: auto;
 }
-nav button:not([aria-current]):hover svg {
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .shell:not(.still) nav button:not([aria-current]):hover svg {
+    transform: translateY(-1px);
+  }
 }
 nav svg {
   transition: transform 150ms var(--ease-out);
@@ -102,20 +104,24 @@ nav button[data-section="8"] svg {
     color 0.13s ease,
     background-color 0.16s ease;
 }
-.shell:not(.still) dialog[open],
-.shell:not(.still) .notice {
-  animation: popIn 0.2s var(--ease-out) both;
+.shell:not(.still) dialog[open]:not(.lab-screen) {
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out);
 }
-@keyframes popIn {
-  from {
+.shell:not(.still) .notice {
+  transition:
+    opacity 165ms var(--ease-out),
+    transform 165ms var(--ease-out);
+}
+@starting-style {
+  .shell:not(.still) dialog[open]:not(.lab-screen) {
     opacity: 0;
-    scale: 0.977;
-    translate: 0 4px;
+    transform: scale(0.97);
   }
-  to {
-    opacity: 1;
-    scale: 1;
-    translate: 0 0;
+  .shell:not(.still) .notice {
+    opacity: 0;
+    transform: translate(-50%, -4px);
   }
 }
 .inactive .traffic:hover button::before {
@@ -482,7 +488,7 @@ nav button[data-section="8"] svg {
   display: flex;
   flex-direction: column;
   width: min(870px, 85vw / var(--scale));
-  height: auto;
+  height: fit-content;
   padding: 42px;
   gap: 22px;
   max-height: min(765px, 85dvh / var(--scale));
@@ -513,23 +519,222 @@ nav button[data-section="8"] svg {
   overflow: auto;
   min-height: 96px;
 }
+.diffHead,
 .diffList label {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) repeat(2, minmax(0, 1fr));
   align-items: center;
   padding: 15px 8px;
   gap: 16px;
   border-bottom: 1px solid var(--line);
-  font-size: 22px;
+  font-size: 21px;
+  overflow-wrap: anywhere;
 }
 .diffList code {
-  margin-left: auto;
-  font-size: 19px;
-  color: #ddd;
+  font: inherit;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
   overflow-wrap: anywhere;
-  max-width: 45%;
+}
+.diffList code:last-child {
+  font-weight: 580;
+  color: var(--ink);
+}
+.diffList label span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 .diffList input {
   accent-color: #eee;
+  flex: none;
   width: 24px;
   height: 24px;
+}
+.diffHead {
+  font-weight: 550;
+  color: var(--muted);
+  font-size: 19px;
+  padding-block: 0 12px;
+}
+.studioDialog.compareDraft[open] {
+  gap: 16px;
+}
+.compareDraft details,
+.compareDraft p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.compareDraft details code {
+  display: block;
+  margin-top: 8px;
+  user-select: text;
+  font-size: 17px;
+  color: var(--muted);
+}
+.diffSelection,
+.diagnosisFailure {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 19px;
+}
+.diffSelection span {
+  color: var(--muted);
+}
+.diffSelection button {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.presetCompare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding-block: 19px;
+}
+.presetCompare .select {
+  min-width: 0;
+  width: 100%;
+}
+.deviceStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 510;
+}
+.deviceStatus i {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  font-style: normal;
+  font-weight: 660;
+  font-size: 18px;
+  line-height: 1;
+  border-radius: 50%;
+  background: #ffffff19;
+  color: #f0f1f3;
+}
+.deviceStatus:is([data-kind="danger"], [data-kind="offline"]) i {
+  background: #e4e6eb;
+  color: #111215;
+}
+.tools h2 {
+  font-weight: 640;
+  letter-spacing: -0.025em;
+  font-size: 27px;
+}
+.tools .hint,
+.performance p {
+  color: var(--muted);
+  font-size: 20px;
+}
+.tools .title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tools .right {
+  font-variant-numeric: tabular-nums;
+}
+.healthMetrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 2px 0 12px;
+  padding-block: 20px;
+  border-block: 1px solid var(--line);
+}
+.healthMetrics div {
+  display: grid;
+  gap: 10px;
+  align-content: space-between;
+  padding-inline-end: 14px;
+  overflow-wrap: anywhere;
+}
+.healthMetrics div + div {
+  padding-inline-start: 24px;
+  border-left: 1px solid var(--line);
+}
+.healthMetrics dt {
+  color: var(--muted);
+  font-size: 19px;
+}
+.healthMetrics dd {
+  margin: 0;
+  font-weight: 580;
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.035em;
+}
+.diagnosisFailure {
+  margin-block: 8px 18px;
+}
+.draftBar {
+  position: static;
+  flex-shrink: 0;
+  margin: 10px 34px 22px 39px;
+  padding: 12px 14px 12px 20px;
+  border-radius: 21px;
+  background: linear-gradient(145deg, #303237, #1d1f24 74%);
+  box-shadow: var(--hairline), var(--edge), 0 8px 22px #0003;
+}
+.draftBar .button {
+  min-width: 0;
+  font-size: 21px;
+}
+.draftBar .dirty {
+  display: inline-flex;
+  margin: 0 auto 0 0;
+  min-width: 0;
+  font-size: 20px;
+  font-weight: 510;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.draftBar .dirty span {
+  border-radius: 12px;
+  background: #ffffff14;
+  box-shadow: var(--hairline);
+  min-width: 35px;
+  padding: 4px 7px;
+  font-size: 19px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.shell.opaque .draftBar {
+  background: #202125;
+}
+article:has(+ .draftBar) {
+  padding-bottom: 12px;
+  scroll-padding-bottom: 12px;
+}
+nav button:focus-visible,
+.tabs :focus-visible,
+.rowlink:focus-visible {
+  outline: 2px solid #e8ebf3;
+  outline-offset: -2px;
+}
+.diffList:focus-visible {
+  outline: 2px solid #e8ebf3;
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+@media (max-width: 840px) {
+  .draftBar {
+    margin-inline: 22px;
+    gap: 9px;
+  }
+  .draftBar .button {
+    font-size: 19px;
+    padding-inline: 14px;
+  }
+  .presetCompare .button {
+    grid-column: 1 / -1;
+  }
+  .presetCompare {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
 }

@@ -24,7 +24,9 @@ node frontend/build.mjs $env:SILUNE_TEST_SCHEMA (Join-Path $env:TEMP 'Silune-pre
 
 The HTML preview uses sample values. The native app reads state and display modes from Rust. The mouse and monitor artwork uses static images. Windows supplies the active refresh rate.
 
-With the same exported fixture and an existing Playwright installation, run `node frontend/browser-test.mjs $env:SILUNE_TEST_SCHEMA` after rebuilding the editor. Set `SILUNE_CHROME` to an installed Chromium executable and `SILUNE_PLAYWRIGHT` to the Playwright package directory if needed. The test uses an offline browser with a simulated WebView bridge. It checks language selection, settings updates, manual display motion, preset import confirmation and saving after a delayed reload. It leaves the actual Windows profile and device settings untouched.
+With the same exported fixture and an existing Playwright installation, run `node frontend/browser-test.mjs $env:SILUNE_TEST_SCHEMA` after rebuilding the editor. Set `SILUNE_CHROME` to an installed Chromium executable and `SILUNE_PLAYWRIGHT` to the Playwright package directory if needed. The test uses an offline browser with a simulated WebView bridge. It checks language selection, sound and startup preferences, manual display motion, diagnostics, preset comparison, import confirmation and saving after a delayed reload. It leaves the actual Windows profile and device settings untouched.
+
+Run `node frontend/motion-test.mjs (Join-Path $env:TEMP 'Silune-preview.html')` with that preview to measure rapid navigation, tab reversals, a drag and one second after the highlight settles. The script reports frame callback intervals and the delay from pointer down to the next animation callback at 888 × 575 (DPR 1) and 1100 × 740 (DPR 1.5). These measurements describe the local Chromium run. For WebView2 timings use **Diagnostics → Interface performance → Measure** in the application, switch sections for three seconds and return to Diagnostics. Neither test measures the physical display’s response time.
 
 ## Components and input
 

@@ -85,8 +85,10 @@ button {
     filter 0.12s,
     transform 0.14s;
 }
-button:hover:not(:disabled) {
-  filter: brightness(1.18);
+@media (hover: hover) and (pointer: fine) {
+  button:hover:not(:disabled) {
+    filter: brightness(1.12);
+  }
 }
 button:active:not(:disabled) {
   transform: scale(0.98);
@@ -329,8 +331,7 @@ aside {
   padding: 13px;
   border-radius: 11px;
 }
-.hits button:hover,
-.hits button:first-child {
+.hits button[aria-selected="true"] {
   background: #fff2;
 }
 nav {
@@ -514,11 +515,6 @@ header strong {
   font-size: 21px;
   font-weight: 530;
 }
-.dirty {
-  color: white;
-  display: inline;
-  margin-left: 10px;
-}
 article {
   flex: 1;
   min-height: 0;
@@ -651,18 +647,6 @@ article:has(.overview) {
 .status button {
   font-size: 18px;
   border-bottom: 1px solid;
-}
-.status i {
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  width: 24px;
-  height: 24px;
-  font-size: 18px;
-  font-style: normal;
-  text-shadow: none;
-  background: #ffffff19;
-  color: #eff0f3;
 }
 h2 {
   line-height: 35px;
@@ -1170,6 +1154,15 @@ dialog::backdrop {
 }
 .opaque .lens {
   background: #46474a;
+}
+.shell.still .button:active:not(:disabled),
+.shell.still .pause:active:not(:disabled),
+.shell.still button:active:not(:disabled),
+.shell.still .tile:active {
+  transform: none;
+}
+.shell.still .toggle:active i {
+  scale: 1;
 }
 .still *,
 .still *::before,

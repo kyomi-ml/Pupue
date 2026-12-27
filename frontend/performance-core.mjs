@@ -13,6 +13,7 @@ export function summarizeFrames(intervals) {
     count: values.length,
     p50: rank(0.5),
     p95: rank(0.95),
+    max: values.at(-1),
     long: values.filter((ms) => ms > LONG_MS).length,
   };
 }

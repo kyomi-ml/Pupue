@@ -1,4 +1,5 @@
 import { displayLabel, tr } from "./locale.mjs";
+import { selectedChanges } from "./draft.mjs";
 import { Wave } from "./wave";
 import React, { useRef, useState } from "react";
 import {
@@ -97,8 +98,8 @@ function deviceTitle(ui) {
   if (window.preview) return "Finalmouse ULX";
   const single = ui.devices.mice?.length === 1 ? ui.devices.mice[0].name : "";
   if (!ui.s.standalone || ui.s.lastProbe?.mouse)
-    return ui.lang === "ru" ? "Мышь через плату" : "Controller mouse";
-  return single || (ui.lang === "ru" ? "Устройства ввода" : "Input devices");
+    return tr("Мышь через плату");
+  return single || tr("Устройства ввода");
 }
 
 export function Overview({ ui }) {
@@ -115,19 +116,10 @@ export function Overview({ ui }) {
           <p>
             {s.connected || state.kind === "verified"
               ? "Arduino Leonardo"
-              : ui.lang === "ru"
-                ? "Автономный редактор"
-                : "Offline editor"}
+              : tr("Автономный редактор")}
           </p>
           <div className="status">
-            <i>
-              {["verified", "live", "paused"].includes(state.kind) ? (
-                <Check size={16} strokeWidth={4} />
-              ) : (
-                <b>?</b>
-              )}
-            </i>
-            {tr(state.text)}
+            <DeviceStatus state={state} />
             {["offline", "stale"].includes(state.kind) && (
               <button onClick={() => command("reconnect")}>
                 {tr("Повторить")}
@@ -165,6 +157,52 @@ export function Overview({ ui }) {
         </Row>
       </Card>
     </div>
+  );
+}
+export function DeviceStatus({ state }) {
+  const mark = {
+    paused: "Ⅱ",
+    idle: "–",
+    stale: "…",
+    offline: "×",
+    danger: "!",
+  }[state.kind];
+  return (
+    <span className="deviceStatus" data-kind={state.kind} role="status">
+      <i aria-hidden>{mark || <Check size={16} strokeWidth={4} />}</i>
+      {tr(state.text)}
+    </span>
+  );
+}
+
+export function DraftActions({ ui }) {
+  const { f, base, busy, dirty } = ui;
+  const changes = dirty ? selectedChanges(f, base) : [];
+  return (
+    <footer className={dirty ? "draftBar" : ""} aria-label={tr("Применить изменения")}>
+      {dirty && (
+        <button
+          className="dirty"
+          title={tr("Проверка изменений")}
+          onClick={ui.reviewDraft}
+        >
+          <span>{changes.length}</span>
+          {tr("Изменения")}
+        </button>
+      )}
+      <Action onClick={ui.cancel} disabled={busy || !dirty}>
+        {tr("Отменить")}
+      </Action>
+      <Action
+        primary
+        disabled={busy || !dirty}
+        aria-keyshortcuts="Control+S"
+        title={tr("Применить изменения") + " · Ctrl S"}
+        onClick={() => ui.save()}
+      >
+        {tr("Применить")}
+      </Action>
+    </footer>
   );
 }
 export function Select({ id, name, options, value, change, className = "" }) {
@@ -493,14 +531,7 @@ export function Editor({ ui }) {
           </Card>
         </>
       )}
-      <footer>
-        <Action onClick={ui.cancel} disabled={busy}>
-          {tr("Отменить")}
-        </Action>
-        <Action primary disabled={busy} onClick={() => ui.save()}>
-          {tr("Применить")}
-        </Action>
-      </footer>
+      {!ui.dirty && <DraftActions ui={ui} />}
     </div>
   );
 }

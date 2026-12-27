@@ -24,11 +24,13 @@ import {
 import { describeDevice } from "./device-state.mjs";
 import { reconcileDraft, draftRecord, recover } from "./draft.mjs";
 import { GlassLens } from "./glass/glass-lens";
-import { Overview, Editor, PauseButton, Action } from "./controls";
+import { Overview, Editor, PauseButton, Action, DraftActions } from "./controls";
+import { useMeasurement } from "./performance";
 import { Lab } from "./lab";
 import { Welcome, Compact } from "./studio";
 import { play } from "./feedback";
 import { Tools } from "./tools";
+import { Changes } from "./library";
 import { call, frame, names as ruNames, equal, route, text } from "./bridge";
 
 const icons = [
@@ -101,10 +103,12 @@ addEventListener("resize", resize);
 document.addEventListener("fullscreenchange", resize);
 resize();
 function App({ data }) {
+  const measurement = useMeasurement(call);
   const [page, setPage] = useState(data.state.page ?? 0),
     [tab, assignTab] = useState(0),
     [idx, setIdx] = useState(0);
   const [query, search] = useState(""),
+    [hit, highlight] = useState(0),
     [menu, openMenu] = useState(false),
     [mini, compact] = useState(false),
     [pinned, pin] = useState(false);
@@ -151,6 +155,7 @@ function App({ data }) {
   }
   const previous = useRef({ page, tab });
   const [dialog, modal] = useState(null),
+    [reviewing, review] = useState(false),
     [notice, show] = useState(""),
     [busy, lock] = useState(false);
   const [prefs, setPrefs] = useState(() => ({
@@ -232,27 +237,22 @@ function App({ data }) {
     if (recovery) {
       const { edits, conflicts } = recover(recovery, f);
       const count = Object.keys(edits).length;
-      const ru = lang === "ru";
       if (!count && !conflicts.length) {
         setRecovery(null);
         return;
       }
       confirm({
-        title: ru ? "Восстановить черновик?" : "Recover unsaved changes?",
+        title: tr("Восстановить черновик?"),
         body:
-          (ru
-            ? "Можно вернуть полей в редактор — "
-            : "Fields available for review — ") +
+          tr("Можно вернуть полей в редактор") + " · " +
           count +
           (conflicts.length
-            ? (ru
-                ? ". Уже изменены и будут пропущены — "
-                : ". Already changed and skipped — ") +
+            ? ". " + tr("Уже изменены и будут пропущены") + " · " +
               conflicts.map((k) => fields[k]?.label || k).join(", ")
             : ""),
         buttons: [
-          [ru ? "Удалить черновик" : "Discard draft", false],
-          ...(count ? [[ru ? "Восстановить" : "Recover", true]] : []),
+          [tr("Удалить черновик"), false],
+          ...(count ? [[tr("Восстановить"), true]] : []),
         ],
       }).then((restore) => {
         if (restore === null) {
@@ -482,39 +482,18 @@ function App({ data }) {
     const last = previous.current;
     previous.current = { page, tab };
     pane.scrollTop = positions.current[page + "-" + tab] || 0;
-    if (!animate || (last.page === page && last.tab === tab)) return;
-    // Keep controls and focus stable. Only the changed title glides in.
-    const switched = last.page !== page;
-    const heading = switched
-      ? pane.previousElementSibling?.querySelector("strong")
-      : pane.querySelector(".capture h2, .fields h2");
-    const dir = Math.sign(switched ? page - last.page : tab - last.tab);
-    if (
-      last.page !== page &&
-      pane.firstElementChild &&
-      !document.activeElement?.matches(":focus-visible")
-    ) {
-      pane.firstElementChild.animate(
-        [
-          { opacity: 0.75, transform: "translateY(5px)" },
-          { opacity: 1, transform: "translateY(0)" },
-        ],
-        { duration: 165, easing: "cubic-bezier(.23,1,.32,1)" },
-      );
-    }
-    const effect = heading?.animate(
-      [
-        {
-          transform: switched
-            ? "translateY(" + dir * 5 + "px)"
-            : "translateX(" + dir * 7 + "px)",
-          opacity: 0.66,
-        },
-        { transform: "translate(0,0)", opacity: 1 },
-      ],
-      { duration: 185, easing: "cubic-bezier(.18,.8,.24,1)" },
-    );
-    return () => effect?.cancel();
+    // Let the lens show direction. Keep text and controls stationary, and
+    // avoid a new fade on rapid reversals, keyboard navigation or scrolling.
+    if (!animate || last.page === page || pane.scrollTop ||
+        document.activeElement?.matches(":focus-visible")) return;
+    const now = performance.now();
+    previous.current.at = now;
+    if (now - last.at < 165) return;
+    const fade = pane.animate([{ opacity: 0.92 }, { opacity: 1 }], {
+      duration: 165,
+      easing: "cubic-bezier(.23,1,.32,1)",
+    });
+    return () => fade.cancel();
   }, [page, tab, animate]);
   function patch(obj) {
     undo.current = [...undo.current.slice(-79), f];
@@ -742,6 +721,7 @@ function App({ data }) {
   }
   const ui = {
     lang,
+    measurement,
     languageMode: mode,
     call,
     devices,
@@ -767,6 +747,7 @@ function App({ data }) {
     animate,
     pics: data.pictures,
     busy,
+    reviewDraft: () => review(true),
     cancel,
     save,
     confirm,
@@ -896,27 +877,52 @@ function App({ data }) {
           <label className="search glass">
             <Search size={25} />
             <input
+              role="combobox"
               aria-label={tr("Поиск")}
+              aria-keyshortcuts="Control+K"
+              aria-autocomplete="list"
+              aria-expanded={!!q}
+              aria-controls={q ? "search-hits" : undefined}
+              aria-activedescendant={hits[hit] ? "search-hit-" + hit : undefined}
               ref={input}
               value={query}
-              onChange={(e) => search(e.target.value)}
+              onChange={(e) => {
+                search(e.target.value);
+                highlight(0);
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter") hits[0]?.run();
+                if (!hits.length || e.nativeEvent.isComposing) return;
+                if (e.key === "Enter") hits[hit]?.run();
+                if (e.key === "Tab") search("");
+                if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+                e.preventDefault();
+                const delta = e.key === "ArrowDown" ? 1 : -1;
+                const next = (hit + delta + hits.length) % hits.length;
+                highlight(next);
+                document.getElementById("search-hit-" + next)?.scrollIntoView({ block: "nearest" });
               }}
               placeholder={tr("Поиск")}
             />
             <kbd aria-hidden="true">Ctrl K</kbd>
           </label>
           {q && (
-            <div className="hits">
+            <div className="hits" role="listbox" id="search-hits" aria-label={tr("Поиск")}>
               {hits.length ? (
-                hits.map((x) => (
-                  <button key={x.key || x.label} onClick={x.run}>
+                hits.map((x, i) => (
+                  <button
+                    key={x.key || x.label}
+                    role="option"
+                    id={"search-hit-" + i}
+                    aria-selected={i === hit}
+                    tabIndex={-1}
+                    onPointerMove={() => highlight(i)}
+                    onClick={x.run}
+                  >
                     {x.label}
                   </button>
                 ))
               ) : (
-                <span>{tr("Ничего не найдено")}</span>
+                <span role="status">{tr("Ничего не найдено")}</span>
               )}
             </div>
           )}
@@ -980,18 +986,8 @@ function App({ data }) {
               >
                 <ChevronRight />
               </button>
-              <strong>
+              <strong id="section-title" role="heading" aria-level="1">
                 {names[page]}
-                {dirty && (
-                  <button
-                    className="dirty"
-                    title={tr("Есть изменения. Сохранить")}
-                    onClick={() => save()}
-                  >
-                    {" "}
-                    •
-                  </button>
-                )}
               </strong>
               {s.standalone ? (
                 <button
@@ -1008,6 +1004,7 @@ function App({ data }) {
               )}
             </header>
             <article
+              aria-labelledby="section-title"
               ref={scroller}
               onClick={() => {
                 search("");
@@ -1024,6 +1021,7 @@ function App({ data }) {
                 <Tools key={page} ui={ui} />
               )}
             </article>
+            {dirty && <DraftActions ui={ui} />}
           </>
         )}
       </main>
@@ -1035,6 +1033,13 @@ function App({ data }) {
             showWelcome(false);
             if (target != null) go(target);
           }}
+        />
+      )}
+      {reviewing && dirty && !s.wizard && (
+        <Changes
+          ui={ui}
+          preview={{ edits: f, skipped: [], compareTo: base }}
+          close={() => review(false)}
         />
       )}
       {s.wizard && (

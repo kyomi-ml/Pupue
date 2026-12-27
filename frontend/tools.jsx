@@ -5,7 +5,7 @@ import { Distribution } from "./distribution";
 import { StudioPreferences } from "./studio";
 import { tr } from "./locale.mjs";
 import React, { useEffect, useState } from "react";
-import { Action, Card, Row, Switch, Select } from "./controls";
+import { Action, Card, Row, Switch, Select, DeviceStatus } from "./controls";
 import { call, text, route } from "./bridge";
 import {
   ChevronRight,
@@ -29,6 +29,7 @@ function Profiles({ ui }) {
     [name, type] = useState(""),
     [labels, label] = useState([]),
     [preview, display] = useState(null),
+    [pair, setPair] = useState([]),
     [content, write] = useState("");
   async function writeLabels(record) {
     await call("workspaceSave", { key: "library", record });
@@ -94,6 +95,22 @@ function Profiles({ ui }) {
     const [page, tab] = route(Object.keys(edits)[0]);
     ui.go(page, tab);
   }
+  const left = db.presets.includes(pair[0]) ? pair[0] : db.presets[0];
+  const other = db.presets.filter((n) => n !== left);
+  const right = other.includes(pair[1]) ? pair[1] : other[0];
+  function comparePresets() {
+    ui.perform(async () => {
+      const [a, b] = await Promise.all(
+        [left, right].map((name) => call("presetRead", { name })),
+      );
+      display({
+        pair: [left, right],
+        compareTo: a.edits,
+        edits: b.edits,
+        skipped: [...new Set([...a.skipped, ...b.skipped])],
+      });
+    });
+  }
   return (
     <>
       <Card title={tr("Наборы настроек")}>
@@ -135,6 +152,28 @@ function Profiles({ ui }) {
           savePreset={() => run("presetImport", preview.importArgs)}
           close={() => display(null)}
         />
+      )}
+      {db.presets.length > 1 && (
+        <Card title={tr("Сравнение наборов")}>
+          <div className="presetCompare">
+            <Select
+              id="compare-left"
+              name={tr("Наборы настроек") + " A"}
+              options={db.presets.map((n) => [n, n])}
+              value={left}
+              change={(n) => setPair([n, n === right ? left : right])}
+            />
+            <span aria-hidden>→</span>
+            <Select
+              id="compare-right"
+              name={tr("Наборы настроек") + " B"}
+              options={other.map((n) => [n, n])}
+              value={right}
+              change={(n) => setPair([left, n])}
+            />
+            <Action disabled={ui.busy} onClick={comparePresets}>{tr("Сравнить")}</Action>
+          </div>
+        </Card>
       )}
       <Card title={tr("Импорт и экспорт")}>
         <textarea
@@ -211,15 +250,29 @@ function Chart({ frames }) {
 }
 function Diagnostics({ ui }) {
   const [info, set] = useState(null),
-    [db, list] = useState({ sessions: [] }),
+    [failure, setFailure] = useState(false),
+    [loading, setLoading] = useState(true),
+    [db, list] = useState(null),
     [picked, choose] = useState([]),
     [compare, pair] = useState(null),
     [bundle, show] = useState(null),
     [retention, cleanup] = useState(null);
   async function refresh() {
-    const [i, d] = await Promise.all([call("doctor"), call("sessions")]);
-    set(i);
-    list(d);
+    setLoading(true);
+    setFailure(false);
+    const [diagnosis, sessions] = await Promise.allSettled([
+      call("doctor"),
+      call("sessions"),
+    ]);
+    if (diagnosis.status === "fulfilled") set(diagnosis.value);
+    if (sessions.status === "fulfilled") {
+      list(sessions.value);
+      choose([]);
+      pair(null);
+    }
+    if (diagnosis.status === "rejected" || sessions.status === "rejected")
+      setFailure(true);
+    setLoading(false);
   }
   useEffect(() => {
     refresh().catch(ui.error);
@@ -246,10 +299,10 @@ function Diagnostics({ ui }) {
   }
   return (
     <>
-      <Card title={tr("Проверка состояния")}>
-        <Row title={tr(ui.device.text)}>
+      <Card title={tr("Проверка состояния")} className="diagnosis">
+        <Row title={<DeviceStatus state={ui.device} />}>
           <Action
-            disabled={ui.busy}
+            disabled={ui.busy || loading}
             onClick={() =>
               perform(async () => {
                 if (ui.s.standalone) await ui.probe();
@@ -257,22 +310,37 @@ function Diagnostics({ ui }) {
               })
             }
           >
-            <RefreshCw size={20} /> {tr("Проверить")}
+            <RefreshCw size={20} /> {loading ? tr("Проверка…") : tr("Проверить")}
           </Action>
         </Row>
-        <Row title={tr("Частота захвата")}>
-          {ui.s.fps == null ? tr("Нет данных") : ui.s.fps + " FPS"}
-        </Row>
-        <Row title={tr("Последний ответ")}>
-          {info?.last_reply_age_s == null
-            ? tr("Нет данных")
-            : Number(info.last_reply_age_s).toFixed(2) + tr(" с")}
-        </Row>
-        <Row title={tr("Захват и контроль сеанса")}>{tr("GDI · 2 000 мс")}</Row>
+        {failure && (
+          <div className="diagnosisFailure" role="alert">
+            {tr("Часть данных не обновилась.")}
+            <Action disabled={ui.busy} onClick={() => perform(refresh)}>{tr("Повторить")}</Action>
+          </div>
+        )}
+        <dl className="healthMetrics" aria-busy={loading}>
+          <div>
+            <dt>{tr("Частота захвата")}</dt>
+            <dd>{ui.s.fps == null ? "—" : ui.s.fps + " FPS"}</dd>
+          </div>
+          <div>
+            <dt>{info?.source === "journal" ? tr("Ответ в последнем сеансе") : tr("Последний ответ")}</dt>
+            <dd>{info?.last_reply_age_s == null
+              ? "—"
+              : Number(info.last_reply_age_s).toLocaleString(ui.lang, {
+                  minimumFractionDigits: 2, maximumFractionDigits: 2,
+                }) + tr(" с")}</dd>
+          </div>
+          <div>
+            <dt>{tr("Сеансы")}</dt>
+            <dd>{db?.sessions.length ?? "—"}</dd>
+          </div>
+        </dl>
         {info?.issues?.map((x) => (
-          <Row key={x.code} title={x.title || x.code}>
-            <Action onClick={() => issue(x.action)}>
-              {x.action_label || tr("Повторить")}
+          <Row key={x.code} title={tr(x.title || x.code)}>
+            <Action disabled={ui.busy || loading} onClick={() => issue(x.action)}>
+              {tr(x.action_label || "Повторить")}
             </Action>
           </Row>
         ))}
@@ -286,15 +354,17 @@ function Diagnostics({ ui }) {
       <Performance ui={ui} />
       <div id="history" />
       <Card title={tr("Сеансы")}>
-        {!db.sessions.length && (
+        {db?.sessions.length === 0 && (
           <p>{tr("Здесь появятся данные после завершения сеанса.")}</p>
         )}
-        {db.sessions.map((x) => (
+        {!db && <p>{loading ? tr("Проверка…") : tr("Нет данных")}</p>}
+        {db?.sessions.map((x) => (
           <div key={x.id}>
             <Row title={date(x.saved_at)}>
               <span>{text(x.fps)} FPS</span>
               <Action
-                aria-label={tr("Закрепить")}
+                aria-label={tr("Закрепить") + " · " + date(x.saved_at)}
+                aria-pressed={x.pinned}
                 primary={x.pinned}
                 onClick={() =>
                   perform(async () =>
@@ -308,6 +378,8 @@ function Diagnostics({ ui }) {
               </Action>
               <Action
                 primary={picked.includes(x.id)}
+                aria-pressed={picked.includes(x.id)}
+                disabled={ui.busy}
                 onClick={() => perform(() => select(x.id))}
               >
                 {picked.includes(x.id) ? tr("Выбран") : tr("Сравнить")}
@@ -509,19 +581,14 @@ function Settings({ ui }) {
       </Card>
       <StudioPreferences ui={ui} />
       <Card title={tr("Приложение")}>
-        {Object.entries({
-          sound: tr("Звуки"),
-          autostart: tr("Запускать вместе с Windows"),
-        }).map(([k, label]) => (
-          <Row key={k} title={label}>
-            <Switch
-              disabled={ui.busy}
-              name={label}
-              value={ui.s[k]}
-              onChange={(v) => ui.toggleSetting(k, v)}
-            />
-          </Row>
-        ))}
+        <Row title={tr("Запускать вместе с Windows")}>
+          <Switch
+            disabled={ui.busy}
+            name={tr("Запускать вместе с Windows")}
+            value={ui.s.autostart}
+            onChange={(v) => ui.toggleSetting("autostart", v)}
+          />
+        </Row>
       </Card>
       <Distribution ui={ui} />
       <Card title={tr("Восстановление")}>

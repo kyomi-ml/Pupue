@@ -1,5 +1,11 @@
 # Changelog
 
+## 6.1.0
+
+- Show pending edits and compare changes before saving. Keep the compact layout, keyboard focus and the selected motion preference across navigation.
+- Check browser frame intervals during rapid navigation and dragging. The test measures Chromium, not the physical refresh rate of a display.
+- Exercise MSI upgrades from the published 6.0.0 with six independent profile files and a rollback on a disposable Windows runner.
+
 ## 6.0.1
 
 - Preserve damaged profiles before explicit repair and retain Windows protection during revision restores. Bound reads and verify the original v1 settings document before migration.

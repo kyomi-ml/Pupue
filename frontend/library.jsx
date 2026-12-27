@@ -195,10 +195,12 @@ export function Library({ ui, labels, write, presets, name, run, remove }) {
 
 export function Changes({ ui, preview, merge, savePreset, close }) {
   const importing = preview.importArgs;
-  const changes = selectedChanges(preview.edits, ui.f);
+  const selectable = !importing && !preview.compareTo;
+  const changes = selectedChanges(preview.edits, preview.compareTo ?? ui.f);
   const [selected, set] = useState(() => new Set(changes.map((c) => c.key)));
   const checked = changes.filter((c) => selected.has(c.key));
-  const title = tr("Проверка изменений");
+  const title = preview.pair ? tr("Сравнение наборов") : tr("Проверка изменений");
+  const [before, after] = preview.pair ?? [tr("Было"), tr("Станет")];
   return (
     <StudioDialog
       title={title}
@@ -213,46 +215,60 @@ export function Changes({ ui, preview, merge, savePreset, close }) {
           {tr("Будет сохранён весь набор. Активный профиль останется прежним.")}
         </p>
       )}
-      <div className="diffList">
+      {changes.length > 0 && (
+        <div className="diffHead">
+          <span>{tr("Параметры")}</span>
+          <span>{before}</span>
+          <span>{after}</span>
+        </div>
+      )}
+      <div className="diffList" tabIndex={0} role="group" aria-label={title}>
         {changes.map((c) => (
           <label key={c.key}>
-            {!importing && (
-              <input
-                type="checkbox"
-                checked={selected.has(c.key)}
-                onChange={(e) => {
-                  const next = new Set(selected);
-                  if (e.target.checked) next.add(c.key);
-                  else next.delete(c.key);
-                  set(next);
-                }}
-              />
-            )}
-            <span>{ui.fields[c.key]?.label ?? c.key}</span>
-            <code>
-              {text(c.before)} → {text(c.after)}
-            </code>
+            <span>
+              {selectable && (
+                <input
+                  type="checkbox"
+                  checked={selected.has(c.key)}
+                  onChange={(e) => {
+                    const next = new Set(selected);
+                    if (e.target.checked) next.add(c.key);
+                    else next.delete(c.key);
+                    set(next);
+                  }}
+                />
+              )}
+              {ui.fields[c.key]?.label ?? c.key}
+            </span>
+            <code aria-label={before + " " + text(c.before)}>{text(c.before)}</code>
+            <code aria-label={after + " " + text(c.after)}>{text(c.after)}</code>
           </label>
         ))}
-        {!changes.length && <p>{tr("Значения совпадают.")}</p>}
+        {!changes.length && <p>{tr("Значения полей редактора совпадают.")}</p>}
       </div>
-      <p>
-        {checked.length} / {changes.length} {tr("полей редактора. Пропущено")}{" "}
-        {preview.skipped.length}.
-      </p>
+      {selectable && changes.length > 0 && (
+        <div className="diffSelection">
+          <button onClick={() => set(new Set(
+            checked.length === changes.length ? [] : changes.map((item) => item.key),
+          ))}>
+            {checked.length === changes.length ? tr("Снять выбор") : tr("Выбрать всё")}
+          </button>
+          <span role="status">{tr("Выбрано")} · {checked.length} / {changes.length}</span>
+        </div>
+      )}
       {!!preview.skipped.length && (
         <details>
-          <summary>{tr("Поля вне редактора")}</summary>
+          <summary>{tr("Поля вне редактора")} · {preview.skipped.length}</summary>
           <code>{preview.skipped.join(", ")}</code>
         </details>
       )}
       <div className="actions">
-        <Action onClick={close}>{tr("Отменить")}</Action>
+        <Action onClick={close}>{selectable || importing ? tr("Отменить") : tr("Готово")}</Action>
         {importing ? (
           <Action primary disabled={ui.busy} onClick={savePreset}>
             {tr("Сохранить набор")}
           </Action>
-        ) : (
+        ) : selectable && (
           <Action
             primary
             disabled={!checked.length}

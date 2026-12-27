@@ -30,7 +30,12 @@ try {
       paused: true, connected: false, sound: true, autostart: false,
       checked: false, connection: 1, revision: 1,
     };
-    const host = (window.testHost = { state, imports: [], prefs: {} });
+    const host = (window.testHost = { state, imports: [], prefs: {}, played: [] });
+    // Verify calls to the embedded UI audio clips without producing output.
+    HTMLMediaElement.prototype.play = function () {
+      host.played.push({ embedded: this.src.startsWith("data:audio/"), volume: this.volume });
+      return Promise.resolve();
+    };
     let listen;
     window.chrome.webview = {
       addEventListener(type, cb) {
@@ -61,7 +66,19 @@ try {
             return reply(state);
           case "labLoad": return reply([]);
           case "workspaceLoad": return reply(null);
-          case "profiles": return reply({ presets: [], revisions: [], limit: 9 });
+          case "profiles": return reply({ presets: ["Alpha", "Beta"], revisions: [], limit: 9 });
+          case "presetRead":
+            return reply({ edits: { monitor: req.name === "Alpha" ? 1 : 2 }, skipped: [] });
+          case "doctor":
+            return reply({ issues: [], rows: [], source: "journal", last_reply_age_s: 0.25 });
+          case "performanceSample": return reply(null);
+          case "sessions":
+            if (host.failOnce) {
+              host.failOnce = false;
+              queueMicrotask(() => listen({ data: { seq: req.seq, error: "offline" } }));
+              return;
+            }
+            return reply({ sessions: [] });
           case "presetImport":
             if (!req.name)
               return reply({ edits: { monitor: 2 }, changes: [], skipped: ["ui_theme"] });
@@ -72,7 +89,7 @@ try {
             return;
           case "save":
             host.save = req;
-            return reply({ values: { ...fixture.values, ...req.edits }, applied: {} });
+            return reply({ values: { ...fixture.values, ...req.edits }, applied: { status: "OK" } });
           default: return reply({});
         }
       },
@@ -86,6 +103,17 @@ try {
   await page.waitForFunction(() => window.testHost.prefs.onboarded);
   assert.equal(await page.evaluate(() => window.testHost.prefs.lang), "auto");
 
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("combobox", { name: "Поиск" });
+  await search.fill("о");
+  await search.press("ArrowDown");
+  assert.equal(await search.getAttribute("aria-activedescendant"), "search-hit-1");
+  await search.press("ArrowUp");
+  assert.equal(await search.getAttribute("aria-activedescendant"), "search-hit-0");
+  await search.fill("Настройки");
+  await search.press("Enter");
+  await page.locator('nav [data-section="7"][aria-current="page"]').waitFor();
+  await nav(0);
   await nav(7);
   const startup = "Запускать вместе с Windows";
   await toggle(startup, false).click();
@@ -95,7 +123,21 @@ try {
   await toggle(startup, true).waitFor();
   await page.evaluate(() => { window.testHost.state.sound = false; });
   await toggle("Звуки", false).waitFor();
-  console.log("Language mode, persistent autostart and tray updates OK");
+  assert.equal(await toggle("Звуки интерфейса", false).isDisabled(), true);
+  assert.equal(await button("Слушать").isDisabled(), true);
+  await toggle("Звуки", false).click();
+  await toggle("Звуки", true).waitFor();
+  assert.equal(await page.evaluate(() => window.testHost.state.sound), true);
+  await nav(0);
+  await nav(7);
+  await toggle("Звуки", true).waitFor();
+  await toggle("Звуки интерфейса", false).click();
+  await button("Слушать").click();
+  assert.deepEqual(await page.evaluate(() => window.testHost.played[0]), {
+    embedded: true, volume: 0.5,
+  });
+  await toggle("Звуки интерфейса", true).click();
+  console.log("Language mode, persistent autostart, tray updates and sound enable OK");
 
   await toggle("Уменьшить движение", false).click();
   for (const setting of ["application", "system"]) {
@@ -120,7 +162,34 @@ try {
   }
   console.log("Manual screen sweep with both reduced-motion settings OK");
 
+  await page.evaluate(() => { window.testHost.failOnce = true; });
+  await nav(5);
+  await page.locator(".healthMetrics").getByText("Ответ в последнем сеансе").waitFor();
+  assert.equal(await page.locator(".healthMetrics dd").last().innerText(), "—");
+  await page.locator(".diagnosisFailure button").click();
+  await page.locator(".diagnosisFailure").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelector(".healthMetrics div:last-child dd")?.innerText === "0");
+  await button("Измерить").click();
+  await nav(0);
+  await nav(5);
+  await page.locator(".performance").getByText(/P50/).waitFor({ timeout: 8000 });
+  console.log("Independent diagnostic retry and measurement across pages OK");
+
   await nav(4);
+  const modal = page.locator("dialog[open]");
+  await page.locator(".presetCompare button").click();
+  await modal.locator(".diffHead").getByText("Alpha").waitFor();
+  await modal.locator(".diffHead").getByText("Beta").waitFor();
+  assert.deepEqual(await modal.locator(".diffList code").allTextContents(), ["1", "2"]);
+  assert.equal(await modal.getByRole("checkbox").count(), 0);
+  await page.keyboard.press("Escape");
+  await page.locator(".rowlink").getByText("Beta", { exact: true }).click();
+  await button("Снять выбор").click();
+  assert.equal(await button("В черновик").isDisabled(), true);
+  await button("Выбрать всё").click();
+  assert.equal(await button("В черновик").isEnabled(), true);
+  await page.keyboard.press("Escape");
+  console.log("Read-only profile comparison and selective application OK");
   await page.getByLabel("Название набора").fill("Test");
   await page.getByLabel("JSON набора").fill("{}");
   await button("Импортировать").click();
@@ -144,6 +213,13 @@ try {
   await select.selectOption("3");
   await page.locator("button.dirty").waitFor();
   await page.evaluate(() => window.testHost.resume());
+  await nav(0);
+  await page.locator("button.dirty").click();
+  await modal.locator(".diffList").waitFor();
+  assert.deepEqual(await modal.locator(".diffList code").allTextContents(), ["1", "3"]);
+  assert.equal(await modal.getByRole("checkbox").count(), 0);
+  await page.keyboard.press("Escape");
+  await nav(1);
   await page.keyboard.press("Control+s");
   await page.waitForFunction(() => !!window.testHost.save);
   const saved = await page.evaluate(() => window.testHost.save);
