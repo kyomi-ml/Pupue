@@ -37,7 +37,7 @@ try {
     if (-not $signtool) { $signtool = Get-Command signtool.exe -ErrorAction SilentlyContinue }
     if (-not $signtool) { throw 'signtool.exe not found (install the Windows SDK)' }
     $exe = if ($signtool.FullName) { $signtool.FullName } else { $signtool.Source }
-    & $exe sign /fd SHA256 /sha1 $cert.Thumbprint /tr 'http://timestamp.digicert.com' /td SHA256 /d 'Pupue' $Path
+    & $exe sign /fd SHA256 /sha1 $cert.Thumbprint /tr 'http://timestamp.digicert.com' /td SHA256 /d 'Silune' $Path
     if ($LASTEXITCODE -ne 0) { throw "signtool failed with exit code $LASTEXITCODE" }
     Set-SigningFlag '1'
     Write-Host ('Signed ' + $Path + ' with ' + $cert.Subject)

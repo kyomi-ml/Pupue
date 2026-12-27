@@ -1,12 +1,18 @@
-# Silune 6.0.0 · локальная проверка / local testing
+# Silune 6.0.0 · руководство / user guide
 
-[Русский](#ru) · [English](#en) · [Стабильная версия / Stable 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) · [Каталог / Devices](DEVICES.md)
+[Русский](#ru) · [English](#en) · [Стабильная версия / Stable 6.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0) · [Каталог / Devices](DEVICES.md)
 
 <a id="ru"></a>
 
 ## Русский
 
-**6.0.0 — кандидат для локальной проверки.** Для повседневной работы доступен [публичный выпуск 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0). У него отдельные [руководство](GUIDE.ru.md), [справка по командам](CLI.ru.md) и [результаты проверки](engineering/QA-5.0.0.md). Эти результаты относятся к 5.0.0.
+**Silune 6.0.0 для Windows x64** объединяет редактор профилей, тесты мыши и экрана и диагностику платы. Для работы интерфейса нужен Microsoft Edge WebView2 Runtime. Мышь и экран можно проверить без контроллера.
+
+1. Скачайте [установщик MSI](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi) или [архив ZIP](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip) и подходящий файл `.sha256` из [выпуска 6.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0).
+2. [Сверьте контрольную сумму](../SECURITY.md#verify-silune-600). При обновлении завершите сеанс через «STOP и выход», сохраните предыдущий установщик и сделайте приватную копию папки `%LOCALAPPDATA%\Pupue`.
+3. Запустите MSI или извлеките весь ZIP в отдельную папку. Для просмотра редактора без подключения платы следуйте инструкции ниже.
+
+[Подробное руководство](GUIDE.ru.md) · [Команды](CLI.ru.md) · [Настройки окна](DESKTOP.md) · [Выпуск 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0)
 
 ### Найти установленную Silune
 
@@ -20,12 +26,12 @@
 
 ### Открыть редактор в отдельном профиле
 
-Понадобятся Windows x64, Microsoft Edge WebView2 Runtime и локальная сборка. Плата для этих шагов не нужна. Распакованная версия по умолчанию использует тот же профиль, что и установленная. **Перед проверкой завершите активный сеанс через «STOP и выход»**. При неподтверждённом STOP сначала добейтесь подтверждения остановки. Если вы будете проверять обновление, заранее сохраните предыдущий установщик и приватную копию всего `%LOCALAPPDATA%\Pupue`.
+Распакованная версия по умолчанию использует тот же профиль, что и установленная. Чтобы попробовать новые настройки отдельно, сначала закройте редактор или завершите активный сеанс через «STOP и выход». При неподтверждённом STOP сначала добейтесь подтверждения остановки.
 
-Откройте **новое** окно PowerShell в корне проекта. Пример использует готовую папку локальной сборки. После [сборки из исходников](../README.md#сборка-из-исходников) в первой строке замените путь на `.\target\release\pupue.exe`. В распакованном архиве укажите путь к `Silune.exe` в этой папке.
+Откройте **новое** окно PowerShell в папке с `Silune.exe`. После [сборки из исходников](../README.md#сборка-из-исходников) запустите команды из корня проекта и в первой строке подставьте `.\target\release\pupue.exe`.
 
 ```powershell
-$exe = (Resolve-Path -LiteralPath '.\dist\Silune-6.0.0-QA\Silune.exe' -ErrorAction Stop).Path
+$exe = (Resolve-Path -LiteralPath '.\Silune.exe' -ErrorAction Stop).Path
 $testDir = Join-Path ([System.IO.Path]::GetTempPath()) ("Silune-" + [guid]::NewGuid().ToString("N"))
 $env:PUPUE_DATA_DIR = (New-Item -ItemType Directory -Path $testDir -ErrorAction Stop).FullName
 & $exe --version | Out-String
@@ -33,8 +39,6 @@ $env:PUPUE_DATA_DIR = (New-Item -ItemType Directory -Path $testDir -ErrorAction 
 ```
 
 Ожидаемый вывод — `Silune 6.0.0`. Если видите другую версию, укажите путь к нужной сборке. `--silune` открывает автономный редактор. Команда задаёт отдельный путь для данных release-сборки в текущем сеансе PowerShell. Чтобы повторно открыть тот же тестовый профиль, выполните `& $exe --silune` в этом окне. Для возврата к обычному запуску закройте редактор и это окно PowerShell. Тестовые файлы останутся в `$testDir`. Переменная не изолирует системные настройки, поэтому при знакомстве не включайте автозапуск и не запускайте мастер записи прошивки.
-
-Если готовой папки нет, используйте сборку из исходников. Локальный MSI меняет установленное приложение. Для знакомства достаточно отдельного каталога или распакованного ZIP. Файлы из разных выпусков держите раздельно.
 
 ### Подготовить локальный комплект для проверки
 
@@ -48,9 +52,9 @@ $env:PUPUE_DATA_DIR = (New-Item -ItemType Directory -Path $testDir -ErrorAction 
 
 ### Что попробовать
 
-[Фильм со звуком · 48 секунд](../media/silune-6.mp4) · [Обзор](../media/overview-6.png) · [Silune Lab](../media/lab-6.png) · [Проверенные устройства](DEVICES.md)
+[Фильм со звуком · 48 секунд](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4) · [Обзор](../media/overview-6.png) · [Silune Lab](../media/lab-6.png) · [Дисплей](../media/capture-6.png) · [Настройки](../media/settings-6.png) · [Проверенные устройства](DEVICES.md)
 
-Для [проверки сайта](../site/README.md) выполните `node site/build.mjs` из корня проекта. Русская версия откроется из `site/dist/ru/index.html`. Оба ролика доступны в `site/dist/ru/features/index.html`, исходный фильм 6.0.0 находится в `media/silune-6.mp4`.
+Для [проверки сайта](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/README.md) выполните `node site/build.mjs` из корня проекта. Откройте `site/dist/ru/index.html` и нажмите «Смотреть 6.0».
 
 | В редакторе | Что сделать | Что проверить |
 | --- | --- | --- |
@@ -81,7 +85,13 @@ $env:PUPUE_DATA_DIR = (New-Item -ItemType Directory -Path $testDir -ErrorAction 
 
 ## English
 
-**6.0.0 is a local release candidate.** For everyday use, install the [public 5.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0). Its [command reference](CLI.en.md) and [verification report](engineering/QA-5.0.0.md) cover 5.0.0 only.
+**Silune 6.0.0 for Windows x64** includes a profile editor, mouse and display tests and controller diagnostics. The desktop editor requires the Microsoft Edge WebView2 Runtime. The mouse and display tests work without a controller.
+
+1. Download the [MSI installer](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi) or the [portable ZIP](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip) and the corresponding `.sha256` file from the [6.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0).
+2. [Verify the checksum](../SECURITY.md#verify-silune-600). Before upgrading, quit the tray session using “STOP и выход”, keep your previous installer and make a private backup of `%LOCALAPPDATA%\Pupue`.
+3. Run the MSI or extract the entire ZIP into its own folder. Follow the offline launch instructions below to explore the editor without a controller.
+
+[Command reference](CLI.en.md) · [5.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0)
 
 ### Find the installed app
 
@@ -95,12 +105,12 @@ To inspect your existing profile offline, quit the tray session and run this com
 
 ### Open a separate test profile
 
-Use Windows x64, Microsoft Edge WebView2 Runtime and a local release build. All steps below work without a controller. The portable and installed packages share the Windows user profile by default. **Quit the active tray session with STOP и выход**. If STOP remains unconfirmed, verify an idle controller before continuing. Before testing an upgrade, keep the previous installer and a private copy of the entire `%LOCALAPPDATA%\Pupue` folder.
+The portable and installed packages share the Windows profile by default. To try new settings separately, first close the editor or quit the tray session with “STOP и выход”. If STOP remains unconfirmed, verify an idle controller before continuing.
 
-Open a **new** PowerShell window at the repository root. The example uses an existing local QA build. If you [built from source](../README.en.md#development), change the path in the first line to `.\target\release\pupue.exe`. If testing an extracted ZIP, use the path to its `Silune.exe`.
+Open a **new** PowerShell window in the folder containing `Silune.exe`. If you [built from source](../README.en.md#development), start in the repository root instead and use `.\target\release\pupue.exe` in the first line.
 
 ```powershell
-$exe = (Resolve-Path -LiteralPath '.\dist\Silune-6.0.0-QA\Silune.exe' -ErrorAction Stop).Path
+$exe = (Resolve-Path -LiteralPath '.\Silune.exe' -ErrorAction Stop).Path
 $testDir = Join-Path ([System.IO.Path]::GetTempPath()) ("Silune-" + [guid]::NewGuid().ToString("N"))
 $env:PUPUE_DATA_DIR = (New-Item -ItemType Directory -Path $testDir -ErrorAction Stop).FullName
 & $exe --version | Out-String
@@ -108,8 +118,6 @@ $env:PUPUE_DATA_DIR = (New-Item -ItemType Directory -Path $testDir -ErrorAction 
 ```
 
 The expected version string is `Silune 6.0.0`. If it differs, select the correct build. The `--silune` flag opens the offline editor. The environment variable gives release builds a separate profile directory within this PowerShell session. To reopen the same test profile, run `& $exe --silune` again in the same window. Close the editor and that shell to return to the normal launch path. Test files remain in `$testDir`. The variable does not isolate system preferences. Leave startup integration and firmware writing untouched during this walkthrough.
-
-If the QA directory is absent, use a source build. Installing a local MSI changes the installed application. A separate folder or extracted ZIP is sufficient to explore the editor. Keep files from each version together.
 
 ### Prepare a local QA package
 
@@ -123,9 +131,9 @@ The script checks versions, builds unsigned MSI and ZIP packages, verifies their
 
 ### Try these workflows
 
-[Film with sound · 48 seconds](../media/silune-6.mp4) · [Overview](../media/overview-6.png) · [Silune Lab](../media/lab-6.png) · [Device test records](DEVICES.md)
+[Film with sound · 48 seconds](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4) · [Overview](../media/overview-6.png) · [Silune Lab](../media/lab-6.png) · [Display](../media/capture-6.png) · [Settings](../media/settings-6.png) · [Device test records](DEVICES.md)
 
-To [preview the website](../site/README.md), run `node site/build.mjs` from the repository root and open `site/dist/index.html`. Both videos are available in `site/dist/features/index.html`. The source film is `media/silune-6.mp4`.
+To [preview the website](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/README.md), run `node site/build.mjs` from the repository root, open `site/dist/index.html` and select **Watch 6.0**.
 
 | In the editor | Action | What to look for |
 | --- | --- | --- |

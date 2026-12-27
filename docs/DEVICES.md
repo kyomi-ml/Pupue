@@ -1,6 +1,6 @@
 # Silune device catalogue / Каталог устройств
 
-[Browse the records](../site/catalog.mjs) · [Run the local site](../site/README.md) · [Submit a device report](https://github.com/kyomi-ml/Silune/issues/new?template=device.yml)
+[Browse the records](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/catalog.mjs) · [Run the local site](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/README.md) · [Submit a device report](https://github.com/kyomi-ml/Silune/issues/new?template=device.yml)
 
 ## What the status means
 
@@ -18,9 +18,9 @@ The editor uses static illustrations. Windows reports the active display mode. A
 
 | Question | Suggested check | Record |
 | --- | --- | --- |
-| Does Windows see button and wheel input? | Open [Silune Lab in the local 6.0.0 candidate](SILUNE-6.md#en). Run one mouse test with the pointer inside the area. | Mouse model, connection, duration, observed button states and wheel directions |
-| Does the controller report a connected mouse? | Open the [5.0.0 offline editor](../README.en.md#choose-a-setup) and select **Подключение → Проверить подключение**. | Board model, firmware, protocol and reported mouse state |
-| Does the display show a visible issue? | Try solid colours, the gradient or moving bar in the local 6.0.0 Lab window. | Display model, resolution, refresh rate reported by Windows and visual observation |
+| Does Windows see button and wheel input? | Open [Silune Lab in Silune 6.0.0](SILUNE-6.md#en). Run one mouse test with the pointer inside the area. | Mouse model, connection, duration, observed button states and wheel directions |
+| Does the controller report a connected mouse? | Open the [offline editor](SILUNE-6.md#en) and select **Подключение → Проверить подключение**. | Board model, firmware, protocol and reported mouse state |
+| Does the display show a visible issue? | Try solid colours, the gradient or moving bar in Silune Lab → Display. | Display model, resolution, refresh rate reported by Windows and visual observation |
 
 Use the same connection type when comparing runs. Keep direct USB, wireless receivers and board-mediated input in separate reports. The website's browser grid is a quick event check. A successful browser run cannot establish controller compatibility.
 
@@ -48,12 +48,12 @@ To propose a catalogue change, edit `site/catalog.mjs` and add a unique lower-ca
 
 | Что проверить | Где | Что записать |
 | --- | --- | --- |
-| Приходят ли в окно нажатия и прокрутка | В [локальной версии 6.0.0](SILUNE-6.md#ru) откройте **Silune Lab → Мышь**. Проведите один тест внутри поля. | Модель, подключение, длительность теста, состояния кнопок и направления прокрутки |
-| Видит ли плата подключённую мышь | В [автономном редакторе 5.0.0](GUIDE.ru.md#два-режима) откройте **Подключение → Проверить подключение** | Модель платы, прошивку, протокол и состояние мыши |
-| Видны ли дефекты изображения | В локальной версии 6.0.0 откройте **Silune Lab → Экран** и выберите заливку, градиент или движущуюся полосу | Модель монитора, разрешение, частоту по данным Windows и наблюдаемый эффект |
+| Приходят ли в окно нажатия и прокрутка | В [Silune 6.0.0](SILUNE-6.md#ru) откройте **Silune Lab → Мышь**. Проведите один тест внутри поля. | Модель, подключение, длительность теста, состояния кнопок и направления прокрутки |
+| Видит ли плата подключённую мышь | В [автономном редакторе](GUIDE.ru.md#два-режима) откройте **Подключение → Проверить подключение** | Модель платы, прошивку, протокол и состояние мыши |
+| Видны ли дефекты изображения | В Silune откройте **Silune Lab → Экран** и выберите заливку, градиент или движущуюся полосу | Модель монитора, разрешение, частоту по данным Windows и наблюдаемый эффект |
 
 Прямое USB-подключение, беспроводной приёмник и подключение через плату описывайте отдельно. Сетка на сайте помогает увидеть события браузера. Для подтверждения совместимости с платой нужна отдельная проверка.
 
 Уберите серийные номера, ключи, персональные пути, полные профили и сырые журналы. Проверьте снимки экрана. Черновик на странице сообщества формируется в браузере. В [форму GitHub](https://github.com/kyomi-ml/Silune/issues/new?template=device.yml) данные переносит сам автор. Уязвимости отправляйте [приватно](../SECURITY.md).
 
-Чтобы предложить изменение каталога, дополните [site/catalog.mjs](../site/catalog.mjs). Добавьте уникальный идентификатор в нижнем регистре, тип, модель, статус и ссылку на воспроизводимую проверку или документацию. Кратко опишите результат и границы проверки на русском и английском языках. Затем [пересоберите сайт и проверьте ссылки](../site/README.md).
+Чтобы предложить изменение каталога, дополните [site/catalog.mjs](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/catalog.mjs). Добавьте уникальный идентификатор в нижнем регистре, тип, модель, статус и ссылку на воспроизводимую проверку или документацию. Кратко опишите результат и границы проверки на русском и английском языках. Затем [пересоберите сайт и проверьте ссылки](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/README.md).

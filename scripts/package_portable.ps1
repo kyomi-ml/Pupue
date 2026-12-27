@@ -53,12 +53,16 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $stage 'assets\branding'), (Join-Path $stage 'assets\screenshots'), (Join-Path $stage 'scripts') -Force | Out-Null
     foreach ($name in @('app.png', 'app.ico')) { Copy-Item -LiteralPath (Join-Path $root ('assets\' + $name)) -Destination (Join-Path $stage ('assets\' + $name)) -Force }
     foreach ($sub in @('branding', 'screenshots')) {
-        Get-ChildItem -LiteralPath (Join-Path $root ('assets\' + $sub)) -File | ForEach-Object {
-            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stage ('assets\' + $sub + '\' + $_.Name)) -Force
-        }
+        # The older guide still links to PNGs. Its GIF and film are archived.
+        Get-ChildItem -LiteralPath (Join-Path $root ('assets\' + $sub)) -File |
+            Where-Object { $sub -ne 'screenshots' -or $_.Extension -eq '.png' } |
+            ForEach-Object {
+                Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $stage ('assets\' + $sub + '\' + $_.Name)) -Force
+            }
     }
     $supplement = @(
         'media\silune-6.gif', 'media\silune-6.mp4', 'media\overview-6.png', 'media\lab-6.png',
+        'media\capture-6.png', 'media\settings-6.png',
         'frontend\LICENSES.txt', 'assets\firmware_update\LICENSE.avrdude.txt',
         'assets\firmware_update\THIRD-PARTY-NOTICES.txt'
     )

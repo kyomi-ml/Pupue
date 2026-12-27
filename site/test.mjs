@@ -79,21 +79,35 @@ test("the 5.0.0 attestation keeps the original workflow identity and build revis
   for (const lang of languages) {
     const security = await readFile(new URL(route(lang, "security"), output), "utf8");
     assert.ok(security.includes("gh attestation verify .\\pupue.exe --owner kyomi-ml --signer-workflow kyomi-ml/Pupue/.github/workflows/release.yml --source-digest 62851746815e8c15e58ad79496b2c399a93e0837"));
+    assert.ok(security.includes("gh attestation verify .\\Silune-6.0.0-windows-x64.msi --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml"));
     assert.ok(security.includes("https://github.com/kyomi-ml/Silune/security/advisories/new"));
   }
 });
 
-test("the two supplied films retain their versions and the download points to stable releases", async () => {
-  const video = await readFile(new URL("assets/silune-5.mp4", output));
-  const shipped = await readFile(new URL("../assets/screenshots/silune.mp4", import.meta.url));
-  assert.ok(video.equals(shipped));
+test("the 6.0.0 tour and image match the release, and old videos stay in the archive", async () => {
   const preview = await readFile(new URL("assets/silune-6.mp4", output));
   assert.ok(preview.equals(await readFile(new URL("../media/silune-6.mp4", import.meta.url))));
+  const cover = await readFile(new URL("assets/overview.png", output));
+  assert.ok(cover.equals(await readFile(new URL("../media/overview-6.png", import.meta.url))));
   for (const lang of languages) {
-    const features = await readFile(new URL(route(lang, "features"), output), "utf8");
-    assert.ok(features.includes("silune-5.mp4") && features.includes("silune-6.mp4"));
+    for (const page of ["home", "features"]) {
+      const html = await readFile(new URL(route(lang, page), output), "utf8");
+      assert.equal(html.match(/<video /g)?.length, 1);
+      assert.ok(html.includes('silune-6.mp4"'));
+      assert.doesNotMatch(html, /silune-5\.mp4|candidate|кандидат/i);
+    }
+    const history = await readFile(new URL(route(lang, "changelog"), output), "utf8");
+    assert.ok(history.includes("/releases/download/v5.0.0/silune.mp4"));
+  }
+});
+
+test("the two package links use the stable 6.0.0 filenames in both languages", async () => {
+  for (const lang of languages) {
     const html = await readFile(new URL(route(lang, "download"), output), "utf8");
     assert.ok(html.includes("github.com/kyomi-ml/Silune/releases/latest"));
-    assert.doesNotMatch(html, /\/download\/v6\./);
+    for (const extension of ["msi", "zip"]) {
+      assert.ok(html.includes('href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.' + extension + '"'));
+    }
+    assert.doesNotMatch(html, /candidate|кандидат/i);
   }
 });

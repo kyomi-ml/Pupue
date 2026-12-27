@@ -2,7 +2,7 @@
 
 Thanks for considering a contribution. Please open an issue first for larger changes; security reports go through GitHub private advisories (see `SECURITY.md`).
 
-For the 6.0.0 candidate, see the [local packaging walkthrough](docs/SILUNE-6.md#en). Cargo retains the binary name `pupue.exe`. The packaged app is `Silune.exe`.
+See the [6.0.0 guide](docs/SILUNE-6.md#en) for the stable downloads and the local packaging walkthrough. Cargo retains the binary name `pupue.exe`. The packaged app is `Silune.exe`.
 
 ## Prerequisites
 

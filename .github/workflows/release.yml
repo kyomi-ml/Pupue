@@ -47,7 +47,7 @@ jobs:
         run: |
           git merge-base --is-ancestor HEAD $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'The requested tag is not on master.' }
-          git diff --exit-code --quiet HEAD $env:GITHUB_SHA -- . ':(exclude).github/workflows/release.yml' ':(exclude)RELEASING.md' ':(exclude)README.md' ':(exclude)README.en.md' ':(exclude)RELEASE_NOTES.md' ':(exclude)assets/branding/silune.svg' ':(exclude)assets/screenshots/silune.gif' ':(exclude)media/silune-6.mp4'
+          git diff --exit-code --quiet HEAD $env:GITHUB_SHA -- . ':(exclude).github/workflows/release.yml' ':(exclude)RELEASING.md' ':(exclude)README.md' ':(exclude)README.en.md' ':(exclude)RELEASE_NOTES.md' ':(exclude)assets/branding/silune.svg' ':(exclude)media/silune-6.gif' ':(exclude)media/silune-6.mp4'
           if ($LASTEXITCODE -ne 0) { throw 'Application or packaging sources differ from the tagged revision.' }
 
       - name: Validate release tag, version and secrets
@@ -174,7 +174,7 @@ jobs:
         if: github.ref == 'refs/heads/master'
         shell: pwsh
         run: |
-          git restore --source=$env:GITHUB_SHA --worktree -- README.md README.en.md RELEASE_NOTES.md assets/branding/silune.svg assets/screenshots/silune.gif media/silune-6.mp4
+          git restore --source=$env:GITHUB_SHA --worktree -- README.md README.en.md RELEASE_NOTES.md assets/branding/silune.svg media/silune-6.gif media/silune-6.mp4
           if ($LASTEXITCODE -ne 0) { throw 'Could not load presentation files from the workflow revision.' }
 
       - name: Build MSI installer
@@ -251,7 +251,7 @@ jobs:
           $zip = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
           try {
             $entries = @($zip.Entries.FullName)
-            foreach ($name in @('Silune.exe', 'Silune.exe.sha256', 'pupue.release.json', 'pupue.sbom.json', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md', 'install.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd')) {
+            foreach ($name in @('Silune.exe', 'Silune.exe.sha256', 'pupue.release.json', 'pupue.sbom.json', 'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md', 'THIRD_PARTY_NOTICES.md', 'install.ps1', 'install_files.ps1', 'install.cmd', 'uninstall.ps1', 'uninstall.cmd')) {
               if ($entries -notcontains $name) { throw "Portable archive is missing $name" }
             }
           } finally { $zip.Dispose() }
@@ -321,8 +321,16 @@ jobs:
           foreach ($path in @($root, $installDir, $env:PUPUE_DATA_DIR)) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
           try {
             Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $root -Force
-            $video = Join-Path $root 'media\silune-6.mp4'
-            if ((Get-FileHash -LiteralPath $video).Hash -ne (Get-FileHash -LiteralPath '.\media\silune-6.mp4').Hash) { throw 'Wrong preview in portable archive.' }
+            foreach ($name in 'silune-6.mp4','silune-6.gif','overview-6.png','lab-6.png','capture-6.png','settings-6.png') {
+              $relative = Join-Path 'media' $name
+              $packaged = Join-Path $root $relative
+              if ((Get-FileHash -LiteralPath $packaged).Hash -ne (Get-FileHash -LiteralPath $relative).Hash) {
+                throw "Wrong media file in portable archive: $name"
+              }
+            }
+            foreach ($legacy in 'silune.gif','silune.mp4') {
+              if (Test-Path -LiteralPath (Join-Path $root "assets\screenshots\$legacy")) { throw "Unexpected old preview: $legacy" }
+            }
             $exe = (Resolve-Path -LiteralPath (Join-Path $root 'Silune.exe')).Path
             # The ZIP embeds the signed payload-stage manifest (a container cannot hash itself).
             $p = Start-Process -FilePath $exe -ArgumentList @('--check-update', $root) -Wait -PassThru -NoNewWindow -RedirectStandardOutput $checkOut -RedirectStandardError $checkErr
@@ -353,6 +361,7 @@ jobs:
             dist/Silune-*-windows-x64.msi.sha256
             dist/Silune-*-windows-x64.zip
             dist/Silune-*-windows-x64.zip.sha256
+            media/silune-6.mp4
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
@@ -370,4 +379,7 @@ jobs:
             media/silune-6.mp4
           body_path: RELEASE_NOTES.md
           name: Silune ${{ env.RELEASE_TAG }}
+          draft: false
+          prerelease: false
+          make_latest: true
           fail_on_unmatched_files: true

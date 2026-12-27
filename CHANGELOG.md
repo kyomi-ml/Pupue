@@ -2,14 +2,15 @@
 
 This changelog covers Silune and earlier releases under the Pupue name. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions use [Semantic Versioning](https://semver.org/).
 
-## 6.0.0 · release candidate
+## [6.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0) - 2026-12-27
 
-- The Windows application, installer and shortcuts now use Silune. Packaged builds launch `Silune.exe` and keep the existing profile in `%LOCALAPPDATA%\Pupue`. See the [candidate notes](RELEASE_NOTES.md).
+- The Windows application, installer and shortcuts now use Silune. Packaged builds launch `Silune.exe` and keep the existing profile in `%LOCALAPPDATA%\Pupue`. See the [release notes](https://github.com/kyomi-ml/Silune/blob/v6.0.0/RELEASE_NOTES.md).
 - The Windows editor gains a first-run tour, ten language choices, sound preferences and three smaller window sizes.
 - [Silune Lab](docs/LAB.md) records local mouse and display tests, compares saved results and exports PDF, PNG, CSV or JSON summaries. Observed application event intervals cannot measure the physical USB polling rate.
 - Organise presets with notes and tags, compare changes field by field and recover compatible draft fields. The desktop creates a local backup of supported settings before a major upgrade.
 - Run a short view and host performance check on demand. Check Stable or Preview manually, or verify a local package offline. Preparing a verified package leaves installation under user control.
-- The [guide](docs/SILUNE-6.md) explains how to evaluate the candidate separately from the stable release.
+- Mouse and display cards use static illustrations. The interactive model viewer and its rendering dependency have been removed from the desktop build.
+- The [guide](docs/SILUNE-6.md) covers the standalone editor, upgrading and using a separate test profile.
 
 ## [5.0.0] - 2026-12-26
 

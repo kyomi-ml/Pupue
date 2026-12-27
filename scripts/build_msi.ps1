@@ -77,12 +77,35 @@ try {
         $src = Join-Path $root $name
         if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $stage $name) -Force }
     }
-    foreach ($src in @((Join-Path $root 'docs'), (Join-Path $root 'assets\branding'), (Join-Path $root 'assets\screenshots'))) {
+    foreach ($src in @((Join-Path $root 'docs'), (Join-Path $root 'assets\branding'))) {
         if (Test-Path -LiteralPath $src) {
             $rel = $src.Substring($root.Length).TrimStart('\')
             $dst = Join-Path $stage $rel
             New-Item -ItemType Directory -Path (Split-Path -Parent $dst) -Force | Out-Null
             Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force
+        }
+    }
+    # The archived guide uses PNGs. Its old GIF and film do not belong in Silune 6.
+    $screens = Join-Path $root 'assets\screenshots'
+    if (Test-Path -LiteralPath $screens -PathType Container) {
+        $dest = New-Item -ItemType Directory -Path (Join-Path $stage 'assets\screenshots') -Force
+        Get-ChildItem -LiteralPath $screens -File -Filter '*.png' | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $dest.FullName
+        }
+    }
+    # Only the reduced local QA tree omits the media directory. A release must
+    # contain all current README assets and the notices at their documented paths.
+    if ((Test-Path -LiteralPath (Join-Path $root 'media') -PathType Container) -or
+        (Test-Path -LiteralPath (Join-Path $DistDir 'pupue.release.json') -PathType Leaf)) {
+        foreach ($relative in @(
+            'media\silune-6.gif', 'media\silune-6.mp4', 'media\overview-6.png', 'media\lab-6.png',
+            'media\capture-6.png', 'media\settings-6.png',
+            'frontend\LICENSES.txt', 'assets\firmware_update\LICENSE.avrdude.txt',
+            'assets\firmware_update\THIRD-PARTY-NOTICES.txt'
+        )) {
+            $dst = Join-Path $stage $relative
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $dst))
+            Copy-Item -LiteralPath (Join-Path $root $relative) -Destination $dst
         }
     }
     foreach ($name in @('app.png', 'app.ico')) {

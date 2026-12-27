@@ -1,92 +1,105 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune</h1>
-<p align="center"><strong>Mouse input, display tests and profiles for Windows</strong><br>Inspect an Arduino Leonardo session or open the profile editor offline.</p>
-<p align="center"><a href="README.md">Русский</a> · <a href="docs/SILUNE-6.md#en">Explore 6.0.0</a> · <a href="docs/CLI.en.md">5.0.0 commands</a> · <a href="docs/DEVICES.md">Devices</a> · <a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><strong>Mouse and display tests, profiles and Arduino Leonardo diagnostics for Windows</strong></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi"><strong>Download Silune 6.0.0 · Windows x64</strong></a>　·　<a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip">Portable ZIP</a>　·　<a href="README.md">Русский</a></p>
 
-[![Silune 6.0.0 editor preview](media/silune-6.gif)](media/silune-6.mp4)
+[![Silune 6.0.0 in action. Select to download the video with sound](media/silune-6.gif)](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4)
 
-<p align="center"><a href="media/silune-6.mp4">Watch 6.0.0 with sound</a> · <a href="media/overview-6.png">Still image</a> · <a href="docs/SILUNE-6.md#en">Run a local build</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4">Video with sound · 48 s · 1080p60</a>　·　<a href="#screenshots">Screenshots</a>　·　<a href="docs/SILUNE-6.md#en">User guide</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
 
-| Choose a version | Where to get it | What you can do |
+**Silune** shows which movements, button presses and scroll events reach your Windows application. Use Silune Lab to compare two mouse tests or inspect your display with solid colours. The profile editor and Lab run locally without a controller or an account.
+
+With a compatible Arduino Leonardo, Silune runs in the Windows notification area. The PC reads a selected region of the screen and the board handles mouse input. Overview shows the connection state, firmware version and protocol.
+
+## Download Silune 6.0.0
+
+**Stable release for Windows x64.** The graphical editor requires Microsoft Edge WebView2 Runtime. Choose one package.
+
+| Download | Best for | Verify |
 | --- | --- | --- |
-| **5.0.0 · stable** | [MSI, ZIP and checksums](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) | Install the app, edit a profile offline or open a tray session |
-| **6.0.0 · candidate** | [Build from source](#development) · [Test locally](docs/SILUNE-6.md#en) | Try Silune Lab, widgets and personalisation. The candidate has no public release yet |
+| [**MSI installer**](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi) | A regular installation or an upgrade. Open Silune from Start | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi.sha256) |
+| [Portable ZIP](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip) | Running from a folder. Extract the whole archive to keep the guides and video available offline | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip.sha256) |
+| [Silune.exe](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune.exe) | Launching the app as a single file without the installer or extra materials | [SHA-256](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune.exe.sha256) |
 
-**Silune** runs in the Windows notification area. The PC reads a configured region of the screen and communicates with a Leonardo over RawHID. The firmware handles physical mouse input and device timing. The profile editor and Silune Lab work without a controller or an account.
+**Upgrading from Pupue?** Save your changes, quit through **STOP и выход** in the tray menu and make a private backup of `%LOCALAPPDATA%\Pupue`. Keep your previous installer. [Upgrade and recovery](#upgrade-and-recovery)
 
-In 6.0.0, the app, installer and Start menu shortcut all use the **Silune** name. The executable is `Silune.exe`. Your profile remains in `%LOCALAPPDATA%\Pupue` so the editor can use existing settings after an upgrade from 5.0.0.
+<a id="verify"></a>
+<details>
+<summary>Verify a download before you run it</summary>
 
-The preview uses sample values. The Finalmouse ULX and ZOWIE XL2586X images are illustrations. Windows reports the actual display mode. The project's hardware baseline is a SteelSeries Rival 3, Arduino Leonardo and USB Host Shield 2.0. [Review the evidence by device](docs/DEVICES.md).
-
-## Try 6.0.0 without a controller
-
-Quit any active tray session with **STOP и выход**. Open PowerShell in the installation folder or extracted ZIP and run `.\Silune.exe --silune`. The [local walkthrough](docs/SILUNE-6.md#en) shows how to use a separate test profile and how to launch a source build.
-
-1. Select **Silune Lab → Mouse**, start a 15-second run and move, press buttons and scroll inside the test area. Compare two runs in Reports, then export a JSON, CSV, PNG or PDF summary. The rate measures events arriving at the window. USB polling requires a separate measurement.
-2. Try solid colours, the gradient and the moving bar under **Silune Lab → Display**. Press `Esc` to exit the expanded view.
-3. In **Settings**, choose a language, a widget size and interface sounds. Open the compact window to try the selected size.
-
-## Download stable 5.0.0
-
-The 5.0.0 release uses the former name **Pupue** for the Start menu shortcut and `pupue.exe` for its executable. Its profile editor is called Silune.
-
-<p align="center">
-  <a href="https://github.com/kyomi-ml/Silune/releases/download/v5.0.0/pupue-5.0.0-windows-x64.msi"><img alt="Download 5.0.0 MSI for Windows x64" src="https://img.shields.io/badge/Windows_x64-Download_MSI-e9eaec?style=for-the-badge&amp;labelColor=25272b"></a>
-  <a href="https://github.com/kyomi-ml/Silune/releases/download/v5.0.0/pupue-5.0.0-windows-x64.zip"><img alt="Download portable 5.0.0 ZIP" src="https://img.shields.io/badge/Portable-ZIP-383a40?style=for-the-badge&amp;labelColor=25272b"></a>
-</p>
-
-[Watch 5.0.0 with sound · 18 seconds · MP4 1080p60](https://github.com/kyomi-ml/Silune/releases/download/v5.0.0/silune.mp4) · [Animated preview](assets/screenshots/silune.gif) · [Still image](assets/screenshots/overview.png)
-
-The 5.0.0 editor is in Russian. The labels below match what you will see on screen.
-
-<a id="choose-a-setup"></a>
-
-## Choose a setup for 5.0.0
-
-- **Offline editor** — extract the ZIP on Windows x64, open PowerShell in that folder and run `.\pupue.exe --silune`. WebView2 Runtime is required. Select **Подключение → Проверить подключение** for a one-time device check. Select **Открыть без платы** to continue offline.
-- **Tray session** — install the MSI and open Pupue from Start. Left-click the tray icon for the editor. Right-click for pause, reconnect and other quick actions. The red control hides the editor in tray mode. Use **STOP и выход** to end the session.
-- **Classic editor** — quit the tray session and run `.\pupue.exe --control-center`. This fallback does not require WebView2.
-
-Before installing, download the matching `.sha256` sidecar from [the release](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0). The Windows packages have no Authenticode publisher signature. Checksum verification compares the local bytes with the published digest.
+The Windows files have no Authenticode publisher signature. Save the matching SHA-256 file from the table alongside your download. Open PowerShell in that folder. For the ZIP or EXE, change the filename on the first line.
 
 ```powershell
-$file = ".\pupue-5.0.0-windows-x64.msi"
+$file = ".\Silune-6.0.0-windows-x64.msi"
 $expected = ((Get-Content -Raw -LiteralPath "$file.sha256" -ErrorAction Stop).Trim() -split '\s+')[0]
-if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) {
-    throw "File mismatch. Stop the installation and download the package again."
-}
+$actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
+if ($actual -ne $expected) { throw "Checksum mismatch. Do not run this file." }
+"SHA-256 matches"
 ```
 
-## Using the 5.0.0 editor
+The checksum verifies file integrity. To verify build provenance with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune`. The [6.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0) also provides the signed `pupue.release.json` manifest and the `pupue.sbom.json` dependency inventory.
 
-| Section | Workflow |
+</details>
+
+## Choose a setup
+
+- **First launch.** Open Silune from Start after installing the MSI, or run `Silune.exe` in the extracted folder. With a fresh profile, the welcome tour lets you choose a language, review detected devices and set the scale.
+- **Tray session.** A returning user may see Silune in the tray. Left-click its icon to open the editor. Right-click for quick actions.
+- **Offline editor.** Quit any active tray session and run the following command in PowerShell from the application folder. Choose **Connection → Check connection** for a one-time board status check. The [user guide](docs/SILUNE-6.md#en) shows how to use a separate test profile.
+
+```powershell
+.\Silune.exe --silune
+```
+
+### First steps
+
+1. **Test your mouse.** In **Silune Lab → Mouse**, choose 15 seconds and select **Start**. Move, press buttons and scroll inside the test area. Save the result in **Reports**, run the test again and compare the two records.
+2. **Inspect your display.** In **Silune Lab → Display**, try solid colours, the gradient and the moving bar. Press `Esc` to exit the expanded view.
+3. **Save a profile.** In **Profiles**, name your preset and add tags or notes. On import, choose individual fields, review the draft and select **Apply**.
+
+## Screenshots
+
+| [Overview](media/overview-6.png) | [Silune Lab](media/lab-6.png) |
 | --- | --- |
-| Обзор | Check the reported board, firmware, protocol and capture area. The offline editor leaves live fields blank. |
-| Триггер | Select a monitor, position the region and review colour and timing fields. Display refresh and capture rates are independent. |
-| Наведение / Отдача | Review the two independent feature groups. Runtime use requires the corresponding firmware v8 capability. |
-| Профили | Save a named preset, review an import, or inspect a prior profile revision. |
-| Диагностика | Compare sessions and review the contents of a support archive before sharing. |
-| Прошивка | Review the device state, backup and confirmation steps. Cancel before the write if the board is unexpected. |
-| Настройки | Set scale, movement, transparency, the background wave, sound and startup preferences. Choose **Открыть** under **Компактное окно** for the small view. |
+| [![Connection state and device details](media/overview-6.png)](media/overview-6.png) | [![Input testing in Silune Lab](media/lab-6.png)](media/lab-6.png) |
+| **[Capture region](media/capture-6.png)** | **[Settings](media/settings-6.png)** |
+| [![Selected display and capture area](media/capture-6.png)](media/capture-6.png) | [![Scale, compact window, language and sound settings](media/settings-6.png)](media/settings-6.png) |
 
-`Ctrl+K` opens search, `Ctrl+S` applies changes, and `Ctrl+Z` / `Ctrl+Y` move through draft history. Use the arrow keys while the group of tabs has focus. To discard changes choose **Отменить**. If the file changed on disk, review conflicts before applying the draft.
+The [video](media/silune-6.mp4) and screenshots use sample data. The Finalmouse ULX and ZOWIE XL2586X are static illustrations. Windows reports your actual display mode. The project's reference setup uses a SteelSeries Rival 3, Arduino Leonardo and USB Host Shield 2.0. [Device catalogue and test coverage](docs/DEVICES.md)
 
-![Display and region controls](assets/screenshots/capture.png)
+**Reading the numbers.** The display refresh rate measures screen updates per second. Capture FPS controls how often the app reads a region. The Silune Lab **Events / s** metric describes the motion events delivered to the window. Measuring USB polling requires a separate test. [Measurement notes and exports](docs/LAB.md)
+
+### Quick actions
+
+| Task | Where to find it |
+| --- | --- |
+| Find and apply a setting | `Ctrl+K` opens search, `Ctrl+S` applies a draft, `Ctrl+Z` and `Ctrl+Y` undo and redo changes |
+| Compare results | Open **Silune Lab → Reports**. Export a summary as JSON, CSV, PNG or PDF |
+| Shrink the window | In **Settings**, choose a widget size and open the compact window. The options are Nano, Mini, Compact and Classic |
+| Check frame timing | In **Diagnostics**, start a three-second sample of frame intervals and host process activity |
+| Check for updates | Choose a channel in **Settings** and start a manual check |
 
 ## Upgrade and recovery
 
-For 5.0.0, substitute `pupue.exe` for `Silune.exe` in the commands below.
+Version 6.0.0 uses `Silune.exe`. The MSI installs to `%LOCALAPPDATA%\Programs\Silune` by default. All packages share the existing `%LOCALAPPDATA%\Pupue` data folder. Leave it in place.
 
-1. Quit with **STOP и выход**. Keep the previous installer and copy the entire `%LOCALAPPDATA%\Pupue` folder to a private backup. A portable build uses the same profile location by default.
-2. Install the new MSI, or extract a new ZIP into a separate directory. Do not mix files from different packages. Run `.\Silune.exe --selftest --deep` and inspect the profile with `--silune`.
-3. For rollback, close the app, save any new work separately, uninstall the newer MSI and reinstall the previous version. To restore a profile, preserve the current folder and copy the backup into the original location. Use the same Windows account for protected profiles. Application rollback leaves the firmware unchanged.
-4. If the board is absent, check the USB cable and end other sessions before running `.\Silune.exe --board-status`. An unconfirmed STOP requires a fresh connection and a confirmed idle state before resuming.
+1. Back up your profile, then run the new MSI over an earlier MSI installation. For a ZIP upgrade, extract the new archive into a separate directory.
+2. Run `.\Silune.exe --selftest --deep` in the application folder. Open `.\Silune.exe --silune` to review your profile. If the editor offers to recover a draft, check the changes before applying them.
+3. To roll back, quit Silune and save new work separately. Uninstall the current MSI and reinstall the previous one, or return to the previous ZIP folder. If necessary, restore your backup under the same Windows account. [Version 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) uses `pupue.exe`.
 
-[CLI reference](docs/CLI.en.md) · [Support](SUPPORT.md) · [Privacy](PRIVACY.md) · [Security reports](SECURITY.md) · [Release history](CHANGELOG.md)
+An application update leaves the board firmware untouched. During a tray session, the red control hides the editor. Choose **STOP и выход** in the tray menu to end the session.
+
+## Troubleshooting
+
+- **Editor unavailable.** Check the WebView2 Runtime. Once the tray session has ended, run `.\Silune.exe --control-center` for the classic editor.
+- **Need diagnostics?** Run `.\Silune.exe --doctor` in the application folder. To check a connected board separately, end other sessions and run `.\Silune.exe --board-status`.
+- **STOP unconfirmed.** Keep the session paused, check the USB connection and wait for confirmation before resuming.
+
+[Support](SUPPORT.md) · [CLI reference](docs/CLI.en.md) · [Privacy](PRIVACY.md) · [Report a bug](https://github.com/kyomi-ml/Silune/issues/new/choose) · [Security](SECURITY.md)
 
 ## Development
 
-Use Windows x64, stable Rust MSVC, Visual Studio C++ Build Tools, Windows SDK and Node.js with npm. Firmware builds use PlatformIO. The following commands build the current checkout. To reproduce 5.0.0, use the [v5.0.0 tag](https://github.com/kyomi-ml/Silune/tree/v5.0.0) and its instructions. Run from the repository root.
+Use Windows x64, stable Rust MSVC, Visual Studio C++ Build Tools, Windows SDK and Node.js with npm. Firmware builds use PlatformIO. Close Silune before running tests so the profile lock is free. Run the following from the repository root.
 
 ```powershell
 npm ci --prefix frontend
@@ -99,20 +112,12 @@ cargo build --locked --release --bin pupue
 .\target\release\pupue.exe --version | Out-String
 ```
 
-Cargo retains the package name `pupue` for compatibility. Packaging gives the executable its installed name, `Silune.exe`. Both builds report `Silune 6.0.0` when run with `--version`.
+Cargo keeps the target name `pupue`. Packaging renames the executable to `Silune.exe`. To reproduce version 6.0.0, use the [v6.0.0 tag](https://github.com/kyomi-ml/Silune/tree/v6.0.0). To preview the website, run `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`.
 
-[Open the built editor with a separate test profile](docs/SILUNE-6.md#en). To preview the website, run `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`. [Website build guide](site/README.md)
+Read the [contribution guide](CONTRIBUTING.md) before your first change. Include a regression test with a fix and a screenshot with sample data for visual changes. Remove serial numbers, profiles and private paths from examples.
 
-Compare both films in `site/dist/features/index.html` with **Watch 5.0** and **Preview 6.0**. [6.0.0 film with sound · 48 seconds · 1080p](media/silune-6.mp4)
+[Architecture](docs/engineering/ARCHITECTURE.md) · [Frontend](https://github.com/kyomi-ml/Silune/blob/v6.0.0/frontend/README.md) · [Website](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/README.md) · [MSI packaging](https://github.com/kyomi-ml/Silune/blob/v6.0.0/packaging/msi/README.md) · [Release workflow](https://github.com/kyomi-ml/Silune/blob/v6.0.0/RELEASING.md)
 
-## Your first contribution
-
-1. Read the [contribution guide](CONTRIBUTING.md) and pick a small change. Hardware reports are welcome. Use the [device catalogue and form](docs/DEVICES.md) to record the exact model, connection and observed outcome.
-2. Create a topic branch in your fork. Edit maintained frontend sources in `frontend/` and rebuild the editor. For a bug fix, include a regression test that demonstrates the issue.
-3. In the pull request describe the change, commands run and remaining limitations. Include a screenshot using sample data for visual changes. Remove serial numbers, profiles, usernames and private paths.
-
-## Project references
-
-[Frontend and physical button tests](frontend/README.md) · [MSI packaging](packaging/msi/README.md) · [Release workflow](RELEASING.md) · [Performance](PERFORMANCE.md) · [Verification and limitations](docs/engineering/QA-5.0.0.md)
+## Licenses
 
 Silune is distributed under [GPL-3.0-or-later](LICENSE). See the [original MIT license](LICENSE-MIT-PUPUE.txt), [Unibot attribution](NOTICE-UNIBOT.md), [third-party notices](THIRD_PARTY_NOTICES.md) and [frontend licenses](frontend/LICENSES.txt). Use `Silune.exe --licenses` for a local copy.

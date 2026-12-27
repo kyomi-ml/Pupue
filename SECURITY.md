@@ -4,8 +4,24 @@
 
 | Version | Supported |
 |---|---|
+| 6.0.0 | yes |
 | 5.0.0 | yes |
 | 4.x and older | no |
+
+## Verify Silune 6.0.0
+
+Download a package and its matching `.sha256` file from the [6.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0). Open PowerShell in your download folder. For the ZIP or the standalone executable, replace the filename on the first line with `Silune-6.0.0-windows-x64.zip` or `Silune.exe`.
+
+```powershell
+$file = 'Silune-6.0.0-windows-x64.msi'
+$expected = ((Get-Content -LiteralPath "$file.sha256" -Raw -ErrorAction Stop).Trim() -split '\s+')[0]
+$actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
+if ($actual -ne $expected) { throw 'Checksum mismatch' }
+gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml
+if ($LASTEXITCODE -ne 0) { throw 'Build provenance check failed' }
+```
+
+The checksum detects changes to a file. The GitHub CLI command checks the artifact against the recorded release workflow. The 6.0.0 Windows files do not have an Authenticode publisher signature. Windows may show an unknown publisher warning. If a check fails, stop and get a fresh copy from the release page.
 
 ## Verify the 5.0.0 Windows executable
 

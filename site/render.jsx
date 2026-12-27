@@ -76,11 +76,10 @@ export function render({ lang, id }) {
       </div>
     </div></footer>;
   }
-  function Film({ candidate = false }) {
-    const key = candidate ? "film-6" : "film";
-    const video = asset(candidate ? "silune-6.mp4" : "silune-5.mp4");
-    const title = candidate ? t("Silune 6.0.0 · Local candidate", "Silune 6.0.0 · Локальный кандидат")
-      : t("Silune 5.0.0 · Demo data", "Silune 5.0.0 · Тестовые данные");
+  function Film() {
+    const key = "film";
+    const video = asset("silune-6.mp4");
+    const title = t("Silune 6.0.0 · Demo data", "Silune 6.0.0 · Тестовые данные");
     return <dialog id={key} aria-labelledby={key + "-name"}>
       <div className="dialog-head"><strong id={key + "-name"}>{title}</strong>
         <button type="button" className="icon-btn" data-close="" aria-label={t("Close video", "Закрыть видео")}><X /></button></div>
@@ -88,12 +87,9 @@ export function render({ lang, id }) {
         aria-label={title + t(" · Preview with sound", " · Показ со звуком")} />
       <details>
         <summary>{t("Video description", "Описание видео")}</summary>
-        <p>{candidate ? t(
-          "A 48-second preview of the local 6.0.0 build with sound. The film shows the desktop interface and Silune Lab using sample data.",
-          "За 48 секунд ролик со звуком показывает интерфейс локальной сборки 6.0.0 и Silune Lab на тестовых данных.",
-        ) : t(
-          "An 18-second tour with music and click sounds, no speech. The camera pulls back from the ULX artwork. A cursor opens display settings, changes tabs and visits profile history and appearance before the Silune logo appears.",
-          "Восемнадцать секунд с музыкой и щелчками, без речи. Камера отъезжает от картинки ULX. Указатель открывает настройки дисплея, меняет вкладки и переходит к истории профиля и оформлению. В финале появляется логотип Silune.",
+        <p>{t(
+          "A 48-second tour with sound shows the Windows editor and Silune Lab using sample data.",
+          "В ролике со звуком за 48 секунд показаны редактор для Windows и Silune Lab на тестовых данных.",
         )}</p>
         <a className="text-link" href={video}>{t("Open MP4", "Открыть MP4")}</a>
       </details>
@@ -103,10 +99,7 @@ export function render({ lang, id }) {
     return <div className="actions">
       <a className="button primary" href={link("download")}><ArrowDownToLine /> {l(downloadText)}</a>
       <button className="button secondary" type="button" data-open="film" aria-haspopup="dialog" aria-controls="film">
-        <CirclePlay /> {t("Watch 5.0", "Смотреть 5.0")}</button>
-      {id === "features" && <button className="button secondary" type="button" data-open="film-6"
-        aria-haspopup="dialog" aria-controls="film-6">
-        <CirclePlay /> {t("Preview 6.0", "Превью 6.0")}</button>}
+        <CirclePlay /> {t("Watch 6.0", "Смотреть 6.0")}</button>
     </div>;
   }
   function Hero() {
@@ -137,27 +130,29 @@ export function render({ lang, id }) {
   }
   function Download() {
     return <div className="wrap page">
-      <h1>{t("Silune for Windows", "Silune для Windows")}</h1>
+      <h1>{t("Silune 6.0.0 for Windows", "Silune 6.0.0 для Windows")}</h1>
       <p className="intro">{t(
-        "Both packages run on Windows x64 with Microsoft Edge WebView2. Open the latest stable release on GitHub and choose the file by extension.",
-        "Для обоих вариантов нужна Windows x64 с Microsoft Edge WebView2. Откройте последний стабильный выпуск на GitHub и выберите файл по расширению.",
+        "Both packages require Windows x64 and Microsoft Edge WebView2. Open the editor and run Silune Lab without connecting a controller.",
+        "Для обоих вариантов нужна Windows x64 с Microsoft Edge WebView2. Редактор и тесты Silune Lab работают без подключения платы.",
       )}</p>
       <div className="packages">
         <div><h2>{t("Installer", "Установщик")} <code>.msi</code></h2>
           <p>{t("Adds a Start menu shortcut. Close any running copy before upgrading and keep a backup of your profile.",
             "Создаёт ярлык в меню «Пуск». Перед обновлением закройте запущенную копию и сохраните резервную копию профиля.")}</p>
+          <a className="text-link" href={resources.msi}><ArrowDownToLine /> {t("Download MSI", "Скачать MSI")}</a>
         </div>
         <div><h2>{t("Portable", "Архив")} <code>.zip</code></h2>
-          <p>{t("Extract the entire archive and keep its files together. Version 5.0.0 and the Silune 6 candidate share your Windows profile settings.",
-            "Распакуйте архив целиком и держите файлы вместе. Версия 5.0.0 и кандидат Silune 6 используют общий профиль текущего пользователя Windows.")}</p>
+          <p>{t("Extract the entire archive and run Silune.exe. It shares the Windows profile used by the installed version.",
+            "Распакуйте архив целиком и запустите Silune.exe. Программа использует тот же профиль, что и установленная версия.")}</p>
+          <a className="text-link" href={resources.zip}><ArrowDownToLine /> {t("Download ZIP", "Скачать ZIP")}</a>
         </div>
       </div>
       <div className="actions">
-        <a className="button primary" href={resources.release}>{t("Get the stable release", "Скачать стабильную версию")} <ArrowUpRight /></a>
+        <a className="button primary" href={resources.release}>{t("Latest release on GitHub", "Последний выпуск на GitHub")} <ArrowUpRight /></a>
         <a className="button secondary" href={link("security")}>{t("Verify a file", "Проверить файл")}</a>
       </div>
-      <p className="fine">{t("The preview shows 5.0.0, whose installer is unsigned. The 6.0 roadmap describes work in progress.",
-        "В ролике показана версия 5.0.0. У её установщика нет подписи издателя. План 6.0 описывает текущую разработку.")}</p>
+      <p className="fine">{t("Windows may show an unknown publisher for 6.0.0. Check the SHA-256 digest and build provenance before installing.",
+        "Windows может показать предупреждение о неизвестном издателе. Перед установкой проверьте SHA-256 и сведения о происхождении сборки.")}</p>
     </div>;
   }
   function LabInfo() {
@@ -181,8 +176,8 @@ export function render({ lang, id }) {
       <div className="reading">
         <h2>{t("The Windows app", "Возможности Windows-версии")}</h2>
         <p>{t(
-          "Use Ctrl+K to search eight sections. Compare profile revisions and keep a draft when you switch tabs. In the 5.0.0 desktop editor, open Подключение for a one-time controller check.",
-          "Ctrl+K ищет настройки в восьми разделах. Сравнивайте ревизии профиля и сохраняйте черновик при смене вкладок. В версии 5.0.0 откройте «Подключение» для разовой проверки контроллера.",
+          "Press Ctrl+K to find a setting. Compare profile revisions and keep a draft when you switch tabs. Open Silune Lab to test the mouse and display without a controller.",
+          "Нажмите Ctrl+K для поиска настроек. Сравнивайте ревизии профиля и сохраняйте черновик при смене вкладок. Для проверки мыши и экрана без платы откройте Silune Lab.",
         )}</p>
         <p>{t(
           "A working session uses a compatible board, reads a region of the screen and supports automated mouse actions. The desktop editor can also run on its own.",
@@ -282,7 +277,7 @@ export function render({ lang, id }) {
   function Content() {
     switch (id) {
       case "home": return <><Hero /><Instrument /><Bottom /><Film /></>;
-      case "features": return <><Features /><Film /><Film candidate /></>;
+      case "features": return <><Features /><Film /></>;
       case "lab": return <><Instrument /><LabInfo /></>;
       case "benchmarks": return <Benchmarks />;
       case "download": return <Download />;

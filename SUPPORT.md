@@ -2,6 +2,8 @@
 
 ## Reporting a problem with Silune
 
+Start with the [Silune 6.0.0 guide](docs/SILUNE-6.md#en) and [download verification](SECURITY.md#verify-silune-600). If the editor does not open, check that the Microsoft Edge WebView2 Runtime is installed. Close any running session in the tray before trying `.\Silune.exe --silune` from the application folder.
+
 The default installation folder is `%LOCALAPPDATA%\Programs\Silune`. Open PowerShell in this folder or the extracted ZIP. Prefix commands with `.\` to run an executable from the current folder. For a 5.0.0 package or a local Cargo build, replace `Silune.exe` with `pupue.exe`. Include your exact version when reporting a problem.
 
 1. Run `Silune.exe --selftest --deep` and `Silune.exe --doctor --json`.
@@ -32,6 +34,6 @@ The default installation folder is `%LOCALAPPDATA%\Programs\Silune`. Open PowerS
 
 ## Security
 
-Do not post keys, full config files, serial numbers or private paths publicly. See [SECURITY.md](SECURITY.md), [PRIVACY.md](PRIVACY.md), [QA-4.1.0.md](docs/engineering/QA-4.1.0.md).
+Do not post keys, full config files, serial numbers or private paths publicly. See [SECURITY.md](SECURITY.md), [PRIVACY.md](PRIVACY.md) and [test coverage by version](docs/engineering/STATUS.md).
 
 Known licensing limitation: USB Host Shield 2.0 is listed as GPL-2.0-only with `Open legal review`; GPLv3/GPLv2 compatibility must be resolved before redistribution. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

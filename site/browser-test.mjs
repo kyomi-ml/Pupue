@@ -55,7 +55,7 @@ try {
   await display.press("ArrowRight");
   await page.getByRole("switch", {name: "Silver wave"}).click();
   assert.equal(await page.locator(".strands").count(), 0);
-  await page.getByRole("button", {name: "Watch 5.0"}).click();
+  await page.getByRole("button", {name: "Watch 6.0"}).click();
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > .1);
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector("video").paused);
@@ -82,14 +82,14 @@ try {
   console.log("Desktop interactions, keyboard, video, pointer test, pause and clear OK");
 
   await go(page, "en", "features");
-  await page.getByRole("button", {name: "Preview 6.0"}).click();
-  await page.waitForFunction(() => document.querySelector("#film-6 video")?.currentTime > .2);
-  const film = page.locator("#film-6 video");
-  assert.ok(await film.evaluate((v) => !v.muted && v.duration > 47 && v.videoWidth === 1920));
+  await page.getByRole("button", {name: "Watch 6.0"}).click();
+  await page.waitForFunction(() => document.querySelector("#film video")?.currentTime > .2);
+  const film = page.locator("#film video");
+  assert.ok(await film.evaluate((v) => !v.muted && v.duration > 47 && v.videoWidth === 1920 && v.videoHeight === 1080));
   await page.keyboard.press("Escape");
-  await page.waitForFunction(() => document.querySelector("#film-6 video").paused);
-  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("data-open")), "film-6");
-  console.log("Local 6.0 film plays, pauses and returns focus OK");
+  await page.waitForFunction(() => document.querySelector("#film video").paused);
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("data-open")), "film");
+  console.log("6.0 film plays, pauses and returns focus OK");
 
   await go(page, "en", "devices");
   await page.getByRole("searchbox").fill("ulx");
@@ -105,7 +105,7 @@ try {
   await page.locator("#menu").getByRole("link", {name: "Сообщество", exact:true}).click();
   await page.locator("form").waitFor();
   for (const [field, text] of Object.entries({
-    model: "test@example", connection: "USB", version: "5.0.0", windows: "Windows 11", steps: "One click", observed: "One event",
+    model: "test@example", connection: "USB", version: "6.0.0", windows: "Windows 11", steps: "One click", observed: "One event",
   })) await page.locator('[name="' + field + '"]').fill(text);
   await page.locator("form button").click();
   await page.getByRole("alert").waitFor();
