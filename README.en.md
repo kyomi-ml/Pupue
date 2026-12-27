@@ -10,7 +10,7 @@
 
 [Website](https://kyomi-ml.github.io/Silune/) · [15-second video with sound](https://kyomi-ml.github.io/Silune/assets/silune-short.mp4) · [Windows CI](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [Download checks](#verify)
 
-**Silune 7.0.1 for Windows** adds a single-pixel test and a way to resume after a board timeout. The Windows package works with your existing controller and contains no firmware image or programmer. [Guide for 7.0.1](docs/SILUNE-7.md#en) · [Try your mouse in the browser](https://kyomi-ml.github.io/Silune/lab/)
+**Silune 7.0.2 for Windows** fixes stray clicks after a Lab target disappears. The report shows when the last click arrived and when capture first saw a frame without a match. The Windows package works with your existing controller and contains no firmware image or programmer. [Guide for 7.0.2](docs/SILUNE-7.md#en) · [Try your mouse in the browser](https://kyomi-ml.github.io/Silune/lab/)
 
 **Silune** shows which movements, button presses and scroll events reach your Windows application. Use Silune Lab to compare two mouse tests or inspect your display with solid colours. The profile editor and Lab run locally without a controller or an account.
 
@@ -58,9 +58,11 @@ To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyo
 2. **Inspect your display.** In **Silune Lab → Display**, try solid colours, the gradient and the moving bar. Press `Esc` to exit the expanded view.
 3. **Save a profile.** In **Profiles**, name your preset and add tags or notes. On import, choose individual fields, review the draft and select **Apply**.
 
-## Check a connected board in 7.0.1
+## Check a connected board in 7.0.2
 
 Open **Silune Lab → Pixel** in a live session. Hold XButton 2 over the light pad until the release prompt. Six stages check the center of the detection zone and the first pixel outside it. See the [test window](media/pixel-window-7.png) and [example report with sample data](media/pixel-7.png).
+
+Look for zero clicks in rows 4 and 6. Expand the last-click row to compare both removals. When a click and the start of removal share a millisecond, the report shows “<1 ms before” or “<1 ms after”.
 
 After a timeout, the editor and tray show **Monitoring only**. Wait for the board to reconnect, release the activation button and choose **Check and resume**. If STOP is unconfirmed, check the board connection first.
 
@@ -88,7 +90,7 @@ The [6.0 video](media/silune-6.mp4) and screenshots use sample data. The Finalmo
 
 ## Upgrade and recovery
 
-Close Silune before upgrading and copy `%LOCALAPPDATA%\Pupue` to a private folder. Silune 7.0.1 also saves `upgrade-backups\before-v7.0` on first normal launch with an existing valid profile. This checkpoint contains portable settings and available desktop preferences, window placement, presets and drafts. Keep a separate full backup for local credentials and Lab results.
+Close Silune before upgrading and copy `%LOCALAPPDATA%\Pupue` to a private folder. Silune 7.0.2 also saves `upgrade-backups\before-v7.0` on first normal launch with an existing valid profile. This checkpoint contains portable settings and available desktop preferences, window placement, presets and drafts. Keep a separate full backup for local credentials and Lab results.
 
 Silune uses `Silune.exe`. The MSI installs to `%LOCALAPPDATA%\Programs\Silune` by default. Silune uses the existing `%LOCALAPPDATA%\Pupue` data folder. Leave it in place.
 
@@ -121,7 +123,7 @@ cargo build --locked --release --bin pupue
 .\target\release\pupue.exe --version | Out-String
 ```
 
-Cargo keeps the target name `pupue`. Packaging renames the executable to `Silune.exe`. To reproduce version 7.0.1, use the [v7.0.1 tag](https://github.com/kyomi-ml/Silune/tree/v7.0.1). To preview the website, run `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`.
+Cargo keeps the target name `pupue`. Packaging renames the executable to `Silune.exe`. To reproduce version 7.0.2, use the [v7.0.2 tag](https://github.com/kyomi-ml/Silune/tree/v7.0.2). To preview the website, run `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`.
 
 Read the [contribution guide](CONTRIBUTING.md) before your first change. Include a regression test with a fix and a screenshot with sample data for visual changes. Remove serial numbers, profiles and private paths from examples.
 

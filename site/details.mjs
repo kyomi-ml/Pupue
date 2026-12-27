@@ -49,6 +49,11 @@ export const information = {
       "Сравните версии для Windows и скачайте последнюю версию установщика MSI с GitHub.",
     ],
     rows: [
+      ...(version.startsWith("7.") && !["7.0.0", "7.0.1"].includes(version) ? [
+        [["Silune 7.0.2", "Silune 7.0.2"],
+         ["Fixed extra clicks after a target disappears in the desktop Lab. In Pixel, expand the last-click row to compare the reset and the first blank frame for both passes.",
+          "Исправлены лишние клики после исчезновения мишени в настольном Lab. На вкладке «Пиксель» раскройте строку последнего клика, чтобы сравнить время сброса и первого пустого кадра в обоих проходах."]],
+      ] : []),
       ...(version.startsWith("7.") && version !== "7.0.0" ? [
         [["Silune 7.0.1", "Silune 7.0.1"],
          ["Resume after a board timeout from the editor or tray. With a configured board and XButton 2, open Pixel in the desktop Lab to check the center and boundary of the detection zone.",

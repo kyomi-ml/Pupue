@@ -135,6 +135,10 @@ try {
         outcome: "pass", clicks: [0, 0, 12, 0, 12, 0], falseClicks: 0, firstMs: [10, 9],
         interval: { count: 22, meanMs: 103.05, minMs: 101, maxMs: 106 },
         frames: [105, 98, 124, 101, 124, 101], invalid: [0, 0, 0, 0, 0, 0],
+        removals: [
+          { lastClickMs: -16, clearSentMs: 0, firstBlankMs: 12, staleFrames: 1, queueMs: 0 },
+          { lastClickMs: -18, clearSentMs: 1, firstBlankMs: 9, staleFrames: 0, queueMs: 2 },
+        ],
         conditions: structuredClone(pixel.conditions),
       };
       document.dispatchEvent(new Event("visibilitychange"));
@@ -142,18 +146,41 @@ try {
     await result.getByText(t.pass, { exact: true }).waitFor();
     assert.deepEqual(await result.locator("tbody td:last-child").allTextContents(), ["0","0","12","0","12","0"]);
     assert.match(await result.locator("dd").nth(1).textContent(), /103[.,]05/);
+    const timing = result.locator(".pixel-timing");
+    const timeline = timing.locator("summary");
+    assert.match(await timeline.innerText(), /[−-]16.*[−-]18/s);
+    await timeline.focus();
+    await page.keyboard.press("Enter");
+    await timing.locator("dl").waitFor();
+    assert.match(await timing.innerText(), /12.*9/s);
+    assert.ok((await timing.innerText()).includes(t.clearSent));
+    await page.setViewportSize({ width: 480, height: 640 });
+    assert.ok(await timing.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), lang);
+    await timeline.click();
+    await timing.locator("dl").waitFor({ state: "hidden" });
     if (lang === "ru") {
       await page.getByText("Плата и мышь проверены. Сеанс возобновлён.", {exact: true}).waitFor({state: "hidden"});
-      await page.setViewportSize({ width: 1200, height: 900 });
+      await page.setViewportSize({ width: 1200, height: 990 });
+      await page.mouse.move(5, 5);
+      await timeline.evaluate((el) => el.blur());
       await result.scrollIntoViewIfNeeded();
       await shot(page, "pixel-results");
+      await timeline.click();
+      await timing.locator("dl").waitFor();
+      await page.mouse.move(5, 5);
+      await result.scrollIntoViewIfNeeded();
+      await shot(page, "pixel-detail");
+      await timeline.click();
       await page.evaluate(() => {
         const { pixel } = window.sessionTest.state;
         pixel.conditions.x = 967;
         pixel.blocked = "gate";
         pixel.last.outcome = "falseClicks";
         pixel.last.clicks[1] = 1;
-        pixel.last.falseClicks = 1;
+        pixel.last.clicks[5] = 1;
+        pixel.last.falseClicks = 2;
+        pixel.last.removals[0].lastClickMs = 0;
+        pixel.last.removals[1].lastClickMs = 13;
         document.dispatchEvent(new Event("visibilitychange"));
       });
       await result.locator("h2").filter({ hasText: t.falseClicks }).waitFor();
@@ -161,8 +188,25 @@ try {
       assert.match(await result.locator(".pixel-spec").innerText(), /960/);
       assert.match(await page.locator(".pixel-spec").first().innerText(), /967/);
       assert.match(await result.locator("tbody tr").nth(1).innerText(), /! 1/);
+      assert.match(await timeline.innerText(), /<1 мс до.*\+13/s);
+      assert.doesNotMatch(await timeline.innerText(), /[+−]0 мс/);
+      await timing.locator("dl").waitFor();
+      await shot(page, "pixel-late");
     }
     await page.setViewportSize({ width: 480, height: 640 });
+    // Both events share a millisecond with the phase transition. Only
+    // the click received during the second blank phase is a false click.
+    await page.evaluate(() => {
+      const { last } = window.sessionTest.state.pixel;
+      last.clicks = [0, 0, 12, 0, 12, 1];
+      last.outcome = "falseClicks";
+      last.falseClicks = 1;
+      last.removals.forEach((r) => { r.lastClickMs = 0; });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await timeline.getByText(t.justBefore + " / " + t.justAfter, { exact: true }).waitFor({ timeout: 3000 });
+    assert.match(await result.locator("tbody tr").nth(5).innerText(), /! 1/);
+    assert.ok(await timing.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), lang);
     assert.ok(await page.locator(".silune-lab").evaluate((el) => el.scrollWidth <= el.clientWidth + 1), lang);
     await page.close();
   }

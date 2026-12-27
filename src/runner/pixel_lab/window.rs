@@ -11,7 +11,7 @@ use std::time::Instant;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::Gdi::*,
-    System::LibraryLoader::GetModuleHandleW,
+    System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount64},
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         Input::KeyboardAndMouse::{
@@ -25,9 +25,13 @@ const CLASS: *const u16 = windows_sys::w!("Silune.Lab.Pixel");
 const CAPTION: *const u16 = windows_sys::w!("Silune Lab · XButton 2");
 const MAX_EVENTS: usize = 64;
 
+// RegisterClassW and UnregisterClassW operate on a process-wide class.
+#[cfg(test)]
+pub(super) static TEST_CLASS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(super) enum Event {
     Start,
-    Click(Instant),
+    Click(Instant, Option<u32>),
     Release,
     Cancel,
 }
@@ -121,7 +125,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             record(if close {
                 Event::Cancel
             } else {
-                Event::Click(Instant::now())
+                // Keep the high-resolution receipt time for scoring. The
+                // low DWORD of the system tick counter wraps every 49 days.
+                // The coarse queue age is diagnostic only, never subtracted
+                // from the scored time or used to discard any click.
+                let received = Instant::now();
+                let queued = (GetTickCount64() as u32).wrapping_sub(GetMessageTime() as u32);
+                Event::Click(received, (queued <= 120_000).then_some(queued))
             });
             0
         }
@@ -167,7 +177,7 @@ impl Window {
         Some(window)
     }
 
-    fn create_hidden(layout: Layout, lang: String) -> Option<Self> {
+    pub(super) fn create_hidden(layout: Layout, lang: String) -> Option<Self> {
         if VIEW.with_borrow(Option::is_some) {
             return None;
         }
@@ -245,8 +255,8 @@ impl Window {
                 view.stage = stage
             }
         });
-        // SAFETY: invalidation only targets the live tool window. Painting
-        // is synchronous so the capture loop can use this phase immediately.
+        // SAFETY: invalidation only targets the live tool window. Returning
+        // from WM_PAINT does not mean the desktop has presented that frame.
         unsafe {
             InvalidateRect(self.handle, null_mut(), 0);
             UpdateWindow(self.handle);
@@ -305,7 +315,43 @@ impl Drop for Window {
 mod tests {
     use super::*;
     #[test]
+    fn queued_click_preserves_its_wait_time_even_if_the_message_pump_is_busy() {
+        let _guard = TEST_CLASS.lock().unwrap_or_else(|e| e.into_inner());
+        let layout = Layout::new(
+            (0, 0, 1920, 1080),
+            (958, 536, 5, 8),
+            96,
+            &crate::detect::Detector::default(),
+        )
+        .unwrap();
+        let window = Window::create_hidden(layout, "en".into()).unwrap();
+        let h = window.handle;
+        // SAFETY: simulate one event solely on our invisible tool window.
+        // The queue is filtered by this HWND, with no global input or hooks.
+        unsafe {
+            assert_ne!(PostMessageW(h, WM_LBUTTONDOWN, 0, 0), 0);
+            std::thread::sleep(std::time::Duration::from_millis(45));
+            let mut msg = MSG::default();
+            assert_ne!(
+                PeekMessageW(&mut msg, h, WM_LBUTTONDOWN, WM_LBUTTONDOWN, PM_REMOVE),
+                0
+            );
+            DispatchMessageW(&msg);
+        }
+        let events = window.events().unwrap();
+        let [Event::Click(received, Some(wait))] = events.as_slice() else {
+            panic!("missing click timestamp")
+        };
+        assert!(*wait >= 25, "dispatch time lost the queued event time");
+        assert!(
+            window.timestamp(*received) >= 40,
+            "receipt must not be backdated"
+        );
+    }
+
+    #[test]
     fn hidden_window_handles_messages_and_releases_resources() {
+        let _guard = TEST_CLASS.lock().unwrap_or_else(|e| e.into_inner());
         let layout = Layout::new(
             (0, 0, 1920, 1080),
             (958, 536, 5, 8),
@@ -330,7 +376,7 @@ mod tests {
             assert!(matches!(
                 window.events().unwrap().as_slice(),
                 [
-                    Event::Click(_),
+                    Event::Click(..),
                     Event::Release,
                     Event::Cancel,
                     Event::Cancel,

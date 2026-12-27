@@ -1,5 +1,5 @@
 import React from "react";
-import { Check, Crosshair, Info, MousePointer2, Play, RotateCcw, Square } from "lucide-react";
+import { Check, ChevronDown, Crosshair, Info, MousePointer2, Play, RotateCcw, Square } from "lucide-react";
 import { tr } from "./locale.mjs";
 import copy from "./locales/pixel.json" with { type: "json" };
 
@@ -14,6 +14,42 @@ function Conditions({ value }) {
     <span>X {value.x} · Y {value.y}</span>
     <span>{value.rgb} · Δ &lt; {value.tolerance}</span>
   </div>;
+}
+
+function RemovalTiming({ removals, clicks, t, ms, expanded }) {
+  if (!Array.isArray(removals) || removals.length !== 2) return null;
+  const signed = ({ lastClickMs: n }, index) => {
+    if (n == null) return "—";
+    // Click receipt and removal can fall in the same millisecond.
+    // The following blank phase keeps the exact ordering in that case.
+    if (n === 0) return clicks[index === 0 ? 3 : 5] > 0 ? t.justAfter : t.justBefore;
+    return (n < 0 ? "−" : "+") + ms(Math.abs(n));
+  };
+  const rows = [
+    ["clearSentMs", t.clearSent],
+    ["firstBlankMs", t.firstBlank],
+    ["staleFrames", t.pendingFrames],
+    ["queueMs", t.queueWait],
+  ];
+  return (
+    <details className="pixel-timing" open={expanded || undefined}>
+      <summary>
+        <span>{t.lastClick}</span>
+        <strong>{removals.map(signed).join("  /  ")}</strong>
+        <ChevronDown size={20} aria-hidden />
+      </summary>
+      <p>{t.edgeHelp}</p>
+      <dl>
+        {rows.map(([key, label]) => <div key={key}>
+          <dt>{label}</dt>
+          {removals.map((r, i) => <dd key={i}>
+            {key === "staleFrames" ? (r[key] ?? "—") : ms(r[key])}
+          </dd>)}
+        </div>)}
+      </dl>
+      <p>{t.writeHelp}</p>
+    </details>
+  );
 }
 
 function Results({ result, t, lang, current }) {
@@ -35,6 +71,7 @@ function Results({ result, t, lang, current }) {
           <div><dt>{t.mean}</dt><dd>{ms(interval?.meanMs)}</dd></div>
           <div><dt>{t.falseClicks}</dt><dd>{falseClicks}</dd></div>
         </dl>
+        <RemovalTiming removals={result.removals} clicks={clicks} t={t} ms={ms} expanded={falseClicks > 0} />
         <table className="pixel-table">
           <thead><tr><th scope="col">{t.title}</th><th scope="col">{t.frames}</th><th scope="col">{t.clicks}</th></tr></thead>
           <tbody>{phases.map((key, i) => {

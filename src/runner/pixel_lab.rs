@@ -1,5 +1,6 @@
-//! Lab is an observer of the regular capture/board path. Its window supplies
-//! visual stimuli, never button events or a policy. It cannot arm a session.
+//! The window supplies visual stimuli, never button events or a policy.
+//! Only a fresh capture can assert colour. Lab may retire stale evidence
+//! when it removes its own target, but cannot arm a session.
 mod geometry;
 mod paint;
 mod trial;
@@ -21,12 +22,11 @@ struct Run {
 impl Run {
     fn tick(&mut self) -> Result<bool, &'static str> {
         let now = self.window.now();
-        let before = self.trial.stage;
         for event in self.window.events()? {
             match event {
                 Event::Cancel => return Err("cancelled"),
                 Event::Start => self.trial.start(now),
-                Event::Click(when) => self.trial.click(self.window.timestamp(when)),
+                Event::Click(when, queued) => self.trial.click(self.window.timestamp(when), queued),
                 Event::Release => match self.trial.stage {
                     Stage::Release => return Ok(true),
                     Stage::Phase(_) => return Err("early"),
@@ -40,10 +40,7 @@ impl Run {
         if matches!(self.trial.stage, Stage::Phase(_)) && !self.window.safe_pad() {
             return Err("early");
         }
-        self.trial.advance(now)?;
-        if self.trial.stage != before {
-            self.window.display(self.trial.stage);
-        }
+        self.trial.advance(self.window.now())?;
         Ok(false)
     }
 }
@@ -84,8 +81,7 @@ impl PixelLab {
             run.window.now(),
             matches,
             run.window.layout.center_matches(pixels),
-        );
-        true
+        )
     }
 }
 
@@ -156,6 +152,10 @@ impl Runner<'_> {
                 return Ok(());
             }
         };
+        // Do not carry a positive from the user's desktop into a new test.
+        if !self.send_colour(false, self.now()) {
+            return Err("Не удалось сбросить состояние цвета. Проверьте подключение.".into());
+        }
         let window = Window::open(layout, lang).ok_or("Не удалось открыть окно теста.")?;
         self.pixels.run = Some(Run {
             id,
@@ -164,7 +164,6 @@ impl Runner<'_> {
             conditions,
         });
         self.pixels.last = None;
-        self.tracker_reset();
         Ok(())
     }
 
@@ -198,11 +197,116 @@ impl Runner<'_> {
             return;
         }
         if let Some(run) = self.pixels.run.as_mut() {
+            let before = run.trial.stage;
             match run.tick() {
                 Err(reason) => self.finish_pixel_lab(Some(reason)),
                 Ok(true) => self.finish_pixel_lab(None),
+                Ok(false) if run.trial.stage != before => self.present_pixel_stage(),
                 Ok(false) => {}
             }
+        }
+    }
+
+    fn present_pixel_stage(&mut self) {
+        let Some(run) = self.pixels.run.as_ref() else {
+            return;
+        };
+        // Retire the last positive on the owning thread *before* synchronous
+        // painting, without waiting a capture period or changing the gate.
+        let clear = (run.trial.stage.removal() || run.trial.stage == Stage::Release)
+            && self.last_present != Some(false);
+        if clear && !self.send_colour(false, self.now()) {
+            self.finish_pixel_lab(Some("interrupted"));
+            return;
+        }
+        if let Some(run) = &mut self.pixels.run {
+            if clear && self.last_present == Some(false) {
+                run.trial.cleared(run.window.now());
+            }
+            run.window.display(run.trial.stage);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{defaults, Config};
+
+    fn attach_hidden_test(runner: &mut Runner<'_>) {
+        let layout =
+            Layout::new((0, 0, 1920, 1080), (958, 536, 5, 8), 96, &runner.detector).unwrap();
+        let mut trial = Trial::default();
+        trial.start(0);
+        trial.advance(1000).unwrap();
+        trial.advance(1940).unwrap();
+        runner.pixels.run = Some(Run {
+            id: 1,
+            window: Window::create_hidden(layout, "ru".into()).unwrap(),
+            trial,
+            conditions: Value::Null,
+        });
+    }
+
+    #[test]
+    fn failed_removal_write_interrupts_instead_of_reporting_a_clean_trial() {
+        let _guard = window::TEST_CLASS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cfg = Config::new("unused.json", defaults());
+        let (mut runner, board) = super::super::tests::simulated_session(&mut cfg);
+        attach_hidden_test(&mut runner);
+        assert!(runner.send_colour(true, runner.now()));
+        runner
+            .pixels
+            .run
+            .as_mut()
+            .unwrap()
+            .trial
+            .advance(3100)
+            .unwrap();
+        board.fail_next_write();
+        runner.present_pixel_stage();
+        let state = runner.pixel_state();
+        assert!(state["active"].is_null());
+        assert_eq!(state["last"]["outcome"], "interrupted");
+        assert!(state["last"]["removals"][0]["clearSentMs"].is_null());
+        assert!(!runner.connected && !runner.session.armed);
+    }
+
+    #[test]
+    fn both_removals_revoke_the_positive_hid_state_without_another_capture() {
+        let _guard = window::TEST_CLASS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cfg = Config::new("unused.json", defaults());
+        let (mut runner, board) = super::super::tests::simulated_session(&mut cfg);
+        attach_hidden_test(&mut runner);
+        assert!(runner.send_colour(true, runner.now()));
+        assert_eq!(board.colours(), [true]);
+        for at in [3100, 4090, 5250] {
+            runner
+                .pixels
+                .run
+                .as_mut()
+                .unwrap()
+                .trial
+                .advance(at)
+                .unwrap();
+            runner.present_pixel_stage();
+            if at == 4090 {
+                assert_eq!(board.colours(), [true, false]); // no invented positive
+                assert!(runner.send_colour(true, runner.now()));
+            } else {
+                assert_eq!(
+                    board.colours().last(),
+                    Some(&false),
+                    "still asserted at {at}"
+                );
+            }
+        }
+        assert_eq!(board.colours(), [true, false, true, false]);
+        assert!(board.armed());
+        assert!(runner.pixel_state()["active"].is_number());
+        let result = runner.pixels.run.as_ref().unwrap().trial.result();
+        for i in [0, 1] {
+            assert!(result["removals"][i]["clearSentMs"].is_number());
         }
     }
 }

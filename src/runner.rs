@@ -2720,6 +2720,11 @@ impl<'a> Runner<'a> {
                                 .last_frame_at
                                 .map(|last| ((tick_start - last) * 1000.0).max(0.0));
                             let now_after = self.now();
+                            // Loss has priority over diagnostics and rendering
+                            // in every session, including captures outside Lab.
+                            if !present && self.session.armed && self.connected {
+                                let _ = self.send_colour(false, now_after);
+                            }
                             self.capture_monitor.frame_pacer = Some(self.pacer.clone());
                             self.capture_monitor.frame_processed(
                                 now_after,
@@ -2753,11 +2758,14 @@ impl<'a> Runner<'a> {
                                 self.fps_window_frames = 0;
                                 self.fps_window_start = now_after;
                             }
-                            if self.session.armed && self.connected {
-                                let _ = self.send_colour(present, now_after);
+                            if present && self.session.armed && self.connected {
+                                let _ = self.send_colour(true, now_after);
                             }
                         }
                         Err(error) => {
+                            if self.session.armed && self.connected {
+                                let _ = self.send_colour(false, self.now());
+                            }
                             let detail = format!("Screen capture failed: {error}");
                             let fault = self
                                 .capture_monitor
@@ -2767,9 +2775,6 @@ impl<'a> Runner<'a> {
                             self.last_gap_ms = None;
                             self.detected_present = None;
                             self.drain_capture_events();
-                            if self.session.armed && self.connected {
-                                let _ = self.send_colour(false, now);
-                            }
                             if fault.release_capture {
                                 self.capture.close();
                                 self.pacer.deadline = None;
@@ -3261,7 +3266,9 @@ fn desktop_firmware(runner: &mut Runner<'_>, ui: &crate::silune::Desktop) -> i32
 mod tests {
     use super::*;
 
-    fn simulated_session(cfg: &mut Config) -> (Runner<'_>, crate::hidlink::tests::SessionBoard) {
+    pub(super) fn simulated_session(
+        cfg: &mut Config,
+    ) -> (Runner<'_>, crate::hidlink::tests::SessionBoard) {
         let panel = TerminalPanel::open_headless();
         let capture = ScreenCapture::new(cfg).unwrap();
         let mut runner = Runner::new(cfg, panel, capture, None, false, false);

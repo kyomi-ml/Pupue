@@ -23,7 +23,7 @@ use serde::Serialize;
 use windows_sys::Win32::Foundation::{GetLastError, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors,
-    GetDeviceCaps, GetMonitorInfoW, MonitorFromRect, ReleaseDC, SelectObject, BITMAPINFO,
+    GdiFlush, GetDeviceCaps, GetMonitorInfoW, MonitorFromRect, ReleaseDC, SelectObject, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, HMONITOR,
     LOGPIXELSX, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONULL, SRCCOPY,
 };
@@ -712,7 +712,16 @@ impl ScreenCapture {
                 win_error(unsafe { GetLastError() })
             ));
         }
+        // SAFETY: this is the thread that issued BitBlt. CreateDIBSection
+        // requires GDI synchronization before direct access to its bits.
+        // Failed batches follow the same no-colour path as a failed grab.
+        if unsafe { GdiFlush() } == 0 {
+            self.errors += 1;
+            return Err("GDI did not finish the capture batch".to_string());
+        }
         let len = bw as usize * bh as usize * 4;
+        // SAFETY: the live top-down 32-bit DIB is sized for this rectangle,
+        // and no new GDI operation uses it until this copy is complete.
         let source = unsafe { std::slice::from_raw_parts(self.bits as *const u8, len) };
         pixels.clear();
         if pixels.capacity() < len {
@@ -1128,6 +1137,33 @@ mod tests {
             ))
         });
         assert_eq!(again, layout);
+    }
+
+    #[test]
+    fn alternating_offscreen_frames_do_not_reuse_the_last_pixels() {
+        use windows_sys::Win32::Graphics::Gdi::{PatBlt, BLACKNESS, WHITENESS};
+        let source = ScreenCapture::from_settings(1, (5, 8), 0, 0).unwrap();
+        let mut capture = ScreenCapture::from_settings(1, (5, 8), 0, 0).unwrap();
+        capture.rect = (0, 0, 5, 8);
+        let mut pixels = Vec::new();
+        for i in 0..256 {
+            let (fill, expected) = if i % 2 == 0 {
+                (WHITENESS, 255)
+            } else {
+                (BLACKNESS, 0)
+            };
+            // SAFETY: paint only our own in-memory DIB on this thread. No
+            // desktop pixels are read and both DCs stay alive for each copy.
+            assert_ne!(unsafe { PatBlt(source.mem_dc, 0, 0, 5, 8, fill) }, 0);
+            let original = std::mem::replace(&mut capture.screen_dc, source.mem_dc);
+            let result = capture.grab_into(&mut pixels);
+            capture.screen_dc = original;
+            assert_eq!(result.unwrap(), (5, 8));
+            assert!(
+                pixels.chunks_exact(4).all(|p| p[..3] == [expected; 3]),
+                "frame {i}"
+            );
+        }
     }
 
     #[test]

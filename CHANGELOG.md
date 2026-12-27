@@ -1,5 +1,12 @@
 # Changelog
 
+## 7.0.2 · Windows desktop
+
+- Silune clears the colour signal as soon as capture reports no match or fails. Lab clears the previous result before repainting its own target and waits for a blank frame before accepting another match.
+- Expand the last-click row in **Silune Lab → Pixel** to review both removals. Each shows when Windows delivered the last click, when the PC sent the reset and when capture first saw a blank frame. The report also counts stale frames and estimates the last click’s time in the Windows queue.
+- Clicks during the display transition and while waiting for release still count. When a click and a phase change share a millisecond, the report shows which happened first.
+- Added a Windows Installer upgrade check from 7.0.1 that verifies saved preferences and the original 7.0 checkpoint.
+
 ## 7.0.1 · Windows desktop
 
 - Fixed a false board timeout on the first status poll after a long pause. The client now starts a new 3.5-second response window on resume and records the age of actual replies separately.

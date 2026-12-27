@@ -1,23 +1,25 @@
-# Silune 7.0.1 · Windows x64
+# Silune 7.0.2 · Windows x64
 
 [Русский](#ru) · [English](#en) · [GitHub Releases](https://github.com/kyomi-ml/Silune/releases) · [Lab](LAB.md)
 
 <a id="ru"></a>
 ## Первые пять минут
 
-1. Скачайте [MSI для Windows x64](https://github.com/kyomi-ml/Silune/releases/download/v7.0.1/Silune-7.0.1-windows-x64.msi), [проверьте его](#verify) и запустите установщик. Откройте **Пуск → Silune**. Для автономного редактора запустите `.\Silune.exe --silune` из папки приложения. Интерфейсу нужен Microsoft Edge WebView2 Runtime.
+1. Скачайте [MSI для Windows x64](https://github.com/kyomi-ml/Silune/releases/download/v7.0.2/Silune-7.0.2-windows-x64.msi), [проверьте его](#verify) и запустите установщик. Откройте **Пуск → Silune**. Для автономного редактора запустите `.\Silune.exe --silune` из папки приложения. Интерфейсу нужен Microsoft Edge WebView2 Runtime.
 2. На странице обзора выберите быстрый тест мыши. Двигайте мышь внутри поля 15 секунд. Сохраните два отчёта, проверьте длительность и число событий, затем сравните их. При потере фокуса повторите тест. Интервалы в Lab зависят от Windows и отрисовки.
 3. Откройте «Профили». Сохраните именованный набор и добавьте его в избранное. Измените поле, затем нажмите `Ctrl+Z` и `Ctrl+Y`. В окне проверки можно выбрать поля для переноса в черновик. «Применить» сохраняет правки в профиль.
 4. В «Копии и перенос» создайте копию сохранённых данных. Раскройте запись для просмотра даты, размера, числа наборов, списка файлов и результата проверки. Восстановление создаёт новую папку внутри `upgrade-backups`. Выберите отличающиеся поля и перенесите их в черновик. Старая копия без контрольных сумм сохраняется для ручного просмотра.
 5. Нажмите `Ctrl+K` для поиска действий. В диагностике проверьте состояние соединения и отчёты. Карточки мыши и экрана иллюстративные. Для проверки конкретного устройства сверьте название в списке устройств Windows.
 
-### Проверка сеанса в 7.0.1
+### Проверка сеанса в 7.0.2
 
 Обычный сеанс с платой позволяет проверить реакцию на один физический пиксель. Выберите **Silune Lab → Пиксель → Открыть окно теста**. Удерживайте XButton 2 над светлым полем до подсказки об отпускании. В [руководстве Lab](LAB.md#проверка-одного-пикселя) показаны все шесть этапов и пример результата.
 
+Проверьте этапы 4 и 6. В обоих должно быть ноль кликов. Раскройте **Последний клик относительно удаления** и сравните время клика, отправки сброса и первого пустого кадра. Если клик и удаление попали в одну миллисекунду, Lab укажет порядок событий.
+
 Статус **Наблюдение** означает, что Silune не отправляет клики. После тайм-аута в 3,5 секунды дождитесь подключения платы, отпустите кнопку активации и нажмите **Проверить и возобновить** в окне или трее. Если STOP не подтверждён, сначала проверьте подключение. Перезапуск приложения обычно не требуется.
 
-### Обновление с 6.0.0 или 7.0.0
+### Обновление с 6.0.0, 7.0.0 или 7.0.1
 
 Закройте приложение через «STOP и выход» в трее. Сохраните копию всей папки `%LOCALAPPDATA%\Pupue` вне каталога установки, включая скрытые файлы. Установите MSI. Папка и ярлыки Silune сохраняют привычные имена. Для существующего исправного профиля при первом обычном запуске создаётся `upgrade-backups\before-v7.0`. Повторный запуск оставляет этот снимок на месте.
 
@@ -30,19 +32,21 @@ Windows-версия работает с подключённой совмест
 <a id="en"></a>
 ## First five minutes
 
-1. Download the [Windows x64 MSI](https://github.com/kyomi-ml/Silune/releases/download/v7.0.1/Silune-7.0.1-windows-x64.msi), [verify it](#verify) and run the installer. Open **Start → Silune**. For the offline editor, run `.\Silune.exe --silune` from the installation folder. The interface requires Microsoft Edge WebView2 Runtime.
+1. Download the [Windows x64 MSI](https://github.com/kyomi-ml/Silune/releases/download/v7.0.2/Silune-7.0.2-windows-x64.msi), [verify it](#verify) and run the installer. Open **Start → Silune**. For the offline editor, run `.\Silune.exe --silune` from the installation folder. The interface requires Microsoft Edge WebView2 Runtime.
 2. Start the 15-second mouse test from Overview. Move inside the test area, use the buttons and scroll. Save two runs, compare their duration and event count, then inspect the intervals in Lab. Repeat a run if the window lost focus. These are events delivered to the window.
 3. Save a named preset in Profiles. Compare two presets, select individual fields, copy them to the draft and review before applying. Use `Ctrl+Z` and `Ctrl+Y` for undo and redo. Use `Ctrl+K` to find actions.
 4. Under **Backups and transfer**, create a backup, expand it to see its size, contents and verification status, then restore to a separate folder. Select the changes you want to apply to the draft. Earlier backups without checksums remain available for manual inspection.
 5. Export a collection as `Silune.presets.json`. Review the names and settings before sharing. Open the file to choose presets for import. Existing names are skipped and the library holds up to nine presets. Single-profile JSON remains supported.
 
-### Checking a session in 7.0.1
+### Checking a session in 7.0.2
 
 For a live session with a configured board and mouse, open **Silune Lab → Pixel → Open test window**. Hold XButton 2 over the light pad until the release prompt. The test checks six phases, including a pixel outside the detection zone and two appearances at the center. The [example report](../media/pixel-7.png) uses sample data. The times include Windows event delivery. Manual clicks also count.
 
+Check for zero clicks in stages 4 and 6. Expand the last-click row to compare each click with the reset sent by the PC and the first captured frame without a match. If two events share a millisecond, Lab still shows which came first.
+
 **Monitoring only** means Silune has stopped sending clicks. If the board misses its 3.5-second response deadline, wait for the connection, release the activation button and choose **Check and resume** in the editor or tray. Check the USB connection first if STOP is unconfirmed.
 
-### Upgrading from 6.0.0 or 7.0.0
+### Upgrading from 6.0.0, 7.0.0 or 7.0.1
 
 Exit Silune through the notification area. Keep a private copy of the entire `%LOCALAPPDATA%\Pupue` directory, including hidden files. Run the new MSI. Every Windows package uses this profile directory unless you set an isolated location. On the first normal launch with a valid existing profile, Silune creates `upgrade-backups\before-v7.0` and preserves it when you reopen the editor.
 
@@ -58,14 +62,14 @@ The desktop edition works with a compatible, already configured board. This rele
 The MSI and EXE have no Authenticode publisher signature. Windows may show an unknown publisher warning. Open PowerShell in your download folder. These commands compare the installer’s SHA-256 and verify its build provenance using [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify). Stop if either check fails.
 
 ```powershell
-$file = ".\Silune-7.0.1-windows-x64.msi"
-$expected = "506df5ad5179020eb0539162f8c0cd381ff2e0fc9082f05b65005250b6443bae"
+$file = ".\Silune-7.0.2-windows-x64.msi"
+$expected = ((Invoke-RestMethod 'https://api.github.com/repos/kyomi-ml/Silune/releases/tags/v7.0.2').assets | Where-Object name -eq 'Silune-7.0.2-windows-x64.msi').digest -replace '^sha256:', ''
 if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) { throw "SHA-256 mismatch" }
-gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v7.0.1 --source-digest 87b6a52e9877b871e574cb5b80c01538f471013c
+gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v7.0.2
 if ($LASTEXITCODE) { throw "Provenance verification failed" }
 ```
 
-[Подписанный манифест сборки / Signed build manifest](https://github.com/kyomi-ml/Silune/blob/master/docs/releases/v7.0.1/pupue.release.json)
+[Подписанный манифест сборки / Signed build manifest](https://github.com/kyomi-ml/Silune/blob/master/docs/releases/v7.0.2/pupue.release.json)
 
 ## Командная строка / Command line
 

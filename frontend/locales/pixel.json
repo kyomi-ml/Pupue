@@ -38,7 +38,16 @@
     "frames": "Проверено кадров",
     "clicks": "Клики",
     "ms": "мс",
-    "note": "Время отсчитывается от начала этапа до получения клика окном. Учитываются и ручные клики."
+    "note": "Время отсчитывается от начала этапа до получения клика окном. Учитываются и ручные клики.",
+    "lastClick": "Последний клик относительно удаления",
+    "justBefore": "<1 мс до",
+    "justAfter": "<1 мс после",
+    "clearSent": "Сброс отправлен",
+    "firstBlank": "Первый кадр без цвета",
+    "pendingFrames": "Кадры с прежним цветом",
+    "queueWait": "Клик в очереди Windows, ≈",
+    "edgeHelp": "Слева первый показ, справа второй. «−» означает клик до начала удаления мишени, «+» — в момент удаления или позже.",
+    "writeHelp": "Сброс показывает время отправки с компьютера. Пустой кадр отмечается по фактическому захвату экрана."
   },
   "en": {
     "tab": "Pixel",
@@ -79,7 +88,16 @@
     "frames": "Frames checked",
     "clicks": "Clicks",
     "ms": "ms",
-    "note": "Timing runs from the start of each phase until the window receives a click. Manual clicks also count."
+    "note": "Timing runs from the start of each phase until the window receives a click. Manual clicks also count.",
+    "lastClick": "Last click relative to removal",
+    "justBefore": "<1 ms before",
+    "justAfter": "<1 ms after",
+    "clearSent": "Clear signal sent",
+    "firstBlank": "First frame without color",
+    "pendingFrames": "Frames with the old color",
+    "queueWait": "Windows queue delay ≈",
+    "edgeHelp": "The first appearance is on the left, the second on the right. A minus sign means before removal began. A plus sign means at or after removal.",
+    "writeHelp": "The clear time records the PC write. The first empty frame comes from screen capture."
   },
   "de": {
     "tab": "Pixel",
@@ -120,7 +138,16 @@
     "frames": "Geprüfte Bilder",
     "clicks": "Klicks",
     "ms": "ms",
-    "note": "Gemessen wird vom Phasenbeginn bis zum Klick im Fenster. Manuelle Klicks zählen mit."
+    "note": "Gemessen wird vom Phasenbeginn bis zum Klick im Fenster. Manuelle Klicks zählen mit.",
+    "lastClick": "Letzter Klick beim Entfernen",
+    "justBefore": "<1 ms davor",
+    "justAfter": "<1 ms danach",
+    "clearSent": "Rücksetzung gesendet",
+    "firstBlank": "Erstes Bild ohne Farbe",
+    "pendingFrames": "Bilder mit der alten Farbe",
+    "queueWait": "Windows-Wartezeit ≈",
+    "edgeHelp": "Links steht der erste Durchlauf, rechts der zweite. Minus bedeutet vor dem Entfernen, Plus beim Entfernen oder danach.",
+    "writeHelp": "Die Rücksetzung zeigt den Sendezeitpunkt am PC. Das erste leere Bild stammt aus der Bildschirmaufnahme."
   },
   "es": {
     "tab": "Píxel",
@@ -161,7 +188,16 @@
     "frames": "Fotogramas revisados",
     "clicks": "Clics",
     "ms": "ms",
-    "note": "Se mide desde el inicio de la fase hasta recibir el clic. Los clics manuales también cuentan."
+    "note": "Se mide desde el inicio de la fase hasta recibir el clic. Los clics manuales también cuentan.",
+    "lastClick": "Último clic al retirar el objetivo",
+    "justBefore": "<1 ms antes",
+    "justAfter": "<1 ms después",
+    "clearSent": "Señal de fin enviada",
+    "firstBlank": "Primer fotograma sin color",
+    "pendingFrames": "Fotogramas con el color anterior",
+    "queueWait": "Espera en Windows ≈",
+    "edgeHelp": "La primera aparición está a la izquierda y la segunda a la derecha. «−» indica un clic antes de iniciar la retirada y «+» indica un clic en ese momento o después.",
+    "writeHelp": "El envío se mide en el PC. El primer fotograma vacío se obtiene de la captura de pantalla."
   },
   "fr": {
     "tab": "Pixel",
@@ -202,7 +238,16 @@
     "frames": "Images vérifiées",
     "clicks": "Clics",
     "ms": "ms",
-    "note": "Temps entre le début de l’étape et le clic reçu par la fenêtre. Les clics manuels comptent aussi."
+    "note": "Temps entre le début de l’étape et le clic reçu par la fenêtre. Les clics manuels comptent aussi.",
+    "lastClick": "Dernier clic par rapport au retrait",
+    "justBefore": "<1 ms avant",
+    "justAfter": "<1 ms après",
+    "clearSent": "Signal de fin envoyé",
+    "firstBlank": "Première image sans couleur",
+    "pendingFrames": "Images avec la couleur précédente",
+    "queueWait": "Attente dans Windows ≈",
+    "edgeHelp": "Le premier passage est à gauche, le second à droite. « − » indique un clic avant le début du retrait, « + » un clic à cet instant ou après.",
+    "writeHelp": "Le délai d’envoi est mesuré sur le PC. La première image vide provient de la capture d’écran."
   },
   "pt": {
     "tab": "Píxel",
@@ -243,7 +288,16 @@
     "frames": "Fotogramas verificados",
     "clicks": "Cliques",
     "ms": "ms",
-    "note": "Tempo desde o início da fase até ao clique na janela. Cliques manuais também contam."
+    "note": "Tempo desde o início da fase até ao clique na janela. Cliques manuais também contam.",
+    "lastClick": "Último clique ao remover o alvo",
+    "justBefore": "<1 ms antes",
+    "justAfter": "<1 ms depois",
+    "clearSent": "Sinal de fim enviado",
+    "firstBlank": "Primeiro fotograma sem cor",
+    "pendingFrames": "Fotogramas com a cor anterior",
+    "queueWait": "Espera no Windows ≈",
+    "edgeHelp": "A primeira passagem está à esquerda e a segunda à direita. «−» indica um clique antes do início da remoção e «+» indica um clique nesse momento ou depois.",
+    "writeHelp": "O envio é medido no PC. O primeiro fotograma vazio é observado na captura de ecrã."
   },
   "tr": {
     "tab": "Piksel",
@@ -284,7 +338,16 @@
     "frames": "Kontrol edilen kareler",
     "clicks": "Tıklamalar",
     "ms": "ms",
-    "note": "Süre, aşama başından pencereye gelen tıklamaya kadar ölçülür. Elle yapılan tıklamalar da sayılır."
+    "note": "Süre, aşama başından pencereye gelen tıklamaya kadar ölçülür. Elle yapılan tıklamalar da sayılır.",
+    "lastClick": "Hedef kalkarken son tıklama",
+    "justBefore": "<1 ms önce",
+    "justAfter": "<1 ms sonra",
+    "clearSent": "Sıfırlama gönderildi",
+    "firstBlank": "Rengin olmadığı ilk kare",
+    "pendingFrames": "Önceki rengi içeren kareler",
+    "queueWait": "Windows kuyruk süresi ≈",
+    "edgeHelp": "Solda ilk, sağda ikinci gösterim yer alır. «−» hedef kaldırılmaya başlamadan önce, «+» o anda veya sonrasında tıklandığını gösterir.",
+    "writeHelp": "Sıfırlama süresi bilgisayardan gönderim anını gösterir. İlk boş kare ekran yakalamasından alınır."
   },
   "ja": {
     "tab": "ピクセル",
@@ -325,7 +388,16 @@
     "frames": "確認フレーム数",
     "clicks": "クリック",
     "ms": "ミリ秒",
-    "note": "各段階の開始からウィンドウでのクリック受信までを測定します。手動クリックも含みます。"
+    "note": "各段階の開始からウィンドウでのクリック受信までを測定します。手動クリックも含みます。",
+    "lastClick": "消去開始を基準とした最後のクリック",
+    "justBefore": "1ミリ秒未満前",
+    "justAfter": "1ミリ秒未満後",
+    "clearSent": "解除信号を送信",
+    "firstBlank": "色が消えた最初のフレーム",
+    "pendingFrames": "前の色が残ったフレーム数",
+    "queueWait": "Windows の待ち時間（概算）",
+    "edgeHelp": "左が1回目、右が2回目です。「−」は消去開始前、「+」は開始時またはそれ以降のクリックです。",
+    "writeHelp": "解除時間はPCから信号を送った時点です。最初の空のフレームは画面キャプチャで確認します。"
   },
   "ko": {
     "tab": "픽셀",
@@ -366,7 +438,16 @@
     "frames": "확인한 프레임",
     "clicks": "클릭",
     "ms": "ms",
-    "note": "단계 시작부터 창에서 클릭을 수신할 때까지 측정합니다. 수동 클릭도 포함됩니다."
+    "note": "단계 시작부터 창에서 클릭을 수신할 때까지 측정합니다. 수동 클릭도 포함됩니다.",
+    "lastClick": "제거 시작 시점 기준 마지막 클릭",
+    "justBefore": "1ms 미만 전",
+    "justAfter": "1ms 미만 후",
+    "clearSent": "해제 신호 전송",
+    "firstBlank": "색이 사라진 첫 프레임",
+    "pendingFrames": "이전 색이 남은 프레임 수",
+    "queueWait": "Windows 대기 시간(근사값)",
+    "edgeHelp": "왼쪽이 첫 번째, 오른쪽이 두 번째 표시입니다. ‘−’는 제거 시작 전, ‘+’는 시작 시점 또는 그 이후의 클릭을 의미합니다.",
+    "writeHelp": "해제 시간은 PC에서 신호를 보낸 시점입니다. 색이 사라진 첫 프레임은 화면 캡처로 확인합니다."
   },
   "zh": {
     "tab": "像素",
@@ -407,6 +488,15 @@
     "frames": "已检查帧数",
     "clicks": "点击",
     "ms": "毫秒",
-    "note": "计时从阶段开始到窗口收到点击，手动点击也会计入。"
+    "note": "计时从阶段开始到窗口收到点击，手动点击也会计入。",
+    "lastClick": "相对移除时刻的最后一次点击",
+    "justBefore": "提前不足 1 毫秒",
+    "justAfter": "延后不足 1 毫秒",
+    "clearSent": "已发送清除信号",
+    "firstBlank": "首个无目标颜色的画面",
+    "pendingFrames": "仍有原颜色的帧数",
+    "queueWait": "Windows 排队时间（约）",
+    "edgeHelp": "左侧是第一次，右侧是第二次。“−”表示开始移除之前的点击，“+”表示移除开始时或之后的点击。",
+    "writeHelp": "清除时间以电脑发出信号为准。首个无目标颜色的画面以实际屏幕捕获为准。"
   }
 }

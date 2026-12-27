@@ -60,6 +60,68 @@
   font-weight: 580;
   letter-spacing: -0.02em;
 }
+.pixel-timing {
+  border-block: 1px solid var(--lab-stroke);
+  font-variant-numeric: tabular-nums;
+  font-size: 17px;
+}
+.pixel-timing summary {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) max-content auto;
+  gap: 5px 12px;
+  padding: 14px 0;
+  list-style: none;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pixel-timing summary:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+.pixel-timing summary strong {
+  font-size: 19px;
+  font-weight: 580;
+  white-space: pre-wrap;
+}
+.pixel-timing summary svg {
+  color: #c4c6cc;
+}
+.pixel-timing[open] summary svg {
+  transform: rotate(180deg);
+}
+.pixel-timing dl {
+  margin-block: 10px;
+}
+.pixel-timing dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 21%));
+  align-items: baseline;
+  gap: 4px 8px;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+.pixel-timing dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 550;
+}
+.pixel-timing p {
+  font-size: 16px;
+  padding-bottom: 12px;
+}
+@container (max-width: 550px) {
+  .pixel-timing summary {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .pixel-timing summary strong {
+    grid-area: 2 / 1;
+  }
+  .pixel-timing summary svg {
+    grid-area: 1 / 2 / 3;
+  }
+}
 .pixel-table {
   width: 100%;
   border-collapse: collapse;

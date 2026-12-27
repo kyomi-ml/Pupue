@@ -19,10 +19,12 @@ $previous = [ordered]@{
     '5.0.0' = '2f49bda9e9c2f593384a6f89589bb98b4052a8fbbfea3828b9efecee18e441cd'
     '6.0.0' = 'bde099f0f9c6632b7d38e39c1c791c38a1495dda53d26383a7927f99cc532cb9'
     '7.0.0' = '4d5b3b264a003e17fa7b4f0f44372596a48322e52c8432bc3cdc1463e22b18a3'
+    '7.0.1' = '506df5ad5179020eb0539162f8c0cd381ff2e0fc9082f05b65005250b6443bae'
 }
 $previousExe = @{
     '6.0.0' = '0bc5fc055052833269ceb4d6620f98b14d23d5f880dcdb7eae31c4c0290b8535'
     '7.0.0' = '0586156eeacf903914056ec9841381fd41f5c637cc90c97f70f1bf026eca000a'
+    '7.0.1' = '5e1988f9fc73ab3159b451c8324acc19face2c2234f636d3301f874372498f25'
 }
 
 function Get-PupueProductCode([string]$File, [string]$Expected) {
@@ -242,10 +244,10 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         Test-PupueProfile $backup 'Rollback copy'
         if ($Version -eq '6.0.0') { Test-SilunePreviousOwner $work $exe }
         $first70 = $null
-        if ($Version -eq '7.0.0') {
+        if ($Version -like '7.0.*') {
             # A patch must preserve the checkpoint created by the original 7.0 editor.
             & (Join-Path $PSScriptRoot 'test_silune.ps1') -Exe $exe -UpgradeProfile
-            Test-PupueProfile $data 'Original 7.0.0 editor'
+            Test-PupueProfile $data "Original $Version editor"
             $first70 = Test-SiluneCheckpoint (Join-Path $data 'upgrade-backups/before-v7.0') $backup
         }
         Invoke-PupueInstaller /i $current
@@ -267,8 +269,8 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         if ($sameName) {
             Test-SiluneUpgradedEditor $first70
             Test-PupueProfile $data 'Editor restart and isolated restore'
-            if ($Version -eq '7.0.0' -and (Test-SiluneCheckpoint (Join-Path $data 'upgrade-backups/before-v7.0') $backup) -ne $first70) {
-                throw 'Patch upgrade replaced the 7.0.0 checkpoint.'
+            if ($Version -like '7.0.*' -and (Test-SiluneCheckpoint (Join-Path $data 'upgrade-backups/before-v7.0') $backup) -ne $first70) {
+                throw "Patch upgrade replaced the $Version checkpoint."
             }
         }
         Invoke-PupueInstaller /x $current

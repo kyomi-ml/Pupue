@@ -2366,6 +2366,23 @@ pub(crate) mod tests {
 
     pub(crate) struct SessionBoard(FakeBackend);
     impl SessionBoard {
+        pub(crate) fn fail_next_write(&self) {
+            self.0.state.lock().unwrap().fail_next = 1;
+        }
+
+        pub(crate) fn colours(&self) -> Vec<bool> {
+            let board = self.0.state.lock().unwrap();
+            board
+                .writes
+                .iter()
+                .filter_map(|packet| {
+                    let message = codec::verify(packet, board.key, None, &board.nonce);
+                    (message.ok && message.cmd == Some(codec::CMD_TRIGGER_STATE))
+                        .then(|| codec::payload(packet, board.key)[0] & 1 != 0)
+                })
+                .collect()
+        }
+
         pub(crate) fn silent(&self, silent: bool) {
             self.0.state.lock().unwrap().session_silent = silent;
         }
