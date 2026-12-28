@@ -79,10 +79,10 @@ The MSI and EXE have no Authenticode publisher signature. Windows may show an un
 
 ```powershell
 $file = ".\Silune-7.1.0-windows-x64.msi"
-$expected = ((Invoke-RestMethod 'https://api.github.com/repos/kyomi-ml/Silune/releases/tags/v7.1.0').assets | Where-Object name -eq 'Silune-7.1.0-windows-x64.msi').digest -replace '^sha256:', ''
+$expected = 'a607c369173e2f120197b58dd604cc11561b47828b3c4d44fb7e8fbd95212aa0'
 if ($expected -notmatch '^[a-f0-9]{64}$') { throw 'MSI digest unavailable' }
 if ((Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) { throw "SHA-256 mismatch" }
-gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v7.1.0
+gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v7.1.0 --source-digest aa66ae6f44eef6379714a1b6d8027c6b83b82fc7
 if ($LASTEXITCODE) { throw "Provenance verification failed" }
 ```
 

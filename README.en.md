@@ -2,7 +2,7 @@
 <h1 align="center">Silune</h1>
 <p align="center"><strong>A colour trigger for Windows you can test with a single pixel</strong></p>
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v7.0.2/Silune-7.0.2-windows-x64.msi"><strong>Download Silune 7.0.2 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v7.1.0/Silune-7.1.0-windows-x64.msi"><strong>Download Silune 7.1.0 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
 
 <p align="center"><a href="#quick-start">Quick start</a>　·　<a href="#single-pixel-test">Test a connected board</a>　·　<a href="#screenshots">Screenshots</a>　·　<a href="https://kyomi-ml.github.io/Silune/assets/silune-short.mp4">Video with sound</a></p>
 
@@ -14,12 +14,12 @@ The **colour trigger** is the only automation in 7.1.0. Aim assist and recoil co
 
 [Website](https://kyomi-ml.github.io/Silune/) · [Try your mouse in the browser](https://kyomi-ml.github.io/Silune/lab/) · [Changelog](CHANGELOG.md) · [Windows CI](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [Download checks](#verify)
 
-This guide covers 7.1.0. The download button shows the latest verified installer version. If you have 7.0.2, see the [guide for that release](https://github.com/kyomi-ml/Silune/blob/v7.0.2/docs/SILUNE-7.md#en).
+For the previous version, see the [Silune 7.0.2 guide](https://github.com/kyomi-ml/Silune/blob/v7.0.2/docs/SILUNE-7.md#en).
 
 <!-- downloads -->
-## Download Silune 7.0.2
+## Download Silune 7.1.0
 
-[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v7.0.2/Silune-7.0.2-windows-x64.msi) to install or upgrade Silune. Open Silune from Start. The editor requires Microsoft Edge WebView2 Runtime.
+[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v7.1.0/Silune-7.1.0-windows-x64.msi) to install or upgrade Silune. Open Silune from Start. The editor requires Microsoft Edge WebView2 Runtime.
 
 **Upgrading from Pupue?** Save your changes, quit through **STOP и выход** in the tray menu and make a private backup of `%LOCALAPPDATA%\Pupue`. Keep your previous installer. [Upgrade and recovery](#upgrade-and-recovery)
 
@@ -30,14 +30,14 @@ This guide covers 7.1.0. The download button shows the latest verified installer
 The MSI has no Authenticode publisher signature. Open PowerShell in your download folder and check the file before running it.
 
 ```powershell
-$file = ".\Silune-7.0.2-windows-x64.msi"
-$expected = 'f0f0fbab2094dc84b29d5a72959e8f2808493f5dbd93254a930598810edbf495'
+$file = ".\Silune-7.1.0-windows-x64.msi"
+$expected = 'a607c369173e2f120197b58dd604cc11561b47828b3c4d44fb7e8fbd95212aa0'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Checksum mismatch. Do not run this file." }
 "SHA-256 matches"
 ```
 
-To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v7.0.2`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v7.0.2) include the signed build manifest, dependency inventory and MSI checksum.
+To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v7.1.0`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v7.1.0) include the signed build manifest, dependency inventory and MSI checksum.
 
 </details>
 <!-- /downloads -->

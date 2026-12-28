@@ -28,7 +28,7 @@
 
 У MSI и приложения нет подписи издателя Authenticode. Windows может показать предупреждение. Сравните результат `Get-FileHash` с SHA-256 ниже и [проверьте происхождение файла через GitHub](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-7.md#verify).
 
-<!-- msi-sha256 -->
+`a607c369173e2f120197b58dd604cc11561b47828b3c4d44fb7e8fbd95212aa0`
 
 [Подписанный манифест, список зависимостей и контрольная сумма MSI](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v7.1.0)
 
