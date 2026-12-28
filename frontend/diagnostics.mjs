@@ -11,7 +11,6 @@ const issues = {
   "device.timeouts": "Превышено время ожидания ответа",
   "device.io_error": "Ошибки связи с платой",
   "capture.errors": "Ошибки захвата экрана",
-  "aim.capture_error": "Ошибка захвата области наведения",
 };
 const actions = {
   restore_profile: "Восстановить профиль",

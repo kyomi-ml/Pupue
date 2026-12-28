@@ -55,6 +55,15 @@ pub fn save_summary(snapshot: &Value) -> Option<PathBuf> {
     save_at(&folder(), snapshot)
 }
 
+// Keep historical files intact while suppressing retired telemetry in replay,
+// the dashboard and any new copy of an earlier summary.
+fn current_session(mut doc: Value) -> Value {
+    if let Some(fields) = doc.as_object_mut() {
+        fields.shift_remove("aim");
+    }
+    doc
+}
+
 fn save_at(folder: &Path, snapshot: &Value) -> Option<PathBuf> {
     if safeio::has_reparse_component(folder) || fs::create_dir_all(folder).is_err() {
         return None;
@@ -67,7 +76,7 @@ fn save_at(folder: &Path, snapshot: &Value) -> Option<PathBuf> {
     );
     doc.insert("pupue_version".into(), json!(crate::VERSION));
     let file = folder.join(format!("session-{}.json", stamp_name()));
-    let sanitized = crate::privacy::redact_value(&Value::Object(doc));
+    let sanitized = crate::privacy::redact_value(&current_session(Value::Object(doc)));
     let text = serde_json::to_string_pretty(&sanitized).ok()? + "\n";
     let mut pending = tempfile::NamedTempFile::new_in(folder).ok()?;
     pending.write_all(text.as_bytes()).ok()?;
@@ -141,7 +150,8 @@ pub fn show(replay: Option<&str>) -> i32 {
                 Some(doc) => {
                     println!(
                         "{}",
-                        serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".into())
+                        serde_json::to_string_pretty(&current_session(doc))
+                            .unwrap_or_else(|_| "{}".into())
                     );
                     0
                 }
@@ -169,7 +179,7 @@ fn read_session(path: &Path) -> Result<Value, String> {
     if doc["kind"] != KIND {
         return Err("Unsupported session format".into());
     }
-    Ok(doc)
+    Ok(current_session(doc))
 }
 
 fn latest_in(dir: &Path) -> Result<Option<(PathBuf, Value)>, String> {
@@ -213,7 +223,7 @@ fn session_view(dir: &Path, id: &str) -> Result<Value, String> {
         "id": id, "pinned": retention::pinned(&path), "saved_at": stamp,
         "version": version, "monitor": doc["monitor"].as_u64(), "capture": capture,
         "fps": doc["fps"].as_f64(), "frames": doc["frames"].as_u64(), "errors": doc["errors"].as_u64(),
-        "frame_health": metrics["frame_health"], "quality": metrics["quality"], "aim": metrics["aim"],
+        "frame_health": metrics["frame_health"], "quality": metrics["quality"],
         "fps_history": history,
         "issues": crate::diagnostics::session_issues(&doc, &metrics),
         "trend": doc.get("trend").filter(|v| crate::trend::valid(v)),
@@ -276,10 +286,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = save_at(
             dir.path(),
-            &json!({"session": "Активен", "frames": 3, "errors": 0}),
+            &json!({"session": "Активен", "frames": 3, "errors": 0, "aim":{"frames": 11}}),
         )
         .unwrap();
         assert!(path.is_file());
+        let written: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(written.get("aim").is_none());
+        assert_eq!(written["frames"], 3);
         let (_p, doc) = latest_in(dir.path()).unwrap().unwrap();
         assert_eq!(doc["kind"], KIND);
         fs::write(&path, "broken").unwrap();
@@ -319,7 +332,8 @@ mod tests {
         let view = compare_in(dir, a, b).unwrap();
         assert_eq!(view["changed"], json!(["version", "capture"]));
         assert_eq!(view["unknown"], json!(["monitor"]));
-        assert_eq!(view["before"]["aim"]["frames"], 70);
+        assert!(view["before"].get("aim").is_none());
+        assert_eq!(view["before"]["issues"].as_array().unwrap().len(), 1);
         assert_eq!(view["before"]["issues"][0]["code"], "device.timeouts");
         assert_eq!(view["before"]["issues"][0]["count"], 7);
         assert!(view["before"]["frames"].is_null());

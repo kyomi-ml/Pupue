@@ -26,13 +26,13 @@ test("the pending draft survives a slow save and external changes", () => {
   assert.equal(disk.tolerance, 69);
   assert.equal(reconcileDraft(disk, submitted, submitted), disk);
 });
-test("a later colour edit coexists with an acknowledged quick switch", () => {
-  const submitted = { enabled: false, rgb: [1, 2, 3] };
-  const disk = { ...submitted, enabled: true };
-  const latest = { ...submitted, rgb: [5, 6, 7] };
+test("a later colour edit coexists with a change to trigger activation", () => {
+  const submitted = { always_enabled: false, color: [1, 2, 3] };
+  const disk = { ...submitted, always_enabled: true };
+  const latest = { ...submitted, color: [5, 6, 7] };
   assert.deepEqual(reconcileDraft(disk, submitted, latest), {
-    enabled: true,
-    rgb: [5, 6, 7],
+    always_enabled: true,
+    color: [5, 6, 7],
   });
 });
 
@@ -42,6 +42,19 @@ import {
   selectedChanges,
   updateLibrary,
 } from "./draft.mjs";
+test("recovering an old draft saves only supported trigger edits", () => {
+  const record = {
+    base: { zone_width: 5, aim_enabled: false, aim_recoil_mode: "offset" },
+    edits: { zone_width: 6, aim_enabled: true, aim_recoil_mode: "move" },
+  };
+  const current = { zone_width: 5 };
+  const result = recover(record, current);
+  assert.deepEqual(result, { edits: { zone_width: 6 }, conflicts: [] });
+  assert.deepEqual(draftRecord(current, { ...current, ...result.edits }), {
+    base: current, edits: { zone_width: 6 },
+  });
+  assert.deepEqual(recover(record, { capture_fps: 60 }), { edits: {}, conflicts: [] });
+});
 test("draft recovery skips resolved fields and detects external edits", () => {
   const base = { a: 1, b: 2, c: 3, d: [1, 2] },
     edits = { a: 2, b: 4, c: 5 };

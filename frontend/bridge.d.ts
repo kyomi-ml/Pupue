@@ -51,13 +51,10 @@ export interface Field {
   hint: string;
   kind:
     | "int"
-    | "float"
     | "bool"
     | "choice"
     | "int_choice"
-    | "rgb"
-    | "hsv"
-    | "text";
+    | "rgb";
   choices: (number | string)[];
   min: number | null;
   max: number | null;
@@ -123,8 +120,6 @@ export interface LiveState extends StateBase {
     conditions: PixelConditions;
     last: PixelResult | null;
   };
-  blocked?: boolean;
-  capable?: boolean;
   canFlash?: boolean;
   values?: Values;
   fps?: number;
@@ -388,8 +383,4 @@ export function frame(
 ): void;
 export function equal(a: unknown, b: unknown): boolean;
 export function text(value: unknown): string;
-export const names: string[];
 export const triggerGroups: string[][];
-export const aimGroups: string[][];
-export const recoil: string[];
-export function route(key: string): [page: number, tab: number];

@@ -16,7 +16,8 @@ export async function testModes(browser, fixture) {
     await page.addInitScript((fixture) => {
       const state = {
         standalone: true, checked: false, connected: false, paused: true,
-        lastProbe: null, trigger: false, page: 6,
+        lastProbe: null, trigger: false,
+        page: Number(sessionStorage.getItem("startPage") ?? 6),
       };
       const monitors = [{ index: 1, name: "Дисплей 1", width: 1920, height: 1080 }];
       const host = window.testHost = { requests: [], prefs: JSON.parse(sessionStorage.getItem("prefs") || "{}") };
@@ -74,7 +75,12 @@ export async function testModes(browser, fixture) {
       await page.locator("dialog[open]").waitFor({ state: "detached" });
       assert.equal(await page.evaluate(() => window.testHost.prefs.lang), "auto", locale + " " + exit);
       assert.equal(await page.evaluate(() => !!window.testHost.prefs.onboarded), ["skip", "finish"].includes(exit));
-      assert.equal(await nav(6).count(), 0);
+      assert.deepEqual(
+        await page.locator("nav [data-section]").evaluateAll((buttons) =>
+          buttons.map((b) => Number(b.dataset.section))),
+        [0, 8, 1, 4, 5, 7],
+      );
+      assert.equal(await page.locator(".management .row").count(), 1);
       await nav(7).click();
       await page.locator(".tools [role=switch]").first().click();
       await page.reload();
@@ -82,6 +88,14 @@ export async function testModes(browser, fixture) {
       assert.equal(await page.locator("html").getAttribute("lang"), lang);
       assert.equal(await page.locator(".hero > img").getAttribute("alt"), "");
       assert.equal(await page.locator(".activeProfile button").textContent(), "Studio");
+      if (lang === "ru" && exit === "finish") {
+        for (const id of [2, 3]) {
+          await page.evaluate((id) => sessionStorage.setItem("startPage", id), id);
+          await page.reload();
+          await page.locator(".hero").waitFor();
+          assert.equal(await nav(0).getAttribute("aria-current"), "page");
+        }
+      }
       if (exit !== "finish" && ["ru", "en"].includes(lang)) {
         await page.evaluate(() => sessionStorage.clear());
         await open();

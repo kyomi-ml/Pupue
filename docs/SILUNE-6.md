@@ -52,7 +52,7 @@ $env:PUPUE_DATA_DIR = (New-Item -ItemType Directory -Path $testDir -ErrorAction 
 
 ### Что попробовать
 
-[Фильм со звуком · 48 секунд](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4) · [Обзор](../media/overview-6.png) · [Silune Lab](../media/lab-6.png) · [Дисплей](../media/capture-6.png) · [Настройки](../media/settings-6.png) · [Проверенные устройства](DEVICES.md)
+[Фильм со звуком · 48 секунд](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4) · [Обзор](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/overview-6.png) · [Silune Lab](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/lab-6.png) · [Дисплей](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/capture-6.png) · [Настройки](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/settings-6.png) · [Проверенные устройства](DEVICES.md)
 
 Для [проверки сайта](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/README.md) выполните `node site/build.mjs` из корня проекта. Откройте `site/dist/ru/index.html` и нажмите «Смотреть 6.0».
 
@@ -131,7 +131,7 @@ The script checks versions, builds unsigned MSI and ZIP packages, verifies their
 
 ### Try these workflows
 
-[Film with sound · 48 seconds](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4) · [Overview](../media/overview-6.png) · [Silune Lab](../media/lab-6.png) · [Display](../media/capture-6.png) · [Settings](../media/settings-6.png) · [Device test records](DEVICES.md)
+[Film with sound · 48 seconds](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4) · [Overview](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/overview-6.png) · [Silune Lab](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/lab-6.png) · [Display](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/capture-6.png) · [Settings](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/settings-6.png) · [Device test records](DEVICES.md)
 
 To [preview the website](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/README.md), run `node site/build.mjs` from the repository root, open `site/dist/index.html` and select **Watch 6.0**.
 

@@ -105,8 +105,9 @@ function Assert-SiluneAttestation([string]$Path) {
 function Get-SiluneReleaseNames([string]$Version) {
     if ($Version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Invalid release version.' }
     $package = "Silune-$Version-windows-x64"
+    $film = if ([version]$Version -ge [version]'7.1.0') { 'silune-short.mp4' } else { 'silune-6.mp4' }
     @('Silune.exe', 'Silune.exe.sha256', 'pupue.release.json', 'pupue.sbom.json',
-      "$package.msi", "$package.msi.sha256", "$package.zip", "$package.zip.sha256", 'silune-6.mp4')
+      "$package.msi", "$package.msi.sha256", "$package.zip", "$package.zip.sha256", $film)
 }
 
 # Build and attest the complete set; publish only the supported installer.
@@ -129,7 +130,7 @@ function Assert-SiluneReleaseHashes([string]$Version, [hashtable]$Hashes) {
 function Get-SiluneReleaseHashes([string]$Version) {
     $files = @{}
     foreach ($name in Get-SiluneReleaseNames $Version) {
-        $base = if ($name -eq 'silune-6.mp4') { 'media' } else { 'dist' }
+        $base = if ($name -clike '*.mp4') { 'media' } else { 'dist' }
         $files[$name] = (Get-FileHash -LiteralPath (Join-Path $base $name) -Algorithm SHA256 -ErrorAction Stop).Hash
     }
     Assert-SiluneReleaseHashes $Version $files

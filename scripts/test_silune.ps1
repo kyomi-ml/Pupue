@@ -5,6 +5,9 @@ param(
     [switch]$UpgradeProfile
 )
 $Exe = (Resolve-Path -LiteralPath $Exe -ErrorAction Stop).Path
+$metadata = (Get-Item -LiteralPath $Exe).VersionInfo
+$appVersion = [version]::new($metadata.ProductMajorPart, $metadata.ProductMinorPart, $metadata.ProductBuildPart)
+$triggerOnly = $appVersion -ge [version]'7.1.0'
 $previousData = $env:PUPUE_DATA_DIR
 $previousBrowserArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 try {
@@ -109,6 +112,23 @@ try {
         }
         throw "Control missing $name after $($clock.ElapsedMilliseconds) ms (window $($root.Current.BoundingRectangle))"
      }
+     function Wait-SiluneSetting([string]$File, [string]$Key, $Expected) {
+        $path = Join-Path $env:PUPUE_DATA_DIR $File
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ($clock.Elapsed.TotalSeconds -lt 8) {
+          if ($proc.HasExited) { throw "Editor exited while saving $Key ($($proc.ExitCode))" }
+          if ([IO.File]::Exists($path)) {
+            try {
+              $data = [IO.File]::ReadAllText($path) | ConvertFrom-Json -ErrorAction Stop
+              if ($data.$Key -eq $Expected) { return $data }
+            } catch [IO.IOException] {
+              # The profile is being replaced. Retry within the same deadline.
+            }
+          }
+          Start-Sleep -Milliseconds 100
+        }
+        throw "The editor did not persist $Key in $File"
+     }
      function Invoke-SiluneClick([string]$name) {
         $el=Find-SiluneControl $name
         $pattern=$null
@@ -144,9 +164,11 @@ try {
         }
      }
      if ($UpgradeProfile) {
-       # A real WebView2 control proves the old draft is visible. Leave it intact.
+       # Recovery is modal. Check both choices without dismissing it or
+       # assuming the navigation behind it is accessible on old versions.
        [void](Find-SiluneControl 'Удалить черновик')
-       Write-Host 'The installed editor opened the previous profile and offered draft recovery.'
+       [void](Find-SiluneControl 'Восстановить')
+       Write-Host "The installed $appVersion editor offered recovery of a usable draft."
        return
      }
      [void](Find-SiluneControl 'Триггер')
@@ -161,9 +183,11 @@ try {
      Test-SiluneCorners
      Invoke-SiluneClick 'Silune Lab'
      [void](Find-SiluneControl 'Начать')
-     Invoke-SiluneClick 'Пиксель'
-     $launch = Find-SiluneControl 'Открыть окно теста'
-     if ($launch.Current.IsEnabled) { throw 'Offline Lab must keep the board test disabled.' }
+     if ($appVersion -ge [version]'7.0.1') {
+       Invoke-SiluneClick 'Пиксель'
+       $launch = Find-SiluneControl 'Открыть окно теста'
+       if ($launch.Current.IsEnabled) { throw 'Offline Lab must keep the board test disabled.' }
+     }
      Write-Host "Lab ready without device access"
      Invoke-SiluneClick 'Обзор'
      Assert-No3DButtons 'Обзор' 'Цветовой триггер'
@@ -175,10 +199,24 @@ try {
      $spin.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('69')
      Start-Sleep -Milliseconds 300
      Invoke-SiluneClick 'Применить'
-     Start-Sleep -Milliseconds 350
-     $saved=(Get-Content -Raw -LiteralPath (Join-Path $env:PUPUE_DATA_DIR 'config.json') |ConvertFrom-Json).color_tolerance
-     Write-Host "Saved $saved";if($saved -ne 69){throw "Save failed"}
-     $pages = @('Наведение','Отдача','Профили','Диагностика')
+     $profile = Wait-SiluneSetting 'config.json' 'color_tolerance' 69
+     Write-Host "Saved $($profile.color_tolerance)"
+     $legacyPages = @('Наведение','Отдача')
+     $pages = @('Профили','Диагностика')
+     if ($triggerOnly) {
+       if ($profile.config_seal -cnotmatch '^v6:[a-f0-9]{64}$' -or ($profile.PSObject.Properties.Name -match '^aim_')) {
+         throw 'Saving trigger settings must produce a v6 profile without retired fields.'
+       }
+       foreach ($removed in $legacyPages) {
+         $condition = [System.Windows.Automation.PropertyCondition]::new(
+           [System.Windows.Automation.AutomationElement]::NameProperty, $removed)
+         if ($root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+           throw "Unexpected navigation item: $removed"
+         }
+       }
+     } else {
+       $pages = $legacyPages + $pages
+     }
      $distribution = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../packaging/distribution.txt')).Trim()
      if ($distribution -eq 'bundled') { $pages += 'Прошивка' }
      foreach($page in ($pages + @('Настройки','Обзор'))) {
@@ -203,9 +241,7 @@ try {
           break
         }
         if (!$toggled) {throw 'Failed to find the motion switch'}
-        $pref = Join-Path $env:PUPUE_DATA_DIR 'silune-ui.json'
-        for ($i=0; $i -lt 30 -and !(Test-Path -LiteralPath $pref); $i++) { Start-Sleep -Milliseconds 100 }
-        if (!(Get-Content -Raw -LiteralPath $pref | ConvertFrom-Json).still) {throw 'UI preference missing'}
+        [void](Wait-SiluneSetting 'silune-ui.json' 'still' $true)
       }
       Write-Host "Visited $page"
      }
@@ -236,6 +272,7 @@ try {
          @($bounds.X,$bounds.Y,$bounds.Width,$bounds.Height) -join ','
        }
        if ($actual -ne $expected) { throw "Placement $test expected $expected, found $actual" }
+       $pref = Join-Path $env:PUPUE_DATA_DIR 'silune-ui.json'
        if (!(Get-Content -Raw -LiteralPath $pref | ConvertFrom-Json).still) {throw 'Preference lost on restart'}
        Test-SiluneCorners
        Write-Host "Placement $test OK $actual"

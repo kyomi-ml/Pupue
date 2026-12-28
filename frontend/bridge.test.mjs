@@ -47,6 +47,35 @@ async function setup(t, preview) {
   return { ...bridge, messages, toggles, events, deliver: (data) => receive({ data }) };
 }
 
+test("the editor accepts only trigger fields from older schemas and snapshots", async (t) => {
+  const { call, deliver, triggerGroups } = await setup(t);
+  const keys = triggerGroups.flat();
+  assert.equal(keys.length, 13);
+  assert.equal(new Set(keys).size, keys.length);
+  const values = { capture_fps: 60, aim_enabled: true, aim_recoil_mode: "offset" };
+  const schema = Object.keys(values).map((key) => ({ key }));
+  const current = { capture_fps: 60 };
+  const init = call("init");
+  deliver({ seq: 1, data: { values, schema, state: { values } } });
+  const data = await init;
+  assert.deepEqual(data.schema, [{ key: "capture_fps" }]);
+  assert.deepEqual(data.values, current);
+  assert.deepEqual(data.state.values, current);
+  const reload = call("reload");
+  deliver({ seq: 2, data: { values } });
+  assert.deepEqual((await reload).values, current);
+});
+
+test("an older preview cannot restore removed fields through a preset", async (t) => {
+  const values = { zone_height: 5, aim_enabled: true, aim_recoil_enabled: true };
+  const schema = Object.keys(values).map((key) => ({ key }));
+  const { call } = await setup(t, { values, schema, presets: { Legacy: values } });
+  const init = await call("init");
+  assert.deepEqual(init.schema, [{ key: "zone_height" }]);
+  assert.deepEqual(init.values, { zone_height: 5 });
+  assert.deepEqual((await call("presetRead", { name: "Legacy" })).edits, { zone_height: 5 });
+});
+
 test("init supplies the epoch for all calls and stale state replies cannot regress it", async (t) => {
   const { call, deliver, messages } = await setup(t);
   const init = call("init");

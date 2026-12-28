@@ -88,8 +88,8 @@ export function render({ lang, id }) {
   }
   function Film() {
     const key = "film";
-    const video = asset("silune-6.mp4");
-    const title = t("Silune 6.0.0 · Demo data", "Silune 6.0.0 · Тестовые данные");
+    const video = asset("silune-short.mp4");
+    const title = t("Silune 7.1 · Demo data", "Silune 7.1 · Тестовые данные");
     return <dialog id={key} aria-labelledby={key + "-name"}>
       <div className="dialog-head"><strong id={key + "-name"}>{title}</strong>
         <button type="button" className="icon-btn" data-close="" aria-label={t("Close video", "Закрыть видео")}><X /></button></div>
@@ -98,12 +98,11 @@ export function render({ lang, id }) {
       <details>
         <summary>{t("Video description", "Описание видео")}</summary>
         <p>{t(
-          "A 48-second tour with sound shows the Windows editor and Silune Lab using sample data.",
-          "В ролике со звуком за 48 секунд показаны редактор для Windows и Silune Lab на тестовых данных.",
+          "This 15-second preview with sound shows the colour trigger, profiles and two Silune Lab checks using demo data.",
+          "За 15 секунд вы увидите настройки цветового триггера, профили и две проверки в Silune Lab. Видео со звуком записано на тестовых данных.",
         )}</p>
         <div className="actions">
-          <a className="text-link" href={asset("silune-short.mp4")}>{t("Short film · 15 s","Короткий ролик · 15 с")}</a>
-          <a className="text-link" href={video}>{t("Full MP4 · 48 s", "Полное видео · 48 с")}</a>
+          <a className="text-link" href={video}>{t("Watch MP4 · 15 s", "Открыть MP4 · 15 с")}</a>
         </div>
       </details>
     </dialog>;
@@ -112,7 +111,7 @@ export function render({ lang, id }) {
     return <><div className="actions">
       <a className="button primary" href={link("download")}><ArrowDownToLine /> {l(downloadText)}</a>
       <button className="button secondary" type="button" data-open="film" aria-haspopup="dialog" aria-controls="film">
-        <CirclePlay /> {t("Watch 6.0", "Смотреть 6.0")}</button>
+        <CirclePlay /> {t("Watch 7.1", "Смотреть 7.1")}</button>
     </div>
     <div className="try-lab">
       <a className="text-link" href={link("lab")}>{t("Test your mouse in the browser", "Проверить мышь в браузере")} <ChevronRight /></a>

@@ -49,6 +49,11 @@ export const information = {
       "Сравните версии для Windows и скачайте последнюю версию установщика MSI с GitHub.",
     ],
     rows: [
+      ...(version.startsWith("7.") && !version.startsWith("7.0.") ? [
+        [["Silune 7.1.0", "Silune 7.1.0"],
+         ["The colour trigger is the only automation. Pointer movement and recoil controls were removed. Your trigger settings and saved profiles carry over. Keep a private copy before upgrading if you plan to return to an earlier release.",
+          "Из автоматических функций остался цветовой триггер. Убраны наведение и компенсация отдачи. Параметры триггера и сохранённые профили переносятся. Перед обновлением сделайте личную копию для возврата к предыдущей версии."]],
+      ] : []),
       ...(version.startsWith("7.") && !["7.0.0", "7.0.1"].includes(version) ? [
         [["Silune 7.0.2", "Silune 7.0.2"],
          ["Fixed extra clicks after a target disappears in the desktop Lab. In Pixel, expand the last-click row to compare the reset and the first blank frame for both passes.",

@@ -791,9 +791,6 @@ h2 {
   height: 47px;
   border-radius: 16px;
 }
-.tabs.four {
-  width: 85%;
-}
 .tabs button,
 .tabs [role="radio"] {
   flex: 1;
@@ -1041,11 +1038,8 @@ footer .primary {
 .fields .row {
   min-height: 66px;
 }
-.fields .input:not(:has(+ .input)) {
+.fields .input {
   width: 210px;
-}
-.fields .right:has(.input + .input) .input {
-  width: 95px;
 }
 .hint,
 small {
@@ -1326,8 +1320,7 @@ dialog::backdrop {
   .hero {
     height: 260px;
   }
-  .tabs,
-  .tabs.four {
+  .tabs {
     width: 100%;
   }
   .zone {

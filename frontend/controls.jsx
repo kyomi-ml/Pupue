@@ -7,10 +7,7 @@ import {
   Check,
   Pause,
   Play,
-  Pin,
   Pipette,
-  Eye,
-  Crosshair,
   Zap,
   FlaskConical,
   CirclePause,
@@ -18,7 +15,7 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { GlassTabs } from "./glass/glass-tabs";
-import { triggerGroups, aimGroups, recoil, text, frame } from "./bridge";
+import { triggerGroups, text } from "./bridge";
 
 export function Switch({ name, value, onChange, disabled = false, id }) {
   return (
@@ -119,11 +116,18 @@ export function SessionNotice({ ui }) {
     </div>
   );
 }
-const actions = () => [
-  [tr("Цветовой триггер"), Zap],
-  [tr("Наведение"), Eye],
-  [tr("Компенсация отдачи"), Crosshair],
-];
+function TriggerSwitch({ ui }) {
+  const { s, busy, command } = ui;
+  return (
+    <Switch
+      id="trigger"
+      name={tr("Цветовой триггер")}
+      disabled={busy || !s.connected || s.standalone}
+      value={s.trigger}
+      onChange={(v) => command("trigger", v)}
+    />
+  );
+}
 function deviceTitle(ui) {
   const single = ui.devices.mice?.length === 1 ? ui.devices.mice[0].name : "";
   if (ui.device.kind === "verified" && ui.s.lastProbe.mouse === true)
@@ -132,7 +136,7 @@ function deviceTitle(ui) {
 }
 
 export function Overview({ ui }) {
-  const { s, base, pics, go, command, quick, animate, busy } = ui;
+  const { s, base, pics, go, animate } = ui;
   const state = ui.device;
   const title = deviceTitle(ui);
   const offline = s.standalone || !s.connected;
@@ -169,21 +173,11 @@ export function Overview({ ui }) {
         </div>
       </div>
       <Card title={tr("Управление")} className="management">
-        {actions().map(([label, Icon], i) => (
-          <Row key={label} title={label} icon={Icon} onOpen={() => go(i + 1)}>
-            {i !== 0 && s.blocked && <small>{tr("Выключено F2")}</small>}
-            {i === 0 && (offline || state.kind === "observing") ? <ChevronRight aria-hidden /> : <Switch
-              name={label}
-              disabled={busy || (i === 0 && (s.standalone || !s.connected))}
-              value={[s.trigger, base.aim_enabled, base.aim_recoil_enabled][i]}
-              onChange={(v) =>
-                i === 0
-                  ? command("trigger", v)
-                  : quick(i === 1 ? "aim_enabled" : "aim_recoil_enabled", v)
-              }
-            />}
-          </Row>
-        ))}
+        <Row title={tr("Цветовой триггер")} icon={Zap} onOpen={() => go(1)}>
+          {offline || state.kind === "observing"
+            ? <ChevronRight aria-hidden />
+            : <TriggerSwitch ui={ui} />}
+        </Row>
       </Card>
       <Card title={tr("Устройство")} className="hardware">
         {offline && !state.firmware ? (
@@ -281,29 +275,19 @@ function Input({ k, ui, axis, slot }) {
   const { fields, f, edit } = ui,
     info = fields[k];
   const v = slot == null ? f[k] : f[k][slot];
-  const numeric = info.kind !== "text";
   return (
     <span className={"input glass " + (axis ? "axis" : "")} title={info.hint}>
       {axis}
       <input
         id={slot == null || slot === 0 ? k : undefined}
-        type={numeric ? "number" : "text"}
+        type="number"
         value={v ?? ""}
         aria-label={info.label + (slot == null ? "" : " " + (slot + 1))}
         min={slot != null ? 0 : (info.min ?? undefined)}
-        max={
-          slot != null
-            ? info.kind === "hsv" && slot === 0
-              ? 179
-              : 255
-            : (info.max ?? undefined)
-        }
-        step={info.kind === "float" ? "any" : 1}
+        max={slot != null ? 255 : (info.max ?? undefined)}
+        step={1}
         onChange={(e) => {
-          const val =
-            numeric && e.target.value !== ""
-              ? Number(e.target.value)
-              : e.target.value;
+          const val = e.target.value === "" ? "" : Number(e.target.value);
           edit(
             k,
             slot == null ? val : f[k].map((x, i) => (slot === i ? val : x)),
@@ -337,14 +321,6 @@ function Field({ k, ui }) {
         value={f[k]}
         change={(v) => edit(k, v)}
       />
-    );
-  if (info.kind === "hsv")
-    return (
-      <>
-        {[0, 1, 2].map((n) => (
-          <Input key={n} k={k} slot={n} ui={ui} />
-        ))}
-      </>
     );
   return <Input k={k} ui={ui} />;
 }
@@ -515,72 +491,43 @@ function Capture({ ui }) {
   );
 }
 export function Editor({ ui }) {
-  const { page, tab, setTab, s, f, fields, command, edit, busy } = ui;
-  const [title, icon] = actions()[page - 1];
-  const key = page === 2 ? "aim_enabled" : "aim_recoil_enabled";
-  const tabs =
-    page === 1
-      ? [tr("Захват"), tr("Срабатывание"), tr("Тайминги")]
-      : page === 2
-        ? [tr("Основное"), tr("Область"), tr("Цвет"), tr("Клавиши")]
-        : [];
-  const list =
-    page === 1 ? triggerGroups[tab] : page === 2 ? aimGroups[tab] : recoil;
+  const { tab, setTab, fields } = ui;
+  const tabs = [tr("Захват"), tr("Срабатывание"), tr("Тайминги")];
   return (
     <div className="editor">
       <Card className="master">
-        <Row title={title} icon={icon}>
-          <Switch
-            id={page === 1 ? "trigger" : key}
-            name={title}
-            disabled={busy || (page === 1 && (!s.connected || s.standalone))}
-            value={page === 1 ? s.trigger : f[key]}
-            onChange={(v) =>
-              page === 1 ? command("trigger", v) : edit(key, v)
-            }
-          />
+        <Row title={tr("Цветовой триггер")} icon={Zap}>
+          <TriggerSwitch ui={ui} />
         </Row>
       </Card>
-      {tabs.length > 0 && (
-        <GlassTabs
-          compact
-          disableMotion={!ui.animate}
-          key={page}
-          className={"tabs " + (tabs.length === 4 ? "four" : "")}
-          surface="liquid"
-          highlightClassName="lens"
-          aria-label={tr("Группа параметров")}
-          value={String(tab)}
-          onValueChange={(v) => setTab(+v)}
-          options={tabs.map((label, i) => ({ label, value: String(i) }))}
-        />
-      )}
-      {page === 1 && tab === 0 ? (
+      <GlassTabs
+        compact
+        disableMotion={!ui.animate}
+        className="tabs"
+        surface="liquid"
+        highlightClassName="lens"
+        aria-label={tr("Группа параметров")}
+        value={String(tab)}
+        onValueChange={(v) => setTab(+v)}
+        options={tabs.map((label, i) => ({ label, value: String(i) }))}
+      />
+      {tab === 0 ? (
         <Capture ui={ui} />
       ) : (
-        <>
-          {page !== 1 && (s.blocked || (s.connected && !s.capable)) && (
-            <p className="hint">
-              {s.blocked
-                ? tr("Режим выключен клавишей F2.")
-                : tr("Функция не поддерживается платой.")}
-            </p>
-          )}
-          <Card className="fields" title={tabs[tab] || tr("Параметры")}>
-            {list.map((k) => (
-              <Row
-                key={k}
-                title={
-                  <label htmlFor={k} title={fields[k].hint}>
-                    {fields[k].label}
-                  </label>
-                }
-              >
-                <Field ui={ui} k={k} />
-              </Row>
-            ))}
-          </Card>
-        </>
+        <Card className="fields" title={tabs[tab]}>
+          {triggerGroups[tab].map((k) => (
+            <Row
+              key={k}
+              title={
+                <label htmlFor={k} title={fields[k].hint}>
+                  {fields[k].label}
+                </label>
+              }
+            >
+              <Field ui={ui} k={k} />
+            </Row>
+          ))}
+        </Card>
       )}
       {!ui.dirty && <DraftActions ui={ui} />}
     </div>

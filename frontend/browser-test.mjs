@@ -31,7 +31,8 @@ try {
       paused: true, connected: false, sound: true, autostart: false,
       checked: false, connection: 1, revision: 1,
     };
-    const host = (window.testHost = { state, imports: [], prefs: {}, played: [] });
+    const prefs = { recentCommands: ["page-2", "page-3", "field-aim_speed", "field-gate_button"] };
+    const host = (window.testHost = { state, imports: [], prefs, played: [] });
     // Verify calls to the embedded UI audio clips without producing output.
     HTMLMediaElement.prototype.play = function () {
       host.played.push({ embedded: this.src.startsWith("data:audio/"), volume: this.volume });
@@ -144,9 +145,14 @@ try {
   await button("Пропустить").click();
   await page.waitForFunction(() => window.testHost.prefs.onboarded);
   assert.equal(await page.evaluate(() => window.testHost.prefs.lang), "auto");
+  assert.deepEqual(await page.evaluate(() => window.testHost.prefs.recentCommands), ["field-gate_button"]);
 
   await page.keyboard.press("Control+k");
   const search = page.getByRole("combobox", { name: "Поиск" });
+  for (const removed of ["Наведение", "Отдача", "aim_speed"]) {
+    await search.fill(removed);
+    await page.getByText("Ничего не найдено", { exact: true }).waitFor();
+  }
   await search.fill("о");
   await search.press("ArrowDown");
   assert.equal(await search.getAttribute("aria-activedescendant"), "search-hit-1");
@@ -162,10 +168,12 @@ try {
   await page.locator("dialog[open] .diffList").waitFor();
   assert.equal(await page.evaluate(() => JSON.stringify(window.testHost.prefs).includes("Beta")), false);
   await page.keyboard.press("Escape");
-  await page.keyboard.press("Control+k");
-  await search.fill("zone_width");
-  await search.press("Enter");
-  await page.waitForFunction(() => document.activeElement.id === "zone_width");
+  for (const key of ["gate_button", "trigger_ttl_ms", "zone_width"]) {
+    await page.keyboard.press("Control+k");
+    await search.fill(key);
+    await search.press("Enter");
+    await page.waitForFunction((id) => document.activeElement.id === id, key);
+  }
   await nav(0);
   await nav(7);
   await toggle("Высокая контрастность", false).click();

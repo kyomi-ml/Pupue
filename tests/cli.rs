@@ -221,92 +221,24 @@ fn missing_compare_files_fail_cleanly() {
 }
 
 #[test]
-fn aim_flags_reseal_a_valid_profile_with_v5() {
-    let _lock = mutating_cli_lock();
+fn removed_commands_are_rejected_without_writing_or_starting_a_session() {
     let (_dir, path, data_dir) = isolated_profile_dir();
-    let sealed = integrity::seal(&config::defaults());
-    let initial_seal = sealed[integrity::SEAL_FIELD].as_str().unwrap().to_string();
-    assert!(initial_seal.starts_with("v5:"));
-    fs::write(&path, serde_json::to_vec_pretty(&sealed).unwrap()).unwrap();
-
-    let out = run_cli(&["--enable-aim"], &path, &data_dir);
-    assert!(
-        out.status.success(),
-        "enable failed: {}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let enabled = read_profile(&path);
-    assert_eq!(enabled["aim_enabled"], true);
-    let enabled_seal = enabled[integrity::SEAL_FIELD].as_str().unwrap();
-    assert!(enabled_seal.starts_with("v5:"), "{enabled_seal}");
-    assert_ne!(enabled_seal, initial_seal);
-    assert!(integrity::check(&enabled).0);
-
-    let out = run_cli(&["--disable-aim"], &path, &data_dir);
-    assert!(
-        out.status.success(),
-        "disable failed: {}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let disabled = read_profile(&path);
-    assert_eq!(disabled["aim_enabled"], false);
-    let disabled_seal = disabled[integrity::SEAL_FIELD].as_str().unwrap();
-    assert!(disabled_seal.starts_with("v5:"), "{disabled_seal}");
-    assert_ne!(disabled_seal, enabled_seal);
-    assert!(integrity::check(&disabled).0);
-}
-
-#[test]
-fn aim_flags_refuse_an_invalid_seal_without_writing() {
-    let _lock = mutating_cli_lock();
-    let (_dir, path, data_dir) = isolated_profile_dir();
-    let mut tampered = integrity::seal(&config::defaults());
-    tampered.insert("aim_enabled".into(), json!(true));
-    let original = serde_json::to_vec_pretty(&tampered).unwrap();
+    let original = serde_json::to_vec_pretty(&integrity::seal(&config::defaults())).unwrap();
     fs::write(&path, &original).unwrap();
-
-    for flag in ["--enable-aim", "--disable-aim"] {
+    let help = Command::new(exe()).arg("--help").output().unwrap();
+    for flag in [
+        "--enable-aim",
+        "--disable-aim",
+        "--aim-bench",
+        "--aim-preview",
+    ] {
+        assert!(!String::from_utf8_lossy(&help.stdout).contains(flag));
         let out = run_cli(&[flag], &path, &data_dir);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(
-            out.status.code(),
-            Some(1),
-            "{flag} was not refused: {stderr}"
-        );
-        assert!(stderr.contains("--seal-config"), "{flag}: {stderr}");
-        assert_eq!(
-            fs::read(&path).unwrap(),
-            original,
-            "{flag} changed the profile"
-        );
-        assert!(!backup_path(&path).exists(), "{flag} created a backup");
+        assert_eq!(out.status.code(), Some(2), "{flag}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("unexpected argument"));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(!backup_path(&path).exists());
     }
-}
-
-#[test]
-fn enable_aim_seals_an_unsealed_profile_with_v5() {
-    let _lock = mutating_cli_lock();
-    let (_dir, path, data_dir) = isolated_profile_dir();
-    fs::write(
-        &path,
-        serde_json::to_vec_pretty(&config::defaults()).unwrap(),
-    )
-    .unwrap();
-
-    let out = run_cli(&["--enable-aim"], &path, &data_dir);
-    assert!(
-        out.status.success(),
-        "enable failed: {}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let enabled = read_profile(&path);
-    assert_eq!(enabled["aim_enabled"], true);
-    let seal = enabled[integrity::SEAL_FIELD].as_str().unwrap();
-    assert!(seal.starts_with("v5:"), "{seal}");
-    assert!(integrity::check(&enabled).0);
 }
 
 #[test]
@@ -326,21 +258,11 @@ fn seal_config_is_an_explicit_repair_for_an_invalid_seal() {
         String::from_utf8_lossy(&out.stderr)
     );
     let repaired = read_profile(&path);
-    assert_eq!(repaired["aim_enabled"], true);
+    assert!(!repaired.contains_key("aim_enabled"));
     assert_eq!(repaired["zone"], 9);
     let seal = repaired[integrity::SEAL_FIELD].as_str().unwrap();
-    assert!(seal.starts_with("v5:"), "{seal}");
+    assert!(seal.starts_with("v6:"), "{seal}");
     assert!(integrity::check(&repaired).0);
-
-    let out = run_cli(&["--disable-aim"], &path, &data_dir);
-    assert!(
-        out.status.success(),
-        "disable after repair failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let disabled = read_profile(&path);
-    assert_eq!(disabled["aim_enabled"], false);
-    assert!(integrity::check(&disabled).0);
 }
 
 #[cfg(windows)]
@@ -363,9 +285,7 @@ fn mutating_commands_refuse_while_another_instance_holds_the_mutex() {
         !mutex.is_null(),
         "cannot create the controller-session mutex"
     );
-    let commands: [&[&str]; 5] = [
-        &["--enable-aim"],
-        &["--disable-aim"],
+    let commands: [&[&str]; 3] = [
         &["--seal-config"],
         &["--protect-profile"],
         &["--restore-profile", "no-such-revision"],
@@ -418,5 +338,6 @@ fn offline_aliases_reject_board_status_before_profile_loading() {
 fn shipped_profile_is_sealed_before_first_save() {
     let defaults = config::decode_config(pupue::embedded::DEFAULT_CONFIG, false).unwrap();
     assert!(integrity::check(&defaults).0);
-    assert!(defaults["config_seal"].as_str().unwrap().starts_with("v5:"));
+    assert!(defaults["config_seal"].as_str().unwrap().starts_with("v6:"));
+    assert!(!defaults.keys().any(|key| key.starts_with("aim_")));
 }

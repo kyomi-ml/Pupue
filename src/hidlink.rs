@@ -24,7 +24,6 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::aim::AIM_MOVE_MAX;
 use crate::codec::{self, Codec, DiagFrame, SelfTestInfo, StatsFrame};
 use crate::config::Config;
 use crate::win_hid::{self, HidBackend, HidDeviceInfo, HidIo};
@@ -1344,29 +1343,6 @@ impl RawHidLink {
         }
     }
 
-    /// Send one relative aim step to the board (CMD_AIM_MOVE). The board is
-    /// the only component that emits mouse movement. Each axis is capped to
-    /// [`AIM_MOVE_MAX`], matching the firmware clamp; the aim controller
-    /// already caps its steps, so this is a last-line invariant for any caller.
-    pub fn aim_move(&self, dx: i16, dy: i16) -> bool {
-        let dx = dx.clamp(-AIM_MOVE_MAX, AIM_MOVE_MAX);
-        let dy = dy.clamp(-AIM_MOVE_MAX, AIM_MOVE_MAX);
-        let mut st = self.lock();
-        if caps_from(&st.firmware) & codec::CAP_AIM_MOVE == 0 {
-            st.last_error =
-                Some("board firmware has no CAP_AIM_MOVE; reflash firmware/".to_string());
-            return false;
-        }
-        let payload = st.codec.aim_move(dx, dy);
-        match Self::write_locked(&mut st, &payload) {
-            Ok(n) => ok_len(n),
-            Err(e) => {
-                st.last_error = Some(format!("aim_move: {e}"));
-                false
-            }
-        }
-    }
-
     /// Tell the board whether the colour is present (CMD_TRIGGER_STATE).
     pub fn trigger_state(&self, present: bool, ttl_ms: i64, stop: bool) -> bool {
         let mut st = self.lock();
@@ -2490,6 +2466,51 @@ pub(crate) mod tests {
     }
 
     // --- wire format ------------------------------------------------------
+
+    #[test]
+    fn trigger_sequence_is_independent_of_optional_board_extensions() {
+        for (firmware, extra_caps) in [(7, 0), (8, 1 << 7)] {
+            let backend = FakeBackend::new();
+            {
+                let mut board = backend.state.lock().unwrap();
+                board.firmware = firmware;
+                board.capabilities = codec::CAP_BOARD_TRIGGER | codec::CAP_STATS | extra_caps;
+            }
+            let link = built(backend.clone());
+            assert!(link.connect());
+            let info = link.handshake();
+            assert!(info.ok, "{info:?}");
+            assert_eq!(info.firmware, Some(firmware));
+            let nonce = link.state.lock().unwrap().codec.nonce;
+            assert!(link.set_gate(&GatePolicy {
+                arm: true,
+                ..GatePolicy::default()
+            }));
+            assert!(link.trigger_state(true, 400, false));
+            assert!(link.trigger_state(false, 400, false));
+            assert!(link.trigger_stop());
+
+            let writes = backend.writes();
+            assert_eq!(writes[0][0], codec::CMD_PING);
+            let commands: Vec<_> = writes[1..]
+                .iter()
+                .map(|w| {
+                    let frame = codec::verify(w, KEY, None, &nonce);
+                    assert!(frame.ok);
+                    frame.cmd.unwrap()
+                })
+                .collect();
+            assert_eq!(
+                commands,
+                [
+                    codec::CMD_SET_GATE,
+                    codec::CMD_TRIGGER_STATE,
+                    codec::CMD_TRIGGER_STATE,
+                    codec::CMD_TRIGGER_STOP
+                ]
+            );
+        }
+    }
 
     #[test]
     fn wire_frames_are_authenticated_and_all_commands_decode() {

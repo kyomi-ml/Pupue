@@ -1,9 +1,33 @@
 import { tr } from "./locale.mjs";
+export const triggerGroups = [
+  [
+    "monitor",
+    "zone_width",
+    "zone_height",
+    "zone_offset_x",
+    "zone_offset_y",
+    "capture_fps",
+    "color",
+    "color_tolerance",
+  ],
+  ["trigger_mode", "gate_button", "always_enabled"],
+  ["trigger_ttl_ms", "hold_click_interval_ms"],
+];
+const triggerKeys = new Set(triggerGroups.flat());
+// Imported previews and old host snapshots can contain retired editor fields.
+// Filter at the boundary, before building the palette or saving a draft.
+const triggerSchema = (schema) => schema.filter(({ key }) => triggerKeys.has(key));
+function triggerValues(values) {
+  return Object.fromEntries(Object.entries(values).filter(([key]) => triggerKeys.has(key)));
+}
 const host = window.chrome?.webview;
 const pending = new Map();
 let next = 0;
 let latest;
 function acceptSnapshot(state) {
+  if (Array.isArray(state?.schema)) state = { ...state, schema: triggerSchema(state.schema) };
+  if (state?.values && typeof state.values === "object")
+    state = { ...state, values: triggerValues(state.values) };
   if (
     !Number.isSafeInteger(state?.revision) ||
     !Number.isSafeInteger(state.connection)
@@ -72,16 +96,16 @@ const simulated = {
   protocol: 5,
   trigger: true,
   paused: false,
-  capable: true,
   canFlash: false,
 };
-let values = window.preview?.values;
+let values = triggerValues(window.preview?.values ?? {});
 const memory = new Map(Object.entries(window.preview?.workspace ?? {}));
 async function simulate(action, args) {
   switch (action) {
     case "init":
       return {
         ...window.preview,
+        schema: triggerSchema(window.preview.schema),
         values,
         state: window.preview.state ?? simulated,
         monitors: [
@@ -105,7 +129,7 @@ async function simulate(action, args) {
     case "devices":
       return { mice: [], monitors: [] };
     case "save":
-      values = { ...values, ...args.edits };
+      values = { ...values, ...triggerValues(args.edits) };
       return {
         values,
         applied: { status: tr("Изменено в демонстрационной сессии") },
@@ -125,7 +149,10 @@ async function simulate(action, args) {
         limit: 9,
       };
     case "presetRead":
-      return { edits: window.preview.presets?.[args.name] ?? {}, skipped: [] };
+      return {
+        edits: triggerValues(window.preview.presets?.[args.name] ?? {}),
+        skipped: [],
+      };
     case "sessions":
       return { sessions: [] };
     case "doctor":
@@ -146,66 +173,3 @@ export const text = (v) =>
         ? tr("Включено")
         : tr("Выключено")
       : String(v ?? "—");
-export const names = [
-  "Обзор",
-  "Триггер",
-  "Наведение",
-  "Отдача",
-  "Профили",
-  "Диагностика",
-  "Прошивка",
-  "Настройки",
-  "Silune Lab",
-];
-export const triggerGroups = [
-  [
-    "monitor",
-    "zone_width",
-    "zone_height",
-    "zone_offset_x",
-    "zone_offset_y",
-    "capture_fps",
-    "color",
-    "color_tolerance",
-  ],
-  ["trigger_mode", "gate_button", "always_enabled"],
-  ["trigger_ttl_ms", "hold_click_interval_ms"],
-];
-export const aimGroups = [
-  [
-    "aim_max_fps",
-    "aim_speed",
-    "aim_smoothing_factor",
-    "aim_y_speed_multiplier",
-    "aim_height",
-  ],
-  [
-    "aim_capture_fov_x",
-    "aim_capture_fov_y",
-    "aim_fov_x",
-    "aim_fov_y",
-    "aim_screen_center_offset",
-    "aim_group_x",
-    "aim_group_y",
-  ],
-  ["aim_lower_color", "aim_upper_color"],
-  ["aim_toggle_key", "aim_hold_keys"],
-];
-export const recoil = [
-  "aim_recoil_mode",
-  "aim_recoil_x",
-  "aim_recoil_y",
-  "aim_recoil_max_offset",
-  "aim_recoil_recover",
-];
-export function route(key) {
-  for (let [page, groups] of [
-    [1, triggerGroups],
-    [2, aimGroups],
-    [3, [recoil]],
-  ]) {
-    const tab = groups.findIndex((group) => group.includes(key));
-    if (tab >= 0) return [page, tab];
-  }
-  return [key === "aim_enabled" ? 2 : 3, 0];
-}

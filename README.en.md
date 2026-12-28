@@ -1,20 +1,20 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune</h1>
-<p align="center"><strong>Mouse and display tests, profiles and Arduino Leonardo diagnostics for Windows</strong></p>
+<p align="center"><strong>A colour trigger for Windows you can test with a single pixel</strong></p>
 <!-- stable-buttons -->
 <p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v7.0.2/Silune-7.0.2-windows-x64.msi"><strong>Download Silune 7.0.2 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
 
-[![Silune 7.0.0 desktop overview with sample data](media/overview-7.png)](docs/SILUNE-7.md#en)
+<p align="center"><a href="#quick-start">Quick start</a>　·　<a href="#single-pixel-test">Test a connected board</a>　·　<a href="#screenshots">Screenshots</a>　·　<a href="https://kyomi-ml.github.io/Silune/assets/silune-short.mp4">Video with sound</a></p>
 
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4">6.0 · Video with sound · 48 s · 1080p60</a>　·　<a href="#screenshots">Screenshots</a>　·　<a href="docs/SILUNE-7.md#en">User guide</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
+[![Silune Lab shows the clicks recorded in each of six test phases. Sample data](media/pixel-7.png)](#single-pixel-test)
 
-[Website](https://kyomi-ml.github.io/Silune/) · [15-second video with sound](https://kyomi-ml.github.io/Silune/assets/silune-short.mp4) · [Windows CI](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [Download checks](#verify)
+**Silune 7.1.0** checks a small area of your screen for a colour. While you hold the activation button, a compatible controller can send clicks when the colour matches. Silune Lab lets you check both parts of the response. Did a click arrive when the dot appeared? Did the clicks stop when it disappeared?
 
-**Silune 7.0.2 for Windows** fixes stray clicks after a Lab target disappears. The report shows when the last click arrived and when capture first saw a frame without a match. The Windows package works with your existing controller and contains no firmware image or programmer. [Guide for 7.0.2](docs/SILUNE-7.md#en) · [Try your mouse in the browser](https://kyomi-ml.github.io/Silune/lab/)
+The **colour trigger** is the only automation in 7.1.0. Aim assist and recoil control have been removed along with their settings, shortcuts and commands. You control the pointer. The profile editor, mouse tests and display checks run locally without a controller or an account.
 
-**Silune** shows which movements, button presses and scroll events reach your Windows application. Use Silune Lab to compare two mouse tests or inspect your display with solid colours. The profile editor and Lab run locally without a controller or an account.
+[Website](https://kyomi-ml.github.io/Silune/) · [Try your mouse in the browser](https://kyomi-ml.github.io/Silune/lab/) · [Changelog](CHANGELOG.md) · [Windows CI](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [Download checks](#verify)
 
-With a compatible Arduino Leonardo, Silune runs in the Windows notification area. The PC reads a selected region of the screen and the board handles mouse input. Overview shows the connection state, firmware version and protocol.
+This guide covers 7.1.0. The download button shows the latest verified installer version. If you have 7.0.2, see the [guide for that release](https://github.com/kyomi-ml/Silune/blob/v7.0.2/docs/SILUNE-7.md#en).
 
 <!-- downloads -->
 ## Download Silune 7.0.2
@@ -42,75 +42,70 @@ To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyo
 </details>
 <!-- /downloads -->
 
-## Choose a setup
+## Quick start
 
-- **First launch.** Open Silune from Start after installing the MSI. With a fresh profile, the welcome tour lets you choose a language, review detected devices and set the scale.
-- **Tray session.** A returning user may see Silune in the tray. Left-click its icon to open the editor. Right-click for quick actions.
-- **Offline editor.** Quit any active tray session and run the following command in PowerShell from the application folder. Choose **Connection → Check connection** for a one-time board status check. The [user guide](docs/SILUNE-6.md#en) shows how to use a separate test profile.
+[![Colour trigger settings](media/trigger-7.png)](media/trigger-7.png)
 
-```powershell
-.\Silune.exe --silune
-```
+1. **Open Silune from Start.** On a fresh profile, choose a language and scale. If the editor is hidden, click the tray icon. Right-click it for quick actions.
+2. **Check Overview.** With a controller connected, you can see its connection state, firmware version and protocol. A live session needs a compatible board that is already set up and a mouse connected to it. [Tested devices](docs/DEVICES.md)
+3. **Open Trigger.** Check the three tabs below. For your first test, choose XButton 2 and turn off always-on mode. Select **Apply**.
+4. **Go to Silune Lab → Pixel.** Select **Open test window** and follow the prompts. Press `Esc` to cancel the test.
 
-### First steps
+| Tab | What to set | What to check |
+| --- | --- | --- |
+| **Capture** | Display, area size, position, capture rate, colour and tolerance | Check the display number, area size and colour shown in Lab |
+| **Activation** | Trigger mode and activation button | Check that the selected button is the one you hold |
+| **Timing** | Colour signal lifetime and repeat interval | Compare your interval with the mean interval in the report |
 
-1. **Test your mouse.** In **Silune Lab → Mouse**, choose 15 seconds and select **Start**. Move, press buttons and scroll inside the test area. Save the result in **Reports**, run the test again and compare the two records.
-2. **Inspect your display.** In **Silune Lab → Display**, try solid colours, the gradient and the moving bar. Press `Esc` to exit the expanded view.
-3. **Save a profile.** In **Profiles**, name your preset and add tags or notes. On import, choose individual fields, review the draft and select **Apply**.
+**Without a controller**, quit the tray session and run `.\Silune.exe --silune` in PowerShell from the application folder. Create a profile or open **Silune Lab → Mouse**. Move inside the test pad, press buttons and scroll the wheel. The offline editor also offers a one-time **Connection → Check connection** action.
 
-## Check a connected board in 7.0.2
+## Single-pixel test
 
-Open **Silune Lab → Pixel** in a live session. Hold XButton 2 over the light pad until the release prompt. Six stages check the center of the detection zone and the first pixel outside it. See the [test window](media/pixel-window-7.png) and [example report with sample data](media/pixel-7.png).
+Start a live session with a controller and enable the colour trigger. Place the pointer on the light pad in the [test window](media/pixel-window-7.png). Hold **XButton 2** until asked to release it. Keep the mouse still and avoid pressing the left button. The window counts manual clicks too.
 
-Look for zero clicks in rows 4 and 6. Expand the last-click row to compare both removals. When a click and the start of removal share a millisecond, the report shows “<1 ms before” or “<1 ms after”.
+| Phases | What appears | Expected clicks |
+| --- | --- | --- |
+| 1 and 2 | A blank area, then a dot outside the zone | 0 in each phase |
+| 3 and 5 | The dot appears at the centre twice | At least 1 each time |
+| 4 and 6 | The dot disappears after each pass | 0 after each removal |
 
-After a timeout, the editor and tray show **Monitoring only**. Wait for the board to reconnect, release the activation button and choose **Check and resume**. If STOP is unconfirmed, check the board connection first.
+Expand **Last click relative to removal**. The first pass is on the left and the second on the right. `<1 ms before` means the click arrived before removal began. `<1 ms after` counts as a false click. The report separately records when the PC sent the clear signal and when capture first saw a blank frame. [Test procedure](docs/SILUNE-7.md#en)
 
 ## Screenshots
 
 | [Overview](media/overview-7.png) | [Silune Lab](media/lab-7.png) |
 | --- | --- |
-| [![Connection state and device details](media/overview-7.png)](media/overview-7.png) | [![Input testing in Silune Lab](media/lab-7.png)](media/lab-7.png) |
+| [![Connection state and device details](media/overview-7.png)](media/overview-7.png) | [![Input test in Silune Lab](media/lab-7.png)](media/lab-7.png) |
 | **[Profiles](media/profiles-7.png)** | **[Settings](media/settings-7.png)** |
 | [![Named presets and folders](media/profiles-7.png)](media/profiles-7.png) | [![Scale, compact window, language and sound settings](media/settings-7.png)](media/settings-7.png) |
 
-The [6.0 video](media/silune-6.mp4) and screenshots use sample data. The Finalmouse ULX and ZOWIE XL2586X are static illustrations. Windows reports your actual display mode. The project's reference setup uses a SteelSeries Rival 3, Arduino Leonardo and USB Host Shield 2.0. [Device catalogue and test coverage](docs/DEVICES.md)
+Screenshots use sample data. Windows reports your display mode. **Events / s** in Lab measures motion events received by the window. [Measurement notes](docs/LAB.md) · [7.1 preview with sound](media/silune-short.mp4) · [Download the 6.0 video](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4)
 
-**Reading the numbers.** The display refresh rate measures screen updates per second. Capture FPS controls how often the app reads a region. The Silune Lab **Events / s** metric describes the motion events delivered to the window. Measuring USB polling requires a separate test. [Measurement notes and exports](docs/LAB.md)
-
-### Quick actions
-
-| Task | Where to find it |
-| --- | --- |
-| Find and apply a setting | `Ctrl+K` opens search, `Ctrl+S` applies a draft, `Ctrl+Z` and `Ctrl+Y` undo and redo changes |
-| Compare results | Open **Silune Lab → Reports**. Export a summary as JSON, CSV, PNG or PDF |
-| Shrink the window | In **Settings**, choose a widget size and open the compact window. The options are Nano, Mini, Compact and Classic |
-| Check frame timing | In **Diagnostics**, start a three-second sample of frame intervals and host process activity |
-| Check for updates | Choose a channel in **Settings** and start a manual check |
+- **Profiles.** Save a named preset and add tags or notes. On import, choose individual fields and review your draft. `Ctrl+K` opens search, `Ctrl+Z` and `Ctrl+Y` undo and redo changes, and `Ctrl+S` applies them.
+- **Reports.** Save two mouse tests in Lab and select both for comparison. Export the summary as JSON, CSV, PNG or PDF.
+- **Settings.** Choose the language, sound level and widget size. Pin a compact window above other apps. Check for updates on demand.
 
 ## Upgrade and recovery
 
-Close Silune before upgrading and copy `%LOCALAPPDATA%\Pupue` to a private folder. Silune 7.0.2 also saves `upgrade-backups\before-v7.0` on first normal launch with an existing valid profile. This checkpoint contains portable settings and available desktop preferences, window placement, presets and drafts. Keep a separate full backup for local credentials and Lab results.
+1. Save your changes and choose **STOP и выход** from the tray menu. During a live session the red button only hides the editor. Back up the entire `%LOCALAPPDATA%\Pupue` folder privately and keep your previous installer. If you set `PUPUE_DATA_DIR`, back up that folder instead.
+2. Run the verified MSI over an earlier MSI installation. The default installation folder is `%LOCALAPPDATA%\Programs\Silune`. Updating Silune leaves the board firmware untouched. The Windows package contains no firmware image or programmer.
+3. Review your presets, draft and trigger settings. On the first normal launch with a valid existing profile, 7.1.0 creates a checkpoint under `upgrade-backups\before-v7.1`. The full backup from step one also preserves credentials and Lab results.
 
-Silune uses `Silune.exe`. The MSI installs to `%LOCALAPPDATA%\Programs\Silune` by default. Silune uses the existing `%LOCALAPPDATA%\Pupue` data folder. Leave it in place.
+> **Upgrading from 7.0.2.** Silune validates the v5 seal on your old profile. Saving in 7.1.0 writes a v6 seal and omits retired fields. The 7.0.2 build cannot verify v6. [Profile compatibility](docs/CLI.en.md#profile-compatibility)
 
-1. Back up your profile, then run the new MSI over an earlier MSI installation.
-2. Run `.\Silune.exe --selftest --deep` in the application folder. Open `.\Silune.exe --silune` to review your profile. If the editor offers to recover a draft, check the changes before applying them.
-3. To roll back, quit Silune and save new work separately. Uninstall the current MSI and reinstall the previous one. If necessary, restore your backup under the same Windows account. [Version 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) uses `pupue.exe`.
-
-An application update leaves the board firmware untouched. During a tray session, the red control hides the editor. Choose **STOP и выход** in the tray menu to end the session.
+To roll back, quit Silune, keep any new data separately and reinstall the previous version. Restore your original profile backup under the same Windows account. [Version 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) used `pupue.exe`.
 
 ## Troubleshooting
 
-- **Editor unavailable.** Check the WebView2 Runtime. Once the tray session has ended, run `.\Silune.exe --control-center` for the classic editor.
-- **Need diagnostics?** Run `.\Silune.exe --doctor` in the application folder. To check a connected board separately, end other sessions and run `.\Silune.exe --board-status`.
-- **STOP unconfirmed.** Keep the session paused, check the USB connection and wait for confirmation before resuming.
+- **[Observing](media/observation-7.png).** Clicks are disabled. Once the board reconnects, release the activation button and choose **Check and resume**. If STOP is unconfirmed, keep the session paused and check the USB connection.
+- **Editor unavailable.** Check that WebView2 Runtime is installed. Quit the tray session and try the classic editor with `.\Silune.exe --control-center`.
+- **Need diagnostics?** Quit the tray session. From the application folder run `.\Silune.exe --selftest --deep`, then `.\Silune.exe --doctor`. For a separate controller check, run `.\Silune.exe --board-status`. Inspect reports before sharing them.
 
-[Support](SUPPORT.md) · [CLI reference](docs/CLI.en.md) · [Privacy](PRIVACY.md) · [Report a bug](https://github.com/kyomi-ml/Silune/issues/new/choose) · [Security](SECURITY.md)
+[User guide](docs/SILUNE-7.md#en) · [Support](SUPPORT.md) · [CLI reference](docs/CLI.en.md) · [Privacy](PRIVACY.md) · [Report a bug](https://github.com/kyomi-ml/Silune/issues/new/choose) · [Security](SECURITY.md)
 
 ## Development
 
-Use Windows x64, stable Rust MSVC, Visual Studio C++ Build Tools, Windows SDK and Node.js with npm. Firmware builds use PlatformIO. Close Silune before running tests so the profile lock is free. Run the following from the repository root.
+The Windows app requires Windows x64, stable Rust MSVC, Visual Studio C++ Build Tools, Windows SDK and Node.js with npm. Quit Silune to release the profile lock before testing. Run these commands from the repository root.
 
 ```powershell
 npm ci --prefix frontend
@@ -123,7 +118,7 @@ cargo build --locked --release --bin pupue
 .\target\release\pupue.exe --version | Out-String
 ```
 
-Cargo keeps the target name `pupue`. Packaging renames the executable to `Silune.exe`. To reproduce version 7.0.2, use the [v7.0.2 tag](https://github.com/kyomi-ml/Silune/tree/v7.0.2). To preview the website, run `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`.
+Cargo builds `pupue.exe`. Packaging renames it to `Silune.exe`. To preview the site, run `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`.
 
 Read the [contribution guide](CONTRIBUTING.md) before your first change. Include a regression test with a fix and a screenshot with sample data for visual changes. Remove serial numbers, profiles and private paths from examples.
 

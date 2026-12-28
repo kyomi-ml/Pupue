@@ -1,5 +1,5 @@
-//! Public, platform-independent interface for editing the 36 Control Center
-//! fields. Never expose a raw Config or arbitrary profile keys to a renderer.
+//! Public trigger editor interface. Never expose a raw Config or arbitrary
+//! profile keys to a renderer.
 
 use super::{FieldSpec, Kind, FIELDS};
 use crate::config::{self, Config};
@@ -33,10 +33,7 @@ impl FieldSpec {
         let (kind, choices) = match self.kind {
             Kind::Check => ("bool", json!([])),
             Kind::Int => ("int", json!([])),
-            Kind::Float => ("float", json!([])),
-            Kind::Text => ("text", json!([])),
             Kind::Rgb => ("rgb", json!([])),
-            Kind::Hsv => ("hsv", json!([])),
             Kind::Choice(items) => ("choice", json!(items)),
             Kind::IntChoice(items) => ("int_choice", json!(items)),
         };
@@ -50,11 +47,9 @@ impl FieldSpec {
             "min": min,
             "max": max,
             "unit": match self.key {
-                "capture_fps" | "aim_max_fps" => "FPS",
+                "capture_fps" => "FPS",
                 "trigger_ttl_ms" | "hold_click_interval_ms" => "мс",
-                "zone_width" | "zone_height" | "zone_offset_x" | "zone_offset_y"
-                    | "aim_fov_x" | "aim_fov_y" | "aim_capture_fov_x" | "aim_capture_fov_y"
-                    | "aim_screen_center_offset" => "px",
+                "zone_width" | "zone_height" | "zone_offset_x" | "zone_offset_y" => "px",
                 _ => "",
             },
             "portable": crate::profiles_transfer::KEYS.contains(&self.key),
@@ -67,12 +62,6 @@ impl FieldSpec {
         let parsed = match self.kind {
             Kind::Check => value.as_bool().map(Value::from),
             Kind::Int => value.as_i64().map(Value::from),
-            Kind::Float => value.as_f64().filter(|v| v.is_finite()).map(Value::from),
-            Kind::Text => value
-                .as_str()
-                .map(str::trim)
-                .filter(|s| s.encode_utf16().count() <= 128 && !s.chars().any(char::is_control))
-                .map(Value::from),
             Kind::Choice(items) => value
                 .as_str()
                 .filter(|s| {
@@ -86,7 +75,7 @@ impl FieldSpec {
                 .as_i64()
                 .filter(|n| items.contains(n))
                 .map(Value::from),
-            Kind::Rgb | Kind::Hsv => value
+            Kind::Rgb => value
                 .as_array()
                 .filter(|v| v.len() == 3 && v.iter().all(|n| n.as_i64().is_some()))
                 .map(|_| value.clone()),
@@ -122,8 +111,6 @@ pub fn save_edits(
     if edits.len() > FIELDS.len() || resolutions.len() > edits.len() {
         return Err("Слишком много изменений профиля.".into());
     }
-    // Normalize only values belonging to a known field. JSON.stringify(2.0)
-    // emits 2, which must still denote the same floating-point field value.
     let mut decisions = Map::new();
     for answer in resolutions {
         let field = FIELDS
@@ -195,13 +182,6 @@ pub fn save_edits(
     // already confirms and supplies any proposed normalized values.
     let mut normalized = merged.clone();
     let _ = config::validate(&mut normalized);
-    for key in ["aim_toggle_key", "aim_hold_keys"] {
-        if merged.get(key) != tx.data().get(key)
-            && !config::invalid_hotkeys(&normalized, key).is_empty()
-        {
-            return Err(format!("Проверьте сочетание клавиш в поле {key}."));
-        }
-    }
     for spec in FIELDS {
         if changes.contains_key(spec.key) && normalized.get(spec.key) != merged.get(spec.key) {
             return Err(format!("{} · проверьте диапазон значений", spec.label));
@@ -237,7 +217,8 @@ mod tests {
         let mut cfg = Config::from_defaults("unused.json");
         cfg.set("custom_future", json!("not for display"));
         let values = editor_values(&cfg);
-        assert_eq!(values.len(), 36);
+        assert_eq!(values.len(), 13);
+        assert!(values.keys().all(|key| !key.starts_with("aim_")));
         assert!(!values.contains_key("auth_key"));
         assert!(!values.contains_key("custom_future"));
         let rows = editor_schema();
@@ -246,7 +227,7 @@ mod tests {
         for row in rows {
             let key = row["key"].as_str().unwrap();
             assert_eq!(values[key], row["default"]);
-            if matches!(row["kind"].as_str(), Some("int" | "float")) {
+            if row["kind"] == "int" {
                 let initial = values[key].as_f64().unwrap();
                 assert!(row["min"].as_f64().unwrap() <= initial);
                 assert!(initial <= row["max"].as_f64().unwrap());
@@ -269,12 +250,10 @@ mod tests {
             ("monitor", json!("2")),
             ("capture_fps", json!(99)),
             ("color", json!([1, 0, 256])),
-            ("aim_lower_color", json!([182, 0, 0])),
-            ("aim_upper_color", json!([0, 0])),
-            ("aim_speed", json!(false)),
+            ("color", json!([0, 0])),
+            ("aim_enabled", json!(true)),
+            ("aim_recoil_enabled", json!(true)),
             ("gate_button", json!("bad")),
-            ("aim_toggle_key", json!("unknown-key")),
-            ("aim_hold_keys", json!("x".repeat(129))),
         ] {
             assert!(save_edits(&cfg, &patch(key, value), &[]).is_err(), "{key}");
         }

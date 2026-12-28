@@ -47,10 +47,6 @@ pub const ACTION_ARGS: &[&str] = &[
     "licenses",
     "seal_config",
     "protect_profile",
-    "enable_aim",
-    "disable_aim",
-    "aim_bench",
-    "aim_preview",
     "control_center",
     "silune",
 ];
@@ -71,7 +67,9 @@ pub enum MouseBenchMode {
     allow_external_subcommands = false,
     disable_help_subcommand = true,
     group = ArgGroup::new("action").multiple(false).args(ACTION_ARGS),
-    group = ArgGroup::new("json_report").args(["doctor", "aim_bench"]),
+    // Requiring the individual flag lets clap waive it when another action
+    // conflicts with --doctor. A group keeps --json exclusive to this report.
+    group = ArgGroup::new("json_report").arg("doctor"),
 )]
 pub struct Cli {
     /// Report distribution capabilities without initializing the profile.
@@ -138,7 +136,7 @@ pub struct Cli {
     #[arg(long, requires = "selftest")]
     pub deep: bool,
 
-    /// Print machine-readable JSON (for --doctor and --aim-bench).
+    /// Print machine-readable JSON for --doctor.
     #[arg(long, requires = "json_report")]
     pub json: bool,
 
@@ -261,22 +259,6 @@ pub struct Cli {
     #[arg(long)]
     pub protect_profile: bool,
 
-    /// Enable the Unibot-style aim assist and reseal the profile.
-    #[arg(long)]
-    pub enable_aim: bool,
-
-    /// Disable the Unibot-style aim assist and reseal the profile.
-    #[arg(long)]
-    pub disable_aim: bool,
-
-    /// Benchmark the aim detector on the current screen without touching the board.
-    #[arg(long)]
-    pub aim_bench: bool,
-
-    /// Save a side-by-side BMP of the aim FOV and its HSV mask.
-    #[arg(long, value_name = "BMP")]
-    pub aim_preview: Option<PathBuf>,
-
     /// Open the native settings window (requires that no Silune instance is running).
     #[arg(long)]
     pub control_center: bool,
@@ -330,14 +312,12 @@ mod tests {
 
     #[test]
     fn json_requires_one_supported_report() {
-        for report in ["--doctor", "--aim-bench"] {
-            let args = Cli::try_parse_from(["Silune", report, "--json"]).unwrap();
-            assert!(args.json);
-        }
+        let args = Cli::try_parse_from(["Silune", "--doctor", "--json"]).unwrap();
+        assert!(args.json);
         for args in [
             vec!["--json"],
             vec!["--json", "--selftest"],
-            vec!["--json", "--doctor", "--aim-bench"],
+            vec!["--json", "--doctor", "--selftest"],
         ] {
             assert!(
                 Cli::try_parse_from(std::iter::once("Silune").chain(args.iter().copied())).is_err(),
@@ -365,10 +345,6 @@ mod tests {
             ],
             vec!["Silune", "--licenses"],
             vec!["Silune", "--check-release"],
-            vec!["Silune", "--enable-aim"],
-            vec!["Silune", "--disable-aim"],
-            vec!["Silune", "--aim-bench", "--seconds", "1"],
-            vec!["Silune", "--aim-preview", r"C:\temp\aim.bmp"],
             vec!["Silune", "--control-center"],
             vec!["Silune", "--silune"],
             vec!["Silune", "--board-status"],

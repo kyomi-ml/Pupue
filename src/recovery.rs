@@ -26,7 +26,9 @@ fn is_protected_valid(content: &[u8]) -> bool {
     }
     match data.get(integrity::SEAL_FIELD).and_then(Value::as_str) {
         Some(seal)
-            if seal.starts_with("v3:") || seal.starts_with("v4:") || seal.starts_with("v5:") =>
+            if ["v3:", "v4:", "v5:", "v6:"]
+                .iter()
+                .any(|prefix| seal.starts_with(prefix)) =>
         {
             integrity::check(&data).0
         }
@@ -306,7 +308,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn protected_v5_profile_is_a_recovery_candidate() {
+    fn protected_v6_profile_is_a_recovery_candidate() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.json");
         fs::write(&path, serde_json::to_vec(&config::defaults()).unwrap()).unwrap();
@@ -315,8 +317,8 @@ mod tests {
         let data = config::decode_config(&bytes, false).unwrap();
         let seal = data[integrity::SEAL_FIELD].as_str().unwrap();
         assert!(
-            seal.starts_with("v5:"),
-            "protect_profile must seal v5: {seal}"
+            seal.starts_with("v6:"),
+            "protect_profile must seal v6: {seal}"
         );
         assert!(is_protected_valid(&bytes));
         fs::write(format!("{}.bak", path.display()), &bytes).unwrap();

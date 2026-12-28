@@ -24,29 +24,6 @@ fn object_or_null(fields: Map<String, Value>) -> Value {
     }
 }
 
-pub(crate) fn aim_metrics(source: &Value) -> Value {
-    let mut fields = measurements(
-        source,
-        &[
-            "frames",
-            "targets",
-            "moves_sent",
-            "saturated",
-            "enabled",
-            "motion_armed",
-            "has_target",
-            "has_error",
-        ],
-    );
-    if let Some(error) = source.get("last_error") {
-        fields.insert(
-            "has_error".into(),
-            json!(error.as_str().is_some_and(|s| !s.is_empty())),
-        );
-    }
-    object_or_null(fields)
-}
-
 /// Keep measured zeros distinct from legacy placeholders. An old journal may
 /// omit the counter entirely, so only an explicit zero rules out a sample.
 fn check_sample(fields: &mut Map<String, Value>, key: &str, missing: bool) {
@@ -144,7 +121,6 @@ pub fn session_metrics(source: &Value) -> Value {
     json!({
         "frame_health": object_or_null(health),
         "quality": object_or_null(quality_metrics(source)),
-        "aim": aim_metrics(&source["aim"]),
     })
 }
 
@@ -204,15 +180,6 @@ pub(crate) fn session_issues(source: &Value, readings: &Value) -> Vec<Value> {
             "warning",
             "review_capture",
             errors,
-        ));
-    }
-    if readings["aim"]["has_error"] == true {
-        issues.push(issue(
-            "aim.capture_error",
-            "Ошибка захвата области наведения",
-            "warning",
-            "review_capture",
-            1,
         ));
     }
     issues

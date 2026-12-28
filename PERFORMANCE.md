@@ -10,19 +10,14 @@ The Windows WebView2 test used 290 section and tab selections in 60 seconds at 8
 
 The webview requests CPU rasterization for this profile, leaving compositing available for transforms and opacity. The backdrop mesh is built once. The native clip region supplies the outside silhouette. Verify CPU, memory, frame pacing and power again on high-DPI screens and with a different WebView2 runtime.
 
-
-Measured on the development Windows 11 x64 machine with the MSVC release build (LTO, panic=abort), one display and no live controller. Numbers are observations, not guarantees; use `--dry-run --seconds N`, the per-stage `measurements` in JSON, and `--aim-bench` on your own profile.
+Measurements below were made on a Windows 11 x64 development machine using the MSVC release build, one display and no live controller unless stated otherwise.
 
 ## 4.1.0 measurements
 
 | Scenario | Result |
 |---|---|
-| `--aim-bench --seconds 1 --json` (release exe; 256×256 FOV, 60 fps limit, no target on screen) | **57 frames (~56.98/s)**, capture+detect frame_ms p50 6.34 / p95 9.57 / p99 10.10, max 10.10, errors 0 |
-| Aim preview BMP (256×256 FOV) | 520×256 side-by-side frame+mask BMP, 399,414 bytes |
 | Release exe | **19,188,224 bytes** (~18.3 MiB / 19.2 MB), single file |
 | `dist` 4.1.0 MSI / ZIP | 8,253,690 B / 7,866,610 B (local unsigned build) |
-
-The `--aim-bench` number includes the GDI capture of the FOV and the real HSV/dilation/component detector; it is the right budget check before enabling aim in a game. It is not a GPU/desktop-duplication benchmark. `--aim-preview` is a single capture and does not measure throughput.
 
 ## Reference numbers from 4.0.0 (same machine, historical)
 
@@ -36,20 +31,17 @@ The `--aim-bench` number includes the GDI capture of the FOV and the real HSV/di
 
 ## How to measure
 
-Run these commands from the installed Silune 6.0 directory. Earlier packages and unpackaged Cargo builds use `pupue.exe`.
+Run the commands below from the Silune installation folder after closing the tray session. Use `pupue.exe` for local Cargo builds.
 
 ```powershell
-.\Silune.exe --aim-bench --seconds 5 --json
-.\Silune.exe --aim-preview report\aim-preview.bmp
 .\Silune.exe --dry-run --seconds 10
 .\Silune.exe --doctor --json
 ```
 
-`PUPUE_CAPTURE` includes `frames`, `frames_per_s`, gap stats, `capture_limited`, per-stage `measurements` and an `aim` object (`frames`, `targets`, `moves_sent`, `saturated`, `enabled`, `motion_armed`, `has_target`, `last_error`). Runtime reports embed the same real `frame_health` plus `aim`; since 4.1 they are no longer hard-coded zeros. Treat short-run 30 FPS in `--dry-run` as the expected passive cadence, not a regression.
+Silune 7.1.0 reports `frames`, `frames_per_s`, gap statistics, `capture_limited`, per-stage `measurements` and watchdog state in `PUPUE_CAPTURE`. Diagnostic reports use the same capture counters in `frame_health`. For a live controller check, see [Silune Lab → Pixel](docs/SILUNE-7.md#en). Compare the times for each removal separately. A PC reset timestamp records when Silune sent the reset. The first empty frame records when capture observed the change.
 
 ## Known budget notes
 
 - Passive/dry-run capture runs at 30 Hz by design; armed capture uses the configured rate up to 240 FPS, with load relief (60/120 FPS) when reads are slow. `FramePacer` uses a 16-read history with hysteresis and start-time slots (no catch-up bursts).
-- `runner` reuses its BGRA buffer and avoids per-frame heap allocation in MAC/padding. **Aim still owns a second GDI capture and allocates mask/dilation/component buffers per captured aim frame**; the two captures are not yet unified. This is the main remaining performance follow-up, especially at 512–1024 px FOV / high FPS.
-- Aim host step is capped at ±512 counts per axis; `saturated_ticks` reports limit hits. High `aim_speed`/large FOV can hit this, so wall-clock responsiveness is not equivalent to raw target distance.
+- Silune 7.1.0 runs one GDI capture for the trigger and reuses a BGRA buffer. Compare runs with the same monitor, capture area, frame-rate setting and power mode.
 - USB HID polling and board timing are hardware-limited; board-side click timing, TTL and counters are authoritative. Not measured: long soak, power modes, high-DPI multi-monitor capture, real v8 HID under load. Run `--hardware-lab`, `--mouse-bench board` and a 24 h soak before claiming figures.

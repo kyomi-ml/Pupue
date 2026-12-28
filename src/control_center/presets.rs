@@ -280,7 +280,9 @@ mod tests {
         let id = first["id"].as_str().unwrap();
         let preview = |id: &str| profile_command(&cfg, &json!({"action":"revisionRead","id":id}));
         let result = preview(id).unwrap();
-        assert_eq!(result["edits"].as_object().unwrap().len(), 36);
+        let edits = result["edits"].as_object().unwrap();
+        assert_eq!(edits.len(), FIELDS.len());
+        assert!(edits.keys().all(|key| !key.starts_with("aim_")));
         assert_eq!(
             result["changes"],
             json!([{"key":"capture_fps","before":75,"after":120}])

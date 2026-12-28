@@ -1,6 +1,6 @@
 # Privacy
 
-Silune 7.0.0 works locally without an account. It does not collect usage analytics or upload reports automatically.
+Silune works locally without an account. It does not collect usage analytics or upload reports automatically.
 
 ## What is stored locally
 
@@ -12,7 +12,7 @@ Silune 7.0.0 works locally without an account. It does not collect usage analyti
 | `%LOCALAPPDATA%\Pupue\onboarding-v1`, `onboarding-v2` | Local markers indicating that the introductory tray notification appeared. |
 | `%LOCALAPPDATA%\Pupue\firmware_update\` | Embedded firmware bundle unpacked for verification/flashing. |
 | `%LOCALAPPDATA%\Pupue\firmware-backups\` | Application/EEPROM readbacks saved before flashing (contain old firmware). |
-| `%LOCALAPPDATA%\Pupue\reports\` | User-requested diagnostics reports (TXT+JSON), history and `aim-preview.bmp` (FOV/box + HSV mask screenshot of the aim capture). Paths/tokens in text reports are redacted; the BMP is a screenshot of the configured FOV and may contain screen content — review before sharing. |
+| `%LOCALAPPDATA%\Pupue\reports\` | Requested TXT and JSON diagnostic reports and history. Earlier versions could save screenshots to this folder. Review older files for screen content before sharing them. |
 | `%LOCALAPPDATA%\Pupue\flash.log`, `pupue.log` and its `.1` and `.2` rotations | Diagnostic logs. Relative `log_file` names resolve in the data directory. An absolute path is respected. |
 | `%LOCALAPPDATA%\Pupue\crash.log` | Local panic records can include paths, timestamps and stack symbols. Support bundles omit the file and its contents. |
 | `%LOCALAPPDATA%\Pupue\restore-points\` | Optional local restore-point sets. |
@@ -39,7 +39,9 @@ The exporter skips raw logs and their tails, screenshots, free-form text reports
 
 Open `manifest.json` first. The `files` list names the files in the exported folder, including its manifest. The `skipped` list explains omissions such as unavailable data or unsupported formats. Review each included file before you choose what to share. Exporting does not transmit the folder.
 
-Silune stores scale, motion, transparency and background wave preferences in `silune-ui.json`. Moving or resizing the normal window saves its bounds and DPI in `silune-window.json` in the same data directory. Its local WebView2 browser profile lives in `SiluneWebView`. The app serves the editor, images and fonts from the executable. When opened from the tray, it communicates with the local session. The standalone `--silune` editor starts offline. Selecting «Подключение» followed by «Проверить подключение» opens a temporary connection for a one-time status check. The classic Control Center remains available through `--control-center`. The local `--aim-bench` command does not send HID commands. Preview images produced by `--aim-preview` may contain screen content. Keep those images private.
+Silune stores scale, motion, transparency and background wave preferences in `silune-ui.json`. Moving or resizing the normal window saves its bounds and DPI in `silune-window.json` in the same data directory. Its local WebView2 browser profile lives in `SiluneWebView`. The app serves the editor, images and fonts from the executable. When opened from the tray, it communicates with the local session. The standalone `--silune` editor starts offline. Selecting «Подключение» followed by «Проверить подключение» opens a temporary connection for a one-time status check. The classic Control Center remains available through `--control-center`.
+
+The trigger in Silune 7.1.0 checks the selected screen region in memory. Pixel test results record counts and timing. When you save a valid v5 profile in this build, Silune writes a v6 seal and omits retired fields. Existing backups and history may still include the older settings.
 
 ## Controlling data
 

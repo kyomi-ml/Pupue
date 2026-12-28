@@ -98,9 +98,7 @@ test("the 5.0.0 attestation keeps the original workflow identity and build revis
   }
 });
 
-test("the 6.0.0 tour and image match the release, and old videos stay in the archive", async () => {
-  const preview = await readFile(new URL("assets/silune-6.mp4", output));
-  assert.ok(preview.equals(await readFile(new URL("../media/silune-6.mp4", import.meta.url))));
+test("the 7.1 overview and short film match the checked-in assets and older tours stay in the archive", async () => {
   for (const lang of languages) {
     const home = await readFile(new URL(route(lang,"home"),output),"utf8");
     for (const d of devices) assert.ok(home.includes(d.name) && home.includes(localLabel(d,lang)));
@@ -110,13 +108,14 @@ test("the 6.0.0 tour and image match the release, and old videos stay in the arc
     assert.ok((await readFile(new URL("assets/"+asset,output))).equals(await readFile(new URL("../media/"+asset,import.meta.url))));
   }
   const cover = await readFile(new URL("assets/overview.png", output));
-  assert.ok(cover.equals(await readFile(new URL("../media/overview-6.png", import.meta.url))));
+  assert.ok(cover.equals(await readFile(new URL("../media/overview-7.png", import.meta.url))));
   for (const lang of languages) {
     for (const page of ["home", "features"]) {
       const html = await readFile(new URL(route(lang, page), output), "utf8");
       assert.equal(html.match(/<video /g)?.length, 1);
-      assert.ok(html.includes('silune-6.mp4"'));
-      assert.doesNotMatch(html, /silune-5\.mp4|candidate|кандидат/i);
+      assert.match(html, /<video [^>]*src="[^"]*silune-short\.mp4"/);
+      assert.ok(html.includes("Silune 7.1 ·"));
+      assert.doesNotMatch(html, /silune-[56]\.mp4|candidate|кандидат/i);
     }
     const history = await readFile(new URL(route(lang, "changelog"), output), "utf8");
     assert.ok(history.includes("/releases/download/v5.0.0/silune.mp4"));

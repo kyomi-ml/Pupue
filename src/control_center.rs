@@ -1,6 +1,6 @@
 //! Native Win32 Control Center for Silune settings.
 //!
-//! A compact top-level window edits the trigger and aim values that used to
+//! A compact top-level window edits the trigger values that used to
 //! require hand-editing config.json. The window owns no HID or capture state:
 //! it validates a draft, merges edits into the latest disk revision and
 //! returns ControlOutcome::Saved so the runtime can refresh its own state.
@@ -21,10 +21,6 @@ pub use editor::{
 pub use presets::profile_command;
 
 /// Runtime state shown in the status strip; supplied by the runner.
-///
-/// aim_capable is true only when the connected board advertises the aim-move
-/// capability. It is advisory: a saved profile may be intended for another
-/// board, so a mismatch is reported as a warning and never blocks saving.
 #[derive(Debug, Clone, Default)]
 pub struct ControlCenterContext {
     /// False for the autonomous editor, which has not polled the device.
@@ -34,8 +30,6 @@ pub struct ControlCenterContext {
     pub protocol: Option<u8>,
     pub paused: bool,
     pub trigger_on: bool,
-    pub aim_active: bool,
-    pub aim_capable: bool,
 }
 
 /// Result of closing the Control Center.
@@ -71,23 +65,13 @@ pub fn open(_cfg: &mut Config, _ctx: &ControlCenterContext) -> Result<ControlOut
 
 const MAX_WARNINGS: usize = 10;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Section {
-    Trigger,
-    Aim,
-}
-
 /// How a field is displayed and what JSON type it writes back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Check,
     Int,
-    Float,
-    Text,
     /// "R,G,B" text -> JSON [r, g, b].
     Rgb,
-    /// "H,S,V" text -> JSON [h, s, v].
-    Hsv,
     /// One of a fixed set of strings (combo box).
     Choice(&'static [&'static str]),
     /// One of a fixed set of integers (combo box).
@@ -100,7 +84,6 @@ struct FieldSpec {
     /// Shown in the hint line while the field has focus: key + meaning + range.
     hint: &'static str,
     kind: Kind,
-    section: Section,
     row: u8,
     col: u8,
 }
@@ -110,16 +93,14 @@ const GATE_BUTTON_CHOICES: [&str; 15] = [
     "rshift", "shift", "lctrl", "rctrl", "ctrl",
 ];
 
-/// Declarative field table, in tab / creation order (row-major per section).
-/// A row with a single field stretches that field across the whole column.
+/// Declarative field table in row-major tab order.
+/// A row with a single field spans the form.
 const FIELDS: &[FieldSpec] = &[
-    // ---- Trigger (left column) ------------------------------------------
     FieldSpec {
         key: "capture_fps",
         label: "FPS захвата",
         hint: "capture_fps · частота захвата: 30, 60, 75, 90, 120, 144, 240",
         kind: Kind::IntChoice(&config::CAPTURE_RATES),
-        section: Section::Trigger,
         row: 0,
         col: 0,
     },
@@ -128,7 +109,6 @@ const FIELDS: &[FieldSpec] = &[
         label: "Режим триггера",
         hint: "trigger_mode · edge — срабатывание по фронту; hold — удержание",
         kind: Kind::Choice(config::TRIGGER_MODES),
-        section: Section::Trigger,
         row: 0,
         col: 1,
     },
@@ -137,7 +117,6 @@ const FIELDS: &[FieldSpec] = &[
         label: "Кнопка-гейт",
         hint: "gate_button · кнопка мыши, Alt, Shift, Ctrl или none",
         kind: Kind::Choice(&GATE_BUTTON_CHOICES),
-        section: Section::Trigger,
         row: 1,
         col: 0,
     },
@@ -146,7 +125,6 @@ const FIELDS: &[FieldSpec] = &[
         label: "Всегда включён",
         hint: "always_enabled · триггер всегда активен, без кнопки-гейта",
         kind: Kind::Check,
-        section: Section::Trigger,
         row: 1,
         col: 1,
     },
@@ -155,7 +133,6 @@ const FIELDS: &[FieldSpec] = &[
         label: "TTL триггера, мс",
         hint: "trigger_ttl_ms · 50…5000 мс; время жизни импульса триггера",
         kind: Kind::Int,
-        section: Section::Trigger,
         row: 2,
         col: 0,
     },
@@ -164,7 +141,6 @@ const FIELDS: &[FieldSpec] = &[
         label: "Интервал клика, мс",
         hint: "hold_click_interval_ms · 0…60000 мс; интервал кликов в режиме hold",
         kind: Kind::Int,
-        section: Section::Trigger,
         row: 2,
         col: 1,
     },
@@ -173,7 +149,6 @@ const FIELDS: &[FieldSpec] = &[
         label: "Цвет цели (R,G,B)",
         hint: "color · цвет цели R,G,B (0–255), например 250,100,250",
         kind: Kind::Rgb,
-        section: Section::Trigger,
         row: 3,
         col: 0,
     },
@@ -182,7 +157,6 @@ const FIELDS: &[FieldSpec] = &[
         label: "Допуск цвета",
         hint: "color_tolerance · 0…255; допуск по каналу цвета",
         kind: Kind::Int,
-        section: Section::Trigger,
         row: 4,
         col: 0,
     },
@@ -191,7 +165,6 @@ const FIELDS: &[FieldSpec] = &[
         label: "Монитор",
         hint: "monitor · 1…16; номер монитора для захвата",
         kind: Kind::Int,
-        section: Section::Trigger,
         row: 4,
         col: 1,
     },
@@ -200,7 +173,6 @@ const FIELDS: &[FieldSpec] = &[
         label: "Ширина зоны, px",
         hint: "zone_width · 0…4096 px, 0 — автоматическая ширина 5 px",
         kind: Kind::Int,
-        section: Section::Trigger,
         row: 5,
         col: 0,
     },
@@ -209,7 +181,6 @@ const FIELDS: &[FieldSpec] = &[
         label: "Высота зоны, px",
         hint: "zone_height · 0…4096 px, 0 — автоматическая высота 10 px",
         kind: Kind::Int,
-        section: Section::Trigger,
         row: 5,
         col: 1,
     },
@@ -218,7 +189,6 @@ const FIELDS: &[FieldSpec] = &[
         label: "Смещение X, px",
         hint: "zone_offset_x · −10000…10000 px; сдвиг зоны от центра",
         kind: Kind::Int,
-        section: Section::Trigger,
         row: 6,
         col: 0,
     },
@@ -227,220 +197,8 @@ const FIELDS: &[FieldSpec] = &[
         label: "Смещение Y, px",
         hint: "zone_offset_y · −10000…10000 px; сдвиг зоны от центра",
         kind: Kind::Int,
-        section: Section::Trigger,
         row: 6,
         col: 1,
-    },
-    // ---- Aim (right column) ---------------------------------------------
-    FieldSpec {
-        key: "aim_enabled",
-        label: "Aim включён",
-        hint: "aim_enabled · включить aim; нужна плата с CAP_AIM_MOVE (прошивка v8+)",
-        kind: Kind::Check,
-        section: Section::Aim,
-        row: 0,
-        col: 0,
-    },
-    FieldSpec {
-        key: "aim_recoil_enabled",
-        label: "Recoil включён",
-        hint: "aim_recoil_enabled · включить компенсацию отдачи",
-        kind: Kind::Check,
-        section: Section::Aim,
-        row: 0,
-        col: 1,
-    },
-    FieldSpec {
-        key: "aim_recoil_mode",
-        label: "Режим recoil",
-        hint: "aim_recoil_mode · move — отдача двигает прицел; offset — смещает захват",
-        kind: Kind::Choice(config::RECOIL_MODES),
-        section: Section::Aim,
-        row: 1,
-        col: 0,
-    },
-    FieldSpec {
-        key: "aim_max_fps",
-        label: "Макс. FPS",
-        hint: "aim_max_fps · 1…240; максимум aim-циклов в секунду",
-        kind: Kind::Int,
-        section: Section::Aim,
-        row: 1,
-        col: 1,
-    },
-    FieldSpec {
-        key: "aim_speed",
-        label: "Скорость aim",
-        hint: "aim_speed · 0.05…10.0; скорость наведения",
-        kind: Kind::Float,
-        section: Section::Aim,
-        row: 2,
-        col: 0,
-    },
-    FieldSpec {
-        key: "aim_smoothing_factor",
-        label: "Сглаживание",
-        hint: "aim_smoothing_factor · 0.0…1.0; сглаживание движения",
-        kind: Kind::Float,
-        section: Section::Aim,
-        row: 2,
-        col: 1,
-    },
-    FieldSpec {
-        key: "aim_y_speed_multiplier",
-        label: "Множитель Y",
-        hint: "aim_y_speed_multiplier · 0.05…10.0; множитель скорости по Y",
-        kind: Kind::Float,
-        section: Section::Aim,
-        row: 3,
-        col: 0,
-    },
-    FieldSpec {
-        key: "aim_height",
-        label: "Высота цели",
-        hint: "aim_height · 0.0…1.0; 1.0 — верх цели, 0.0 — низ",
-        kind: Kind::Float,
-        section: Section::Aim,
-        row: 3,
-        col: 1,
-    },
-    FieldSpec {
-        key: "aim_capture_fov_x",
-        label: "FOV захвата X",
-        hint: "aim_capture_fov_x · 32…1024 px; ширина области захвата",
-        kind: Kind::Int,
-        section: Section::Aim,
-        row: 4,
-        col: 0,
-    },
-    FieldSpec {
-        key: "aim_capture_fov_y",
-        label: "FOV захвата Y",
-        hint: "aim_capture_fov_y · 32…1024 px; высота области захвата",
-        kind: Kind::Int,
-        section: Section::Aim,
-        row: 4,
-        col: 1,
-    },
-    FieldSpec {
-        key: "aim_fov_x",
-        label: "FOV прицела X",
-        hint: "aim_fov_x · 0…2048 px; ширина зоны прицеливания",
-        kind: Kind::Int,
-        section: Section::Aim,
-        row: 5,
-        col: 0,
-    },
-    FieldSpec {
-        key: "aim_fov_y",
-        label: "FOV прицела Y",
-        hint: "aim_fov_y · 0…2048 px; высота зоны прицеливания",
-        kind: Kind::Int,
-        section: Section::Aim,
-        row: 5,
-        col: 1,
-    },
-    FieldSpec {
-        key: "aim_screen_center_offset",
-        label: "Смещение центра",
-        hint:
-            "aim_screen_center_offset · −10000…10000; положительное значение сдвигает захват вверх",
-        kind: Kind::Int,
-        section: Section::Aim,
-        row: 6,
-        col: 0,
-    },
-    FieldSpec {
-        key: "aim_group_x",
-        label: "Группировка X",
-        hint: "aim_group_x · 1…15; порог группировки целей по X",
-        kind: Kind::Int,
-        section: Section::Aim,
-        row: 6,
-        col: 1,
-    },
-    FieldSpec {
-        key: "aim_group_y",
-        label: "Группировка Y",
-        hint: "aim_group_y · 1…15; порог группировки целей по Y",
-        kind: Kind::Int,
-        section: Section::Aim,
-        row: 7,
-        col: 0,
-    },
-    FieldSpec {
-        key: "aim_toggle_key",
-        label: "Клавиша toggle",
-        hint:
-            "aim_toggle_key · клавиша переключения (f2, xbutton2, ctrl+key); off/пусто — выключено",
-        kind: Kind::Text,
-        section: Section::Aim,
-        row: 7,
-        col: 1,
-    },
-    FieldSpec {
-        key: "aim_hold_keys",
-        label: "Клавиши hold",
-        hint:
-            "aim_hold_keys · клавиши удержания через запятую (rmb, xbutton2, shift+a); off — всегда",
-        kind: Kind::Text,
-        section: Section::Aim,
-        row: 8,
-        col: 0,
-    },
-    FieldSpec {
-        key: "aim_recoil_x",
-        label: "Откат X",
-        hint: "aim_recoil_x · −5000.0…5000.0; сила отдачи по X",
-        kind: Kind::Float,
-        section: Section::Aim,
-        row: 8,
-        col: 1,
-    },
-    FieldSpec {
-        key: "aim_recoil_y",
-        label: "Откат Y",
-        hint: "aim_recoil_y · −5000.0…5000.0; сила отдачи по Y",
-        kind: Kind::Float,
-        section: Section::Aim,
-        row: 9,
-        col: 0,
-    },
-    FieldSpec {
-        key: "aim_recoil_max_offset",
-        label: "Макс. откат",
-        hint: "aim_recoil_max_offset · 0…500; максимальное смещение отдачи",
-        kind: Kind::Int,
-        section: Section::Aim,
-        row: 9,
-        col: 1,
-    },
-    FieldSpec {
-        key: "aim_recoil_recover",
-        label: "Восстановление",
-        hint: "aim_recoil_recover · 0.0…5000.0; скорость восстановления",
-        kind: Kind::Float,
-        section: Section::Aim,
-        row: 10,
-        col: 0,
-    },
-    FieldSpec {
-        key: "aim_lower_color",
-        label: "Нижний HSV (H,S,V)",
-        hint: "aim_lower_color · нижний порог HSV: H 0–179, S 0–255, V 0–255",
-        kind: Kind::Hsv,
-        section: Section::Aim,
-        row: 11,
-        col: 0,
-    },
-    FieldSpec {
-        key: "aim_upper_color",
-        label: "Верхний HSV (H,S,V)",
-        hint: "aim_upper_color · верхний порог HSV: H 0–179, S 0–255, V 0–255",
-        kind: Kind::Hsv,
-        section: Section::Aim,
-        row: 12,
-        col: 0,
     },
 ];
 
@@ -490,10 +248,7 @@ impl FormValues {
                             .unwrap_or(0)
                             .to_string(),
                     ),
-                    Kind::Float => Input::Text(format_float(
-                        cfg.get_f64(key).or_else(|| default_f64(key)).unwrap_or(0.0),
-                    )),
-                    Kind::Text | Kind::Choice(_) => Input::Text(
+                    Kind::Choice(_) => Input::Text(
                         cfg.get_str(key)
                             .map(str::to_string)
                             .unwrap_or_else(|| default_str(key)),
@@ -502,7 +257,6 @@ impl FormValues {
                         let rgb = config::parse_color(cfg.get(key), default_triplet(key));
                         Input::Text(format!("{}, {}, {}", rgb[0], rgb[1], rgb[2]))
                     }
-                    Kind::Hsv => Input::Text(format_triplet(cfg.get(key), default_triplet(key))),
                 }
             })
             .collect();
@@ -537,17 +291,6 @@ impl FormValues {
                         warnings.push(format!("{key}: {message} — оставлено прежнее значение"))
                     }
                 },
-                Kind::Float => match parse_float(text) {
-                    Ok(value) => {
-                        data.insert(key.to_string(), Value::from(value));
-                    }
-                    Err(message) => {
-                        warnings.push(format!("{key}: {message} — оставлено прежнее значение"))
-                    }
-                },
-                Kind::Text => {
-                    data.insert(key.to_string(), Value::String(text.trim().to_string()));
-                }
                 Kind::Choice(allowed) => {
                     let value = text.trim();
                     if allowed.contains(&value)
@@ -585,26 +328,6 @@ impl FormValues {
                         if clamped != raw {
                             warnings.push(format!(
                                 "{key}: {} вне 0–255 — ограничено до {}",
-                                triplet_text(raw),
-                                triplet_text(clamped)
-                            ));
-                        }
-                        data.insert(key.to_string(), json!(clamped));
-                    }
-                    Err(message) => {
-                        warnings.push(format!("{key}: {message} — оставлено прежнее значение"))
-                    }
-                },
-                Kind::Hsv => match parse_triplet(text) {
-                    Ok(raw) => {
-                        let clamped = [
-                            raw[0].clamp(0, 179),
-                            raw[1].clamp(0, 255),
-                            raw[2].clamp(0, 255),
-                        ];
-                        if clamped != raw {
-                            warnings.push(format!(
-                                "{key}: {} вне диапазона H 0–179, S/V 0–255 — ограничено до {}",
                                 triplet_text(raw),
                                 triplet_text(clamped)
                             ));
@@ -660,10 +383,6 @@ fn default_i64(key: &str) -> Option<i64> {
     config::DEFAULTS.get(key).and_then(Value::as_i64)
 }
 
-fn default_f64(key: &str) -> Option<f64> {
-    config::DEFAULTS.get(key).and_then(Value::as_f64)
-}
-
 fn default_str(key: &str) -> String {
     config::DEFAULTS
         .get(key)
@@ -682,36 +401,6 @@ fn default_triplet(key: &str) -> [i64; 3] {
         }
     }
     out
-}
-
-fn format_float(value: f64) -> String {
-    // f64 Display gives the shortest text that parses back to the same value.
-    format!("{value}")
-}
-
-fn format_triplet(value: Option<&Value>, fallback: [i64; 3]) -> String {
-    match value {
-        Some(Value::Array(items)) if items.len() >= 3 => {
-            let mut out = [0i64; 3];
-            let mut all_ints = true;
-            for (slot, item) in out.iter_mut().zip(items.iter()) {
-                match item.as_i64() {
-                    Some(number) => *slot = number,
-                    None => {
-                        all_ints = false;
-                        break;
-                    }
-                }
-            }
-            if all_ints {
-                triplet_text(out)
-            } else {
-                triplet_text(fallback)
-            }
-        }
-        Some(Value::String(text)) => text.clone(),
-        _ => triplet_text(fallback),
-    }
 }
 
 fn triplet_text(values: [i64; 3]) -> String {
@@ -734,19 +423,6 @@ fn parse_int(text: &str) -> Result<i64, String> {
     trimmed
         .parse::<i64>()
         .map_err(|_| format!("«{trimmed}» — не целое число"))
-}
-
-fn parse_float(text: &str) -> Result<f64, String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Err("пустое значение; нужно число".to_string());
-    }
-    match trimmed.parse::<f64>() {
-        Ok(value) if value.is_finite() => Ok(value),
-        _ => Err(format!(
-            "«{trimmed}» — не число (дробную часть отделяйте точкой)"
-        )),
-    }
 }
 
 fn parse_triplet(text: &str) -> Result<[i64; 3], String> {
@@ -784,24 +460,6 @@ fn warnings_body(warnings: &[String], limit: usize) -> String {
         ));
     }
     body
-}
-
-/// Context-dependent advice for the current form values. It is shown next to
-/// config::validate warnings and never blocks saving: the profile may be meant
-/// for a different board than the one currently connected.
-fn advisory_warnings(data: &Map<String, Value>, ctx: &ControlCenterContext) -> Vec<String> {
-    let mut warnings = Vec::new();
-    let aim_enabled = data
-        .get("aim_enabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if aim_enabled && ctx.connected && !ctx.aim_capable {
-        warnings.push(
-            "aim_enabled включён, но подключённая плата не поддерживает aim-move (CAP_AIM_MOVE): runtime не сможет отправлять CMD_AIM_MOVE — перепрошейте плату или выключите aim. Сохранение не блокируется: профиль может быть предназначен для другой платы."
-                .to_string(),
-        );
-    }
-    warnings
 }
 
 /// Keep the draft and its original revision intact until all choices are
@@ -939,14 +597,8 @@ mod tests {
         assert_eq!(form.text_of("gate_button"), "xbutton2");
         assert_eq!(form.text_of("color"), "250, 100, 250");
         assert_eq!(form.text_of("color_tolerance"), "60");
-        assert_eq!(form.text_of("aim_speed"), "1");
-        assert_eq!(form.text_of("aim_height"), "0.5");
-        assert_eq!(form.text_of("aim_lower_color"), "58, 210, 80");
-        assert_eq!(form.text_of("aim_upper_color"), "63, 255, 255");
-        assert_eq!(form.text_of("aim_hold_keys"), "rmb");
-        assert_eq!(form.text_of("aim_toggle_key"), "f2");
-        assert!(!form.checked_of("aim_enabled"));
-        assert!(!form.checked_of("aim_recoil_enabled"));
+        assert_eq!(form.text_of("trigger_ttl_ms"), "400");
+        assert!(!form.checked_of("always_enabled"));
 
         let (mut data, local) = form.to_data(&cfg.data);
         assert!(local.is_empty(), "form warnings: {local:?}");
@@ -960,57 +612,47 @@ mod tests {
         let cfg = cfg_at("unused.json");
         let mut form = FormValues::from_config(&cfg);
         form.set_text("color", "58,210,80");
-        form.set_text("aim_lower_color", " 12 , 34 , 56 ");
-        form.set_text("aim_upper_color", "63,255,255");
-        form.set_check("aim_enabled", true);
-        form.set_text("aim_hold_keys", "rmb, xbutton2");
-        form.set_text("aim_toggle_key", "off");
-        form.set_text("aim_speed", "2.5");
+        form.set_check("always_enabled", true);
         form.set_text("capture_fps", "144");
-        form.set_text("aim_recoil_mode", "offset");
+        form.set_text("trigger_mode", "hold");
 
         let (mut data, local) = form.to_data(&cfg.data);
         assert!(local.is_empty(), "form warnings: {local:?}");
         let warnings = config::validate(&mut data);
         assert!(warnings.is_empty(), "validate warnings: {warnings:?}");
         assert_eq!(data["color"], json!([58, 210, 80]));
-        assert_eq!(data["aim_lower_color"], json!([12, 34, 56]));
-        assert_eq!(data["aim_upper_color"], json!([63, 255, 255]));
-        assert_eq!(data["aim_enabled"], json!(true));
-        assert_eq!(data["aim_hold_keys"], json!("rmb, xbutton2"));
-        assert_eq!(data["aim_toggle_key"], json!("off"));
-        assert_eq!(data["aim_speed"], json!(2.5));
+        assert_eq!(data["always_enabled"], json!(true));
         assert_eq!(data["capture_fps"], json!(144));
-        assert_eq!(data["aim_recoil_mode"], json!("offset"));
+        assert_eq!(data["trigger_mode"], json!("hold"));
     }
 
     #[test]
     fn invalid_values_produce_warnings_and_keep_old_values() {
         let cfg = cfg_at("unused.json");
         let mut form = FormValues::from_config(&cfg);
-        form.set_text("aim_speed", "not-a-number");
-        form.set_text("aim_lower_color", "200, 300, -1");
+        form.set_text("color_tolerance", "not-a-number");
+        form.set_text("color", "200, 300, -1");
         form.set_text("trigger_mode", "sideways");
         form.set_text("capture_fps", "45");
         form.set_text("trigger_ttl_ms", "99999");
 
         let (mut data, local) = form.to_data(&cfg.data);
         // Parse/shape errors are reported locally and never overwrite base.
-        assert!(local.iter().any(|w| w.contains("aim_speed")), "{local:?}");
         assert!(
-            local.iter().any(|w| w.contains("aim_lower_color")),
+            local.iter().any(|w| w.contains("color_tolerance")),
             "{local:?}"
         );
+        assert!(local.iter().any(|w| w.contains("color")), "{local:?}");
         assert!(
             local.iter().any(|w| w.contains("trigger_mode")),
             "{local:?}"
         );
         assert!(local.iter().any(|w| w.contains("capture_fps")), "{local:?}");
-        assert_eq!(data["aim_speed"], cfg.data["aim_speed"]);
+        assert_eq!(data["color_tolerance"], cfg.data["color_tolerance"]);
         assert_eq!(data["trigger_mode"], cfg.data["trigger_mode"]);
         assert_eq!(data["capture_fps"], cfg.data["capture_fps"]);
         // Out-of-range triplets are clamped with an explicit warning.
-        assert_eq!(data["aim_lower_color"], json!([179, 255, 0]));
+        assert_eq!(data["color"], json!([200, 255, 0]));
 
         // Range normalisation from config::validate still applies.
         let validation = config::validate(&mut data);
@@ -1022,36 +664,6 @@ mod tests {
     }
 
     #[test]
-    fn aim_capability_warning_is_advisory() {
-        let mut data = config::defaults();
-        data.insert("aim_enabled".into(), json!(true));
-        let connected_without_move = ControlCenterContext {
-            connected: true,
-            aim_capable: false,
-            ..Default::default()
-        };
-        let warnings = advisory_warnings(&data, &connected_without_move);
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("aim-move"));
-
-        let capable = ControlCenterContext {
-            connected: true,
-            aim_capable: true,
-            ..Default::default()
-        };
-        assert!(advisory_warnings(&data, &capable).is_empty());
-        let offline = ControlCenterContext {
-            connected: false,
-            aim_capable: false,
-            ..Default::default()
-        };
-        assert!(advisory_warnings(&data, &offline).is_empty());
-
-        data.insert("aim_enabled".into(), json!(false));
-        assert!(advisory_warnings(&data, &connected_without_move).is_empty());
-    }
-
-    #[test]
     fn save_refusal_leaves_original_config_untouched() {
         // A directory as the target path makes Config::save fail reliably.
         let dir = tempfile::tempdir().unwrap();
@@ -1060,8 +672,8 @@ mod tests {
         let cfg = Config::new(&target, config::defaults());
         let original = cfg.data.clone();
         let mut form = FormValues::from_config(&cfg);
-        form.set_text("aim_speed", "2.5");
-        form.set_check("aim_enabled", true);
+        form.set_text("color_tolerance", "71");
+        form.set_check("always_enabled", true);
         let (mut data, local) = form.to_data(&cfg.data);
         assert!(local.is_empty(), "form warnings: {local:?}");
         let _ = config::validate(&mut data);
@@ -1069,8 +681,8 @@ mod tests {
         let result = commit_candidate(&cfg, data, |_| panic!("unexpected conflict"));
         assert!(result.is_err(), "saving over a directory must fail");
         assert_eq!(cfg.data, original);
-        assert_eq!(cfg.data["aim_speed"], json!(1.0));
-        assert_eq!(cfg.data["aim_enabled"], json!(false));
+        assert_eq!(cfg.data["color_tolerance"], json!(60));
+        assert_eq!(cfg.data["always_enabled"], json!(false));
     }
 
     #[test]
@@ -1080,8 +692,8 @@ mod tests {
         let cfg = Config::new(&path, config::defaults());
         let original = cfg.data.clone();
         let mut form = FormValues::from_config(&cfg);
-        form.set_text("aim_speed", "2.5");
-        form.set_check("aim_enabled", true);
+        form.set_text("color_tolerance", "71");
+        form.set_check("always_enabled", true);
         let (mut data, local) = form.to_data(&cfg.data);
         assert!(local.is_empty(), "form warnings: {local:?}");
         let warnings = config::validate(&mut data);
@@ -1090,13 +702,13 @@ mod tests {
         let updated = commit_candidate(&cfg, data, |_| panic!("unexpected conflict"))
             .expect("save should succeed")
             .expect("save should not cancel");
-        assert_eq!(updated.data["aim_speed"], json!(2.5));
-        assert_eq!(updated.data["aim_enabled"], json!(true));
+        assert_eq!(updated.data["color_tolerance"], json!(71));
+        assert_eq!(updated.data["always_enabled"], json!(true));
         assert_eq!(updated.data["schema_version"], json!(1));
         assert_eq!(cfg.data, original, "caller's cfg must stay untouched");
         let stored = config::decode_config(&fs::read(&path).unwrap(), false).unwrap();
-        assert_eq!(stored["aim_speed"], json!(2.5));
-        assert_eq!(stored["aim_enabled"], json!(true));
+        assert_eq!(stored["color_tolerance"], json!(71));
+        assert_eq!(stored["always_enabled"], json!(true));
     }
 
     #[test]
@@ -1117,10 +729,7 @@ mod tests {
         for field in FIELDS {
             assert!(keys.insert(field.key), "duplicate key {}", field.key);
             assert!(field.col <= 1);
-            let same_row = FIELDS
-                .iter()
-                .filter(|other| other.section == field.section && other.row == field.row)
-                .count();
+            let same_row = FIELDS.iter().filter(|other| other.row == field.row).count();
             assert!(same_row <= 2, "row {} has too many fields", field.key);
             assert!(config::DEFAULTS.contains_key(field.key), "{}", field.key);
         }
@@ -1172,19 +781,18 @@ mod platform {
     // Geometry::px using the system DPI and the available work area.
     pub(super) const CLASS_NAME: &str = "PupueControlCenterWindow";
     pub(super) const CAPTION: &str = "Silune — Control Center";
-    const BASE_W: i32 = 1024;
-    const BASE_H: i32 = 672;
+    const BASE_W: i32 = 588;
+    const BASE_H: i32 = 566;
     const MARGIN: i32 = 18;
-    const COL_GAP: i32 = 24;
-    const COL_W: i32 = (BASE_W - 2 * MARGIN - COL_GAP) / 2;
-    const ROW_START: i32 = 136;
+    const COL_W: i32 = BASE_W - 2 * MARGIN;
+    const ROW_START: i32 = 116;
     const ROW_STEP: i32 = 31;
     const HALF_LABEL_W: i32 = 146;
     const HALF_CTL_X: i32 = 150;
-    const HALF_CTL_W: i32 = 86;
-    const HALF_STEP: i32 = 246;
-    const FULL_LABEL_W: i32 = 266;
-    const FULL_CTL_W: i32 = 200;
+    const HALF_CTL_W: i32 = 116;
+    const HALF_STEP: i32 = 286;
+    const FULL_LABEL_W: i32 = HALF_CTL_X;
+    const FULL_CTL_W: i32 = COL_W - FULL_LABEL_W;
     const COMBO_DROP_H: i32 = 176;
 
     const BUTTON_H: i32 = 30;
@@ -1195,8 +803,8 @@ mod platform {
     const CANCEL_X: i32 = BASE_W - MARGIN - CANCEL_W;
     const SAVE_X: i32 = CANCEL_X - 10 - SAVE_W;
     const CHECK_X: i32 = SAVE_X - 10 - CHECK_W;
-    const HINT_Y: i32 = BUTTON_Y + 3;
-    const HINT_W: i32 = CHECK_X - MARGIN - 6;
+    const HINT_Y: i32 = BUTTON_Y - 57;
+    const HINT_W: i32 = COL_W;
     const FOOTER_Y: i32 = BUTTON_Y - 28;
 
     // Static / edit styles missing from windows-sys 0.60 without enabling the
@@ -1213,13 +821,11 @@ mod platform {
 
     const ID_TITLE: i32 = 10;
     pub(super) const ID_STATUS_BOARD: i32 = 11;
-    const ID_STATUS_RUNTIME: i32 = 12;
-    pub(super) const ID_STATUS_CAP: i32 = 13;
+    pub(super) const ID_STATUS_RUNTIME: i32 = 12;
     const ID_HINT: i32 = 14;
     const ID_HELP_FOOTER: i32 = 15;
     const ID_HELP_HEADING: i32 = 16;
     const ID_HELP_FIRST: i32 = 17;
-    const HELP_LINE_COUNT: i32 = 6;
     pub(super) const FIELD_ID_BASE: i32 = 100;
     pub(super) const LABEL_ID_BASE: i32 = 200;
 
@@ -1227,14 +833,12 @@ mod platform {
         "Фокус на поле — здесь появится ключ config.json и допустимые значения.";
     const FOOTER_TEXT: &str =
         "Enter — сохранить · Esc — отмена · изменения вступят в силу после сохранения";
-    const HELP_TEXTS: [&str; 6] = [
-        "• Цвет цели: R,G,B — три целых числа 0–255 через запятую.",
-        "• HSV-порог: H,S,V; H — 0–179, S и V — 0–255.",
-        "• Нечисловое значение не попадёт в конфиг: окно предупредит и оставит прежнее.",
-        "• Диапазоны нормализует config::validate; предупреждения показываются до записи.",
-        "• aim_enabled требует плату с CAP_AIM_MOVE (прошивка v8+).",
-        "• Настройки применит runtime после успешного сохранения профиля.",
+    const HELP_TEXTS: [&str; 3] = [
+        "• Введите цвет как три числа от 0 до 255 через запятую.",
+        "• В режиме edge триггер срабатывает при появлении цвета.",
+        "• В режиме hold срабатывания повторяются с заданным интервалом.",
     ];
+    const HELP_LINE_COUNT: i32 = HELP_TEXTS.len() as i32;
 
     const fn rgb(r: u8, g: u8, b: u8) -> u32 {
         r as u32 | ((g as u32) << 8) | ((b as u32) << 16)
@@ -1550,12 +1154,11 @@ mod platform {
         }
     }
 
-    fn status_texts(cfg: &Config, ctx: &ControlCenterContext) -> (String, String, String) {
+    fn status_texts(ctx: &ControlCenterContext) -> (String, String) {
         if !ctx.connected && !ctx.board_checked {
             return (
                 "Плата не проверялась".into(),
                 "Автономный редактор · соединение с платой не открывалось".into(),
-                "Доступность функций будет проверена при подключении.".into(),
             );
         }
         let firmware = ctx
@@ -1580,26 +1183,7 @@ mod platform {
             "выключен"
         };
         let pause = if ctx.paused { "да" } else { "нет" };
-        let aim_enabled = cfg.get_bool("aim_enabled").unwrap_or(false);
-        let aim = if ctx.aim_active {
-            "активен"
-        } else if aim_enabled {
-            "ожидает"
-        } else {
-            "выключен"
-        };
-        let runtime = format!("Триггер: {trigger}   ·   пауза: {pause}   ·   aim: {aim}");
-
-        let capability = if !ctx.connected {
-            "Aim-move (CAP_AIM_MOVE): плата не подключена — поддержка неизвестна".to_string()
-        } else if ctx.aim_capable {
-            "Aim-move (CAP_AIM_MOVE): доступен — плата умеет CMD_AIM_MOVE".to_string()
-        } else if aim_enabled {
-            "Aim-move (CAP_AIM_MOVE): НЕДОСТУПЕН — aim_enabled включён, но плата не сможет двигать прицел; перепрошейте её".to_string()
-        } else {
-            "Aim-move (CAP_AIM_MOVE): недоступен — для aim_enabled нужна плата с поддержкой aim-move".to_string()
-        };
-        (board, runtime, capability)
+        (board, format!("Триггер: {trigger}   ·   пауза: {pause}"))
     }
 
     #[test]
@@ -1609,15 +1193,10 @@ mod platform {
             ctx: ControlCenterContext::default(),
             outcome: ControlOutcome::Cancelled,
         };
-        assert_eq!(
-            status_texts(&state.cfg, &state.ctx).0,
-            "Плата не проверялась"
-        );
+        assert_eq!(status_texts(&state.ctx).0, "Плата не проверялась");
         assert_eq!(static_color(ID_STATUS_BOARD, &state), Some(COLOR_MUTED));
         state.ctx.board_checked = true;
-        assert!(status_texts(&state.cfg, &state.ctx)
-            .0
-            .contains("не подключена"));
+        assert!(status_texts(&state.ctx).0.contains("не подключена"));
         assert_eq!(static_color(ID_STATUS_BOARD, &state), Some(COLOR_ERROR));
     }
 
@@ -1630,10 +1209,9 @@ mod platform {
         ctx: &ControlCenterContext,
     ) -> Result<(), String> {
         let left_x = MARGIN;
-        let right_x = MARGIN + COL_W + COL_GAP;
         let full_w = BASE_W - 2 * MARGIN;
 
-        let (board, runtime, capability) = status_texts(cfg, ctx);
+        let (board, runtime) = status_texts(ctx);
         add_static(
             hwnd,
             module,
@@ -1661,15 +1239,6 @@ mod platform {
             fonts.normal,
             ID_STATUS_RUNTIME,
         )?;
-        add_static(
-            hwnd,
-            module,
-            geometry,
-            &capability,
-            (MARGIN, 78, full_w, 18),
-            fonts.normal,
-            ID_STATUS_CAP,
-        )?;
         create_control(
             hwnd,
             module,
@@ -1679,7 +1248,7 @@ mod platform {
             0,
             Bounds::new(
                 geometry.px(MARGIN),
-                geometry.px(102),
+                geometry.px(82),
                 geometry.px(full_w),
                 geometry.px(2),
             ),
@@ -1689,33 +1258,17 @@ mod platform {
             hwnd,
             module,
             geometry,
-            "Триггер (Trigger)",
-            (left_x, 110, COL_W, 20),
+            "Триггер",
+            (left_x, 90, COL_W, 20),
             fonts.bold,
             0,
         )?;
-        add_static(
-            hwnd,
-            module,
-            geometry,
-            "Прицел (Aim)",
-            (right_x, 110, COL_W, 20),
-            fonts.bold,
-            0,
-        )?;
-
         let initial = FormValues::from_config(cfg);
         for (index, spec) in FIELDS.iter().enumerate() {
-            let is_aim = spec.section == Section::Aim;
-            let col_x = if is_aim { right_x } else { left_x };
-            let single = FIELDS
-                .iter()
-                .filter(|other| other.section == spec.section && other.row == spec.row)
-                .count()
-                == 1;
-            let cell_x = col_x + if spec.col == 1 { HALF_STEP } else { 0 };
+            let single = FIELDS.iter().filter(|other| other.row == spec.row).count() == 1;
+            let cell_x = left_x + if spec.col == 1 { HALF_STEP } else { 0 };
             let (label_x, label_w, ctl_x, ctl_w) = if single {
-                (col_x, FULL_LABEL_W, col_x + FULL_LABEL_W, FULL_CTL_W)
+                (left_x, FULL_LABEL_W, left_x + FULL_LABEL_W, FULL_CTL_W)
             } else {
                 (cell_x, HALF_LABEL_W, cell_x + HALF_CTL_X, HALF_CTL_W)
             };
@@ -1814,7 +1367,6 @@ mod platform {
             }
         }
 
-        // Left column: help block under the shorter Trigger section.
         create_control(
             hwnd,
             module,
@@ -1824,7 +1376,7 @@ mod platform {
             0,
             Bounds::new(
                 geometry.px(left_x),
-                geometry.px(366),
+                geometry.px(342),
                 geometry.px(COL_W),
                 geometry.px(2),
             ),
@@ -1835,7 +1387,7 @@ mod platform {
             module,
             geometry,
             "Подсказка",
-            (left_x, 376, 260, 20),
+            (left_x, 352, 260, 20),
             fonts.bold,
             ID_HELP_HEADING,
         )?;
@@ -1845,7 +1397,7 @@ mod platform {
                 module,
                 geometry,
                 line,
-                (left_x, 400 + line_index as i32 * 21, COL_W, 18),
+                (left_x, 376 + line_index as i32 * 21, COL_W, 18),
                 fonts.small,
                 ID_HELP_FIRST + line_index as i32,
             )?;
@@ -1989,18 +1541,14 @@ mod platform {
     }
 
     /// Collect the form, compute the candidate map and run config::validate.
-    /// Returns the data plus every warning (parse, validation, advisory).
+    /// Returns the data and all parse and validation warnings.
     fn build_candidate(
         cell: &RefCell<UiState>,
         form: &FormValues,
     ) -> (Map<String, Value>, Vec<String>) {
-        let (base, ctx) = {
-            let state = cell.borrow();
-            (state.cfg.data.clone(), state.ctx.clone())
-        };
+        let base = cell.borrow().cfg.data.clone();
         let (mut data, mut warnings) = form.to_data(&base);
         warnings.extend(config::validate(&mut data));
-        warnings.extend(advisory_warnings(&data, &ctx));
         (data, warnings)
     }
 
@@ -2154,17 +1702,6 @@ mod platform {
                     Some(COLOR_WARN)
                 } else {
                     None
-                }
-            }
-            ID_STATUS_CAP => {
-                if !state.ctx.connected {
-                    Some(COLOR_MUTED)
-                } else if state.ctx.aim_capable {
-                    Some(COLOR_GOOD)
-                } else if state.cfg.get_bool("aim_enabled").unwrap_or(false) {
-                    Some(COLOR_ERROR)
-                } else {
-                    Some(COLOR_WARN)
                 }
             }
             ID_HELP_FOOTER | ID_HINT => Some(COLOR_MUTED),
@@ -2439,7 +1976,8 @@ mod platform {
 #[cfg(all(test, windows))]
 mod live_tests {
     use super::platform::{
-        CAPTION, CLASS_NAME, CMD_SAVE, FIELD_ID_BASE, ID_STATUS_BOARD, ID_STATUS_CAP, LABEL_ID_BASE,
+        CAPTION, CLASS_NAME, CMD_SAVE, FIELD_ID_BASE, ID_STATUS_BOARD, ID_STATUS_RUNTIME,
+        LABEL_ID_BASE,
     };
     use super::*;
     use std::fs;
@@ -2634,9 +2172,9 @@ mod live_tests {
         if !board.contains("подключена") || !board.contains("v8") {
             errors.push(format!("board status={board:?}"));
         }
-        let capability = window_text(unsafe { GetDlgItem(hwnd, ID_STATUS_CAP) });
-        if !capability.contains("доступен") {
-            errors.push(format!("capability status={capability:?}"));
+        let status = window_text(unsafe { GetDlgItem(hwnd, ID_STATUS_RUNTIME) });
+        if !status.contains("Триггер: включён") {
+            errors.push(format!("trigger status={status:?}"));
         }
 
         for (key, expected) in [
@@ -2650,27 +2188,25 @@ mod live_tests {
             }
         }
         for (key, expected) in [
-            ("aim_speed", "1"),
-            ("aim_height", "0.5"),
-            ("aim_lower_color", "58, 210, 80"),
-            ("aim_toggle_key", "f2"),
+            ("zone_width", "0"),
+            ("color_tolerance", "60"),
+            ("color", "250, 100, 250"),
+            ("trigger_ttl_ms", "400"),
         ] {
             let actual = window_text(field_control(hwnd, key));
             if actual != expected {
                 errors.push(format!("{key}={actual:?}, expected {expected:?}"));
             }
         }
-        let aim_enabled = field_control(hwnd, "aim_enabled");
-        if unsafe { SendMessageW(aim_enabled, BM_GETCHECK, 0, 0) } != 0 {
-            errors.push("aim_enabled must start unchecked".into());
+        let always_enabled = field_control(hwnd, "always_enabled");
+        if unsafe { SendMessageW(always_enabled, BM_GETCHECK, 0, 0) } != 0 {
+            errors.push("always_enabled must start unchecked".into());
         }
 
         // Type new values through the controls, then press Save.
-        set_control_text(field_control(hwnd, "aim_speed"), "2.5");
+        set_control_text(field_control(hwnd, "color_tolerance"), "71");
         set_control_text(field_control(hwnd, "color"), "12,34,56");
-        set_control_text(field_control(hwnd, "aim_lower_color"), "10,20,30");
-        set_control_text(field_control(hwnd, "aim_toggle_key"), "off");
-        unsafe { SendMessageW(aim_enabled, BM_SETCHECK, 1, 0) };
+        unsafe { SendMessageW(always_enabled, BM_SETCHECK, 1, 0) };
         let fps_index = config::CAPTURE_RATES
             .iter()
             .position(|rate| *rate == 120)
@@ -2742,7 +2278,7 @@ mod live_tests {
         }
         thread::sleep(Duration::from_millis(150));
         let mut errors: Vec<String> = Vec::new();
-        set_control_text(field_control(hwnd, "aim_speed"), "3.25");
+        set_control_text(field_control(hwnd, "color_tolerance"), "83");
         unsafe { PostMessageW(hwnd, WM_COMMAND, CMD_SAVE as usize, 0) };
 
         // Config::save fails because the target path is a directory; the window
@@ -2769,8 +2305,8 @@ mod live_tests {
             if unsafe { IsWindow(hwnd) } == 0 {
                 errors.push("main window closed after a failed save".into());
             } else {
-                let kept = window_text(field_control(hwnd, "aim_speed"));
-                if kept != "3.25" {
+                let kept = window_text(field_control(hwnd, "color_tolerance"));
+                if kept != "83" {
                     errors.push(format!(
                         "typed value changed while the error box was open: {kept:?}"
                     ));
@@ -2783,8 +2319,8 @@ mod live_tests {
             }
             thread::sleep(Duration::from_millis(100));
             if unsafe { IsWindow(hwnd) } != 0 {
-                let kept = window_text(field_control(hwnd, "aim_speed"));
-                if kept != "3.25" {
+                let kept = window_text(field_control(hwnd, "color_tolerance"));
+                if kept != "83" {
                     errors.push(format!("typed value lost after the error box: {kept:?}"));
                 }
                 if unsafe { IsWindowVisible(hwnd) } == 0 {
@@ -2825,7 +2361,6 @@ mod live_tests {
             firmware: Some(8),
             protocol: Some(2),
             trigger_on: true,
-            aim_capable: true,
             ..Default::default()
         };
 
@@ -2839,21 +2374,19 @@ mod live_tests {
             .expect("save driver panicked")
             .expect("save phase assertions failed");
         assert_eq!(outcome, ControlOutcome::Saved);
-        assert_eq!(cfg.data["aim_speed"], json!(2.5));
+        assert_eq!(cfg.data["color_tolerance"], json!(71));
         assert_eq!(cfg.data["color"], json!([12, 34, 56]));
-        assert_eq!(cfg.data["aim_lower_color"], json!([10, 20, 30]));
-        assert_eq!(cfg.data["aim_toggle_key"], json!("off"));
-        assert_eq!(cfg.data["aim_enabled"], json!(true));
+        assert_eq!(cfg.data["always_enabled"], json!(true));
         assert_eq!(cfg.data["capture_fps"], json!(120));
         assert_ne!(cfg.data, before);
         let stored = config::decode_config(&fs::read(&path).expect("saved config missing"), false)
             .expect("saved config must decode");
-        assert_eq!(stored["aim_speed"], json!(2.5));
-        assert_eq!(stored["aim_enabled"], json!(true));
+        assert_eq!(stored["color_tolerance"], json!(71));
+        assert_eq!(stored["always_enabled"], json!(true));
         assert_eq!(stored["capture_fps"], json!(120));
         eprintln!(
-            "[live] phase 1 (save) ok: aim_speed={} aim_enabled={}",
-            stored["aim_speed"], stored["aim_enabled"]
+            "[live] phase 1 (save) ok: color_tolerance={} always_enabled={}",
+            stored["color_tolerance"], stored["always_enabled"]
         );
 
         // 2. Esc = Cancelled; cfg untouched.

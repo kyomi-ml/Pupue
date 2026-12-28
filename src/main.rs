@@ -593,12 +593,6 @@ fn run() -> i32 {
         if cli.selftest {
             return selftest(&cfg, &warnings, cli.deep);
         }
-        if cli.aim_bench {
-            return pupue::aim_bench::run(&cfg, cli.seconds, cli.json);
-        }
-        if let Some(path) = &cli.aim_preview {
-            return pupue::aim_bench::preview(&cfg, path, cli.json);
-        }
         if cli.control_center || cli.silune || first_run {
             if !cfg.source_ok {
                 eprintln!("No readable primary profile. Start Silune once so it can create the default config, then use --control-center.");
@@ -661,43 +655,6 @@ fn run() -> i32 {
                 }
                 Err(error) => {
                     eprintln!("Cannot protect profile: {error}");
-                    1
-                }
-            };
-        }
-        if cli.enable_aim || cli.disable_aim {
-            let enabled = cli.enable_aim;
-            let command = if enabled {
-                "--enable-aim"
-            } else {
-                "--disable-aim"
-            };
-            if let Some(code) = refuse_if_instance_running(command) {
-                return code;
-            }
-            if !cfg.seal_ok {
-                eprintln!(
-                    "The profile seal is invalid; aim_enabled was not changed. Review the profile and run '--seal-config' to repair the seal explicitly."
-                );
-                return 1;
-            }
-            if !cfg.source_ok {
-                eprintln!("Restore a readable primary profile before changing aim_enabled.");
-                return 1;
-            }
-            cfg.set("aim_enabled", Value::Bool(enabled));
-            cfg.data = integrity::seal(&cfg.data);
-            return match cfg.save() {
-                Ok(_) => {
-                    println!(
-                        "aim_enabled={} (profile resealed: {})",
-                        enabled,
-                        cfg.path.display()
-                    );
-                    0
-                }
-                Err(error) => {
-                    eprintln!("Cannot save aim setting: {error}");
                     1
                 }
             };

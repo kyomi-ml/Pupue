@@ -20,11 +20,13 @@ $previous = [ordered]@{
     '6.0.0' = 'bde099f0f9c6632b7d38e39c1c791c38a1495dda53d26383a7927f99cc532cb9'
     '7.0.0' = '4d5b3b264a003e17fa7b4f0f44372596a48322e52c8432bc3cdc1463e22b18a3'
     '7.0.1' = '506df5ad5179020eb0539162f8c0cd381ff2e0fc9082f05b65005250b6443bae'
+    '7.0.2' = 'f0f0fbab2094dc84b29d5a72959e8f2808493f5dbd93254a930598810edbf495'
 }
 $previousExe = @{
     '6.0.0' = '0bc5fc055052833269ceb4d6620f98b14d23d5f880dcdb7eae31c4c0290b8535'
     '7.0.0' = '0586156eeacf903914056ec9841381fd41f5c637cc90c97f70f1bf026eca000a'
     '7.0.1' = '5e1988f9fc73ab3159b451c8324acc19face2c2234f636d3301f874372498f25'
+    '7.0.2' = '29d43402034d8e5b89b22105cbc6d9561ae7831ffb91d14c386c910053cfabe8'
 }
 
 function Get-PupueProductCode([string]$File, [string]$Expected) {
@@ -70,7 +72,7 @@ function Test-PupueStart([string]$Expected) {
     if ($p.ExitCode -ne 0) { throw "Offline startup failed on $Expected ($($p.ExitCode))" }
 }
 
-function Write-SiluneUpgradeFixture([string]$Folder, [bool]$IncludeWorkspace) {
+function Write-SiluneUpgradeFixture([string]$Folder, [bool]$IncludeWorkspace, [bool]$LegacyDraft) {
     $files = [ordered]@{
         'silune-ui.json' = '{"still":true,"opaque":true,"scale":90,"pauseWave":true}'
         'silune-window.json' = '{"rect":[40,40,928,616],"dpi":96}'
@@ -87,7 +89,11 @@ function Write-SiluneUpgradeFixture([string]$Folder, [bool]$IncludeWorkspace) {
         $presets.Desk.capture_fps = 60
         $presets.Travel.capture_fps = 120
         $files['.config.json.profiles.json'] = $presets | ConvertTo-Json -Compress -Depth 4
-        $files['silune-draft.json'] = '{"base":{"monitor":1},"edits":{"monitor":2}}'
+        $files['silune-draft.json'] = if ($LegacyDraft) {
+            '{"base":{"monitor":1,"aim_enabled":false,"aim_recoil_enabled":false},"edits":{"monitor":2,"aim_enabled":true,"aim_recoil_enabled":true}}'
+        } else {
+            '{"base":{"monitor":1},"edits":{"monitor":2}}'
+        }
         $files['lab-reports.json'] = '[{"created":1500,"duration":1000,"moves":2,"tied":0,"gaps":0,"hz":1000,"intervals":[1,1,1,1],"bins":[1,0,0,0,0,0,0],"buttons":[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]],"wheel":[0,0,0,0],"trace":[[5,0,0],[6,1000,920]]}]'
     }
     foreach ($entry in $files.GetEnumerator()) {
@@ -149,10 +155,50 @@ function Test-SiluneCheckpoint([string]$Path, [string]$Previous) {
     return (Get-FileHash -LiteralPath $manifest).Hash
 }
 
-function Test-SiluneUpgradedEditor([string]$ExistingCheckpoint) {
+function Assert-SiluneCurrentProfile($Settings) {
+    if ($Settings.config_seal -cnotmatch '^v6:[a-f0-9]{64}$' -or
+        ($Settings.PSObject.Properties.Name -match '^aim_') -or
+        'auth_key' -in $Settings.PSObject.Properties.Name -or !$Settings.auth_key_protected) {
+        throw 'Expected a protected v6 profile without retired fields.'
+    }
+}
+
+function Test-SiluneProfileMigration([string]$FromVersion) {
+    # Migrate a separate copy. Reading or rolling back the original profile
+    # must still preserve the old seal and every original byte.
+    $folder = Join-Path $work 'isolated profile migration'
+    [void][IO.Directory]::CreateDirectory($folder)
+    $copy = Join-Path $folder 'config.json'
+    Copy-Item -LiteralPath (Join-Path $backup 'config.json') -Destination $copy
+    $before = Get-Content -LiteralPath $copy -Raw | ConvertFrom-Json
+    $oldSeal = if ($FromVersion -eq '4.0.0') { 'v4' } else { 'v5' }
+    if ($before.config_seal -cnotmatch ('^' + $oldSeal + ':[a-f0-9]{64}$') -or
+        ($oldSeal -eq 'v5' -and 'aim_recoil_enabled' -notin $before.PSObject.Properties.Name)) {
+        throw "Unexpected source profile from $FromVersion."
+    }
+    foreach ($operation in '--protect-profile','--selftest') {
+        $argsForProfile = @('--config', ('"' + $copy + '"'), $operation)
+        $check = Start-Process -FilePath $exe -ArgumentList $argsForProfile -WorkingDirectory $folder -WindowStyle Hidden -PassThru
+        if (!$check.WaitForExit(30000)) { $check.Kill(); throw "Profile migration timed out on $operation." }
+        if ($check.ExitCode) { throw "Profile migration failed on $operation ($($check.ExitCode))." }
+    }
+    $after = Get-Content -LiteralPath $copy -Raw | ConvertFrom-Json
+    Assert-SiluneCurrentProfile $after
+    $trigger = @('capture_fps','monitor','zone','zone_width','zone_height','zone_offset_x','zone_offset_y',
+        'trigger_mode','gate_button','color','color_tolerance','trigger_ttl_ms','hold_click_interval_ms','always_enabled')
+    foreach ($key in $trigger) {
+        if ((ConvertTo-Json -InputObject $before.$key -Compress) -cne (ConvertTo-Json -InputObject $after.$key -Compress)) {
+            throw "Migration from $FromVersion changed trigger field $key."
+        }
+    }
+    Write-Host "Verified isolated $oldSeal to v6 migration of the $FromVersion profile."
+}
+
+function Test-SiluneUpgradedEditor([string]$PreviousMinor, [string]$ExistingCheckpoint) {
     if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) { throw 'An interactive desktop is required.' }
-    $checkpoint = Join-Path $data "upgrade-backups/before-v$(([version]$target).ToString(2))"
-    if ($ExistingCheckpoint) {
+    $minor = ([version]$target).ToString(2)
+    $checkpoint = Join-Path $data "upgrade-backups/before-v$minor"
+    if ($ExistingCheckpoint -and $PreviousMinor -eq $minor) {
         if ((Test-SiluneCheckpoint $checkpoint $backup) -ne $ExistingCheckpoint) { throw 'The original checkpoint changed on upgrade.' }
     } elseif (Test-Path -LiteralPath $checkpoint) { throw 'The checkpoint must be created by the upgraded editor.' }
     $preferences = Join-Path $data 'silune-ui.json'
@@ -160,6 +206,12 @@ function Test-SiluneUpgradedEditor([string]$ExistingCheckpoint) {
         & (Join-Path $PSScriptRoot 'test_silune.ps1') -Exe $exe -UpgradeProfile
         Test-PupueProfile $data 'First editor launch'
         $first = Test-SiluneCheckpoint $checkpoint $backup
+        $snapshotDraft = Get-Content -Raw -LiteralPath (Join-Path $checkpoint 'silune-draft.json') | ConvertFrom-Json
+        if ($snapshotDraft.base.monitor -ne 1 -or $snapshotDraft.edits.monitor -ne 2 -or
+            ($snapshotDraft.base.PSObject.Properties.Name -match '^aim_') -or
+            ($snapshotDraft.edits.PSObject.Properties.Name -match '^aim_')) {
+            throw 'The new checkpoint must contain the surviving trigger draft only.'
+        }
         $prefs = Get-Content -Raw -LiteralPath $preferences | ConvertFrom-Json
         $prefs.soundVolume = 81
         [IO.File]::WriteAllText($preferences, ($prefs | ConvertTo-Json -Compress))
@@ -188,6 +240,7 @@ function Test-SiluneUpgradedEditor([string]$ExistingCheckpoint) {
             throw 'The previous workspace was not recovered.'
         }
         $actual = Get-Content -LiteralPath (Join-Path $restored 'config.json') -Raw | ConvertFrom-Json
+        Assert-SiluneCurrentProfile $actual
         $old = Get-Content -LiteralPath (Join-Path $backup 'config.json') -Raw | ConvertFrom-Json
         foreach ($field in $presets.Desk.PSObject.Properties.Name) {
             if ($actual.$field -cne $old.$field) { throw "Restored profile mismatch: $field" }
@@ -234,7 +287,8 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         Invoke-PupueInstaller /i $old
         $installed = $old
         Test-PupueStart $Version
-        $fixture = Write-SiluneUpgradeFixture $data $sameName
+        $legacyEditor = $Version -like '7.0.*'
+        $fixture = Write-SiluneUpgradeFixture $data $sameName $legacyEditor
         $hashes = @{}
         foreach ($name in $fixture) {
             $file = Join-Path $data $name
@@ -243,12 +297,18 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         }
         Test-PupueProfile $backup 'Rollback copy'
         if ($Version -eq '6.0.0') { Test-SilunePreviousOwner $work $exe }
-        $first70 = $null
-        if ($Version -like '7.0.*') {
-            # A patch must preserve the checkpoint created by the original 7.0 editor.
+        $previousMinor = ([version]$Version).ToString(2)
+        $priorPath = Join-Path $data "upgrade-backups/before-v$previousMinor"
+        $priorHash = $null
+        if ($legacyEditor) {
+            # Create an authentic 7.0 checkpoint before installing the 7.1 editor.
             & (Join-Path $PSScriptRoot 'test_silune.ps1') -Exe $exe -UpgradeProfile
             Test-PupueProfile $data "Original $Version editor"
-            $first70 = Test-SiluneCheckpoint (Join-Path $data 'upgrade-backups/before-v7.0') $backup
+            $priorHash = Test-SiluneCheckpoint $priorPath $backup
+            $previousDraft = Get-Content -Raw -LiteralPath (Join-Path $priorPath 'silune-draft.json') | ConvertFrom-Json
+            if ($previousDraft.edits.aim_enabled -ne $true -or $previousDraft.edits.aim_recoil_enabled -ne $true) {
+                throw 'Expected the original mixed draft in the 7.0 checkpoint.'
+            }
         }
         Invoke-PupueInstaller /i $current
         $installed = $current
@@ -266,11 +326,12 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         Test-PupueProfile $data 'First startup'
         Test-PupueStart $target
         Test-PupueProfile $data 'Restart'
+        Test-SiluneProfileMigration $Version
         if ($sameName) {
-            Test-SiluneUpgradedEditor $first70
+            Test-SiluneUpgradedEditor $previousMinor $priorHash
             Test-PupueProfile $data 'Editor restart and isolated restore'
-            if ($Version -like '7.0.*' -and (Test-SiluneCheckpoint (Join-Path $data 'upgrade-backups/before-v7.0') $backup) -ne $first70) {
-                throw "Patch upgrade replaced the $Version checkpoint."
+            if ($priorHash -and (Test-SiluneCheckpoint $priorPath $backup) -ne $priorHash) {
+                throw "Upgrade replaced the $Version checkpoint."
             }
         }
         Invoke-PupueInstaller /x $current
@@ -288,6 +349,9 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         $installed = $null
         Test-PupueProfile $backup 'Rollback uninstall'
         Test-PupueProfile $data 'Original data after rollback'
+        if ($priorHash -and (Test-SiluneCheckpoint $priorPath $backup) -ne $priorHash) {
+            throw "Rollback changed the $Version checkpoint."
+        }
         Write-Host "MSI $Version -> $target -> $Version, restart, removal and profile retention OK."
     } finally {
         $env:PUPUE_DATA_DIR = $originalData

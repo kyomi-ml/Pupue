@@ -19,7 +19,7 @@ The build uses React, esbuild, the glass tabs and Inter from the desktop fronten
 ## What to check
 
 - On the home page, drag the mouse or monitor image left or right to zoom, adjust the lighting, switch tabs with the arrow keys and reset the demo. These changes affect the illustration on this page only.
-- On the home and Features pages, open **Watch 6.0** to play the [48-second film](../media/silune-6.mp4) with sound. Playback starts on request. Press Escape and check that sound stops and focus returns. The film uses sample values. An archive link on the changelog page opens the 5.0 tour.
+- On the home and Features pages, open **Watch 7.1** to play the [15-second film](../media/silune-short.mp4) with sound. Playback starts on request. Press Escape and check that sound stops and focus returns. The film uses sample values. An archive link on the changelog page opens the 5.0 tour.
 - Check that the [latest stable release](https://github.com/kyomi-ml/Silune/releases/latest) has a single MSI asset. Compare its filename, size and SHA-256 with both download pages. Try copying the link and SHA-256 on a phone. If the browser denies clipboard access, the site selects the text for manual copying.
 - Start the browser test. Move, press and scroll inside the grid. Pause and resume, then clear the result. The grid retains up to 720 trace points in memory. Counts measure browser events and cannot establish USB polling rate. Hiding the tab pauses collection.
 - Filter the device catalogue by model and evidence type. Follow a result, change language and check its source. See [device guidance](../docs/DEVICES.md) for the distinction between bench tests, reference hardware and illustrations.
@@ -51,7 +51,7 @@ Keep English and Russian strings together. If a source PNG changes, check its di
 Verify the published MSI, its SHA-256, GitHub build provenance and publisher status. Check that the signed manifest is available at `docs/releases/vX.Y.Z/pupue.release.json` in the repository. Run these PowerShell commands from the repository root with the published version. Only add `--authenticode` after the version in the sync command when the installer has a verified Windows publisher signature.
 
 ```powershell
-$version = '7.0.1'
+$version = '7.1.0'
 gh api "repos/kyomi-ml/Silune/releases/tags/v$version" | node site/sync-release.mjs $version
 node scripts/sync_downloads.mjs --write
 node scripts/sync_downloads.mjs --check

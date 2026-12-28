@@ -5,9 +5,6 @@
 //! Windows platform adapters, then the runtime and terminal UI. The binary entry
 //! point is intentionally thin so every behavior can be tested from the library.
 
-pub mod aim;
-pub mod aim_bench;
-pub mod aim_runtime;
 pub mod autostart;
 pub mod capture;
 pub mod cli;

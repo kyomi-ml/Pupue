@@ -14,37 +14,6 @@
     "ui_stripe_width": "narrow",
     "ui_motion": "strong",
     "capture_fps": 75,
-    "aim_enabled": false,
-    "aim_hold_keys": "rmb",
-    "aim_toggle_key": "f2",
-    "aim_speed": 1.0,
-    "aim_smoothing_factor": 0.0,
-    "aim_y_speed_multiplier": 1.0,
-    "aim_height": 0.5,
-    "aim_capture_fov_x": 256,
-    "aim_capture_fov_y": 256,
-    "aim_fov_x": 256,
-    "aim_fov_y": 256,
-    "aim_max_fps": 60,
-    "aim_screen_center_offset": 0,
-    "aim_group_x": 3,
-    "aim_group_y": 3,
-    "aim_lower_color": [
-        58,
-        210,
-        80
-    ],
-    "aim_upper_color": [
-        63,
-        255,
-        255
-    ],
-    "aim_recoil_enabled": false,
-    "aim_recoil_mode": "move",
-    "aim_recoil_x": 0.0,
-    "aim_recoil_y": 0.0,
-    "aim_recoil_max_offset": 100,
-    "aim_recoil_recover": 0.0,
     "profile_name": "",
     "watchdog_enabled": true,
     "sound_enabled": true,
@@ -97,5 +66,5 @@
     "dry_run": false,
     "log_file": "pupue.log",
     "log_level": "INFO",
-    "config_seal": "v5:b6c1b98b289b52d055f2092419b35a181169bfa826b3eeb463ccacaa6fc3eb0d"
+    "config_seal": "v6:ece1673820bc440bf98f2f6e8181c5ee21cccf7c73fffad187060c1101e8931c"
 }

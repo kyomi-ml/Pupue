@@ -27,7 +27,6 @@ test("doctor codes provide localized titles, actions and counts for all editor l
       ["profile.warnings", "review_profile"], ["firmware.unavailable", "check_installation"],
       ["device.no_reply", "reconnect"], ["device.io_error", "check_connection"],
       ["device.timeouts", "check_connection"], ["capture.errors", "review_capture"],
-      ["aim.capture_error", "review_capture"],
     ]) {
       const labels = issueLabels({ code, action, title: "stale", action_label: "stale", count: 2 });
       assert.match(labels.title, / · 2$/);

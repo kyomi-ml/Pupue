@@ -163,7 +163,7 @@ try {
     Assert-PupueFile $profile $profileHash
     Write-Host 'PASS MSI owner prevents ZIP takeover and stale uninstaller, separate extraction allowed'
 
-    foreach ($file in @('Silune.exe', 'media\settings-6.png', $PupueReceiptName)) {
+    foreach ($file in @('Silune.exe', 'media\settings-7.png', $PupueReceiptName)) {
         $inventory = Read-PupueInventory $fresh
         $lock = [IO.File]::Open((Join-Path $fresh $file), 'Open', 'Read', 'Read')
         $failed = $false
@@ -299,7 +299,7 @@ try {
         $protected[$target] = Write-PupueFixture $target
     }
     Install-PupueFixture $shared
-    $localArt = Join-Path $shared 'media\overview-6.png'
+    $localArt = Join-Path $shared 'media\overview-7.png'
     $protected[$localArt] = Write-PupueFixture $localArt 'local screenshot'
     $edited = Join-Path $shared 'CHANGELOG.md'
     $protected[$edited] = Write-PupueFixture $edited 'local edits'

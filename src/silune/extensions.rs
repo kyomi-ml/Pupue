@@ -39,7 +39,28 @@ struct Draft {
 
 const MAX: u64 = 32768;
 
-pub(super) fn validated(cfg: &Config, key: &str, record: &Value) -> Result<Value, String> {
+/// Read old drafts without resurrecting retired edits or discarding unrelated
+/// changes. New writes always go through strict validation.
+pub(super) fn loaded(cfg: &Config, key: &str, mut record: Value) -> Result<Value, String> {
+    if key == "draft" {
+        for field in ["base", "edits"] {
+            if let Some(fields) = record.get_mut(field).and_then(Value::as_object_mut) {
+                crate::integrity::strip_legacy_settings(fields);
+            }
+        }
+    }
+    let result = validated(cfg, key, &record)?;
+    if key == "draft"
+        && result["edits"]
+            .as_object()
+            .is_some_and(|fields| fields.is_empty())
+    {
+        return Ok(Value::Null);
+    }
+    Ok(result)
+}
+
+fn validated(cfg: &Config, key: &str, record: &Value) -> Result<Value, String> {
     if record.is_null() {
         return Ok(Value::Null);
     }
@@ -123,7 +144,7 @@ pub(super) fn handle(base: &Config, data: &Value) -> Result<Value, String> {
         return Err("Record too large".into());
     }
     let value: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    validated(base, key, &value)
+    loaded(base, key, value)
 }
 
 #[cfg(test)]
@@ -147,6 +168,7 @@ mod tests {
             json!({"edits":{"monitor":2},"base":{}}),
             json!({"edits":{"monitor":{}},"base":{"monitor":0}}),
             json!({"edits":{"hid_vid":2},"base":{"hid_vid":1}}),
+            json!({"edits":{"aim_enabled":true},"base":{"aim_enabled":false}}),
         ] {
             assert!(save(bad).is_err());
         }
@@ -156,6 +178,34 @@ mod tests {
         assert!(!cfg.path.exists());
         assert!(handle(&cfg, &json!({"action":"workspaceLoad","key":"../config"})).is_err());
     }
+
+    #[test]
+    fn older_drafts_retain_trigger_edits_without_rewriting_the_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = Config::from_defaults(tmp.path().join("config.json"));
+        let path = tmp.path().join("silune-draft.json");
+        let read = || handle(&cfg, &json!({"action":"workspaceLoad","key":"draft"}));
+        let legacy = json!({
+            "base": {"aim_speed":1.0, "capture_fps":60},
+            "edits": {"aim_speed":1.5, "capture_fps":90}
+        })
+        .to_string();
+        std::fs::write(&path, &legacy).unwrap();
+        assert_eq!(
+            read().unwrap(),
+            json!({"base":{"capture_fps":60},"edits":{"capture_fps":90}})
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), legacy);
+        std::fs::write(
+            &path,
+            br#"{"base":{"aim_enabled":false},"edits":{"aim_enabled":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(read().unwrap(), Value::Null);
+        std::fs::write(&path, br#"{"base":{"aim_enabled":false,"hid_vid":2},"edits":{"aim_enabled":true,"hid_vid":3}}"#).unwrap();
+        assert!(read().is_err());
+    }
+
     #[test]
     fn library_names_and_notes_are_bounded() {
         let cfg = Config::from_defaults("offline.json");

@@ -453,7 +453,7 @@ mod tests {
         assert!(!dir.join("config.json").exists());
     }
     #[test]
-    fn editor_resolves_integer_json_for_float_fields() {
+    fn editor_resolves_trigger_conflicts_in_both_directions() {
         for keep in [false, true] {
             let tmp = tempfile::tempdir().unwrap();
             let path = tmp.path().join("config.json");
@@ -462,24 +462,21 @@ mod tests {
                 crate::integrity::seal(&crate::config::defaults()),
             );
             cfg.save().unwrap();
-            let mut original = editor::editor_values(&cfg);
-            original.insert("aim_speed".into(), json!(1));
+            let original = editor::editor_values(&cfg);
             let mut backend = Backend {
                 base: cfg,
                 live: None,
                 probes: Default::default(),
                 first_run: false,
             };
-            crate::config::update_profile_field(&path, "aim_speed", json!(2.0)).unwrap();
+            crate::config::update_profile_field(&path, "capture_fps", json!(90)).unwrap();
             backend.execute(&json!({"action":"reload"})).unwrap();
-            let mut request = json!({"action":"save","original":original,"edits":{"aim_speed":3}});
+            let mut request =
+                json!({"action":"save","original":original,"edits":{"capture_fps":120}});
             assert!(backend.execute(&request).unwrap()["conflicts"].is_array());
-            request["resolutions"] = json!([{"key":"aim_speed","disk":2,"use_draft":keep}]);
+            request["resolutions"] = json!([{"key":"capture_fps","disk":90,"use_draft":keep}]);
             let result = backend.execute(&request).unwrap();
-            assert_eq!(
-                result["values"]["aim_speed"].as_f64(),
-                Some(if keep { 3.0 } else { 2.0 })
-            );
+            assert_eq!(result["values"]["capture_fps"], if keep { 120 } else { 90 });
         }
     }
 
@@ -528,8 +525,13 @@ mod tests {
             assert!(b.execute(&msg).is_err());
         }
         let visible = editor::editor_values(&b.base);
-        assert_eq!(visible.len(), 36);
+        assert_eq!(visible.len(), 13);
+        assert!(!visible.keys().any(|key| key.starts_with("aim_")));
         assert!(!visible.contains_key("auth_key"));
+        for field in ["aim_enabled", "aim_recoil_enabled"] {
+            let request = json!({"action":"save","original":visible,"edits":{(field):true}});
+            assert!(b.execute(&request).is_err());
+        }
     }
     #[test]
     fn public_mouse_list_drops_paths_and_private_handles() {

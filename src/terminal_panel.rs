@@ -149,7 +149,7 @@ impl TerminalPanel {
         panel.tray_reports_path = reports_path;
         // Explain the tray-only UI once after the first launch / upgrade. The
         // marker is an implementation detail; a failed write only means it is
-        // shown again. v2 introduces the Control Center and aim workflow.
+        // shown again.
         let marker = crate::paths::app_data_dir().join("onboarding-v3");
         if !marker.exists() {
             if let Some(tray) = panel.tray.as_mut() {
@@ -347,9 +347,6 @@ impl TerminalPanel {
                     crate::tray::TrayCommand::NextGate => Some('g'),
                     crate::tray::TrayCommand::Reconnect => Some('c'),
                     crate::tray::TrayCommand::ControlCenter => Some('n'),
-                    crate::tray::TrayCommand::ToggleAim => Some('a'),
-                    crate::tray::TrayCommand::ToggleRecoil => Some('j'),
-                    crate::tray::TrayCommand::AimPreview => Some('b'),
                     crate::tray::TrayCommand::Report => Some('r'),
                     crate::tray::TrayCommand::Flash => Some('f'),
                     crate::tray::TrayCommand::Exit => Some('q'),
@@ -437,7 +434,7 @@ impl TerminalPanel {
                         None
                     }
                     crate::tray::TrayCommand::Help => {
-                        let body = "Меню иконки Silune: пауза (P), триггер (T), Aim (A), отдача (J), Silune (N), следующая кнопка-гейт, переподключить плату (C), диагностический отчёт, config.json, отчёты, пакет поддержки, обновления, звуки, автозапуск и выход. F2 временно выключает наведение и отдачу. «STOP и выход» отправляет STOP, закрывает HID и удаляет иконку. Состояние — во всплывающей подсказке.";
+                        let body = "В меню Silune можно включить паузу (P), переключить триггер (T), выбрать следующую кнопку (G), открыть настройки (N) или переподключить плату (C). В разделе «Ещё» доступны отчёты, обновления, звуки и автозапуск. «STOP и выход» останавливает сеанс и закрывает подключение к плате.";
                         if let Some(tray) = self.tray.as_mut() {
                             tray.notify("Silune — как пользоваться", body);
                         }

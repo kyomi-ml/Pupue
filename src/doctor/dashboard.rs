@@ -55,9 +55,7 @@ pub fn dashboard_command(
 ) -> Result<Value, String> {
     let live = snapshot
         .as_object()
-        .filter(|s| {
-            s.contains_key("frame_health") || s.contains_key("quality") || s.contains_key("aim")
-        })
+        .filter(|s| s.contains_key("frame_health") || s.contains_key("quality"))
         .map(|_| snapshot);
     let id = || message["id"].as_str().ok_or("Не указан идентификатор");
     let offset = message["offset"].as_u64().unwrap_or_default() as usize;

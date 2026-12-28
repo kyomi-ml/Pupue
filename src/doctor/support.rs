@@ -30,9 +30,6 @@ fn configuration(cfg: &Config) -> Value {
         "poll_ms",
         "dry_run",
         "watchdog_enabled",
-        "aim_enabled",
-        "aim_recoil_enabled",
-        "aim_max_fps",
     ] {
         if let Some(value) = cfg.get(key).filter(|v| v.is_number() || v.is_boolean()) {
             out.insert(key.to_owned(), value.clone());
@@ -48,7 +45,7 @@ pub(super) fn aggregate(source: &Value, readings: &Value) -> Value {
         "conditions".into(),
         Value::Object(diagnostics::normalize_conditions(source.get("conditions"))),
     );
-    for field in ["frame_health", "quality", "aim"] {
+    for field in ["frame_health", "quality"] {
         out.insert(field.to_owned(), readings[field].clone());
     }
     let mut samples = Map::new();
@@ -208,7 +205,7 @@ mod tests {
         let profile = dir.path().join("личная папка canary.json");
         fs::write(
             &profile,
-            br#"{"username":"canary","token":"canary","custom":99,"nested":{"a":"canary"}}"#,
+            br#"{"username":"canary","token":"canary","custom":99,"nested":{"a":"canary"},"aim_enabled":true}"#,
         )
         .unwrap();
         let session = json!({
@@ -225,6 +222,7 @@ mod tests {
                 "kind":diagnostics::REPORT_KIND, "schema_version":1,
                 "saved_at":"canary", "status":{"file":"canary"},
                 "quality":{"timeouts":4,"replies":"canary"},
+                "aim":{"frames":11,"last_error":"canary"},
                 "events":["canary"], "measurements":{"capture":{"p95_ms":1.2,"token":"canary"}},
             })
             .to_string(),
@@ -234,7 +232,7 @@ mod tests {
         fs::write(reports.join("pupue-canary.json"), "canary").unwrap();
         fs::write(reports.join("crash.log"), "canary").unwrap();
         let snapshot = collect(&profile, Some(&session), false);
-        assert_eq!(snapshot.document["aim"]["frames"], 11);
+        assert!(snapshot.document.get("aim").is_none());
         assert_eq!(snapshot.document["quality"]["timeouts"], 3);
         assert!(snapshot.document["rows"].is_array());
         assert!(snapshot.document["issues"]
@@ -269,6 +267,7 @@ mod tests {
             let contents = fs::read_to_string(published.join(&name)).unwrap();
             assert_eq!(Some(contents.as_str()), preview.file(&name));
             assert!(!contents.contains("canary"));
+            assert!(!contents.contains("\"aim"));
             assert!(!contents.contains("auth_key"));
             assert!(!contents.contains("changed after preview"));
         }
@@ -280,11 +279,11 @@ mod tests {
 
     #[test]
     fn missing_metrics_remain_distinct_from_zero() {
-        let session = json!({"quality":{"replies":0, "last_reply_age_s":0.0},"aim":null});
+        let session = json!({"quality":{"replies":0, "last_reply_age_s":0.0}});
         let doc = diagnostics::session_metrics(&session);
         assert_eq!(doc["quality"]["replies"], 0);
         assert!(doc["quality"]["last_reply_age_s"].is_null());
-        assert!(doc["aim"].is_null());
+        assert!(doc.get("aim").is_none());
         assert!(doc["frame_health"].is_null());
         let doc =
             diagnostics::session_metrics(&json!({"quality":{"replies":1,"last_reply_age_s":0.0}}));

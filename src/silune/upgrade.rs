@@ -53,7 +53,7 @@ fn copy_optional(cfg: &Config, stage: &Path, name: &str) -> Result<(), String> {
         LIBRARY | DRAFT => {
             let key = if name == LIBRARY { "library" } else { "draft" };
             let raw = serde_json::from_slice(&bytes).map_err(|_| "Invalid desktop record")?;
-            let record = extensions::validated(cfg, key, &raw)?;
+            let record = extensions::loaded(cfg, key, raw)?;
             bytes = serde_json::to_vec(&record).map_err(|e| e.to_string())?;
             if bytes.len() as u64 > limit {
                 return Err("Desktop record too large".into());
@@ -254,6 +254,43 @@ mod tests {
         cfg.set("auth_key", json!("private-local-key"));
         fs::write(&cfg.path, serde_json::to_vec(&cfg.data).unwrap()).unwrap();
         cfg
+    }
+
+    #[test]
+    fn old_checkpoint_restores_only_supported_draft_edits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = fixture(tmp.path());
+        let old = br#"{"base":{"monitor":1,"aim_enabled":true,"aim_recoil_enabled":true},"edits":{"monitor":2,"aim_enabled":false,"aim_recoil_enabled":false}}"#;
+        fs::write(tmp.path().join(DRAFT), old).unwrap();
+        // Simulate the checkpoint created by 7.0.2, before the next minor
+        // version reads the same mixed draft.
+        let root = tmp.path().join(ROOT);
+        fs::create_dir(&root).unwrap();
+        let previous = root.join("before-v7.0");
+        publish(&cfg, &root, &previous, true).unwrap();
+        fs::write(previous.join(DRAFT), old).unwrap();
+        let sums = inventory(&previous).unwrap();
+        fs::write(previous.join(SUMS), &sums).unwrap();
+        verified(&previous).unwrap();
+
+        snapshot(&cfg).unwrap();
+        let current = root.join(CHECKPOINT);
+        assert_ne!(current, previous);
+        verified(&current).unwrap();
+        let read = |folder: &Path| {
+            serde_json::from_slice::<serde_json::Value>(&fs::read(folder.join(DRAFT)).unwrap())
+                .unwrap()
+        };
+        let expected = json!({"base":{"monitor":1},"edits":{"monitor":2}});
+        assert_eq!(read(&current), expected);
+        assert_eq!(fs::read(tmp.path().join(DRAFT)).unwrap(), old);
+
+        let target = tmp.path().join("restored");
+        restore(&previous, &target).unwrap();
+        assert_eq!(read(&target), expected);
+        assert_eq!(fs::read(previous.join(DRAFT)).unwrap(), old);
+        assert_eq!(fs::read_to_string(previous.join(SUMS)).unwrap(), sums);
+        verified(&previous).unwrap();
     }
 
     #[test]

@@ -8,7 +8,7 @@ import release from "./release.json" with { type: "json" };
 const { chromium } = createRequire(import.meta.url)(process.env.SILUNE_PLAYWRIGHT || "playwright");
 const browser = await chromium.launch({
   executablePath: process.env.SILUNE_CHROME || undefined,
-  args: ["--disable-background-networking", "--enable-unsafe-swiftshader"],
+  args: ["--mute-audio", "--disable-background-networking", "--enable-unsafe-swiftshader"],
   headless: true,
 });
 const output = new URL("dist/", import.meta.url);
@@ -81,7 +81,7 @@ try {
   await display.press("ArrowRight");
   await page.getByRole("switch", {name: "Silver wave"}).click();
   assert.equal(await page.locator(".strands").count(), 0);
-  await page.getByRole("button", {name: "Watch 6.0"}).click();
+  await page.getByRole("button", {name: "Watch 7.1"}).click();
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > .1);
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector("video").paused);
@@ -115,14 +115,14 @@ try {
   assert.equal(new URL(page.url()).hash, "#editor");
   await page.locator("#editor:focus").waitFor();
   assert.equal(await wave.getAttribute("aria-checked"), "false");
-  await page.getByRole("button", {name: "Watch 6.0"}).click();
+  await page.getByRole("button", {name: "Watch 7.1"}).click();
   await page.waitForFunction(() => document.querySelector("#film video")?.currentTime > .2);
   const film = page.locator("#film video");
-  assert.ok(await film.evaluate((v) => !v.muted && v.duration > 47 && v.videoWidth === 1920 && v.videoHeight === 1080));
+  assert.ok(await film.evaluate((v) => !v.muted && v.duration > 14.5 && v.duration < 15.1 && v.videoWidth === 1920 && v.videoHeight === 1080));
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector("#film video").paused);
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("data-open")), "film");
-  console.log("6.0 film plays, pauses and returns focus OK");
+  console.log("7.1 film plays, pauses and returns focus OK");
 
   // A real touch sequence keeps implicit pointer capture outside the pad.
   const touchPage = await browser.newPage({

@@ -1,6 +1,10 @@
 # Silune для Windows
 
-Для Windows 7.0.0 выбран пакет без образа и мастера прошивки. [Руководство](../SILUNE-7.md#ru) · [История разработки](../../CHANGELOG.md) · [Выпуски на GitHub](https://github.com/kyomi-ml/Silune/releases) · [Проверка поставки](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/DESKTOP-DISTRIBUTION-REVIEW.md)
+[Silune для Windows](../SILUNE-7.md#ru) работает с подключённой платой без встроенного образа и мастера прошивки. [История разработки](../../CHANGELOG.md) · [Выпуски на GitHub](https://github.com/kyomi-ml/Silune/releases) · [Проверка поставки](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/DESKTOP-DISTRIBUTION-REVIEW.md)
+
+## Изменения в 7.1.0
+
+В 7.1.0 единственная автоматическая функция — цветовой триггер. Профили с печатью v5 проверяются при открытии и получают печать v6 при сохранении. Для возврата к 7.0.2 сохраните копию исходного профиля. [Архитектура](ARCHITECTURE.md) · [Совместимость профилей](../CLI.ru.md#совместимость-профилей)
 
 ## Проверки Silune 6.0.0
 

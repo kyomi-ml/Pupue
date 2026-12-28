@@ -68,11 +68,9 @@ pub const RETIRED_KEYS: [&str; 33] = [
 
 pub const INTERNAL_KEYS: [&str; 2] = ["config_seal", "schema_version"];
 
-pub const BOOL_KEYS: [&str; 18] = [
+pub const BOOL_KEYS: [&str; 16] = [
     "always_enabled",
     "sound_enabled",
-    "aim_enabled",
-    "aim_recoil_enabled",
     "noise_enabled",
     "dry_run",
     "board_trigger",
@@ -90,22 +88,15 @@ pub const BOOL_KEYS: [&str; 18] = [
 ];
 
 pub const STR_KEYS: [&str; 3] = ["log_file", "gate_button", "app_name"];
-pub const OPTIONAL_STR_KEYS: [&str; 6] = [
-    "toggle_key",
-    "expected_build",
-    "profile_name",
-    "hid_serial",
-    "aim_hold_keys",
-    "aim_toggle_key",
-];
+pub const OPTIONAL_STR_KEYS: [&str; 4] =
+    ["toggle_key", "expected_build", "profile_name", "hid_serial"];
 pub const TIMING_PAIRS: [(&str, &str); 2] = [
     ("delay_min_ms", "delay_max_ms"),
     ("hold_min_ms", "hold_max_ms"),
 ];
 
 pub(crate) const TRIGGER_MODES: &[&str] = &["edge", "hold"];
-pub(crate) const RECOIL_MODES: &[&str] = &["move", "offset"];
-const ENUMS: [(&str, &[&str]); 9] = [
+const ENUMS: [(&str, &[&str]); 8] = [
     (
         "ui_theme",
         &["aqua", "ice", "mint", "violet", "mono", "silver"],
@@ -117,11 +108,10 @@ const ENUMS: [(&str, &[&str]); 9] = [
     ("ui_stripe_width", &["narrow", "normal", "wide"]),
     ("ui_motion", &["off", "soft", "strong"]),
     ("trigger_mode", TRIGGER_MODES),
-    ("aim_recoil_mode", RECOIL_MODES),
 ];
 
 // (key, low, high)
-const RANGES: [(&str, i64, i64); 30] = [
+const RANGES: [(&str, i64, i64); 21] = [
     ("color_tolerance", 0, 255),
     ("zone", 1, 4096),
     ("zone_width", 0, 4096),
@@ -143,28 +133,9 @@ const RANGES: [(&str, i64, i64); 30] = [
     ("hold_max_ms", 1, 254),
     ("max_frame_age_ms", 0, 1000),
     ("poll_ms", 1, 1000),
-    ("aim_capture_fov_x", 32, 1024),
-    ("aim_capture_fov_y", 32, 1024),
-    ("aim_fov_x", 0, 2048),
-    ("aim_fov_y", 0, 2048),
-    ("aim_max_fps", 1, 240),
-    ("aim_screen_center_offset", -10000, 10000),
-    ("aim_group_x", 1, 15),
-    ("aim_group_y", 1, 15),
-    ("aim_recoil_max_offset", 0, 500),
 ];
 const WATCHDOG_RANGE: (&str, i64, i64) = ("watchdog_timeout_ms", 500, 60000);
 const FLOAT_RANGE: (&str, f64, f64) = ("click_pause_chance", 0.0, 1.0);
-const AIM_FLOAT_RANGES: [(&str, f64, f64); 7] = [
-    ("aim_speed", 0.05, 10.0),
-    ("aim_smoothing_factor", 0.0, 1.0),
-    ("aim_height", 0.0, 1.0),
-    ("aim_y_speed_multiplier", 0.05, 10.0),
-    ("aim_recoil_x", -5000.0, 5000.0),
-    ("aim_recoil_y", -5000.0, 5000.0),
-    ("aim_recoil_recover", 0.0, 5000.0),
-];
-
 /// Numeric bounds shared by validation and the settings editors.
 pub(crate) fn setting_range(key: &str) -> Option<(Value, Value)> {
     RANGES
@@ -172,13 +143,6 @@ pub(crate) fn setting_range(key: &str) -> Option<(Value, Value)> {
         .chain([&WATCHDOG_RANGE])
         .find(|(name, _, _)| *name == key)
         .map(|&(_, lo, hi)| (json!(lo), json!(hi)))
-        .or_else(|| {
-            AIM_FLOAT_RANGES
-                .iter()
-                .chain([&FLOAT_RANGE])
-                .find(|(name, _, _)| *name == key)
-                .map(|&(_, lo, hi)| (json!(lo), json!(hi)))
-        })
 }
 
 pub static DEFAULTS: LazyLock<Map<String, Value>> = LazyLock::new(|| {
@@ -198,29 +162,6 @@ pub static DEFAULTS: LazyLock<Map<String, Value>> = LazyLock::new(|| {
         "ui_stripe_width": "normal",
         "ui_motion": "soft",
         "capture_fps": DEFAULT_CAPTURE_FPS,
-        "aim_enabled": false,
-        "aim_hold_keys": "rmb",
-        "aim_toggle_key": "f2",
-        "aim_speed": 1.0,
-        "aim_smoothing_factor": 0.0,
-        "aim_y_speed_multiplier": 1.0,
-        "aim_height": 0.5,
-        "aim_capture_fov_x": 256,
-        "aim_capture_fov_y": 256,
-        "aim_fov_x": 256,
-        "aim_fov_y": 256,
-        "aim_max_fps": 60,
-        "aim_screen_center_offset": 0,
-        "aim_group_x": 3,
-        "aim_group_y": 3,
-        "aim_lower_color": [58, 210, 80],
-        "aim_upper_color": [63, 255, 255],
-        "aim_recoil_enabled": false,
-        "aim_recoil_mode": "move",
-        "aim_recoil_x": 0.0,
-        "aim_recoil_y": 0.0,
-        "aim_recoil_max_offset": 100,
-        "aim_recoil_recover": 0.0,
         "profile_name": "",
         "watchdog_enabled": true,
         "sound_enabled": true,
@@ -321,7 +262,8 @@ fn seal_status(data: &Map<String, Value>) -> bool {
 }
 
 impl Config {
-    pub fn new(path: impl Into<PathBuf>, data: Map<String, Value>) -> Self {
+    pub fn new(path: impl Into<PathBuf>, mut data: Map<String, Value>) -> Self {
+        integrity::migrate_legacy_settings(&mut data);
         let seal_ok = seal_status(&data);
         Self {
             path: path.into(),
@@ -620,6 +562,7 @@ impl Config {
         }
         self.data
             .insert("schema_version".to_string(), json!(CONFIG_SCHEMA_VERSION));
+        integrity::strip_legacy_settings(&mut self.data);
         for key in RETIRED_KEYS {
             self.data.remove(key);
         }
@@ -907,97 +850,6 @@ fn default_bool(key: &str) -> bool {
     DEFAULTS.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-const AIM_HSV_DEFAULTS: [(&str, [i64; 3]); 2] = [
-    ("aim_lower_color", [58, 210, 80]),
-    ("aim_upper_color", [63, 255, 255]),
-];
-
-fn parse_aim_hsv(value: &Value) -> Option<[i64; 3]> {
-    match value {
-        Value::Array(items) if items.len() >= 3 => Some([
-            parse_component(&items[0])?,
-            parse_component(&items[1])?,
-            parse_component(&items[2])?,
-        ]),
-        Value::String(text) => {
-            let parts: Vec<&str> = text.split(',').map(str::trim).collect();
-            if parts.len() != 3 {
-                return None;
-            }
-            Some([
-                parse_component(&Value::String(parts[0].to_string()))?,
-                parse_component(&Value::String(parts[1].to_string()))?,
-                parse_component(&Value::String(parts[2].to_string()))?,
-            ])
-        }
-        _ => None,
-    }
-}
-
-/// Aim colours use OpenCV HSV (H 0..179, S/V 0..255). Accept an array or an
-/// 'H,S,V' string, clamp out-of-range channels and warn instead of silently
-/// letting an invalid range disable detection.
-fn normalize_aim_hsv(
-    data: &mut Map<String, Value>,
-    key: &str,
-    default: [i64; 3],
-    warn: &mut Vec<String>,
-) {
-    let Some(raw) = data.get(key).cloned() else {
-        data.insert(key.to_string(), json!(default));
-        return;
-    };
-    let Some(parsed) = parse_aim_hsv(&raw) else {
-        warn.push(format!(
-            "{key}={raw:?} is not an HSV triplet; using default {default:?}"
-        ));
-        data.insert(key.to_string(), json!(default));
-        return;
-    };
-    let fixed = [
-        parsed[0].clamp(0, 179),
-        parsed[1].clamp(0, 255),
-        parsed[2].clamp(0, 255),
-    ];
-    if fixed != parsed {
-        warn.push(format!(
-            "{key}={parsed:?} out of OpenCV HSV range; clamped to {fixed:?}"
-        ));
-    }
-    data.insert(key.to_string(), json!(fixed));
-}
-
-pub(crate) fn invalid_hotkeys<'a>(data: &'a Map<String, Value>, key: &str) -> Vec<&'a str> {
-    let raw = data
-        .get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim();
-    if raw.is_empty() || raw.eq_ignore_ascii_case("off") {
-        return Vec::new();
-    }
-    let max_parts = if key == "aim_hold_keys" {
-        usize::MAX
-    } else {
-        1
-    };
-    raw.splitn(max_parts, ',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty() && crate::hotkeys::combo_codes(part).is_none())
-        .collect()
-}
-
-fn validate_aim_hotkeys(data: &Map<String, Value>, warn: &mut Vec<String>) {
-    for key in ["aim_hold_keys", "aim_toggle_key"] {
-        let invalid = invalid_hotkeys(data, key);
-        if !invalid.is_empty() {
-            warn.push(format!(
-                "{key}: unknown hotkey(s) {invalid:?}; they will be ignored"
-            ));
-        }
-    }
-}
-
 /// Normalize data in place. Returns human-readable warnings; never panics.
 pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
     let mut warn: Vec<String> = Vec::new();
@@ -1052,27 +904,6 @@ pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
         data.insert("ui_color".into(), json!(""));
     }
 
-    for (key, default) in AIM_HSV_DEFAULTS {
-        normalize_aim_hsv(data, key, default, &mut warn);
-    }
-    if let (Some(lower), Some(upper)) = (
-        data.get("aim_lower_color").and_then(Value::as_array),
-        data.get("aim_upper_color").and_then(Value::as_array),
-    ) {
-        let inverted: Vec<&str> = ["H", "S", "V"]
-            .into_iter()
-            .zip(lower.iter().zip(upper.iter()))
-            .filter(|(_, (lo, hi))| lo.as_i64().zip(hi.as_i64()).is_some_and(|(lo, hi)| lo > hi))
-            .map(|(name, _)| name)
-            .collect();
-        if !inverted.is_empty() {
-            warn.push(format!(
-                "aim_lower_color exceeds aim_upper_color on {:?}; the HSV detector is non-wrapping and will not match those pixels",
-                inverted
-            ));
-        }
-    }
-
     let rate_value = data
         .get("capture_fps")
         .cloned()
@@ -1108,15 +939,6 @@ pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
     }
     {
         let (key, lo, hi) = FLOAT_RANGE;
-        let default = DEFAULTS.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-        let raw = as_f64_py(data.get(key)).unwrap_or(default);
-        let fixed = raw.clamp(lo, hi);
-        if (fixed - raw).abs() > f64::EPSILON {
-            warn.push(format!("{key}={raw} out of range {lo}..{hi} -> {fixed}"));
-        }
-        data.insert(key.to_string(), Value::from(fixed));
-    }
-    for (key, lo, hi) in AIM_FLOAT_RANGES {
         let default = DEFAULTS.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         let raw = as_f64_py(data.get(key)).unwrap_or(default);
         let fixed = raw.clamp(lo, hi);
@@ -1183,7 +1005,6 @@ pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
             .unwrap_or_else(|| default_str(key));
         data.insert(key.to_string(), Value::String(out));
     }
-    validate_aim_hotkeys(data, &mut warn);
 
     let mut vid = hexint(data.get("hid_vid"), DEFAULT_VID as i64);
     let mut pid = hexint(data.get("hid_pid"), DEFAULT_PID as i64);
@@ -1307,6 +1128,8 @@ pub fn validate(data: &mut Map<String, Value>) -> Vec<String> {
     };
     data.insert("log_level".into(), Value::String(level));
 
+    // Check an older seal against its original fields before discarding them.
+    integrity::migrate_legacy_settings(data);
     let keys: Vec<String> = data.keys().cloned().collect();
     for key in keys {
         if !DEFAULTS.contains_key(&key)
@@ -1692,6 +1515,7 @@ fn update_checked(
     let previous = read_file(path)?;
     let stored = decode_config(&previous, false)?;
     let mut updated = stored.clone();
+    integrity::strip_legacy_settings(&mut updated);
     for (key, value) in fields {
         updated.insert(key.clone(), value.clone());
     }
@@ -2046,57 +1870,41 @@ mod tests {
     }
 
     #[test]
-    fn aim_hsv_is_normalized_and_clamped_with_warnings() {
-        let mut data = defaults();
-        data.insert("aim_lower_color".into(), json!("175,210,80"));
-        data.insert("aim_upper_color".into(), json!("170,300,80"));
-        let warnings = validate(&mut data);
-        assert_eq!(data["aim_lower_color"], json!([175, 210, 80]));
-        assert_eq!(data["aim_upper_color"], json!([170, 255, 80]));
-        assert!(
-            warnings.iter().any(|w| w.contains("aim_upper_color")),
-            "{warnings:?}"
+    fn legacy_trigger_profile_migrates_on_edit_without_rewriting_on_read() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        // Golden v5 profile from 7.0.2 with both removed features enabled.
+        let mut old = decode_config(crate::embedded::DEFAULT_CONFIG, false).unwrap();
+        old.insert("aim_enabled".into(), json!(true));
+        old.insert("aim_recoil_enabled".into(), json!(true));
+        old.insert("zone_height".into(), json!(11));
+        old.insert("future_option".into(), json!(42));
+        old.insert(
+            integrity::SEAL_FIELD.into(),
+            json!("v5:e3c5067e75fe542f011becbd6bfab16c159c90967e30dbeea581d1caaf1f78ee"),
         );
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.contains("aim_lower_color exceeds")),
-            "{warnings:?}"
-        );
-
-        let mut bad = defaults();
-        bad.insert("aim_lower_color".into(), json!("not-a-color"));
-        let warnings = validate(&mut bad);
-        assert_eq!(bad["aim_lower_color"], json!([58, 210, 80]));
-        assert!(
-            warnings.iter().any(|w| w.contains("not an HSV triplet")),
-            "{warnings:?}"
-        );
-    }
-
-    #[test]
-    fn aim_hotkeys_warn_about_unknown_keys() {
-        let mut data = defaults();
-        data.insert("aim_hold_keys".into(), json!("rmb, ctrl+nope"));
-        data.insert("aim_toggle_key".into(), json!("not-a-key"));
-        let warnings = validate(&mut data);
-        assert!(
-            warnings.iter().any(|w| w.contains("ctrl+nope")),
-            "{warnings:?}"
-        );
-        assert!(
-            warnings.iter().any(|w| w.contains("not-a-key")),
-            "{warnings:?}"
-        );
-
-        let mut ok = defaults();
-        ok.insert("aim_hold_keys".into(), json!("rmb, ctrl+shift+x"));
-        ok.insert("aim_toggle_key".into(), json!("off"));
-        let warnings = validate(&mut ok);
-        assert!(
-            !warnings.iter().any(|w| w.contains("hotkey")),
-            "{warnings:?}"
-        );
+        let original = serde_json::to_vec_pretty(&old).unwrap();
+        fs::write(&path, &original).unwrap();
+        let loaded = load(&path, &mut |_| {});
+        assert!(loaded.source_ok && loaded.seal_ok);
+        assert!(integrity::check(&loaded.data).0);
+        assert_eq!(loaded.data["zone_height"], 11);
+        assert_eq!(loaded.data["gate_button"], "xbutton2");
+        assert!(!loaded.data.keys().any(|k| k.starts_with("aim_")));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(update_profile_field(&path, "aim_enabled", json!(true)).is_err());
+        update_profile_field(&path, "monitor", json!(2)).unwrap();
+        let saved = decode_config(&fs::read(&path).unwrap(), false).unwrap();
+        assert_eq!(saved["monitor"], 2);
+        assert_eq!(saved["zone_height"], 11);
+        assert_eq!(saved["future_option"], 42);
+        assert!(!saved.keys().any(|k| k.starts_with("aim_")));
+        assert!(saved[integrity::SEAL_FIELD]
+            .as_str()
+            .unwrap()
+            .starts_with("v6:"));
+        assert!(integrity::check(&saved).0);
+        assert_eq!(fs::read(loaded.backup_path()).unwrap(), original);
     }
 
     #[test]
@@ -2227,7 +2035,7 @@ mod tests {
         let mut data = defaults();
         data.insert("zone".into(), json!(9));
         data = integrity::seal(&data);
-        data.insert("aim_enabled".into(), json!(true)); // tamper a v5-covered key
+        data.insert("always_enabled".into(), json!(true));
         let original = serde_json::to_vec_pretty(&data).unwrap();
         fs::write(&path, &original).unwrap();
 
@@ -2251,7 +2059,7 @@ mod tests {
     }
 
     #[test]
-    fn valid_v4_profile_is_upgraded_to_v5_on_save() {
+    fn valid_v4_profile_is_upgraded_to_v6_on_save() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("config.json");
         let mut data = defaults();
@@ -2269,7 +2077,7 @@ mod tests {
 
         let on_disk = decode_config(&fs::read(&path).unwrap(), false).unwrap();
         let seal = on_disk[integrity::SEAL_FIELD].as_str().unwrap();
-        assert!(seal.starts_with("v5:"), "{seal}");
+        assert!(seal.starts_with("v6:"), "{seal}");
         assert!(integrity::check(&on_disk).0);
         let again = load(&path, &mut |_| {});
         assert!(again.seal_ok);
@@ -2282,11 +2090,13 @@ mod tests {
         let mut cfg = Config::from_defaults(path.clone());
         assert!(cfg.seal_ok, "unsealed profiles are allowed");
         assert!(!cfg.data.contains_key(integrity::SEAL_FIELD));
+        cfg.set("monitor", json!(3));
         cfg.set("aim_enabled", json!(true));
         cfg.save().unwrap();
         let on_disk = decode_config(&fs::read(&path).unwrap(), false).unwrap();
         assert!(!on_disk.contains_key(integrity::SEAL_FIELD));
-        assert_eq!(on_disk["aim_enabled"], true);
+        assert_eq!(on_disk["monitor"], 3);
+        assert!(!on_disk.contains_key("aim_enabled"));
         assert!(cfg.seal_ok);
     }
 
@@ -2296,7 +2106,7 @@ mod tests {
         assert!(Config::new("x", base.clone()).seal_ok);
         let mut sealed = integrity::seal(&base);
         assert!(Config::new("x", sealed.clone()).seal_ok);
-        sealed.insert("aim_speed".into(), json!(2.0));
+        sealed.insert("monitor".into(), json!(2));
         assert!(!Config::new("x", sealed).seal_ok);
     }
 
@@ -2370,7 +2180,7 @@ mod tests {
         let again = decode_config(&bytes, false).unwrap();
         assert_eq!(again["zone"], 7);
         let seal = again[integrity::SEAL_FIELD].as_str().unwrap();
-        assert!(seal.starts_with("v5:"), "save must upgrade to v5: {seal}");
+        assert!(seal.starts_with("v6:"), "save must upgrade to v6: {seal}");
         assert!(integrity::check(&again).0);
         let reloaded = load(&path, &mut |_| {});
         assert!(reloaded.source_ok && reloaded.seal_ok && reloaded.protected);

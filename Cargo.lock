@@ -684,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "pupue"
-version = "7.0.2"
+version = "7.1.0"
 dependencies = [
  "anyhow",
  "base64",

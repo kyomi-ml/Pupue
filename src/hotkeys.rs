@@ -1,9 +1,8 @@
 //! Global hotkeys via `GetAsyncKeyState` (port of `core/hotkeys.py`).
 //!
 //! Supports physical mouse buttons (XButton1/XButton2, left/right/middle),
-//! named keys (F1..F24, a-z, 0-9, space, esc, modifiers) and combos such as
-//! `"ctrl+shift+x"`. Raw numeric virtual-key codes (`"0x06"` or `"6"`) are
-//! accepted too, so lists written for other tools can be pasted in.
+//! named keys (F1..F24, a-z, 0-9, space, esc, modifiers), and raw numeric
+//! virtual-key codes (`"0x06"` or `"6"`).
 
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::System::Diagnostics::Debug::Beep;
@@ -117,26 +116,6 @@ pub fn vk_code(name: &str) -> Option<u8> {
         .map(|vk| vk as u8)
 }
 
-/// Split a combo (`"ctrl+shift+x"`) into virtual-key codes. Returns `None` when
-/// the spec is empty or any part is unknown.
-pub fn combo_codes(spec: &str) -> Option<Vec<u8>> {
-    let parts: Vec<String> = spec
-        .to_ascii_lowercase()
-        .split('+')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(str::to_string)
-        .collect();
-    if parts.is_empty() {
-        return None;
-    }
-    let mut out = Vec::with_capacity(parts.len());
-    for part in &parts {
-        out.push(vk_code(part)?);
-    }
-    Some(out)
-}
-
 /// True while the named key is physically held. Unknown names are `false`.
 pub fn is_down(name: &str) -> bool {
     let Some(vk) = vk_code(name) else {
@@ -144,19 +123,6 @@ pub fn is_down(name: &str) -> bool {
     };
     let state = unsafe { GetAsyncKeyState(vk as i32) };
     (state as u16 & GET_KEY_DOWN) != 0
-}
-
-/// True when every part of `spec` (for example `"ctrl+shift+x"`) is held
-/// simultaneously. An empty spec, `"+"`, or a spec with an unknown part is
-/// `false`.
-pub fn combo_down(spec: &str) -> bool {
-    let Some(codes) = combo_codes(spec) else {
-        return false;
-    };
-    codes.into_iter().all(|vk| {
-        let state = unsafe { GetAsyncKeyState(vk as i32) };
-        (state as u16 & GET_KEY_DOWN) != 0
-    })
 }
 
 /// Lower-cased executable file name of the foreground window, or an empty
@@ -288,22 +254,6 @@ mod tests {
         assert!(!is_down("not-a-key"));
         assert!(!is_down(""));
         assert!(!is_down("  "));
-    }
-
-    #[test]
-    fn combos_require_every_known_part() {
-        assert_eq!(combo_codes("ctrl+shift+x"), Some(vec![0x11, 0x10, 0x58]));
-        assert_eq!(combo_codes("ctrl+alt+q"), Some(vec![0x11, 0x12, 0x51]));
-        assert_eq!(combo_codes(" ctrl + F24 "), Some(vec![0x11, 0x87]));
-        assert_eq!(combo_codes(""), None);
-        assert_eq!(combo_codes("+"), None);
-        assert_eq!(combo_codes("ctrl+nope"), None);
-        assert_eq!(combo_codes("ctrl+"), Some(vec![0x11]));
-        assert!(!combo_down(""));
-        assert!(!combo_down("+"));
-        assert!(!combo_down("ctrl+nope"));
-        // deterministic: unknown part makes the whole combo false
-        assert!(!combo_down("ctrl+not-a-key+shift"));
     }
 
     #[test]

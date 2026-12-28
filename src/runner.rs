@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{json, Map, Value};
 
-use crate::aim_runtime::{AimRuntime, MotionSession};
 use crate::capture::{CaptureEvent, CaptureMonitor};
 use crate::codec::{self, FIRMWARE_VERSION};
 use crate::config::{Config, ConfigWatch};
@@ -281,7 +280,7 @@ impl StallWatchdog {
             .spawn(move || {
                 // While a tray menu / Control Center / update check blocks the
                 // owner thread, keep the board's 3 s host-silence failsafe fed
-                // with an authenticated no-op. No motion/trigger command is sent;
+                // with an authenticated no-op. No trigger command is sent;
                 // STATS replies are still read only by the owner after it resumes.
                 let mut last_keepalive: Option<Instant> = None;
                 while !stop_thread.load(Ordering::SeqCst) {
@@ -376,8 +375,6 @@ struct Runner<'a> {
     desktop: Option<crate::silune::Desktop>,
     panel: TerminalPanel,
     capture: ScreenCapture,
-    aim: Option<AimRuntime>,
-    motion_session: MotionSession,
     pixels: pixel_lab::PixelLab,
     next_config_check: f64,
     config_retries: u8,
@@ -495,36 +492,8 @@ impl<'a> Runner<'a> {
         ]
         .iter()
         .any(|key| changed(key));
-        let motion_changed = changed("monitor")
-            || crate::config::DEFAULTS
-                .keys()
-                .any(|k| k.starts_with("aim_") && changed(k));
-        let wanted = next.get_bool("aim_enabled").unwrap_or(false)
-            || next.get_bool("aim_recoil_enabled").unwrap_or(false);
-        if wanted && self.connected && !self.aim_capable() {
-            return Err("Подключённая плата не поддерживает эту настройку.".into());
-        }
-        let new_capture = if recapture {
-            Some(ScreenCapture::new(&next).map_err(|e| format!("Ошибка захвата: {e}"))?)
-        } else {
-            None
-        };
-        let new_motion = if motion_changed && wanted {
-            Some(AimRuntime::new(&next).map_err(|e| format!("Ошибка захвата области: {e}"))?)
-        } else {
-            None
-        };
-        if let Some(capture) = new_capture {
-            self.capture = capture;
-        }
-        if motion_changed {
-            if let Some(current) = &self.aim {
-                self.motion_session = MotionSession::snapshot(current);
-            }
-            self.aim = new_motion;
-            if let Some(rt) = self.aim.as_mut() {
-                self.motion_session.restore(rt);
-            }
+        if recapture {
+            self.capture = ScreenCapture::new(&next).map_err(|e| format!("Ошибка захвата: {e}"))?;
         }
         *self.cfg = next;
         self.detector = Detector::from_config(self.cfg);
@@ -566,16 +535,6 @@ impl<'a> Runner<'a> {
         Ok("Применено на ПК. Отправлено на плату без подтверждения.")
     }
 
-    /// True when the connected board advertises the v8 aim-move capability.
-    fn aim_capable(&self) -> bool {
-        self.connected
-            && self.firmware.is_some_and(|fw| fw >= 8)
-            && self
-                .link
-                .as_ref()
-                .is_some_and(|link| link.capabilities() & codec::CAP_AIM_MOVE != 0)
-    }
-
     fn sync_tray_state(&self) {
         use crate::tray::MenuSession;
         let session = if self.session.paused {
@@ -588,12 +547,7 @@ impl<'a> Runner<'a> {
         } else {
             MenuSession::Active
         };
-        crate::tray::set_menu_state(
-            session,
-            self.session.trigger_on,
-            self.cfg.get_bool("aim_enabled").unwrap_or(false),
-            self.cfg.get_bool("aim_recoil_enabled").unwrap_or(false),
-        );
+        crate::tray::set_menu_state(session, self.session.trigger_on);
     }
 
     /// Apply an external edit to config.json while the tray is running. The
@@ -650,46 +604,6 @@ impl<'a> Runner<'a> {
             protocol: self.protocol,
             paused: self.session.paused,
             trigger_on: self.session.trigger_on,
-            aim_active: self.aim.as_ref().is_some_and(AimRuntime::is_motion_armed),
-            aim_capable: self.aim_capable(),
-        }
-    }
-
-    /// Save a calibration BMP (frame + FOV + boxes / HSV mask) next to the
-    /// reports and open it with the shell. Works even when aim is disabled.
-    fn save_aim_preview(&mut self) {
-        let dir = crate::paths::reports_dir();
-        if let Err(error) = std::fs::create_dir_all(&dir) {
-            self.log(
-                "WARN",
-                format!("Не удалось создать папку предпросмотра: {error}"),
-            );
-            return;
-        }
-        let path = dir.join("aim-preview.bmp");
-        let result = match self.aim.as_mut() {
-            Some(aim) => aim.save_preview(&path),
-            None => match AimRuntime::new(self.cfg) {
-                Ok(mut aim) => aim.save_preview(&path),
-                Err(error) => Err(error),
-            },
-        };
-        match result {
-            Ok(info) => {
-                self.log(
-                    "INFO",
-                    format!(
-                        "Aim preview: {} ({}x{}, boxes={}, target={})",
-                        path.display(),
-                        info.width,
-                        info.height,
-                        info.rects,
-                        if info.has_target { "yes" } else { "no" }
-                    ),
-                );
-                crate::tray::shell_open(&path);
-            }
-            Err(error) => self.log("WARN", format!("Aim preview: {error}")),
         }
     }
 
@@ -700,8 +614,7 @@ impl<'a> Runner<'a> {
             "observation":self.observation_code(), "canResume":self.can_resume_session(),
             "pixel": self.pixel_state(),
             "boardAgeMs":self.actual_stats_at.map(|time|((self.now()-time).max(0.0)*1000.0).round()),
-            "firmware":self.firmware,"protocol":self.protocol,"capable":self.aim_capable(),
-            "blocked":self.aim.as_ref().is_some_and(|rt| !rt.is_enabled()),
+            "firmware":self.firmware,"protocol":self.protocol,
             "values":crate::control_center::editor_values(self.cfg),
             "canFlash":self.allow_flash, "fps":self.fps.round(), "frames":self.frames, "errors":self.errors
         });
@@ -838,40 +751,6 @@ impl<'a> Runner<'a> {
         }
     }
 
-    /// Persist one aim-related boolean and apply it immediately.
-    fn set_motion_option(&mut self, key: &str, enabled: bool) {
-        if enabled && self.connected && !self.aim_capable() {
-            self.log(
-                "WARN",
-                "Aim недоступен: подключённая плата не поддерживает CMD_AIM_MOVE (нужна прошивка v8 / CAP_AIM_MOVE).",
-            );
-            return;
-        }
-        let edits = serde_json::Map::from_iter([(key.to_owned(), Value::Bool(enabled))]);
-        match crate::control_center::save_edits(self.cfg, &edits, &[]) {
-            Ok(crate::control_center::EditOutcome::Saved(next)) => {
-                match self.install_revision(next) {
-                    Ok(status) => self.log("INFO", status),
-                    Err(message) => self.log("WARN", message),
-                }
-            }
-            Ok(crate::control_center::EditOutcome::Conflicts(_)) => {
-                self.log("WARN", "Настройка изменилась на диске. Откройте редактор.")
-            }
-            Err(message) => self.log("WARN", message),
-        }
-    }
-
-    fn toggle_aim(&mut self) {
-        let next = !self.cfg.get_bool("aim_enabled").unwrap_or(false);
-        self.set_motion_option("aim_enabled", next);
-    }
-
-    fn toggle_recoil(&mut self) {
-        let next = !self.cfg.get_bool("aim_recoil_enabled").unwrap_or(false);
-        self.set_motion_option("aim_recoil_enabled", next);
-    }
-
     fn build_gate(&self, arm: bool) -> hidlink::GatePolicy {
         let hold = self.cfg.get_str("trigger_mode") == Some("hold");
         let interval = self.cfg.get_i64("hold_click_interval_ms").unwrap_or(150);
@@ -945,24 +824,10 @@ impl<'a> Runner<'a> {
             };
             return Err((format!("handshake failed: {detail}"), EXIT_NO_BOARD));
         }
-        // Both aim and recoil move the cursor via CMD_AIM_MOVE, so either one
-        // requires a v8 board with CAP_AIM_MOVE. A recoil-only profile must not
-        // slip through the old aim_enabled-only gate on a v7 board.
-        let aim_wanted = self.cfg.get_bool("aim_enabled").unwrap_or(false)
-            || self.cfg.get_bool("aim_recoil_enabled").unwrap_or(false);
         if let Some(fw) = info.firmware {
             if !(7..=FIRMWARE_VERSION).contains(&fw) {
                 link.close();
                 return Err((format!("board firmware v{fw}, this client supports v7..=v{FIRMWARE_VERSION} (reflash firmware/)"), EXIT_NO_BOARD));
-            }
-            if aim_wanted
-                && (fw != FIRMWARE_VERSION || info.capabilities & codec::CAP_AIM_MOVE == 0)
-            {
-                link.close();
-                return Err((
-                    format!("board firmware v{fw} has no aim-move support; reflash firmware/ v{FIRMWARE_VERSION} (CAP_AIM_MOVE) to enable aim_enabled or aim_recoil_enabled"),
-                    EXIT_NO_BOARD,
-                ));
             }
         }
         let expected = self.cfg.expected_build();
@@ -1142,16 +1007,6 @@ impl<'a> Runner<'a> {
                 self.drain_capture_events();
             }
         }
-        // The main capture reopen above does not touch aim's own ScreenCapture.
-        // Reopen it after the main capture for both resume and display events;
-        // a WARN is enough because the next aim tick will report its own error.
-        let aim_result = self.aim.as_mut().map(AimRuntime::on_display_change);
-        if let Some(Err(error)) = aim_result {
-            self.log(
-                "WARN",
-                format!("Аимбот: не удалось переоткрыть захват: {error}"),
-            );
-        }
         self.reset_capture_pacing(now);
     }
 
@@ -1320,39 +1175,6 @@ impl<'a> Runner<'a> {
         held
     }
 
-    fn tick_aim(&mut self, now: f64) {
-        if self.pixels.busy() {
-            return;
-        }
-        if self.aim.is_none() || (!self.connected && !self.session.dry_run) {
-            return;
-        }
-        let link = if self.connected {
-            self.link.as_deref()
-        } else {
-            None
-        };
-        let tick = {
-            let Some(aim) = self.aim.as_mut() else {
-                return;
-            };
-            aim.tick(self.cfg, link, now)
-        };
-        if let Some(toggled) = tick.toggled {
-            self.log(
-                "INFO",
-                if toggled {
-                    "Аимбот: наведение включено."
-                } else {
-                    "Аимбот: наведение выключено."
-                },
-            );
-        }
-        if let Some(error) = tick.error {
-            self.log("WARN", format!("Аимбот: {error}"));
-        }
-    }
-
     fn try_reconnect(&mut self) {
         let now = self.now();
         if self.connected || now < self.next_reconnect {
@@ -1365,9 +1187,6 @@ impl<'a> Runner<'a> {
         let result = self.open_board(false);
         match result {
             Ok(()) => {
-                if let Some(aim) = self.aim.as_mut() {
-                    aim.reset_motion();
-                }
                 // open_board(false) verified STOP before reporting connected.
                 // While paused this makes the pause safe again, so a later
                 // resume may restore arming; a non-paused reconnect still only
@@ -1519,30 +1338,8 @@ impl<'a> Runner<'a> {
         }
     }
 
-    fn aim_status_suffix(&self) -> String {
-        let aim_cfg = self.cfg.get_bool("aim_enabled").unwrap_or(false);
-        let recoil_cfg = self.cfg.get_bool("aim_recoil_enabled").unwrap_or(false);
-        if !aim_cfg && !recoil_cfg {
-            return String::new();
-        }
-        let Some(aim) = self.aim.as_ref() else {
-            return " · aim: ошибка".to_string();
-        };
-        let state = if aim.is_enabled() {
-            "вкл"
-        } else {
-            "F2 выкл"
-        };
-        let what = match (aim_cfg, recoil_cfg) {
-            (true, true) => "aim+отд",
-            (true, false) => "aim",
-            _ => "отд",
-        };
-        format!(" · {what}: {state}")
-    }
-
     fn status_line(&self) -> String {
-        let base = if self.session.dry_run {
+        if self.session.dry_run {
             "Тест · только захват (dry-run)".to_string()
         } else if self.session.paused {
             "Пауза".to_string()
@@ -1560,28 +1357,7 @@ impl<'a> Runner<'a> {
             format!("Наблюдение · {}", self.session.disarmed_reason)
         } else {
             "Наблюдение".to_string()
-        };
-        format!("{base}{}", self.aim_status_suffix())
-    }
-
-    /// Aim counters shared by saved reports, doctor/session snapshots and the
-    /// bounded-run PUPUE_CAPTURE JSON.
-    fn aim_metrics(&self) -> Value {
-        self.aim
-            .as_ref()
-            .map(|aim| {
-                json!({
-                    "frames": aim.frames,
-                    "targets": aim.targets,
-                    "moves_sent": aim.moves_sent,
-                    "saturated": aim.saturated_ticks,
-                    "enabled": aim.is_enabled(),
-                    "motion_armed": aim.is_motion_armed(),
-                    "has_target": aim.motion_has_target(),
-                    "last_error": aim.last_error_text(),
-                })
-            })
-            .unwrap_or(Value::Null)
+        }
     }
 
     fn report_snapshot(&self, now: f64) -> Value {
@@ -1604,7 +1380,6 @@ impl<'a> Runner<'a> {
         // stalls, capture load and the measurement summary all come from the
         // live CaptureMonitor/Measurements.
         let frame_health = self.capture_report(now);
-        let aim = self.aim_metrics();
         json!({
             "version": crate::VERSION,
             "elapsed_s": now,
@@ -1638,7 +1413,6 @@ impl<'a> Runner<'a> {
                 "consecutive_misses": self.link.as_ref().map(|l| l.stats_consecutive_misses()).unwrap_or(0),
                 "last_reply_age_s": self.actual_stats_at.filter(|_| self.connected).map(|t|(now-t).max(0.0))
             },
-            "aim": aim,
             "gate": {"name": gate_name, "always_enabled": self.cfg.get_bool("always_enabled").unwrap_or(false)},
             "color": {"rgb": self.cfg.get("color").cloned().unwrap_or(Value::Null), "tolerance": self.cfg.get("color_tolerance").cloned().unwrap_or(Value::Null), "ratio": self.last_ratio, "present": self.detected_present},
             "mouse": {"length": mouse_len, "format": stats.and_then(|s| s.get("mouse_format")).cloned().unwrap_or(Value::Null)},
@@ -2066,21 +1840,12 @@ impl<'a> Runner<'a> {
             KeyCode::Char('c') | KeyCode::Char('C') | KeyCode::Char('с') | KeyCode::Char('С') => {
                 self.reconnect_now()
             }
-            KeyCode::Char('a') | KeyCode::Char('A') | KeyCode::Char('ф') | KeyCode::Char('Ф') => {
-                self.toggle_aim();
-            }
-            KeyCode::Char('j') | KeyCode::Char('J') | KeyCode::Char('о') | KeyCode::Char('О') => {
-                self.toggle_recoil();
-            }
             KeyCode::Char('u') => {
                 self.desktop_page = Some(5);
                 self.open_control_center();
             }
             KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Char('т') | KeyCode::Char('Т') => {
                 self.open_control_center();
-            }
-            KeyCode::Char('b') | KeyCode::Char('B') | KeyCode::Char('и') | KeyCode::Char('И') => {
-                self.save_aim_preview();
             }
             KeyCode::Char('t') | KeyCode::Char('T') | KeyCode::Char('е') | KeyCode::Char('Е') => {
                 self.toggle_trigger(now)
@@ -2398,9 +2163,6 @@ impl<'a> Runner<'a> {
         } else {
             crate::sounds::Sound::Resume
         });
-        if let Some(aim) = self.aim.as_mut() {
-            aim.reset_motion();
-        }
     }
 }
 
@@ -2462,9 +2224,6 @@ impl<'a> Runner<'a> {
         self.last_stats = None;
         self.actual_stats_at = None;
         self.tracker_reset();
-        if let Some(aim) = self.aim.as_mut() {
-            aim.reset_motion();
-        }
         self.next_reconnect = self.now() + RECONNECT_S;
         self.log("WARN", "Связь с платой потеряна. Переподключение…");
     }
@@ -2788,7 +2547,6 @@ impl<'a> Runner<'a> {
             }
 
             let now = self.now();
-            self.tick_aim(now);
             if self.connected {
                 self.collect_stats(now);
                 self.send_noise(now);
@@ -2811,18 +2569,6 @@ impl<'a> Runner<'a> {
             self.close_link();
         }
         self.priority.restore();
-        if let Some(aim) = self.aim.as_ref() {
-            if aim.frames > 0 || aim.moves_sent > 0 {
-                let summary = format!(
-                    "Aim summary: frames={}, targets={}, moves_sent={}, saturated={}",
-                    aim.frames, aim.targets, aim.moves_sent, aim.saturated_ticks
-                );
-                self.log("INFO", summary);
-            }
-        }
-        if let Some(aim) = self.aim.as_mut() {
-            aim.reset_motion();
-        }
         self.capture.close();
         self.finish_sound(true);
         self.finish_report(true);
@@ -2833,18 +2579,14 @@ impl<'a> Runner<'a> {
     }
 
     fn capture_report(&self, now: f64) -> Value {
-        let mut value = capture_report_json(
+        capture_report_json(
             &self.capture_monitor,
             &self.measurements,
             now,
             self.session.paused,
             self.session.trigger_on,
             self.watchdog.tripped(),
-        );
-        if let Some(object) = value.as_object_mut() {
-            object.insert("aim".into(), self.aim_metrics());
-        }
-        value
+        )
     }
 }
 
@@ -2928,8 +2670,6 @@ impl<'a> Runner<'a> {
             desktop: None,
             panel,
             capture,
-            aim: None,
-            motion_session: MotionSession::default(),
             pixels: pixel_lab::PixelLab::default(),
             next_config_check: 0.0,
             config_retries: 0,
@@ -3048,26 +2788,6 @@ pub fn run_simple(
     console_input::reset_shutdown_requested();
     let _ = console_input::install_shutdown_handler();
     let mut runner = Runner::new(cfg, panel, capture, seconds, allow_flash, timer_started);
-
-    if runner.cfg.get_bool("aim_enabled").unwrap_or(false)
-        || runner.cfg.get_bool("aim_recoil_enabled").unwrap_or(false)
-    {
-        match AimRuntime::new(runner.cfg) {
-            Ok(aim) => {
-                let s = aim.settings();
-                let message = format!(
-                    "Aim: HSV {}..{}, {}..{}, {}..{}; FOV {}x{}, aim FOV {}x{}; {} fps; hold=\"{}\" toggle=\"{}\"",
-                    s.lower_color[0], s.upper_color[0], s.lower_color[1], s.upper_color[1], s.lower_color[2], s.upper_color[2],
-                    s.capture_fov_x, s.capture_fov_y, s.aim_fov_x, s.aim_fov_y, s.max_loops_per_sec,
-                    runner.cfg.get_str("aim_hold_keys").unwrap_or("rmb"),
-                    runner.cfg.get_str("aim_toggle_key").unwrap_or("f2"),
-                );
-                runner.log("INFO", message);
-                runner.aim = Some(aim);
-            }
-            Err(error) => runner.log("ERROR", format!("Aim runtime unavailable: {error}")),
-        }
-    }
 
     if !dry_run {
         match runner.open_board(true) {

@@ -90,7 +90,7 @@ function Publish-SiluneDraft([string]$Tag, [hashtable]$Hashes, [string]$Commit) 
     "previous_id=$($previous.id)" >> $env:GITHUB_OUTPUT
     $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' }
     foreach ($name in $Hashes.Keys) {
-        $folder = if ($name -eq 'silune-6.mp4') { 'media' } else { 'dist' }
+        $folder = if ($name -clike '*.mp4') { 'media' } else { 'dist' }
         $file = Join-Path $folder $name
         if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $Hashes[$name]) {
             throw 'A checked file changed before publication.'

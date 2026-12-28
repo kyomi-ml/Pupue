@@ -110,8 +110,9 @@ jobs:
           }
           $file = Join-Path $env:PUPUE_DATA_DIR 'config.json'
           $profile = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
-          if ($profile.schema_version -ne 1 -or $profile.config_seal -cnotmatch '^v5:[a-f0-9]{64}$') {
-            throw 'A new installation must start with schema 1 and a v5 seal.'
+          if ($profile.schema_version -ne 1 -or $profile.config_seal -cnotmatch '^v6:[a-f0-9]{64}$' -or
+              ($profile.PSObject.Properties.Name -match '^aim_')) {
+            throw 'A new installation must start with a trigger-only profile and a v6 seal.'
           }
           $before = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
           $version = Invoke-PupueSmoke -Case version -Arguments '--version'

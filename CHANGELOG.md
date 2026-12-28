@@ -1,5 +1,11 @@
 # Changelog
 
+## 7.1.0 · Trigger-only desktop
+
+- The colour trigger is the only automation in the desktop app. Removed pointer control, recoil compensation, their hotkeys, previews, command-line options and runtime statistics. The device firmware and USB identity are unchanged.
+- The main editor and native Control Center now expose the same 13 trigger settings. Profiles, diagnostics and the Silune Lab pixel test remain available.
+- Existing profiles open without being rewritten. Silune verifies previous seals before migration. Saving a sealed profile removes obsolete controls and writes a v6 profile seal. Keep a backup for use with older versions.
+
 ## 7.0.2 · Windows desktop
 
 - Silune clears the colour signal as soon as capture reports no match or fails. Lab clears the previous result before repainting its own target and waits for a blank frame before accepting another match.

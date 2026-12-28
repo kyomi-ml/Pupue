@@ -75,7 +75,9 @@ Write-Host 'PASS distribution review, independent QA, signing channels, publishe
 # The publishing path runs against isolated files and a simulated GitHub API.
 & {
     Set-StrictMode -Version Latest
-    $version = '7.0.1'
+    if ((Get-SiluneReleaseNames '7.0.2') -cnotcontains 'silune-6.mp4' -or
+        (Get-SiluneReleaseNames '7.1.0') -cnotcontains 'silune-short.mp4') { throw 'Wrong preview for this version' }
+    $version = '7.1.0'
     $tag = "v$version"
     $base = "https://github.com/kyomi-ml/Silune/releases/download/$tag"
     $notes = "## Silune $version · Windows x64`n"
@@ -110,7 +112,7 @@ Write-Host 'PASS distribution review, independent QA, signing channels, publishe
         Assert-Rejected { Assert-SiluneChannelReview $work }
         Set-Content RELEASE_NOTES.md $notes
         foreach ($name in Get-SiluneReleaseNames $version) {
-            $folder = if ($name -eq 'silune-6.mp4') { 'media' } else { 'dist' }
+            $folder = if ($name -clike '*.mp4') { 'media' } else { 'dist' }
             Set-Content -LiteralPath (Join-Path $folder $name) -Value $name
         }
         $fixture = Get-SiluneReleaseHashes $version

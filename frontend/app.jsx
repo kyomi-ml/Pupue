@@ -5,8 +5,6 @@ import {
   Home,
   FlaskConical,
   MousePointer2,
-  Eye,
-  Crosshair,
   Layers,
   Activity,
   Cpu,
@@ -15,11 +13,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Menu,
-  Pin,
   Expand,
   Minus,
   X,
-  MoveDiagonal,
 } from "lucide-react";
 import { describeDevice } from "./device-state.mjs";
 import { reconcileDraft, draftRecord, recover, rebaseHistory } from "./draft.mjs";
@@ -33,19 +29,23 @@ import { Tools } from "./tools";
 import { Changes } from "./library";
 import { ConflictDialog } from "./diff";
 import { recentCommands, searchCommands } from "./palette.mjs";
-import { call, frame, names as ruNames, equal, route } from "./bridge";
+import { call, frame, equal, triggerGroups } from "./bridge";
 
-const icons = [
-  Home,
-  MousePointer2,
-  Eye,
-  Crosshair,
-  Layers,
-  Activity,
-  Cpu,
-  Settings,
-  FlaskConical,
+// These IDs are shared with the native shortcuts and the recent command list.
+const pages = [
+  [0, "Обзор", Home],
+  [8, "Silune Lab", FlaskConical],
+  [1, "Триггер", MousePointer2],
+  [4, "Профили", Layers],
+  [5, "Диагностика", Activity],
+  [6, "Прошивка", Cpu],
+  [7, "Настройки", Settings],
 ];
+const triggerTab = (key) => triggerGroups.findIndex((group) => group.includes(key));
+const navigationIds = new Set([
+  ...pages.map(([id]) => "page-" + id),
+  ...triggerGroups.flat().map((key) => "field-" + key),
+]);
 const prefsStart = () => {
   try {
     return JSON.parse(localStorage.getItem("silune.prefs") || "{}");
@@ -60,8 +60,6 @@ window.addEventListener("blur", () => surface.classList.add("inactive"));
 window.addEventListener("focus", () => surface.classList.remove("inactive"));
 visibility();
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
-const tabs = Array(9).fill(0);
-const order = [0, 8, 1, 2, 3, 4, 5, 6, 7];
 const nav = [0];
 const noResults = { presets: [], labels: [], reports: [] };
 let userScale = 1;
@@ -107,8 +105,10 @@ document.addEventListener("fullscreenchange", resize);
 resize();
 function App({ data }) {
   const measurement = useMeasurement(call);
-  const sections = order.filter((i) => i !== 6 || !data.desktopOnly);
-  const [page, setPage] = useState(sections.includes(data.state.page) ? data.state.page : 0),
+  const sections = pages.filter(([i]) => i !== 6 || !data.desktopOnly);
+  const available = (id) => sections.some(([i]) => i === id);
+  const lastTriggerTab = useRef(0);
+  const [page, setPage] = useState(available(data.state.page) ? data.state.page : 0),
     [tab, assignTab] = useState(0),
     [idx, setIdx] = useState(0);
   const [query, search] = useState(""),
@@ -190,11 +190,15 @@ function App({ data }) {
     [reviewing, review] = useState(false),
     [notice, show] = useState(""),
     [busy, lock] = useState(false);
-  const [prefs, setPrefs] = useState(() => ({
-    still: false,
-    opaque: false,
-    ...(data.prefs ?? prefsStart()),
-  }));
+  const [prefs, setPrefs] = useState(() => {
+    const restored = { still: false, opaque: false, ...(data.prefs ?? prefsStart()) };
+    if (Array.isArray(restored.recentCommands)) {
+      restored.recentCommands = restored.recentCommands.filter(
+        (id) => !/^(page|field)-/.test(id) || navigationIds.has(id),
+      );
+    }
+    return restored;
+  });
   useLayoutEffect(() => {
     userScale = [90, 110].includes(prefs.scale) ? prefs.scale / 100 : 1;
     resize();
@@ -213,7 +217,7 @@ function App({ data }) {
   useLayoutEffect(() => {
     surface.lang = lang;
   }, [lang]);
-  const names = ruNames.map(tr);
+  const names = Object.fromEntries(sections.map(([id, label]) => [id, tr(label)]));
   const fields = React.useMemo(
     () => localFields(data.schema, lang),
     [data.schema, lang],
@@ -496,8 +500,8 @@ function App({ data }) {
     positions.current[page + "-" + tab] = scroller.current?.scrollTop || 0;
   }
   function go(next, t, where) {
-    if (!sections.includes(next)) return;
-    if (next > 0 && next < 4 && !s.standalone && !s.paused && !window.preview)
+    if (!available(next)) return;
+    if (next === 1 && !s.standalone && !s.paused && !window.preview)
       command("pause", true);
     position();
     if (where == null && next !== page) {
@@ -507,7 +511,7 @@ function App({ data }) {
       setIdx(nav.length - 1);
     }
     if (where != null) setIdx(where);
-    if (t != null) tabs[next] = t;
+    if (next === 1 && t != null) lastTriggerTab.current = t;
     closePalette();
     openMenu(false);
     if (next !== 4) {
@@ -516,11 +520,11 @@ function App({ data }) {
     }
     if (next !== 8) { labQuick(false); setLabReport(undefined); }
     setPage(next);
-    assignTab(tabs[next]);
+    assignTab(next === 1 ? lastTriggerTab.current : 0);
   }
   function setTab(t) {
     position();
-    tabs[page] = t;
+    lastTriggerTab.current = t;
     assignTab(t);
   }
   useLayoutEffect(() => {
@@ -554,7 +558,7 @@ function App({ data }) {
     if (!entries.length) return;
     patch(Object.fromEntries(entries));
     notify(tr("Изменения перенесены в черновик. Проверьте и примените их."));
-    go(...route(entries[0][0]));
+    go(1, triggerTab(entries[0][0]));
   }
   function edit(k, v) {
     patch({ [k]: v });
@@ -573,8 +577,7 @@ function App({ data }) {
     notify(tr("Изменения отменены"));
   }
   function jump(key) {
-    const [p, t] = route(key);
-    go(p, t);
+    go(1, triggerTab(key));
     requestAnimationFrame(() => {
       const el = document.getElementById(key);
       el?.focus();
@@ -583,7 +586,7 @@ function App({ data }) {
   }
   function validate(k, v) {
     const info = fields[k];
-    if (v === "" && info.kind !== "text") return tr("Введите значение");
+    if (v === "") return tr("Введите значение");
     if (
       (info.min != null && v < info.min) ||
       (info.max != null && v > info.max)
@@ -593,20 +596,15 @@ function App({ data }) {
       return tr("Введите целое число");
     if (
       Array.isArray(v) &&
-      v.some(
-        (x, i) =>
-          !Number.isInteger(x) ||
-          x < 0 ||
-          x > (info.kind === "hsv" && !i ? 179 : 255),
-      )
+      v.some((x) => !Number.isInteger(x) || x < 0 || x > 255)
     )
       return tr("Проверьте значения каналов цвета");
   }
-  function save(next = f) {
+  function save() {
     return perform(async () => {
       review(false);
       const edits = Object.fromEntries(
-        Object.entries(next).filter(([k, v]) => !equal(v, base[k])),
+        Object.entries(f).filter(([k, v]) => !equal(v, base[k])),
       );
       if (!Object.keys(edits).length) {
         notify(tr("Нет изменений"));
@@ -629,15 +627,15 @@ function App({ data }) {
           "monitor",
         ].some((k) => k in edits)
       ) {
-        const m = monitors.find((x) => x.index === next.monitor);
+        const m = monitors.find((x) => x.index === f.monitor);
         if (!m) {
           jump("monitor");
           notify(tr("Дисплей недоступен. Выберите другой монитор."));
           return;
         }
         if (
-          next.zone_width + 2 * Math.abs(next.zone_offset_x) > m.width ||
-          next.zone_height + 2 * Math.abs(next.zone_offset_y) > m.height
+          f.zone_width + 2 * Math.abs(f.zone_offset_x) > m.width ||
+          f.zone_height + 2 * Math.abs(f.zone_offset_y) > m.height
         ) {
           jump("zone_width");
           notify(tr("Зона выходит за границы монитора. Проверьте смещение."));
@@ -688,13 +686,6 @@ function App({ data }) {
       }
     });
   }
-  function quick(key, v) {
-    if (dirty) {
-      notify(tr("Сначала примените или отмените черновик."));
-      return;
-    }
-    save({ ...base, [key]: v });
-  }
   function closePalette() {
     showPalette(false);
     search("");
@@ -727,7 +718,7 @@ function App({ data }) {
     ] : []),
     ...(undo.current.length ? [{ id: "undo", label: tr("Отменить"), group: "Ctrl Z", run: () => history(true) }] : []),
     ...(redo.current.length ? [{ id: "redo", label: tr("Повторить"), group: "Ctrl Y", run: () => history(false) }] : []),
-    ...sections.map((i) => ({ id: "page-" + i, label: names[i], run: () => go(i) })),
+    ...sections.map(([i]) => ({ id: "page-" + i, label: names[i], run: () => go(i) })),
     ...resources.presets.map((label) => {
       const info = resources.labels.find((item) => item.name === label);
       return {
@@ -740,7 +731,7 @@ function App({ data }) {
       group: "Silune Lab", run: () => { setLabReport(created); go(8); },
     })),
     ...Object.values(fields).map((o) => ({
-      ...o, id: "field-" + o.key, group: names[route(o.key)[0]], run: () => jump(o.key),
+      ...o, id: "field-" + o.key, group: names[1], run: () => jump(o.key),
     })),
   ], query, prefs.recentCommands) : [];
   function execute(item) {
@@ -845,7 +836,6 @@ function App({ data }) {
     page,
     notify,
     command,
-    quick,
     animate,
     pics: data.pictures,
     busy,
@@ -1043,9 +1033,8 @@ function App({ data }) {
               disabled={!animate}
               surface="liquid"
             />
-            {sections.map((i) => {
+            {sections.map(([i, , Icon]) => {
               const name = names[i];
-              const Icon = icons[i];
               return (
                 <React.Fragment key={name}>
                   {i === 5 && <hr />}
@@ -1125,7 +1114,7 @@ function App({ data }) {
                 <Overview ui={ui} />
               ) : page === 8 ? (
                 <Lab ui={ui} />
-              ) : page < 4 ? (
+              ) : page === 1 ? (
                 <Editor ui={ui} />
               ) : (
                 <Tools key={page} ui={ui} />

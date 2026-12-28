@@ -324,7 +324,6 @@ fn collect(profile: &Path, live: Option<&Value>, human: bool) -> Snapshot {
         "last_reply_age_s": age,
         "frame_health": readings["frame_health"],
         "quality": readings["quality"],
-        "aim": readings["aim"],
         "issues": issues,
         "rows": rows.iter().map(|(label, value, tone)| json!({
             "label": label,

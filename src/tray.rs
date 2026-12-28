@@ -80,9 +80,6 @@ const ID_SOUND_TOGGLE: u32 = 115;
 const ID_AUTOSTART_TOGGLE: u32 = 116;
 const ID_RECONNECT: u32 = 117;
 const ID_CONTROL_CENTER: u32 = 118;
-const ID_AIM_TOGGLE: u32 = 119;
-const ID_RECOIL_TOGGLE: u32 = 120;
-const ID_AIM_PREVIEW: u32 = 121;
 const ID_RESUME_SESSION: u32 = 122;
 
 // Cached runner state for check marks. Updated by Runner::sync_tray_state
@@ -90,11 +87,9 @@ const ID_RESUME_SESSION: u32 = 122;
 static MENU_STATE: AtomicU32 = AtomicU32::new(0);
 const MENU_PAUSED: u32 = 1 << 0;
 const MENU_TRIGGER_ON: u32 = 1 << 1;
-const MENU_AIM_ENABLED: u32 = 1 << 2;
-const MENU_RECOIL_ENABLED: u32 = 1 << 3;
-const MENU_OBSERVING: u32 = 1 << 4;
-const MENU_RESUMABLE: u32 = 1 << 5;
-const MENU_STOP_UNCONFIRMED: u32 = 1 << 6;
+const MENU_OBSERVING: u32 = 1 << 2;
+const MENU_RESUMABLE: u32 = 1 << 3;
+const MENU_STOP_UNCONFIRMED: u32 = 1 << 4;
 
 pub enum MenuSession {
     Active,
@@ -105,24 +100,11 @@ pub enum MenuSession {
     },
 }
 
-pub fn set_menu_state(
-    session: MenuSession,
-    trigger_on: bool,
-    aim_enabled: bool,
-    recoil_enabled: bool,
-) {
-    MENU_STATE.store(
-        menu_flags(session, trigger_on, aim_enabled, recoil_enabled),
-        Ordering::SeqCst,
-    );
+pub fn set_menu_state(session: MenuSession, trigger_on: bool) {
+    MENU_STATE.store(menu_flags(session, trigger_on), Ordering::SeqCst);
 }
 
-fn menu_flags(
-    session: MenuSession,
-    trigger_on: bool,
-    aim_enabled: bool,
-    recoil_enabled: bool,
-) -> u32 {
+fn menu_flags(session: MenuSession, trigger_on: bool) -> u32 {
     let mut bits = match session {
         MenuSession::Active => 0,
         MenuSession::Paused => MENU_PAUSED,
@@ -138,12 +120,6 @@ fn menu_flags(
     if trigger_on && bits & MENU_OBSERVING == 0 {
         bits |= MENU_TRIGGER_ON;
     }
-    if aim_enabled {
-        bits |= MENU_AIM_ENABLED;
-    }
-    if recoil_enabled {
-        bits |= MENU_RECOIL_ENABLED;
-    }
     bits
 }
 
@@ -156,21 +132,13 @@ fn observation_tray_never_marks_the_trigger_live_or_offers_an_unsafe_resume() {
                 resumable,
             },
             true,
-            false,
-            false,
         )
     };
     assert_eq!(flags(true, true), MENU_OBSERVING | MENU_STOP_UNCONFIRMED);
     assert_eq!(flags(false, false), MENU_OBSERVING);
     assert_eq!(flags(false, true), MENU_OBSERVING | MENU_RESUMABLE);
-    assert_eq!(
-        menu_flags(MenuSession::Active, true, false, false),
-        MENU_TRIGGER_ON
-    );
-    assert_eq!(
-        menu_flags(MenuSession::Paused, false, false, false),
-        MENU_PAUSED
-    );
+    assert_eq!(menu_flags(MenuSession::Active, true), MENU_TRIGGER_ON);
+    assert_eq!(menu_flags(MenuSession::Paused, false), MENU_PAUSED);
 }
 
 const fn checked_if(bits: u32, mask: u32) -> u32 {
@@ -190,9 +158,6 @@ pub enum TrayCommand {
     NextGate,
     Reconnect,
     ControlCenter,
-    ToggleAim,
-    ToggleRecoil,
-    AimPreview,
     Report,
     Flash,
     Help,
@@ -502,23 +467,10 @@ impl Tray {
             ID_TRIGGER,
             "Триггер",
         );
-        Self::append(
-            menu,
-            checked_if(menu_state, MENU_AIM_ENABLED),
-            ID_AIM_TOGGLE,
-            "Наведение",
-        );
-        Self::append(
-            menu,
-            checked_if(menu_state, MENU_RECOIL_ENABLED),
-            ID_RECOIL_TOGGLE,
-            "Отдача",
-        );
         Self::append(menu, MF_STRING, ID_RECONNECT, "Переподключить");
         let extra = CreatePopupMenu();
         if !extra.is_null() {
             for (id, label) in [
-                (ID_AIM_PREVIEW, "Предпросмотр"),
                 (ID_NEXT_GATE, "Следующая кнопка"),
                 (ID_REPORT, "Отчёт"),
                 (ID_CONFIG, "Файл настроек"),
@@ -587,9 +539,6 @@ impl Tray {
             ID_NEXT_GATE => Some(TrayCommand::NextGate),
             ID_RECONNECT => Some(TrayCommand::Reconnect),
             ID_CONTROL_CENTER => Some(TrayCommand::ControlCenter),
-            ID_AIM_TOGGLE => Some(TrayCommand::ToggleAim),
-            ID_RECOIL_TOGGLE => Some(TrayCommand::ToggleRecoil),
-            ID_AIM_PREVIEW => Some(TrayCommand::AimPreview),
             ID_REPORT => Some(TrayCommand::Report),
             ID_CONFIG => Some(TrayCommand::OpenConfig),
             ID_REPORTS => Some(TrayCommand::OpenReports),

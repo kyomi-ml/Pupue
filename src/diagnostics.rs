@@ -5,7 +5,6 @@
 //! reports remain readable and other tools can consume the new ones.
 
 mod session;
-use session::aim_metrics;
 pub use session::session_metrics;
 pub(crate) use session::{issue, measurements, session_issues};
 
@@ -2044,9 +2043,6 @@ pub fn save_report_to(
     document.insert("saved_at".into(), json!(saved_at_full));
     document.insert("event_window_seconds".into(), json!(EVENT_WINDOW_S as i64));
     document.insert("measurements".into(), summary_json(summary));
-    if let Some(aim) = snapshot.get("aim") {
-        document.insert("aim".into(), aim_metrics(aim));
-    }
     let stage_names: Vec<&str> = STAGES.iter().map(|(_, label)| *label).collect();
     let mut status = Map::new();
     for (label, value, _tone) in &display_rows {
