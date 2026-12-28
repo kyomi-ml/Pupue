@@ -6,7 +6,7 @@ param(
 )
 $Exe = (Resolve-Path -LiteralPath $Exe -ErrorAction Stop).Path
 $metadata = (Get-Item -LiteralPath $Exe).VersionInfo
-$appVersion = [version]::new($metadata.ProductMajorPart, $metadata.ProductMinorPart, $metadata.ProductBuildPart)
+$appVersion = [version]::new($metadata.FileMajorPart, $metadata.FileMinorPart, $metadata.FileBuildPart)
 $triggerOnly = $appVersion -ge [version]'7.1.0'
 $previousData = $env:PUPUE_DATA_DIR
 $previousBrowserArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS

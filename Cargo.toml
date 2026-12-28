@@ -1,9 +1,9 @@
 [package]
 name = "pupue"
-version = "7.1.0"
+version = "0.8.0"
 edition = "2021"
 rust-version = "1.85"
-description = "Silune - Windows device diagnostics and profile editor for Leonardo controllers"
+description = "Silune - native Windows screen recording, audio tracks and device diagnostics"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/kyomi-ml/Silune"
 authors = ["DR1XX"]
@@ -11,6 +11,11 @@ readme = "README.md"
 keywords = ["windows", "tray", "hid", "leonardo", "accessibility"]
 categories = ["command-line-utilities", "hardware-support"]
 publish = false
+
+[workspace]
+members = ["studio"]
+default-members = [".", "studio"]
+resolver = "2"
 
 [features]
 default = ["desktop-only"]
@@ -36,6 +41,7 @@ panic = "abort"
 opt-level = 1
 
 [dependencies]
+silune-studio = { path = "studio" }
 anyhow = "1.0"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde", "clock"] }

@@ -21,12 +21,14 @@ $previous = [ordered]@{
     '7.0.0' = '4d5b3b264a003e17fa7b4f0f44372596a48322e52c8432bc3cdc1463e22b18a3'
     '7.0.1' = '506df5ad5179020eb0539162f8c0cd381ff2e0fc9082f05b65005250b6443bae'
     '7.0.2' = 'f0f0fbab2094dc84b29d5a72959e8f2808493f5dbd93254a930598810edbf495'
+    '7.1.0' = 'a607c369173e2f120197b58dd604cc11561b47828b3c4d44fb7e8fbd95212aa0'
 }
 $previousExe = @{
     '6.0.0' = '0bc5fc055052833269ceb4d6620f98b14d23d5f880dcdb7eae31c4c0290b8535'
     '7.0.0' = '0586156eeacf903914056ec9841381fd41f5c637cc90c97f70f1bf026eca000a'
     '7.0.1' = '5e1988f9fc73ab3159b451c8324acc19face2c2234f636d3301f874372498f25'
     '7.0.2' = '29d43402034d8e5b89b22105cbc6d9561ae7831ffb91d14c386c910053cfabe8'
+    '7.1.0' = '017af731a1c432b7715c6ec4f79ea05e7291495946a92f4f22e304f076e3f9c1'
 }
 
 function Get-PupueProductCode([string]$File, [string]$Expected) {
@@ -43,7 +45,7 @@ function Get-PupueProductCode([string]$File, [string]$Expected) {
         [void][Runtime.InteropServices.Marshal]::ReleaseComObject($view)
         [void][Runtime.InteropServices.Marshal]::ReleaseComObject($database)
     }
-    if ($properties.ProductVersion -ne $Expected -or
+    if ($properties.ProductVersion -ne (Get-SiluneWindowsVersion $Expected) -or
         $properties.UpgradeCode -ne '{B97E52BE-1CD1-4628-B15D-E2CC99918075}') {
         throw "Unexpected release family or MSI version for $Expected"
     }
@@ -61,6 +63,9 @@ function Test-PupueStart([string]$Expected) {
     $v = (Get-Item -LiteralPath $exe).VersionInfo
     $actual = "$($v.ProductMajorPart).$($v.ProductMinorPart).$($v.ProductBuildPart)"
     if ($actual -ne $Expected) { throw "Expected installed $Expected, found $actual" }
+    if ((Test-SiluneStudioVersion $Expected) -and $v.FileVersion -cne "$(Get-SiluneWindowsVersion $Expected).0") {
+        throw 'Installer did not replace the old executable with the expected Windows build.'
+    }
     if ($previousExe.ContainsKey($Expected) -and (Get-FileHash -LiteralPath $exe).Hash -ne $previousExe[$Expected]) {
         throw "Installed $Expected does not match the reviewed public executable."
     }
@@ -171,7 +176,7 @@ function Test-SiluneProfileMigration([string]$FromVersion) {
     $copy = Join-Path $folder 'config.json'
     Copy-Item -LiteralPath (Join-Path $backup 'config.json') -Destination $copy
     $before = Get-Content -LiteralPath $copy -Raw | ConvertFrom-Json
-    $oldSeal = if ($FromVersion -eq '4.0.0') { 'v4' } else { 'v5' }
+    $oldSeal = if ($FromVersion -eq '4.0.0') { 'v4' } elseif ([version](Get-SiluneWindowsVersion $FromVersion) -ge [version]'7.1.0') { 'v6' } else { 'v5' }
     if ($before.config_seal -cnotmatch ('^' + $oldSeal + ':[a-f0-9]{64}$') -or
         ($oldSeal -eq 'v5' -and 'aim_recoil_enabled' -notin $before.PSObject.Properties.Name)) {
         throw "Unexpected source profile from $FromVersion."
@@ -262,10 +267,10 @@ function Test-PupueProfile([string]$Folder, [string]$Step) {
 }
 
 function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
-    if ([version]$Version -ge [version]$target) { throw "Expected an upgrade from $Version to $target" }
+    if ([version](Get-SiluneWindowsVersion $Version) -ge [version](Get-SiluneWindowsVersion $target)) { throw "Expected an upgrade from $Version to $target" }
     $work = Join-Path $env:RUNNER_TEMP ('silune-upgrade-' + [guid]::NewGuid().ToString('N'))
     $old = Join-Path $work 'previous.msi'
-    $sameName = ([version]$Version).Major -ge 6
+    $sameName = ([version](Get-SiluneWindowsVersion $Version)).Major -ge 6
     $previousName = if ($sameName) { 'Silune' } else { 'pupue' }
     # Test the normal per-user path as well as a forced, isolated legacy path.
     $install = if ($sameName) { Join-Path $env:LOCALAPPDATA 'Programs\Silune' } else { Join-Path $work 'bin' }

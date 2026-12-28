@@ -74,6 +74,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           cargo build --release --locked --features desktop-only
           node scripts/check_distribution.mjs
+          ./scripts/test_studio_exe.ps1 -Exe ./target/release/pupue.exe
 
       - name: Test scripted install ownership and rollback
         shell: powershell

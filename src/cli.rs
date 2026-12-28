@@ -49,6 +49,7 @@ pub const ACTION_ARGS: &[&str] = &[
     "protect_profile",
     "control_center",
     "silune",
+    "studio",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -267,6 +268,10 @@ pub struct Cli {
     #[arg(long)]
     pub silune: bool,
 
+    /// Open Silune Studio without connecting to a board or starting capture.
+    #[arg(long)]
+    pub studio: bool,
+
     /// Direct input number from --list-mice.
     #[arg(long, value_name = "DEVICE")]
     pub mouse_device: Option<i32>,
@@ -347,6 +352,7 @@ mod tests {
             vec!["Silune", "--check-release"],
             vec!["Silune", "--control-center"],
             vec!["Silune", "--silune"],
+            vec!["Silune", "--studio"],
             vec!["Silune", "--board-status"],
             vec!["Silune", "--config", r"C:\path\to\config.json"],
         ] {

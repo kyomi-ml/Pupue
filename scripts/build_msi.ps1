@@ -95,7 +95,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Failed to build the MSI ownership check.' }
     $mainObj = Join-Path $work 'Pupue.wixobj'
     $payloadObj = Join-Path $work 'payload.wixobj'
-    & $candle -nologo -arch x64 ('-dVersion=' + $Version) ('-dProductName=' + $product) ('-dIconPath=' + (Join-Path $root 'assets\app.ico')) ('-dActionsPath=' + $actions) -out $mainObj $mainWxs | Out-Host
+    & $candle -nologo -arch x64 ('-dVersion=' + (Get-SiluneWindowsVersion $Version)) ('-dProductName=' + $product) ('-dIconPath=' + (Join-Path $root 'assets\app.ico')) ('-dActionsPath=' + $actions) -out $mainObj $mainWxs | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "candle.exe (main) failed with exit code $LASTEXITCODE" }
     & $candle -nologo -arch x64 ('-dStageDir=' + $stage) -out $payloadObj $payloadWxs | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "candle.exe (payload) failed with exit code $LASTEXITCODE" }

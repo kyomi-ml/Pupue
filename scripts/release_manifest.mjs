@@ -1,4 +1,4 @@
-// Shared, dependency-free helpers for Pupue release manifests (schema 2).
+// Shared, dependency-free helpers for Silune release manifests (schema 3).
 // Used by package_release.mjs (payload stage) and finalize_release.mjs (final stage).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const KEY_ID = 'pupue-release-1';
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 export const EXE = 'Silune.exe';
 export const EXE_SHA = EXE + '.sha256';
 export const SBOM = 'pupue.sbom.json';
@@ -36,6 +36,16 @@ export function artifactNames(version) {
     zip: `${base}.zip`,
     zipSha: `${base}.zip.sha256`,
   };
+}
+
+export function versionMetadata(root, version) {
+  const parsed = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version);
+  if (!parsed || Number(parsed[3]) > 65535) throw new Error('Invalid Studio version');
+  const map = new Map(fs.readFileSync(path.join(root, 'packaging', 'version-map.txt'), 'utf8')
+    .trim().split(/\r?\n/).map(line => line.split('=')));
+  const line = map.get(parsed[1] + '.' + parsed[2]);
+  if (!line) throw new Error('Unregistered Studio product line');
+  return { windows_version: line + '.' + parsed[3], release_channel: parsed[1] === '0' ? 'preview' : 'stable' };
 }
 
 export function sha256File(file) {

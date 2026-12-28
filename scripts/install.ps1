@@ -54,7 +54,7 @@ function Get-ReleaseProperty {
 try { $manifest = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json } catch { throw "pupue.release.json is not valid JSON: $($_.Exception.Message)" }
 if ($null -eq $manifest) { throw 'pupue.release.json is empty.' }
 $schemaVersion = Get-ReleaseProperty $manifest 'schema_version'
-if (($schemaVersion -ne 1) -and ($schemaVersion -ne 2)) { throw "Unsupported release manifest schema_version: $schemaVersion" }
+if ($schemaVersion -notin 1, 2, 3) { throw "Unsupported release manifest schema_version: $schemaVersion" }
 if ([string](Get-ReleaseProperty $manifest 'product') -ne 'Pupue' -or [string](Get-ReleaseProperty $manifest 'platform') -ne 'windows-x64') { throw 'pupue.release.json is not the expected windows-x64 release manifest.' }
 $manifestVersion = [string](Get-ReleaseProperty $manifest 'version')
 if ($manifestVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'pupue.release.json has an invalid version.' }

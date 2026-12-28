@@ -12,6 +12,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if ((Get-Content -LiteralPath (Join-Path $root 'Cargo.toml') -Raw) -notmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"') { throw 'Missing package version' }
 $version = $Matches[1]
+. (Join-Path $PSScriptRoot 'windows_version.ps1')
+$windowsVersion = Get-SiluneWindowsVersion $version
 $baseName = "Silune-$version-QA-windows-x64"
 $folderName = "Silune-$version-QA"
 $dist = Join-Path $root 'dist'
@@ -40,9 +42,9 @@ function Copy-SiluneQaFile([string]$Source, [string]$Target) {
 
 function Assert-SiluneQaExecutable([string]$File, [string]$IsolatedDir) {
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($File)
-    if ($info.FileVersion -notin @($version, "$version.0") -or
+    if ($info.FileVersion -notin @($windowsVersion, "$windowsVersion.0") -or
         $info.ProductVersion -notin @($version, "$version.0")) {
-        throw "The Windows file and product versions must both report $version."
+        throw "Expected file version $windowsVersion and product version $version."
     }
     $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($File))
     try {

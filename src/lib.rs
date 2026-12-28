@@ -44,6 +44,7 @@ pub mod performance;
 pub mod power_diagnostics;
 pub mod priority;
 pub mod privacy;
+pub mod product_version;
 pub mod profile_history;
 pub mod profile_secrets;
 pub mod profiles;

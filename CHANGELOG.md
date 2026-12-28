@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 · Studio Preview
+
+- Open Silune Studio from Start, the tray, the editor or `Silune.exe --studio`. Select a display or window and record H.264 and AAC in a local MP4. Recording works independently of the device session.
+- Choose microphone, application or system audio explicitly. Multiple sources automatically produce an ordinary playback mix plus isolated editing tracks. The Lab button checks the encoders with generated video and three independent signals, without playing audio.
+- Public versions restart below 1.0.0. The signed schema 3 manifest binds the release channel, public version and Windows build. The Windows Installer version and PE FileVersion advance to 8.0.0, preserving the existing installer family. The old packages remain available under their archive tags.
+- This build does not include an embedded firmware image or a firmware writer.
+
 ## 7.1.0 · Trigger-only desktop
 
 - The colour trigger is the only automation in the desktop app. Removed pointer control, recoil compensation, their hotkeys, previews, command-line options and runtime statistics. The device firmware and USB identity are unchanged.

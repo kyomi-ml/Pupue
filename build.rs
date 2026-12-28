@@ -35,7 +35,12 @@ fn kit_rc_candidates() -> Vec<PathBuf> {
     found
 }
 
+#[path = "src/product_version.rs"]
+mod product_version;
+
 fn main() {
+    println!("cargo:rerun-if-changed=packaging/version-map.txt");
+    println!("cargo:rerun-if-changed=src/product_version.rs");
     println!("cargo:rerun-if-changed=assets/app.rc");
     println!("cargo:rerun-if-changed=assets/app.ico");
     println!("cargo:rerun-if-changed=build.rs");
@@ -45,8 +50,12 @@ fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let resource = out_dir.join("pupue-resource.res");
-    // Explorer and Windows Installer both read the PE version. Generate the
-    // numeric and text fields from the same package version as --version.
+    // ProductVersion follows the public version. FileVersion must also
+    // upgrade the installed 7.x EXE during an in-place MSI migration.
+    let msi = product_version::windows_version(env!("CARGO_PKG_VERSION"))
+        .expect("Register this product line in packaging/version-map.txt");
+    println!("cargo:rustc-env=SILUNE_MSI_VERSION={msi}");
+    let file = format!("{msi}.0");
     let version = concat!(
         env!("CARGO_PKG_VERSION_MAJOR"),
         ".",
@@ -57,6 +66,8 @@ fn main() {
     );
     let rc = out_dir.join("silune.rc");
     let source = include_str!("assets/app.rc")
+        .replace("SILUNE_FILE_TUPLE", &file.replace('.', ","))
+        .replace("SILUNE_FILE_STRING", &file)
         .replace("SILUNE_VERSION_TUPLE", &version.replace('.', ","))
         .replace("SILUNE_VERSION_STRING", version);
     std::fs::write(&rc, source).expect("write versioned Silune Windows resources");

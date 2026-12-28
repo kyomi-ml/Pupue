@@ -1,5 +1,6 @@
 # Both channels start from the same explicit set of documents and media.
 . (Join-Path $PSScriptRoot 'install_files.ps1')
+. (Join-Path $PSScriptRoot 'windows_version.ps1')
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -40,7 +41,7 @@ function Assert-SiluneMsiPayload {
         while ($null -ne ($row = $view.Fetch())) { $props[$row.StringData(1)] = $row.StringData(2) }
         $view.Close()
         $expectedName = if ($QA) { 'Silune QA' } else { 'Silune' }
-        if ($props.ProductName -cne $expectedName -or $props.ProductVersion -cne $Version -or
+        if ($props.ProductName -cne $expectedName -or $props.ProductVersion -cne (Get-SiluneWindowsVersion $Version) -or
             $props.UpgradeCode -cne '{B97E52BE-1CD1-4628-B15D-E2CC99918075}') { throw 'Incorrect MSI product metadata.' }
         if ($QA) {
             $view = $database.OpenView("SELECT ``Text`` FROM ``Control`` WHERE ``Dialog_`` = 'WelcomeDlg' AND ``Control`` = 'Description'")

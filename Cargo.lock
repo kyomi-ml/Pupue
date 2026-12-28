@@ -684,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "pupue"
-version = "7.1.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -700,6 +700,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "silune-studio",
  "tempfile",
  "thiserror",
  "unicode-width",
@@ -938,6 +939,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77549399552de45a898a580c1b41d445bf730df867cc44e6c0233bbc4b8329de"
 dependencies = [
  "rand_core",
+]
+
+[[package]]
+name = "silune-studio"
+version = "0.8.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows",
+ "windows-core",
+ "windows-numerics",
 ]
 
 [[package]]

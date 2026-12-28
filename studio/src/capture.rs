@@ -1,0 +1,316 @@
+//! Windows Graphics Capture. A window is bound to the HWND and owning
+//! process selected by the user. It never falls back to a desktop capture.
+use crate::gpu::Device;
+use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use windows::core::{factory, IInspectable, Interface};
+use windows::Foundation::TypedEventHandler;
+use windows::Graphics::{
+    Capture::*,
+    DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat},
+    SizeInt32,
+};
+use windows::Win32::Foundation::{E_POINTER, HWND, LPARAM, RECT, S_OK};
+use windows::Win32::Graphics::{
+    Direct3D11::*,
+    Dxgi::{Common::*, IDXGIDevice},
+    Gdi::*,
+};
+use windows::Win32::System::WinRT::{
+    Direct3D11::*, Graphics::Capture::IGraphicsCaptureItemInterop,
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Target {
+    Monitor { handle: usize },
+    Window { handle: usize, pid: u32 },
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Source {
+    pub label: String,
+    pub target: Target,
+}
+
+pub fn monitors() -> Result<Vec<Source>> {
+    unsafe extern "system" fn visit(
+        m: HMONITOR,
+        _: HDC,
+        rect: *mut RECT,
+        param: LPARAM,
+    ) -> windows::core::BOOL {
+        // SAFETY: EnumDisplayMonitors invokes this callback synchronously and
+        // supplies a valid monitor rectangle and the original list pointer.
+        unsafe {
+            let list = &mut *(param.0 as *mut Vec<Source>);
+            let r = &*rect;
+            let number = list.len() + 1;
+            list.push(Source {
+                label: format!("{number} · {} × {}", r.right - r.left, r.bottom - r.top),
+                target: Target::Monitor {
+                    handle: m.0 as usize,
+                },
+            });
+        }
+        true.into()
+    }
+    let mut list = Vec::new();
+    // SAFETY: list outlives all callback invocations.
+    unsafe {
+        EnumDisplayMonitors(
+            None,
+            None,
+            Some(visit),
+            LPARAM(std::ptr::addr_of_mut!(list) as isize),
+        )
+        .ok()?
+    };
+    Ok(list)
+}
+
+pub fn windows() -> Result<Vec<Source>> {
+    unsafe extern "system" fn visit(w: HWND, param: LPARAM) -> windows::core::BOOL {
+        // SAFETY: copies only the title of a visible top-level window. The
+        // caller keeps the list valid until EnumWindows has returned.
+        unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(w, Some(&mut pid));
+            if pid == 0
+                || pid == std::process::id()
+                || !IsWindowVisible(w).as_bool()
+                || GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TOOLWINDOW.0 as i32 != 0
+            {
+                return true.into();
+            }
+            let mut title = [0u16; 257];
+            let n = GetWindowTextW(w, &mut title);
+            if n > 0 {
+                let list = &mut *(param.0 as *mut Vec<Source>);
+                list.push(Source {
+                    label: String::from_utf16_lossy(&title[..n as usize]),
+                    target: Target::Window {
+                        handle: w.0 as usize,
+                        pid,
+                    },
+                });
+            }
+        }
+        true.into()
+    }
+    let mut list = Vec::new();
+    // SAFETY: list outlives all callback invocations.
+    unsafe { EnumWindows(Some(visit), LPARAM(std::ptr::addr_of_mut!(list) as isize))? };
+    Ok(list)
+}
+
+impl Target {
+    pub fn check(&self) -> Result<()> {
+        // SAFETY: the OS checks validity of the supplied handles. None of the
+        // borrowed desktop objects are destroyed or retained by these calls.
+        unsafe {
+            match *self {
+                Self::Monitor { handle } => {
+                    let mut info = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    ensure!(
+                        handle != 0 && GetMonitorInfoW(HMONITOR(handle as _), &mut info).as_bool(),
+                        "Display disconnected"
+                    );
+                }
+                Self::Window { handle, pid } => {
+                    let mut owner = 0;
+                    let hwnd = HWND(handle as _);
+                    ensure!(
+                        handle != 0
+                            && pid != 0
+                            && GetWindowThreadProcessId(hwnd, Some(&mut owner)) != 0
+                            && owner == pid,
+                        "Selected window has closed"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn item(&self) -> Result<GraphicsCaptureItem> {
+        self.check()?;
+        let f = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+        // SAFETY: WGC receives a checked HWND or HMONITOR. The object never
+        // changes its source once the session has started.
+        unsafe {
+            match *self {
+                Self::Monitor { handle } => Ok(f.CreateForMonitor(HMONITOR(handle as _))?),
+                Self::Window { handle, .. } => Ok(f.CreateForWindow(HWND(handle as _))?),
+            }
+        }
+    }
+}
+
+fn check_size(size: SizeInt32) -> Result<()> {
+    ensure!(
+        size.Width > 0
+            && size.Height > 0
+            && size.Width <= 16384
+            && size.Height <= 16384
+            && size.Width as i64 * size.Height as i64 <= 8192 * 4320,
+        "Unsupported capture dimensions"
+    );
+    Ok(())
+}
+
+pub struct Capture {
+    item: GraphicsCaptureItem,
+    session: GraphicsCaptureSession,
+    pool: Direct3D11CaptureFramePool,
+    device: IDirect3DDevice,
+    target: Target,
+    signal: Arc<AtomicBool>,
+    arrival: i64,
+    closed: Arc<AtomicBool>,
+    closed_token: i64,
+    pub size: SizeInt32,
+    texture: Option<ID3D11Texture2D>,
+    pub received: u64,
+}
+
+const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+impl Capture {
+    pub fn start(gpu: &Device, target: Target, cursor: bool, fps: u32) -> Result<Self> {
+        ensure!(
+            GraphicsCaptureSession::IsSupported()?,
+            "Windows Graphics Capture unavailable"
+        );
+        ensure!((1..=240).contains(&fps), "Invalid capture rate");
+        let item = target.item()?;
+        let size = item.Size()?;
+        check_size(size)?;
+        let dxgi: IDXGIDevice = gpu.device.cast()?;
+        // SAFETY: the WinRT device is created on the capture device and outlives the pool.
+        let device: IDirect3DDevice =
+            unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)? }.cast()?;
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, FORMAT, 2, size)?;
+        let session = pool.CreateCaptureSession(&item)?;
+        if let Err(e) = session.SetIsCursorCaptureEnabled(cursor) {
+            if !cursor {
+                return Err(e).context("This Windows version cannot exclude the pointer");
+            }
+        }
+        // Older versions do not support MinUpdateInterval. The scheduler
+        // always enforces the requested output cadence independently.
+        let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan {
+            Duration: 10_000_000 / i64::from(fps),
+        });
+        let signal = Arc::new(AtomicBool::new(false));
+        let next = Arc::clone(&signal);
+        let arrival = pool.FrameArrived(&TypedEventHandler::<
+            Direct3D11CaptureFramePool,
+            IInspectable,
+        >::new(move |_, _| {
+            next.store(true, Ordering::Release);
+            Ok(())
+        }))?;
+        let closed = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&closed);
+        let closed_token = item.Closed(
+            &TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
+                stop.store(true, Ordering::Release);
+                Ok(())
+            }),
+        )?;
+        let capture = Self {
+            item,
+            session,
+            pool,
+            device,
+            target,
+            signal,
+            arrival,
+            closed,
+            closed_token,
+            size,
+            texture: None,
+            received: 0,
+        };
+        capture
+            .session
+            .StartCapture()
+            .context("Start Windows Graphics Capture")?;
+        Ok(capture)
+    }
+
+    pub fn latest(&mut self, gpu: &Device) -> Result<Option<&ID3D11Texture2D>> {
+        ensure!(
+            !self.closed.load(Ordering::Acquire),
+            "Capture source closed"
+        );
+        self.target.check()?;
+        if self.signal.swap(false, Ordering::AcqRel) {
+            for _ in 0..2 {
+                let frame = match self.pool.TryGetNextFrame() {
+                    Ok(f) => f,
+                    Err(e) if e.code() == E_POINTER || e.code() == S_OK => break,
+                    Err(e) => return Err(e.into()),
+                };
+                let size = frame.ContentSize()?;
+                if size.Width <= 0 || size.Height <= 0 {
+                    frame.Close()?;
+                    break;
+                }
+                if size != self.size {
+                    check_size(size)?;
+                    frame.Close()?;
+                    self.pool.Recreate(&self.device, FORMAT, 2, size)?;
+                    self.texture = None;
+                    self.size = size;
+                    break;
+                }
+                let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
+                // SAFETY: the WGC surface is BGRA8 on this device. Copy while
+                // the frame is held so it can be released before encoding.
+                unsafe {
+                    let source: ID3D11Texture2D = access.GetInterface()?;
+                    let mut desc = D3D11_TEXTURE2D_DESC::default();
+                    source.GetDesc(&mut desc);
+                    if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
+                        || desc.Width != size.Width as u32
+                        || desc.Height != size.Height as u32
+                    {
+                        bail!("Unexpected WGC texture");
+                    }
+                    if self.texture.is_none() {
+                        desc.BindFlags =
+                            D3D11_BIND_RENDER_TARGET.0 as u32 | D3D11_BIND_SHADER_RESOURCE.0 as u32;
+                        desc.MiscFlags = 0;
+                        desc.CPUAccessFlags = 0;
+                        desc.Usage = D3D11_USAGE_DEFAULT;
+                        gpu.device
+                            .CreateTexture2D(&desc, None, Some(&mut self.texture))?;
+                    }
+                    gpu.context
+                        .CopyResource(self.texture.as_ref().context("Capture surface")?, &source);
+                }
+                self.received += 1;
+                frame.Close()?;
+            }
+        }
+        Ok(self.texture.as_ref())
+    }
+}
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let _ = self.item.RemoveClosed(self.closed_token);
+        let _ = self.pool.RemoveFrameArrived(self.arrival);
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+        let _ = self.device.Close();
+    }
+}

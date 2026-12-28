@@ -37,6 +37,7 @@ export async function testModes(browser, fixture) {
               sessionStorage.setItem("prefs", JSON.stringify(prefs));
               return send(prefs);
             case "state": return send(state);
+            case "openStudio": return send({ opened: true });
             case "monitors": case "devices": return send({ monitors, mice: [] });
             case "labLoad": return send([]);
             case "profiles": return send({ presets: [], revisions: [], limit: 9 });
@@ -81,8 +82,11 @@ export async function testModes(browser, fixture) {
         [0, 8, 1, 4, 5, 7],
       );
       assert.equal(await page.locator(".management .row").count(), 1);
+      await page.getByRole("button", { name: "Silune Studio", exact: true }).click();
+      assert.equal(await page.evaluate(() => window.testHost.requests.filter(x => x === "openStudio").length), 1);
       await nav(7).click();
       await page.locator(".tools [role=switch]").first().click();
+      await page.waitForFunction(() => window.testHost.prefs.still === true);
       await page.reload();
       await page.locator(".hero").waitFor();
       assert.equal(await page.locator("html").getAttribute("lang"), lang);

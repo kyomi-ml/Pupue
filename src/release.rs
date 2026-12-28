@@ -108,7 +108,7 @@ pub fn verify_release_with_key(
     let data: Value = serde_json::from_slice(&raw).map_err(|_| "Invalid manifest".to_string())?;
     let object = data.as_object().ok_or("Unexpected release metadata")?;
     let schema_version = object.get("schema_version").and_then(Value::as_i64);
-    if !matches!(schema_version, Some(1) | Some(2))
+    if !matches!(schema_version, Some(1..=3))
         || object.get("product").and_then(Value::as_str) != Some("Pupue")
         || object.get("platform").and_then(Value::as_str) != Some("windows-x64")
     {
@@ -133,7 +133,18 @@ pub fn verify_release_with_key(
         .next()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
-    let allowed: &[&str] = if major >= 3 {
+    let studio = schema_version == Some(3);
+    if studio {
+        let windows = crate::product_version::windows_version(release_version)
+            .ok_or("Unknown installer generation")?;
+        let channel = if major == 0 { "preview" } else { "stable" };
+        if object.get("windows_version").and_then(Value::as_str) != Some(windows.as_str())
+            || object.get("release_channel").and_then(Value::as_str) != Some(channel)
+        {
+            return Err("Unexpected installer version or release channel".to_string());
+        }
+    }
+    let allowed: &[&str] = if major >= 3 || studio {
         &["pupue"]
     } else {
         &["lite", "full"]
@@ -145,10 +156,10 @@ pub fn verify_release_with_key(
         .get("files")
         .and_then(Value::as_object)
         .ok_or("Incomplete package")?;
-    // Keep signed legacy payloads readable. The new name is valid only for
-    // schema 2 releases starting with Silune 6. Never mix the two file sets.
-    let schema_v2 = schema_version == Some(2);
-    let branded = schema_v2 && major >= 6 && files.contains_key("Silune.exe");
+    // Schema 3 preserves the schema 2 file contract. A new-generation
+    // package always uses the Silune name, even after the version reset.
+    let schema_v2 = matches!(schema_version, Some(2 | 3));
+    let branded = studio || (schema_v2 && major >= 6 && files.contains_key("Silune.exe"));
     let (prefix, other) = if branded {
         ("Silune", "pupue")
     } else {
@@ -339,7 +350,11 @@ pub fn restore_app(version: &str, destination: &Path) -> Result<(), String> {
         .next()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
-    let variant = if major < 3 { "full" } else { "pupue" };
+    let variant = if major < 3 && crate::product_version::windows_version(version).is_none() {
+        "full"
+    } else {
+        "pupue"
+    };
     let mut source = None;
     for root in archive_roots() {
         let candidate = root.join(version).join(variant);
@@ -433,6 +448,50 @@ mod tests {
             &test_public_hex(),
             TEST_KEY_ID,
         )
+    }
+
+    #[test]
+    fn signed_studio_metadata_must_match_windows_and_public_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut files = serde_json::Map::new();
+        let exe = b"fixture";
+        let digest = hex::encode(sha2::Sha256::digest(exe));
+        let sidecar = format!("{digest}  Silune.exe\n");
+        for (name, data) in [
+            ("Silune.exe", exe.as_slice()),
+            ("Silune.exe.sha256", sidecar.as_bytes()),
+            ("pupue.sbom.json", b"{}".as_slice()),
+        ] {
+            fs::write(root.join(name), data).unwrap();
+            files.insert(name.into(), json!(hex::encode(sha2::Sha256::digest(data))));
+        }
+        for (schema, windows, channel, valid) in [
+            (3, "8.0.0", "preview", true),
+            (3, "8.1.0", "preview", false),
+            (3, "8.0.0", "stable", false),
+            (2, "8.0.0", "preview", false),
+        ] {
+            let mut manifest = json!({
+                "schema_version":schema,"product":"Pupue","platform":"windows-x64",
+                "version":"0.8.0","variant":"pupue","files":files,
+                "windows_version":windows,"release_channel":channel
+            });
+            sign_manifest(&mut manifest);
+            fs::write(
+                root.join("pupue.release.json"),
+                serde_json::to_vec(&manifest).unwrap(),
+            )
+            .unwrap();
+            let result = verify_release_with_key(
+                root,
+                Some("0.8.0"),
+                Some("pupue"),
+                &test_public_hex(),
+                TEST_KEY_ID,
+            );
+            assert_eq!(result.is_ok(), valid, "{result:?}");
+        }
     }
 
     #[test]

@@ -21,6 +21,8 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 $install = Join-Path $env:RUNNER_TEMP ('pupue-msi-smoke-' + [guid]::NewGuid().ToString('N'))
 $programs = [Environment]::GetFolderPath('Programs')
 $startMenuLink = Join-Path $programs 'Silune\Silune.lnk'
+$studioLink = Join-Path $programs 'Silune\Silune Studio.lnk'
+if (Test-Path -LiteralPath $studioLink) { throw 'Refusing to overwrite an existing Studio shortcut.' }
 if (Test-Path -LiteralPath $startMenuLink) { throw "Refusing to test: Start Menu shortcut already exists at $startMenuLink" }
 $dataMarker = Join-Path $env:LOCALAPPDATA 'Pupue\config.json'
 $dataBefore = Test-Path -LiteralPath $dataMarker
@@ -66,6 +68,12 @@ try {
     $shortcutHash = (Get-FileHash -LiteralPath $shortcut.TargetPath -Algorithm SHA256).Hash
     $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
     if ($shortcutHash -ne $exeHash) { throw "Start Menu shortcut targets a different file: $($shortcut.TargetPath)" }
+    if (!(Test-Path -LiteralPath $studioLink -PathType Leaf)) { throw 'No Silune Studio shortcut.' }
+    $studio = $shell.CreateShortcut($studioLink)
+    if ($studio.Arguments -cne '--studio' -or (Get-FileHash -LiteralPath $studio.TargetPath).Hash -ne $exeHash) {
+        throw 'Studio shortcut must open the installed EXE without starting recording.'
+    }
+    & (Join-Path $PSScriptRoot 'test_studio_ui.ps1') -Exe $exe
     $v = Start-Process -FilePath $exe -ArgumentList '--version' -PassThru -Wait -RedirectStandardOutput $versionOut
     if ($v.ExitCode -ne 0) { throw "Installed Silune.exe --version failed with exit code $($v.ExitCode)" }
     if (((Get-Content -LiteralPath $versionOut -Raw).Trim()) -notmatch '^Silune\s+\d+\.\d+\.\d+') { throw 'Installed Silune.exe reported an unexpected version string.' }
@@ -76,6 +84,7 @@ try {
     Start-Sleep -Seconds 1
     if (Test-Path -LiteralPath $install) { throw 'Install folder survived MSI uninstall.' }
     if (Test-Path -LiteralPath $startMenuLink) { throw 'Start Menu shortcut survived MSI uninstall.' }
+    if (Test-Path -LiteralPath $studioLink) { throw 'Studio shortcut survived MSI uninstall.' }
     if (Get-SiluneRegistryValue -LiteralPath 'HKCU:\Software\Kyomi-ml\Silune' -Name MsiInstallFolder) {
         throw 'MSI ownership marker survived uninstall.'
     }

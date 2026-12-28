@@ -1,11 +1,15 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune</h1>
-<p align="center"><strong>A colour trigger for Windows you can test with a single pixel</strong></p>
-<p align="center"><strong>Silune 0.7.3 · Pre-release</strong></p>
+<p align="center"><strong>Record a window, isolate audio tracks and keep the original video on your PC</strong></p>
+<p align="center"><strong>Silune 0.8.0 · Studio Preview</strong></p>
 
 [Silune 1.0.0 roadmap (in Russian)](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Release and installer versions](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
-GitHub release **0.7.3** contains the original **7.1.0** Windows build. Existing installations need no changes. Screen recording, instant replay, editing and live streaming in Rust are planned for 1.0.0. All releases are currently pre-releases. Use the direct download below.
+**Studio Preview** adds local H.264 recording, automatic audio separation and a silent recording test. Open **Silune Studio** from Start or the **Studio** button in the editor. No board, account or network is required. [Recording guide](docs/STUDIO.md#en)
+
+<p align="center"><a href="docs/STUDIO.md"><img src="media/studio-en.png" width="440" alt="Silune Studio"></a></p>
+
+The button below follows the last verified public download. The archive entry 0.7.3 contains the original 7.1.0 installer without Studio.
 
 <!-- stable-buttons -->
 <p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi"><strong>Download MSI 7.1.0 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>

@@ -353,11 +353,22 @@ fn print_history(profile: &Path) -> i32 {
 
 fn run() -> i32 {
     let cli = Cli::parse();
+    if cli.studio {
+        return match silune_studio::ui::run(&paths::app_data_dir()) {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("Silune Studio: {error:#}");
+                1
+            }
+        };
+    }
     if cli.distribution_info {
         let desktop = cfg!(feature = "desktop-only");
         println!(
             "{}",
-            serde_json::json!({"version":pupue::VERSION,"desktop_only":desktop,"embedded_firmware":!desktop,"firmware_writer":!desktop})
+            serde_json::json!({"version":pupue::VERSION,"windows_version":env!("SILUNE_MSI_VERSION"),
+                "release_channel": if pupue::VERSION.starts_with("0.") { "preview" } else { "stable" },
+                "desktop_only":desktop,"embedded_firmware":!desktop,"firmware_writer":!desktop})
         );
         return 0;
     }
@@ -467,15 +478,20 @@ fn run() -> i32 {
     }
 
     if cli.check_release {
-        return match pupue::update_check::check_latest() {
-            Ok(Some(release)) => {
+        use pupue::update_check::Stable;
+        return match pupue::update_check::check_stable() {
+            Ok(Stable::Empty) => {
+                println!("Стабильная версия ещё не опубликована.");
+                0
+            }
+            Ok(Stable::Update(release)) => {
                 println!(
                     "Доступна новая версия Silune {}: {}",
                     release.version, release.url
                 );
                 0
             }
-            Ok(None) => {
+            Ok(Stable::Current) => {
                 println!("Silune {} — актуальная версия.", pupue::VERSION);
                 0
             }
@@ -861,6 +877,15 @@ fn install_panic_log() {
 }
 
 fn main() -> ExitCode {
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(silune_studio::worker::ARG))
+    {
+        return if silune_studio::worker::serve().is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     install_panic_log();
     attach_console_for_cli();
     let code = run();

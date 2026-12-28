@@ -81,6 +81,7 @@ const ID_AUTOSTART_TOGGLE: u32 = 116;
 const ID_RECONNECT: u32 = 117;
 const ID_CONTROL_CENTER: u32 = 118;
 const ID_RESUME_SESSION: u32 = 122;
+const ID_STUDIO: u32 = 123;
 
 // Cached runner state for check marks. Updated by Runner::sync_tray_state
 // before every render; the tray does not keep a second copy of session state.
@@ -424,6 +425,7 @@ impl Tray {
         }
         let menu_state = MENU_STATE.load(Ordering::SeqCst);
         Self::append(menu, MF_STRING, ID_CONTROL_CENTER, "Silune");
+        Self::append(menu, MF_STRING, ID_STUDIO, "Silune Studio");
         let observing = menu_state & MENU_OBSERVING != 0;
         if observing {
             Self::append(
@@ -539,6 +541,12 @@ impl Tray {
             ID_NEXT_GATE => Some(TrayCommand::NextGate),
             ID_RECONNECT => Some(TrayCommand::Reconnect),
             ID_CONTROL_CENTER => Some(TrayCommand::ControlCenter),
+            ID_STUDIO => {
+                if silune_studio::ui::launch().is_err() {
+                    self.notify("Silune Studio", "Не удалось открыть окно записи.");
+                }
+                None
+            }
             ID_REPORT => Some(TrayCommand::Report),
             ID_CONFIG => Some(TrayCommand::OpenConfig),
             ID_REPORTS => Some(TrayCommand::OpenReports),

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
-  SCHEMA_VERSION, artifactNames, assertSidecar, buildInputs, loadSigningKey,
+  SCHEMA_VERSION, versionMetadata, artifactNames, assertSidecar, buildInputs, loadSigningKey,
   assertDistributionBytes, canonical, readDistribution, readPackageVersion, repoRoot, sha256File, signManifest, writeManifest,
 } from './release_manifest.mjs';
 
@@ -40,7 +40,7 @@ if (sbom.version !== version || channels.length !== 1 || channels[0].value !== d
 const key = loadSigningKey(root);
 const files = {};
 for (const name of ordered) files[name] = sha256File(path.join(dist, name));
-const manifest = { schema_version: SCHEMA_VERSION, product: 'Pupue', platform: 'windows-x64', version, variant: 'pupue', files, build_inputs: buildInputs(root, distribution) };
+const manifest = { schema_version: SCHEMA_VERSION, product: 'Pupue', platform: 'windows-x64', version, ...versionMetadata(root, version), variant: 'pupue', files, build_inputs: buildInputs(root, distribution) };
 const payload = JSON.parse(fs.readFileSync(path.join(dist, 'pupue.release.json'), 'utf8'));
 const embedded = Object.fromEntries([names.exe, names.exeSha, names.sbom].map(name => [name, files[name]]));
 if (canonical(payload) !== canonical(signManifest(root, { ...manifest, files: embedded }, key))) {

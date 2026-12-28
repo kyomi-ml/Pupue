@@ -1,5 +1,6 @@
 #requires -Version 7.0
 # Pure checks shared by the publication job, public download job and offline tests.
+. (Join-Path $PSScriptRoot 'windows_version.ps1')
 
 function Assert-SiluneDistributionReview([string[]]$Lines) {
     $status = @($Lines | Where-Object { $_ -match '^\s*Review status:' })
@@ -24,9 +25,11 @@ function Assert-SiluneChannelReview([string]$Root) {
 function Assert-SiluneReleaseNotes([string]$Version, [string]$Text) {
     $assets = @(Get-SilunePublicNames $Version)
     $heading = '^#{1,2}\s+Silune\s+v?' + [regex]::Escape($Version) + '(?=\s|$)'
+    $preview = $Version.StartsWith('0.')
     if ($Text.TrimStart() -cnotmatch $heading -or
-        $Text -match '(?i)\b(?:candidate|beta|pre-?release|rc[ .-]*\d*|qa|кандидат\w*|бета|предрелиз\w*)\b') {
-        throw 'Stable release notes must start with the correct version and contain no candidate labels.'
+        $Text -match '(?i)\b(?:candidate|beta|pre-?release|rc[ .-]*\d*|qa|кандидат\w*|бета|предрелиз\w*)\b' -or
+        (($Text -match '(?i)\bpreview\b') -ne $preview)) {
+        throw 'Release notes must start with the correct version and label only 0.x releases as Preview.'
     }
     $base = "https://github.com/kyomi-ml/Silune/releases/download/v$Version"
     foreach ($name in $assets | Where-Object { $_ -match '\.(msi|zip|exe)$' }) {
@@ -122,7 +125,7 @@ function Assert-SiluneAttestation([string]$Path) {
 function Get-SiluneReleaseNames([string]$Version) {
     if ($Version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Invalid release version.' }
     $package = "Silune-$Version-windows-x64"
-    $film = if ([version]$Version -ge [version]'7.1.0') { 'silune-short.mp4' } else { 'silune-6.mp4' }
+    $film = if ([version](Get-SiluneWindowsVersion $Version) -ge [version]'7.1.0') { 'silune-short.mp4' } else { 'silune-6.mp4' }
     @('Silune.exe', 'Silune.exe.sha256', 'pupue.release.json', 'pupue.sbom.json',
       "$package.msi", "$package.msi.sha256", "$package.zip", "$package.zip.sha256", $film)
 }
@@ -130,7 +133,7 @@ function Get-SiluneReleaseNames([string]$Version) {
 # Build and attest the complete set; publish only the supported installer.
 function Get-SilunePublicNames([string]$Version) {
     $names = @(Get-SiluneReleaseNames $Version)
-    if ([version]$Version -lt [version]'7.0.1') { return $names }
+    if ([version](Get-SiluneWindowsVersion $Version) -lt [version]'7.0.1') { return $names }
     return ($names | Where-Object { $_ -clike '*.msi' })
 }
 

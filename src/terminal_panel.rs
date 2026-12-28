@@ -378,12 +378,14 @@ impl TerminalPanel {
                         static CHECKING: AtomicBool = AtomicBool::new(false);
                         if !CHECKING.swap(true, Ordering::AcqRel) {
                             let started=std::thread::Builder::new().name("tray-update".into()).spawn(||{
-                                let (text,level)=match crate::update_check::check_latest(){
-                                    Ok(Some(release))=>{
+                                use crate::update_check::Stable;
+                                let (text,level)=match crate::update_check::check_stable(){
+                                    Ok(Stable::Empty)=>("Стабильная версия ещё не опубликована.".to_owned(),"INFO"),
+                                    Ok(Stable::Update(release))=>{
                                         crate::sounds::play(crate::sounds::Sound::UpdateReady);
                                         (format!("Доступна версия {}. Открыть страницу можно через меню «Ещё».",release.version),"INFO")
                                     },
-                                    Ok(None)=>(format!("Установлена последняя версия {}.",crate::VERSION),"INFO"),
+                                    Ok(Stable::Current)=>(format!("Установлена последняя версия {}.",crate::VERSION),"INFO"),
                                     Err(error)=>(error,"ERROR"),
                                 };
                                 CHECKING.store(false,Ordering::Release);

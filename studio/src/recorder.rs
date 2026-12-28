@@ -1,0 +1,209 @@
+//! Single owner for real-time video, audio and output clocks. The host can
+//! be completely idle while the media thread waits for its next deadline.
+use crate::{
+    audio::{Mixer, Strip},
+    capture::Target,
+    convert::Crop,
+    input::VideoInput,
+    mux::Sink,
+    session::{Pipeline, Session},
+    video::{ticks, Video, AAC_FRAMES, RATE, SECOND},
+    wasapi::{self, timestamp, Inputs, Source},
+};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    pub video: Video,
+    pub target: Target,
+    #[serde(default)]
+    pub crop: Option<Crop>,
+    #[serde(default)]
+    pub cursor: bool,
+    #[serde(default)]
+    pub sources: Vec<Source>,
+    #[serde(default)]
+    pub mix_only: bool,
+    #[serde(default)]
+    pub adapter: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Stats {
+    pub frames: u64,
+    pub missed: u64,
+    pub received: u64,
+    pub elapsed_ms: u64,
+    pub paused: bool,
+    pub levels: Vec<f32>,
+    pub disconnected: Vec<usize>,
+}
+
+pub struct Recorder<S> {
+    video: Option<VideoInput>,
+    inputs: Inputs,
+    session: Session<S>,
+    settings: Settings,
+    epoch: i64,
+    next: u64,
+    stats: Stats,
+    captured_before_pause: u64,
+}
+
+impl<S: Sink> Recorder<S> {
+    pub fn start(settings: Settings, sink: S) -> Result<Self> {
+        settings.target.check()?;
+        wasapi::validate(&settings.sources)?;
+        let mixer = Mixer::new(
+            settings.sources.iter().map(|s| s.strip.clone()).collect(),
+            !settings.mix_only,
+        )?;
+        let p = Pipeline::create(settings.video, settings.adapter)?;
+        let mut inputs = Inputs::open(&settings.sources)?;
+        let mut video = VideoInput::start(&p, settings.target, settings.crop, settings.cursor)?;
+        let mut session = Session::new(p, mixer, sink)?;
+        let first = video.frame(&session.pipeline).context("No first frame")?;
+        let epoch = timestamp()?;
+        inputs.start(epoch, 0)?;
+        session.frame(0, &first)?;
+        let stats = Stats {
+            frames: 1,
+            received: video.received(),
+            ..Default::default()
+        };
+        Ok(Self {
+            video: Some(video),
+            inputs,
+            session,
+            settings,
+            epoch,
+            next: 1,
+            stats,
+            captured_before_pause: 0,
+        })
+    }
+
+    pub fn description(&self) -> String {
+        self.session.pipeline.description()
+    }
+    pub fn adapter(&self) -> Option<u64> {
+        self.session
+            .pipeline
+            .hardware()
+            .map(|hw| hw.device.adapter.luid)
+    }
+    pub fn tracks(&self) -> &[String] {
+        self.session.mixer.tracks()
+    }
+    pub fn sink(&mut self) -> &mut S {
+        self.session.sink_mut()
+    }
+    pub fn change_strip(&mut self, index: usize, settings: Strip) -> Result<()> {
+        self.session.mixer.update(index, settings)
+    }
+    pub fn stats(&self) -> Stats {
+        let mut stats = self.stats.clone();
+        stats.levels = self.session.mixer.levels().to_vec();
+        if stats.paused {
+            stats.levels.fill(0.0);
+        }
+        stats.disconnected = self.inputs.lost().to_vec();
+        stats
+    }
+
+    fn flush_audio(&mut self, until: i64, final_block: bool) -> Result<()> {
+        if self.settings.sources.is_empty() {
+            return Ok(());
+        }
+        let slack = if final_block {
+            0
+        } else {
+            u64::from(AAC_FRAMES)
+        };
+        while ticks(self.session.position() + slack, RATE) < until {
+            self.session.audio(&self.inputs.take())?;
+        }
+        Ok(())
+    }
+
+    pub fn pause(&mut self) -> Result<()> {
+        ensure!(!self.stats.paused, "Already paused");
+        self.video.take();
+        self.inputs.poll(timestamp()?);
+        self.inputs.pause()?;
+        self.flush_audio(ticks(self.next, self.settings.video.fps), false)?;
+        self.captured_before_pause = self.stats.received;
+        self.stats.paused = true;
+        Ok(())
+    }
+
+    pub fn resume(&mut self) -> Result<()> {
+        ensure!(self.stats.paused, "Not paused");
+        let p = &self.session.pipeline;
+        let mut video = VideoInput::start(
+            p,
+            self.settings.target,
+            self.settings.crop,
+            self.settings.cursor,
+        )?;
+        let first = video.frame(p)?;
+        let offset = ticks(self.next, self.settings.video.fps);
+        self.epoch = timestamp()? - offset;
+        self.inputs.start(self.epoch, self.session.position())?;
+        self.session.frame(self.next, &first)?;
+        self.video = Some(video);
+        self.stats.paused = false;
+        self.stats.frames += 1;
+        self.next += 1;
+        Ok(())
+    }
+
+    /// Wait at most one audio poll period. A late encoder may drop a frame,
+    /// but a duplicate frame number is never emitted and time never drifts.
+    pub fn step(&mut self) -> Result<Duration> {
+        if self.stats.paused {
+            return Ok(Duration::from_millis(100));
+        }
+        let fps = self.settings.video.fps;
+        let now = timestamp()?;
+        let elapsed = (now - self.epoch).max(0);
+        let due = ticks(self.next, fps);
+        ensure!(
+            elapsed - due < 5 * SECOND,
+            "Recording interrupted for more than five seconds"
+        );
+        self.inputs.poll(now);
+        // Keep 40 ms of headroom for endpoint/driver latency and packetisation.
+        self.flush_audio(elapsed - SECOND / 25, false)?;
+        if elapsed >= due {
+            let real = (i128::from(elapsed) * i128::from(fps) / i128::from(SECOND)) as u64;
+            if real > self.next + 1 {
+                self.stats.missed += real - self.next;
+                self.next = real;
+            }
+            let video = self.video.as_mut().context("No video source")?;
+            let frame = video.frame(&self.session.pipeline)?;
+            self.session.frame(self.next, &frame)?;
+            self.stats.frames += 1;
+            self.stats.received = self.captured_before_pause + video.received();
+            self.next += 1;
+        }
+        self.stats.elapsed_ms = (ticks(self.next, fps) / 10_000) as u64;
+        let wait = (self.epoch + ticks(self.next, fps) - timestamp()?).clamp(0, SECOND / 80);
+        Ok(Duration::from_nanos(wait as u64 * 100))
+    }
+
+    pub fn finish(mut self) -> Result<(S, Stats)> {
+        self.video.take();
+        if !self.stats.paused {
+            self.inputs.poll(timestamp()?);
+        }
+        self.flush_audio(ticks(self.next, self.settings.video.fps), true)?;
+        let stats = self.stats();
+        drop(self.inputs);
+        Ok((self.session.finish()?, stats))
+    }
+}

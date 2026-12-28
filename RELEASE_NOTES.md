@@ -1,37 +1,26 @@
-## Silune 0.7.3 · Pre-release · Windows x64
+## Silune 0.8.0 · Studio Preview · Windows x64
 
-В архиве это исходная сборка 7.1.0. [Таблица соответствия выпусков и установщиков](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md).
+[**Скачать Silune 0.8.0 для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.0/Silune-0.8.0-windows-x64.msi) · [Руководство](https://github.com/kyomi-ml/Silune/blob/v0.8.0/docs/STUDIO.md) · [Проверки](https://github.com/kyomi-ml/Silune/blob/v0.8.0/docs/engineering/STUDIO-TESTS.md)
 
-[**Скачать Silune 7.1.0 для Windows x64 (MSI)**](https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi) · [Видео со звуком](https://kyomi-ml.github.io/Silune/assets/silune-short.mp4)
+Откройте **Silune Studio** в меню «Пуск». Выберите окно или дисплей, настройте звук и нажмите **Начать запись**. Видео H.264 сохраняется на компьютере в папке «Видео / Silune». Для пробы нажмите **Lab**. Он создаст тестовый MP4 без съёмки экрана, доступа к микрофону и звука в колонках.
 
-В Silune остался один автоматический режим — **цветовой триггер**. Вы выбираете точку на экране, цвет и кнопку активации. Когда цвет появляется в заданной области, подключённая плата выполняет клик. Движением мыши управляете вы.
+- При нескольких источниках первая дорожка содержит общий микс. Остальные можно редактировать по отдельности. Микрофон и звук изначально выключены.
+- Выбор «Только приложение» доступен для окна. В режиме «Приложение + остальное» фоновый звук включает и другие программы. Для аудио приложения требуется Windows от сборки 20348.
+- Доступны аппаратное H.264, запасной профиль 720p30 на CPU, пауза и возобновление записи. Закрытие окна-источника заканчивает запись.
+- Для записи не нужна плата. Прежние профили и Silune Lab сохранены. Прошивка и средство перепрошивки в установщик не входят.
 
-![Настройки триггера в Silune 7.1.0](https://raw.githubusercontent.com/kyomi-ml/Silune/v0.7.3/media/trigger-7.png)
+Рекомендуется Windows 11 x64 с Media Foundation. На этом этапе Studio работает с SDR. Повторы, монтаж и эфиры появятся в следующих выпусках.
 
-### Что изменилось
+**Обновление с 7.1.0**. Сохраните изменения, закройте Silune через «STOP и выход» и сделайте резервную копию пользовательских данных. Номер продукта теперь 0.8.0, номер установщика Windows 8.0.0. Благодаря этому Windows распознаёт обновление.
 
-- Из приложения полностью удалены наведение и компенсация отдачи. Убраны их вкладки, сочетания клавиш, команды, показатели в отчётах и отправка команд перемещения на плату.
-- В редакторе осталось 13 настроек триггера. Доступны профили, диагностика, тесты мыши и экрана.
-- Прежние профили открываются с сохранением настроек триггера. В старом черновике остаются поддерживаемые изменения. При сохранении удаляются устаревшие поля, а профиль с печатью получает новую печать v6.
+**Проверка загрузки**. Подпись Authenticode отсутствует. Сверьте SHA-256 и происхождение MSI перед установкой.
 
-### Первая проверка
+<!-- msi-sha256 -->
 
-Откройте **Триггер → Захват** и проверьте цвет и область. На вкладке **Срабатывание** выберите XButton 2, отключите постоянную активацию и нажмите **Применить**. Если открыт автономный редактор, закройте его и снова запустите Silune через «Пуск». В рабочем сеансе убедитесь, что плата подключена и триггер включён. Если сеанс на паузе, отпустите XButton 2 и нажмите **Продолжить**.
+```powershell
+gh attestation verify .\Silune-0.8.0-windows-x64.msi --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.0
+```
 
-Откройте **Silune Lab → Пиксель**. Следуйте подсказкам в окне и удерживайте XButton 2. После исчезновения мишени в строках 4 и 6 ожидается ноль кликов.
+### English
 
-Переход со старых профилей и последовательность команд проверены автоматическими тестами. Для этой версии отдельный физический прогон с XButton 2 не проводился. Прошивка и USB-идентификаторы не менялись. В установщике отсутствуют образ и средство перепрошивки.
-
-### Обновление
-
-Завершите Silune через **STOP и выход** в трее. Сохраните личную копию папки `%LOCALAPPDATA%\Pupue` и установите MSI. Запустите Silune через меню «Пуск». Снимок `before-v7.1` создаётся отдельно от `before-v7.0`. Для возврата к 7.0.x используйте сохранённую до обновления копию профиля.
-
-### Проверка файла
-
-У MSI и приложения нет подписи издателя Authenticode. Windows может показать предупреждение. Сравните результат `Get-FileHash` с SHA-256 ниже и [проверьте происхождение файла через GitHub](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-7.md#verify).
-
-`a607c369173e2f120197b58dd604cc11561b47828b3c4d44fb7e8fbd95212aa0`
-
-[Подписанный манифест, список зависимостей и контрольная сумма MSI](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v7.1.0)
-
-[Сайт и проверка мыши](https://kyomi-ml.github.io/Silune/ru/) · [Руководство](https://github.com/kyomi-ml/Silune/blob/v0.7.3/docs/SILUNE-7.md#ru) · [English guide](https://github.com/kyomi-ml/Silune/blob/v0.7.3/docs/SILUNE-7.md#en) · [Поддержка](https://github.com/kyomi-ml/Silune/blob/master/SUPPORT.md)
+Open **Silune Studio** from Start to record a window or display to MP4. Audio and the microphone start off. With multiple sources, track one is the playback mix and the remaining tracks are individual inputs. Try **Lab** for a silent test with generated media. Studio works offline without a board. This preview uses Windows build number 8.0.0 for upgrades from 7.1.0. The installer has no Authenticode signature. Check its hash and GitHub attestation above.

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { assertDistributionBytes, readDistribution, readPackageVersion, repoRoot } from './release_manifest.mjs';
+import { assertDistributionBytes, readDistribution, readPackageVersion, repoRoot, versionMetadata } from './release_manifest.mjs';
 
 const root = repoRoot(import.meta.url);
 const exe = path.resolve(process.argv[2] ?? path.join(root, 'target', 'release', 'pupue.exe'));
@@ -19,6 +19,10 @@ function run(flag) {
 const version = readPackageVersion(root);
 if (run('--version') !== 'Silune ' + version) throw new Error('Silune version does not match Cargo.toml');
 const info = JSON.parse(run('--distribution-info'));
+const expected = versionMetadata(root, version);
+if (info.release_channel !== expected.release_channel || info.windows_version !== expected.windows_version) {
+  throw new Error('Public product channel or Windows version mismatch');
+}
 if (info.version !== version || info.desktop_only !== desktop || info.embedded_firmware !== !desktop || info.firmware_writer !== !desktop) {
   throw new Error('Silune build flags disagree with the distribution decision');
 }

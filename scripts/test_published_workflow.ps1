@@ -48,6 +48,15 @@ foreach ($build in $downloads.Keys) {
     }
 }
 Assert-Rejected { Get-SiluneDownloadBase '7.1.0/../invalid' }
+foreach ($key in @('0.8.0=8.0.0','0.8.6=8.0.6','0.9.9=8.1.9','1.0.0=8.2.0','1.0.1=8.2.1')) {
+    $app,$msiVersion = $key.Split('=')
+    if ((Get-SiluneWindowsVersion $app) -cne $msiVersion) { throw 'Incorrect MSI upgrade ordering.' }
+    $meta = @{ schema_version=3; version=$app; windows_version=$msiVersion; release_channel=$(if ($app.StartsWith('0.')) {'preview'} else {'stable'}) }
+    Assert-SiluneVersionMetadata $meta $app
+    $meta.windows_version = '7.1.0'
+    Assert-Rejected { Assert-SiluneVersionMetadata $meta $app }
+}
+foreach ($bad in '0.7.3','0.8.00','0.9.65536','1.0.0-alpha','1.0.0.0') { Assert-Rejected { Get-SiluneWindowsVersion $bad } }
 if ((Get-SiluneDownloadBase $archive.Tag.Substring(1)) + '/' + $archive.Zip -cne
     'https://github.com/kyomi-ml/Silune/releases/download/v0.5.0/pupue-5.0.0-windows-x64.zip') {
     throw 'The archived ZIP must keep its original filename.'
@@ -146,15 +155,23 @@ Write-Host 'PASS distribution review, independent QA, signing channels, publishe
                 $state.release = $Body + @{ id = (11 + $state.calls); assets = @() }
                 return $state.release
             }
-            if ($Selector -eq 'latest') { $Selector = $state.latest }
+            if ($Selector -eq 'latest') {
+                if ($state.latest -eq 0) { return @{ id=0; tag_name='' } }
+                $Selector = $state.latest
+            }
             if ($Body -and $Body.ContainsKey('draft')) {
-                if ($state.checked -ne 9 -or $Body.draft -or $Body.make_latest -cne 'false') {
+                if ($state.checked -ne 9 -or $Body.make_latest -cne 'false') {
                     throw 'Attempted to publish before all draft assertions.'
                 }
-                $state.release.draft = $false
+                $state.release.draft = $Body.draft
+                $state.release.prerelease = $Body.prerelease
             } elseif ($Body -and $Body.make_latest -ceq 'true') {
                 $state.latest = $Selector
+                if ($Selector -ne $old.id) { $state.release.prerelease = $Body.prerelease }
                 if ($state.forceFail -and $Selector -ne $old.id) { throw 'Simulated failure after PATCH.' }
+            } elseif ($Body -and $Body.prerelease) {
+                $state.release.prerelease = $true
+                if ($state.latest -eq $Selector) { $state.latest = 0 }
             }
             if ($Selector -eq $old.id) { return $old }
             if ($Selector -ne $state.release.id) { throw 'Unknown test release.' }
@@ -209,6 +226,40 @@ Write-Host 'PASS distribution review, independent QA, signing channels, publishe
         $state.release.assets[0].digest = 'wrong'
         Assert-Rejected { Complete-SilunePublication $id 11 $tag $fixture $true $commit 6>$null }
         if ($state.latest -ne 11) { throw 'An unexpected asset retained latest.' }
+        $state.latest = 0
+        foreach ($version in @('0.8.0','0.9.9','1.0.0')) {
+            $tag = "v$version"
+            $base = "https://github.com/kyomi-ml/Silune/releases/download/$tag"
+            $label = if ($version.StartsWith('0.')) { 'Preview' } else { 'Windows x64' }
+            $notes = "## Silune $version · $label" + [Environment]::NewLine
+            $notes += "[MSI]($base/Silune-$version-windows-x64.msi) <!-- msi-sha256 -->"
+            Set-Content RELEASE_NOTES.md $notes
+            foreach ($name in Get-SiluneReleaseNames $version) {
+                $folder = if ($name -clike '*.mp4') { 'media' } else { 'dist' }
+                Set-Content -LiteralPath (Join-Path $folder $name) -Value $name
+            }
+            $fixture = Get-SiluneReleaseHashes $version
+            Publish-SiluneDraft $tag $fixture $commit 6>$null
+            $id = $state.release.id
+            if (!$state.release.prerelease -or $state.latest -ne 0 -or $state.release.assets.Count -ne 1) {
+                throw 'Expected a single, staged MSI before public checks.'
+            }
+            if ($version -eq '0.8.0') {
+                Complete-SilunePublication $id 0 $tag $fixture $false $commit
+                if (!$state.release.draft -or $state.latest -ne 0) { throw 'Failed preview remained public.' }
+            } elseif ($version -eq '0.9.9') {
+                Complete-SilunePublication $id 0 $tag $fixture $true $commit
+                if (!$state.release.prerelease -or $state.latest -ne 0) { throw 'Preview became stable.' }
+            } else {
+                $state.forceFail = $true
+                Assert-Rejected { Complete-SilunePublication $id 0 $tag $fixture $true $commit 6>$null }
+                if (!$state.release.prerelease -or $state.latest -ne 0) { throw 'Initial promotion was not rolled back.' }
+                $state.forceFail = $false
+                Complete-SilunePublication $id 0 $tag $fixture $true $commit
+                if ($state.release.prerelease -or $state.latest -ne $id) { throw 'First stable release failed.' }
+            }
+        }
+        Write-Host 'PASS Studio version map, failed preview withdrawal, no previous latest, first stable release'
         Write-Host 'PASS separate review gates, release notes, private draft, re-download, latest promotion and rollback'
     } finally {
         Pop-Location

@@ -5,7 +5,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { artifactNames, assertDistributionBytes, canonical, readDistribution, readPackageVersion, repoRoot, sha256File } from './release_manifest.mjs';
+import { artifactNames, assertDistributionBytes, canonical, readDistribution, readPackageVersion, repoRoot, sha256File, versionMetadata } from './release_manifest.mjs';
+
+test('Windows upgrades advance across Preview and Stable', () => {
+  const root = repoRoot(import.meta.url);
+  for (const [product, windows] of [['0.8.0','8.0.0'],['0.9.9','8.1.9'],['1.0.0','8.2.0'],['1.0.1','8.2.1']]) {
+    assert.deepEqual(versionMetadata(root, product), { windows_version: windows,
+      release_channel: product.startsWith('0.') ? 'preview' : 'stable' });
+  }
+  for (const bad of ['7.1.0', '0.7.3', '0.8.00', '0.8.65536', '1.0.0-rc']) {
+    assert.throws(() => versionMetadata(root, bad));
+  }
+});
 
 test('Separate bundled and desktop-only EXEs, signed inputs, SBOM, sidecars and both Ed25519 stages', t => {
   const project = repoRoot(import.meta.url);
@@ -20,7 +31,7 @@ test('Separate bundled and desktop-only EXEs, signed inputs, SBOM, sidecars and 
     fs.mkdirSync(path.dirname(file(name)), { recursive: true });
     fs.writeFileSync(file(name), data);
   };
-  for (const name of ['Cargo.toml', 'Cargo.lock', 'scripts/release_manifest.mjs', 'scripts/package_release.mjs', 'scripts/finalize_release.mjs']) {
+  for (const name of ['Cargo.toml', 'Cargo.lock', 'packaging/version-map.txt', 'scripts/release_manifest.mjs', 'scripts/package_release.mjs', 'scripts/finalize_release.mjs']) {
     write(name, fs.readFileSync(path.join(project, name)));
   }
   const version = readPackageVersion(root);
@@ -40,6 +51,10 @@ test('Separate bundled and desktop-only EXEs, signed inputs, SBOM, sidecars and 
     const { signature, ...manifest } = read('pupue.release.json');
     assert.ok(crypto.verify(null, Buffer.from(canonical(manifest)), publicKey, Buffer.from(signature.value, 'hex')));
     assert.equal(manifest.version, version);
+    assert.equal(manifest.schema_version, 3);
+    const meta = versionMetadata(root, version);
+    assert.equal(manifest.windows_version, meta.windows_version);
+    assert.equal(manifest.release_channel, meta.release_channel);
     assert.equal(Object.keys(manifest.files).length, count);
     assert.equal(Object.hasOwn(manifest.build_inputs, 'firmware-assets'), !desktop);
     for (const [name, hash] of Object.entries(manifest.files)) assert.equal(hash, sha256File(file('dist/' + name)));

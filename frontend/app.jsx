@@ -8,6 +8,7 @@ import {
   Layers,
   Activity,
   Cpu,
+  Video,
   Settings,
   Search,
   ChevronLeft,
@@ -1087,6 +1088,17 @@ function App({ data }) {
               <strong id="section-title" role="heading" aria-level="1">
                 {names[page]}
               </strong>
+              <button
+                type="button"
+                className="studio-open glass"
+                disabled={busy}
+                onClick={() => perform(() => call("openStudio"))}
+                title="Silune Studio"
+                aria-label="Silune Studio"
+              >
+                <Video size={22} />
+                <span>Studio</span>
+              </button>
               {s.standalone ? (
                 <button
                   className="pause glass"

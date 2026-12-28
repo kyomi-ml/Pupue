@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
-  EXE, EXE_SHA, SBOM, SCHEMA_VERSION, artifactNames, assertSidecar, buildInputs,
+  EXE, EXE_SHA, SBOM, SCHEMA_VERSION, versionMetadata, artifactNames, assertSidecar, buildInputs,
   assertDistributionBytes, loadSigningKey, readDistribution, readPackageVersion, repoRoot, sha256File, signManifest, writeManifest,
 } from './release_manifest.mjs';
 
@@ -60,7 +60,7 @@ fs.writeFileSync(path.join(dist, SBOM), JSON.stringify(sbom, null, 2) + '\n');
 // container hashes to the final dist/pupue.release.json after they are built.
 const files = {};
 for (const name of [EXE, EXE_SHA, SBOM]) files[name] = sha256File(path.join(dist, name));
-const manifest = { schema_version: SCHEMA_VERSION, product: 'Pupue', platform: 'windows-x64', version, variant: 'pupue', files, build_inputs: buildInputs(root, distribution) };
+const manifest = { schema_version: SCHEMA_VERSION, product: 'Pupue', platform: 'windows-x64', version, ...versionMetadata(root, version), variant: 'pupue', files, build_inputs: buildInputs(root, distribution) };
 const signed = signManifest(root, manifest, key);
 writeManifest(dist, signed);
 console.log(JSON.stringify({ stage: 'payload', version, exeSha, keyId: key.keyId, publicKey: key.publicRaw, manifestFiles: Object.keys(files), distFiles: fs.readdirSync(dist), msiName: names.msi, zipName: names.zip }, null, 2));

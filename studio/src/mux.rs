@@ -1,0 +1,274 @@
+//! Interleave elementary streams without retaining raw frames. The first
+//! packet of every fragment is an IDR. A sink can store, replay or stream it.
+use crate::{
+    avc,
+    mp4::{Format, Fragment},
+    video::{Packet, Video, AAC_FRAMES, RATE, SECOND},
+};
+use anyhow::{ensure, Context, Result};
+use std::collections::VecDeque;
+use std::fs::{File, OpenOptions};
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+pub trait Sink {
+    fn init(&mut self, format: &Format) -> Result<()>;
+    fn fragment(&mut self, part: &Fragment) -> Result<()>;
+    fn finish(&mut self) -> Result<()>;
+}
+
+pub struct Mux<S> {
+    sink: S,
+    config: Video,
+    names: Vec<String>,
+    header: Option<avc::Parameters>,
+    current: Fragment,
+    streams: Vec<VecDeque<Packet>>,
+    initialized: bool,
+    next_audio: Vec<u64>,
+    last_time: Option<i64>,
+}
+
+impl<S: Sink> Mux<S> {
+    pub fn new(sink: S, config: Video, names: Vec<String>, header: Option<&[u8]>) -> Result<Self> {
+        ensure!(names.len() <= 6, "Up to six audio tracks");
+        let streams = vec![(); names.len()]
+            .into_iter()
+            .map(|_| VecDeque::new())
+            .collect();
+        let current = Fragment::empty(names.len());
+        let next_audio = vec![0; names.len()];
+        Ok(Self {
+            sink,
+            config: config.validate()?,
+            names,
+            header: header.and_then(|h| avc::Parameters::from_annex_b(h).ok()),
+            current,
+            streams,
+            initialized: false,
+            next_audio,
+            last_time: None,
+        })
+    }
+
+    pub fn audio(&mut self, i: usize, p: Packet) -> Result<()> {
+        let q = self.streams.get_mut(i).context("Invalid audio track")?;
+        ensure!(
+            q.len() < 512 && p.data.len() <= 8192,
+            "Encoder audio backlog exceeded"
+        );
+        q.push_back(p);
+        Ok(())
+    }
+
+    fn flush(&mut self, until: i64) -> Result<()> {
+        for (i, q) in self.streams.iter_mut().enumerate() {
+            let run = &mut self.current.audio[i];
+            while q.front().is_some_and(|p| p.time < until) {
+                if let Some(p) = q.pop_front() {
+                    run.add_aac(self.next_audio[i], &p.data)?;
+                    self.next_audio[i] += u64::from(AAC_FRAMES);
+                }
+            }
+        }
+        self.sink.fragment(&self.current)?;
+        self.current = Fragment::empty(self.names.len());
+        Ok(())
+    }
+
+    pub fn video(&mut self, p: Packet) -> Result<()> {
+        let (key, sample) = avc::sample(&p.data)?;
+        ensure!(
+            p.time >= 0 && self.last_time.is_none_or(|t| t < p.time),
+            "Unsupported reordered or negative video timestamps"
+        );
+        self.last_time = Some(p.time);
+        if !self.initialized {
+            ensure!(key, "The first video sample must be an IDR");
+            let avc = avc::Parameters::from_annex_b(&p.data)
+                .ok()
+                .or(self.header.take())
+                .context("Missing H.264 configuration")?;
+            self.sink.init(&Format {
+                video: self.config,
+                audio: self.names.clone(),
+                avc,
+            })?;
+            self.initialized = true;
+        }
+        let run = &mut self.current.video;
+        if !run.sizes.is_empty() {
+            let idx = run.sizes.len() - 1;
+            let tick_before = run.end() - u64::from(run.durations[idx]);
+            run.durations[idx] = u32::try_from(
+                (p.time as u64)
+                    .checked_sub(tick_before)
+                    .context("Reversed video timestamp")?,
+            )?;
+            ensure!(
+                p.time as u64 - run.base <= 10 * SECOND as u64,
+                "No key frame for 10 seconds"
+            );
+            if key {
+                self.flush(p.time)?;
+            }
+        }
+        let duration = if p.duration > 0 {
+            p.duration
+        } else {
+            SECOND / i64::from(self.config.fps)
+        };
+        self.current
+            .video
+            .add(p.time as u64, duration.try_into()?, &sample)?;
+        Ok(())
+    }
+
+    pub fn finish(mut self) -> Result<S> {
+        ensure!(self.initialized, "No frames were recorded");
+        self.flush(i64::MAX)?;
+        self.sink.finish()?;
+        Ok(self.sink)
+    }
+
+    pub fn sink_mut(&mut self) -> &mut S {
+        &mut self.sink
+    }
+}
+
+pub fn audio_position(ticks: u64) -> u64 {
+    ((u128::from(ticks) * u128::from(RATE) + (SECOND as u128 / 2)) / SECOND as u128) as u64
+}
+
+/// Keep an interrupted recording visible as a recoverable partial. Final
+/// filenames are never overwritten, even if another publisher wins a race.
+pub struct Movie {
+    pub path: PathBuf,
+    pub partial: PathBuf,
+    file: Option<BufWriter<File>>,
+    frames: u64,
+    fragments: u32,
+    origin: Option<(u64, u64)>,
+}
+
+impl Movie {
+    pub fn create(path: &Path) -> Result<Self> {
+        ensure!(
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4")),
+            "Select an .mp4 filename"
+        );
+        ensure!(!path.try_exists()?, "Recording already exists");
+        let mut partial = path.as_os_str().to_os_string();
+        partial.push(".partial");
+        let partial = PathBuf::from(partial);
+        let file=OpenOptions::new().write(true).create_new(true).open(&partial)
+            .context("Cannot start recording. Check folder access, available space and existing partial recordings")?;
+        Ok(Self {
+            path: path.to_owned(),
+            partial,
+            file: Some(BufWriter::with_capacity(64 * 1024, file)),
+            frames: 0,
+            fragments: 0,
+            origin: None,
+        })
+    }
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+    pub fn fragments(&self) -> u32 {
+        self.fragments
+    }
+    fn writer(&mut self) -> Result<&mut BufWriter<File>> {
+        self.file.as_mut().context("Recording is closed")
+    }
+}
+
+impl Sink for Movie {
+    fn init(&mut self, format: &Format) -> Result<()> {
+        self.writer()?.write_all(&format.init()?)?;
+        Ok(())
+    }
+    fn fragment(&mut self, part: &Fragment) -> Result<()> {
+        let (video, audio) = *self.origin.get_or_insert_with(|| {
+            (
+                part.video.base,
+                part.audio
+                    .first()
+                    .map(|r| r.base)
+                    .unwrap_or_else(|| audio_position(part.video.base)),
+            )
+        });
+        let seq = self
+            .fragments
+            .checked_add(1)
+            .context("Fragment count limit")?;
+        let dst = self.writer()?;
+        part.write(&mut *dst, seq, video, audio)?;
+        dst.flush()?;
+        self.fragments = seq;
+        self.frames += part.video.sizes.len() as u64;
+        Ok(())
+    }
+    fn finish(&mut self) -> Result<()> {
+        ensure!(self.fragments > 0, "No complete video fragments");
+        let mut file = self.file.take().context("Movie already closed")?;
+        file.flush()?;
+        file.get_ref().sync_all()?;
+        drop(file);
+        publish(&self.partial, &self.path)?;
+        Ok(())
+    }
+}
+impl Drop for Movie {
+    fn drop(&mut self) {
+        if self.fragments == 0 && self.file.take().is_some() {
+            // The path was uniquely created by this instance. Never remove
+            // earlier recordings or anything with a playable fragment.
+            let _ = std::fs::remove_file(&self.partial);
+        }
+    }
+}
+
+pub(crate) fn publish(source: &Path, dest: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::MoveFileW;
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let a = wide(source);
+    let b = wide(dest);
+    ensure!(
+        !a[..a.len() - 1].contains(&0) && !b[..b.len() - 1].contains(&0),
+        "Invalid filename"
+    );
+    // SAFETY: both owned NUL-terminated paths live through MoveFileW. Unlike
+    // std::fs::rename this operation fails if a destination already exists.
+    unsafe { MoveFileW(PCWSTR(a.as_ptr()), PCWSTR(b.as_ptr())) }
+        .context("Cannot finalize recording. Your partial file was retained")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn refuses_existing_files_and_keeps_recoverable_segments() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        let mut movie = Movie::create(&path).unwrap();
+        assert!(Movie::create(&path).is_err());
+        let mut f = Fragment::empty(0);
+        f.video.add(0, 100, &[1, 2]).unwrap();
+        movie.fragment(&f).unwrap();
+        std::fs::write(&path, b"user data").unwrap();
+        assert!(movie.finish().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"user data");
+        assert!(movie.partial.exists());
+    }
+    #[test]
+    fn aborted_empty_recording_leaves_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        let partial = Movie::create(&path).unwrap().partial.clone();
+        assert!(!path.exists() && !partial.exists());
+    }
+}

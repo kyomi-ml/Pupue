@@ -6,12 +6,10 @@
 //! whether a newer stable tag exists.
 
 use std::cmp::Ordering;
-use std::process::Command;
 
 use serde_json::Value;
 
-pub const RELEASES_PAGE: &str = "https://github.com/kyomi-ml/Silune/releases/latest";
-const LATEST_RELEASE_API: &str = "https://api.github.com/repos/kyomi-ml/Silune/releases/latest";
+pub const RELEASES_PAGE: &str = "https://github.com/kyomi-ml/Silune/releases";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseInfo {
@@ -35,6 +33,12 @@ fn version_parts(version: &str) -> Option<[u64; 3]> {
 /// Numeric major.minor.patch comparison. Prerelease suffixes sort as their
 /// numeric core only; GitHub's latest endpoint excludes prereleases.
 pub fn is_newer(remote: &str, current: &str) -> Option<bool> {
+    if crate::product_version::windows_version(current).is_some() {
+        let product = remote.trim_start_matches(['v', 'V']);
+        if crate::product_version::windows_version(product).is_none() {
+            return Some(false);
+        }
+    }
     let remote = version_parts(remote)?;
     let current = version_parts(current)?;
     Some(remote.cmp(&current) == Ordering::Greater)
@@ -75,46 +79,35 @@ pub fn parse_latest_release(
     }
 }
 
+pub enum Stable {
+    Empty,
+    Current,
+    Update(ReleaseInfo),
+}
+
+pub fn check_stable() -> Result<Stable, String> {
+    let reply = crate::distribution::metadata(false)
+        .map_err(|_| "Не удалось получить данные GitHub.".to_owned())?;
+    match reply["status"].as_str() {
+        Some("none") => Ok(Stable::Empty),
+        Some("current") => Ok(Stable::Current),
+        Some("newer") => {
+            let version = reply["version"]
+                .as_str()
+                .ok_or("Missing release version")?
+                .to_owned();
+            let url = format!("{RELEASES_PAGE}/tag/v{version}");
+            Ok(Stable::Update(ReleaseInfo { version, url }))
+        }
+        _ => Err("Unknown release status".into()),
+    }
+}
+
 pub fn check_latest() -> Result<Option<ReleaseInfo>, String> {
-    let mut command = Command::new("curl.exe");
-    command
-        .arg("--silent")
-        .arg("--show-error")
-        .arg("--fail")
-        .arg("--location")
-        .arg("--max-time")
-        .arg("8")
-        .arg("--max-filesize")
-        .arg("262144")
-        .arg("--header")
-        .arg(format!("User-Agent: Silune/{}", crate::VERSION))
-        .arg("--header")
-        .arg("Accept: application/vnd.github+json")
-        .arg(LATEST_RELEASE_API)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let output = command
-        .output()
-        .map_err(|error| format!("cannot start curl.exe: {error}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail: String = stderr.trim().chars().take(180).collect();
-        return Err(if detail.is_empty() {
-            format!(
-                "GitHub request failed (curl exit {:?})",
-                output.status.code()
-            )
-        } else {
-            detail
-        });
-    }
-    parse_latest_release(&String::from_utf8_lossy(&output.stdout), crate::VERSION)
+    Ok(match check_stable()? {
+        Stable::Update(info) => Some(info),
+        _ => None,
+    })
 }
 
 #[cfg(test)]
@@ -123,6 +116,8 @@ mod tests {
 
     #[test]
     fn compares_versions_numerically() {
+        assert_eq!(is_newer("7.1.0", "0.8.0"), Some(false));
+        assert_eq!(is_newer("1.0.0", "0.9.9"), Some(true));
         assert_eq!(is_newer("4.1.0", "4.0.0"), Some(true));
         assert_eq!(is_newer("v4.0.10", "4.0.2"), Some(true));
         assert_eq!(is_newer("4.0.0", "4.0.0"), Some(false));

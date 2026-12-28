@@ -291,6 +291,7 @@ export interface BridgeActions {
   state: [void, State];
   probe: [void, Probe & { state: OfflineState }];
   monitors: [void, { monitors: Monitor[] }];
+  openStudio: [void, { opened: boolean }];
   devices: [
     void,
     { mice: { index: number; name: string }[]; monitors: Monitor[] },

@@ -4,6 +4,14 @@ Silune works locally without an account. It does not collect usage analytics or 
 
 ## What is stored locally
 
+### Silune Studio
+
+Opening Studio does not start capture. The window picker reads visible window titles locally. A display can include personal notifications. Application audio includes child processes. Selecting other applications or system output can include calls and private conversations. Microphone and sound are off on a new launch. The silent Lab generates its own video and sounds and writes them to the recording folder without playing audio.
+
+The local MP4 includes all enabled audio tracks, even when your player plays only the first one. Review every track before sharing. A recording folder inside a synchronized directory follows your synchronization provider’s rules. Studio does not send recordings to a server. An interrupted recording can leave a playable partial file. Uninstalling Silune keeps the recordings. Delete unwanted copies directly in the recording folder.
+
+Quality, pointer visibility, adapter preference and the output folder live in `capture-v1.json`. The app does not persist window titles or audio selections there. Device settings stay in their existing profile. The Studio worker receives tasks over inherited local pipes and has no network command listener.
+
 | Location | Purpose |
 |---|---|
 | `%LOCALAPPDATA%\Pupue\config.json` | Effective profile. Contains settings; `auth_key` is protected with Windows DPAPI when the profile is protected. |

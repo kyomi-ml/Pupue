@@ -230,6 +230,11 @@ impl Backend {
             }
             "preferences" => Preferences::save(&crate::paths::app_data_dir(), &data["prefs"]),
             "monitors" => Ok(json!({"monitors":monitors()})),
+            "openStudio" => {
+                silune_studio::ui::launch()
+                    .map_err(|_| "Не удалось открыть Silune Studio.".to_owned())?;
+                Ok(json!({"opened":true}))
+            }
             "devices" => {
                 let mice = crate::mouse_bench::direct_mice(Some(&self.base))
                     .map_err(|_| "Не удалось получить список мышей. Повторите проверку.")?;

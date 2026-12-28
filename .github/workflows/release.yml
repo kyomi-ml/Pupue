@@ -213,6 +213,7 @@ jobs:
             cargo build --release --locked --no-default-features
           }
           node scripts/check_distribution.mjs
+          ./scripts/test_studio_exe.ps1 -Exe ./target/release/pupue.exe
 
       - name: Authenticode sign when certificate secrets are configured
         shell: pwsh
@@ -233,7 +234,8 @@ jobs:
           $version = $env:RELEASE_TAG.Substring(1)
           $manifest = Get-Content -LiteralPath .\dist\pupue.release.json -Raw | ConvertFrom-Json
           $sbom = Get-Content -LiteralPath .\dist\pupue.sbom.json -Raw | ConvertFrom-Json
-          if ([int]$manifest.schema_version -ne 2) { throw "pupue.release.json schema_version is '$($manifest.schema_version)', expected 2." }
+          . ./scripts/windows_version.ps1
+          Assert-SiluneVersionMetadata $manifest $version
           if ($manifest.version -ne $version) { throw "pupue.release.json version '$($manifest.version)' does not match tag version '$version'; package_release.mjs reads Cargo.toml, so check that version." }
           if ($sbom.metadata.component.version -ne $version) { throw "pupue.sbom.json version '$($sbom.metadata.component.version)' does not match tag version '$version'." }
           $manifestExe = [string]$manifest.files.'Silune.exe'
@@ -350,7 +352,8 @@ jobs:
           if ($expectedMsi -ne $actualMsi) { throw 'MSI .sha256 does not match the MSI.' }
 
           $manifest = Get-Content -LiteralPath .\dist\pupue.release.json -Raw | ConvertFrom-Json
-          if ([int]$manifest.schema_version -ne 2) { throw "Final manifest schema_version is '$($manifest.schema_version)', expected 2." }
+          . ./scripts/windows_version.ps1
+          Assert-SiluneVersionMetadata $manifest $env:RELEASE_TAG.Substring(1)
           if ($manifest.version -ne $env:RELEASE_TAG.Substring(1)) { throw "Final manifest version '$($manifest.version)' does not match the tag version '$($env:RELEASE_TAG.Substring(1))'." }
           $expectedCovered = @('Silune.exe', 'Silune.exe.sha256', 'pupue.sbom.json', $msi.Name, ($msi.Name + '.sha256'), $archive.Name, ($archive.Name + '.sha256'))
           $covered = @($manifest.files.PSObject.Properties | ForEach-Object { $_.Name })
@@ -374,7 +377,8 @@ jobs:
           if ($env:EXPECTED_SIGNING -eq '1') { Assert-SilunePublisher $signature $msiSignature }
           $info = (Get-Item -LiteralPath .\dist\Silune.exe).VersionInfo
           $expected = $env:RELEASE_TAG.Substring(1) + '.0'
-          if ($info.FileVersion -cne $expected -or $info.ProductVersion -cne $expected) { throw 'Incorrect Windows file or product version.' }
+          $fileVersion = (Get-SiluneWindowsVersion $env:RELEASE_TAG.Substring(1)) + '.0'
+          if ($info.FileVersion -cne $fileVersion -or $info.ProductVersion -cne $expected) { throw 'Incorrect Windows file or product version.' }
           Write-Host "Authenticode: EXE=$($signature.Status) MSI=$($msiSignature.Status)"
 
       - name: Smoke test MSI installer

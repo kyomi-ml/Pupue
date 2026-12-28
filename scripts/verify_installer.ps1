@@ -38,6 +38,7 @@ foreach ($name in 'pupue.release.json', 'pupue.sbom.json', "$msi.sha256") {
     Assert-SiluneAttestation $file
 }
 $metadata = Get-Content -LiteralPath (Join-Path $root 'pupue.release.json') -Raw | ConvertFrom-Json -AsHashtable
+Assert-SiluneVersionMetadata $metadata $Version
 if ($metadata.version -cne $Version -or $metadata.files[$msi] -ne $env:MSI_SHA256 -or
     $metadata.files['Silune.exe'] -ne $env:EXE_SHA256) { throw 'The reviewed digests do not match the final manifest.' }
 
@@ -64,7 +65,7 @@ foreach ($name in 'Silune.exe', 'Silune.exe.sha256', 'pupue.sbom.json') {
 }
 $exe = Join-Path $install 'Silune.exe'
 $info = (Get-Item -LiteralPath $exe).VersionInfo
-if ($info.FileVersion -ne "$Version.0" -or $info.ProductVersion -ne "$Version.0") { throw 'Installed file version mismatch.' }
+if ($info.FileVersion -ne "$(Get-SiluneWindowsVersion $Version).0" -or $info.ProductVersion -ne "$Version.0") { throw 'Installed file version mismatch.' }
 $exeSignature = Get-AuthenticodeSignature -LiteralPath $exe
 Assert-SiluneSigningPolicy $signing $exeSignature.Status $msiSignature.Status $required
 if ($signing -eq '1') { Assert-SilunePublisher $exeSignature $msiSignature }
@@ -73,5 +74,6 @@ if ($signing -eq '1') { Assert-SilunePublisher $exeSignature $msiSignature }
 $env:PUPUE_DATA_DIR = Join-Path $env:RUNNER_TEMP 'installed-check-profile'
 $check = Start-Process $exe -ArgumentList @('--check-update', ('"' + $install + '"')) -WindowStyle Hidden -Wait -PassThru
 if ($check.ExitCode -ne 0) { throw 'Installed payload signature check failed.' }
+if (Test-SiluneStudioVersion $Version) { & "$PSScriptRoot/test_studio_ui.ps1" -Exe $exe }
 "PUBLIC_DIR=$root" >> $env:GITHUB_ENV
 "VERIFIED_EXE=$exe" >> $env:GITHUB_ENV

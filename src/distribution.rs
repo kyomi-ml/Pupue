@@ -67,6 +67,13 @@ fn parse_metadata(bytes: &[u8], preview: bool, current: &str) -> Result<Value> {
         return Err(NETWORK);
     }
     let body: Value = serde_json::from_slice(bytes).map_err(|_| NETWORK)?;
+    let studio = crate::product_version::windows_version(current).is_some();
+    let compatible = |name: &str| {
+        let core = name.split('-').next().unwrap_or(name);
+        !studio
+            || (crate::product_version::windows_version(core).is_some()
+                && (preview || !core.starts_with("0.")))
+    };
     let found = if preview {
         let releases = body.as_array().ok_or(NETWORK)?;
         releases
@@ -74,9 +81,10 @@ fn parse_metadata(bytes: &[u8], preview: bool, current: &str) -> Result<Value> {
             .take(20)
             .rev()
             .filter_map(|v| tag(v, true))
+            .filter(|(_, name)| compatible(name))
             .max_by_key(|t| t.0)
     } else {
-        Some(tag(&body, false).ok_or(NETWORK)?)
+        Some(tag(&body, false).ok_or(NETWORK)?).filter(|(_, name)| compatible(name))
     };
     let Some((number, name)) = found else {
         return Ok(json!({"status":"none"}));
@@ -117,13 +125,14 @@ fn client() -> Result<Command> {
     Err(NETWORK)
 }
 
-fn metadata(preview: bool) -> Result<Value> {
+pub(crate) fn metadata(preview: bool) -> Result<Value> {
     let mut child = client()?
         // The first argument suppresses user curl configuration.
         .args([
             "--disable",
             "--silent",
-            "--fail",
+            "--write-out",
+            "%{http_code}",
             "--proto",
             "=https",
             "--max-time",
@@ -146,16 +155,27 @@ fn metadata(preview: bool) -> Result<Value> {
         .stdout
         .take()
         .ok_or(NETWORK)?
-        .take(MAX_RESPONSE as u64 + 1)
+        .take(MAX_RESPONSE as u64 + 4)
         .read_to_end(&mut bytes);
-    if read.is_err() || bytes.len() > MAX_RESPONSE {
+    if read.is_err() || bytes.len() > MAX_RESPONSE + 3 {
         let _ = child.kill();
     }
     let status = child.wait().map_err(|_| NETWORK)?;
     if read.is_err() || !status.success() {
         return Err(NETWORK);
     }
-    parse_metadata(&bytes, preview, crate::VERSION)
+    parse_http(&bytes, preview, crate::VERSION)
+}
+
+fn parse_http(bytes: &[u8], preview: bool, current: &str) -> Result<Value> {
+    let (body, status) = bytes
+        .split_at_checked(bytes.len().checked_sub(3).ok_or(NETWORK)?)
+        .ok_or(NETWORK)?;
+    match status {
+        b"200" => parse_metadata(body, preview, current),
+        b"404" if !preview => Ok(json!({"status":"none"})),
+        _ => Err(NETWORK),
+    }
 }
 
 type Verify = fn(&Path, Option<&str>, Option<&str>) -> std::result::Result<Value, String>;
@@ -174,6 +194,11 @@ fn inspect(source: &Path, current: &str, verify: Verify) -> Result<Checked> {
     }
     let info = verify(source, None, Some("pupue")).map_err(|_| INVALID)?;
     let name = info["version"].as_str().ok_or(INVALID)?;
+    if crate::product_version::windows_version(current).is_some()
+        && (info["schema_version"] != 3 || crate::product_version::windows_version(name).is_none())
+    {
+        return Err(INVALID);
+    }
     let newer = version(name).ok_or(INVALID)? > version(current).ok_or(INVALID)?;
     let token = hex::encode(Sha256::digest(crate::integrity::canonical_json(&info)));
     Ok(Checked {
@@ -227,6 +252,11 @@ fn prepare(
     let name = request["version"].as_str().ok_or(INVALID)?;
     let number = version(name).ok_or(INVALID)?;
     let installed = version(current).ok_or(INVALID)?;
+    if crate::product_version::windows_version(current).is_some()
+        && crate::product_version::windows_version(name).is_none()
+    {
+        return Err(INVALID);
+    }
     if request["confirmed"] != true
         || (rollback && number >= installed)
         || (!rollback && number <= installed)
@@ -291,7 +321,16 @@ fn local(root: &Path, current: &str, request: &Value) -> Result<Value> {
             let installed = version(current).ok_or(INVALID)?;
             let archives: Vec<_> = release::archived_versions()
                 .into_iter()
-                .filter(|s| version(s).is_some_and(|v| v < installed && v[0] >= 3))
+                .filter(|s| {
+                    version(s).is_some_and(|v| {
+                        v < installed
+                            && if crate::product_version::windows_version(current).is_some() {
+                                crate::product_version::windows_version(s).is_some()
+                            } else {
+                                v[0] >= 3
+                            }
+                    })
+                })
                 .take(20)
                 .collect();
             result["archives"] = json!(archives);
@@ -373,6 +412,26 @@ mod tests {
         assert_eq!(request["status"], "verified");
         request["confirmed"] = json!(true);
         request
+    }
+    #[test]
+    fn studio_generation_and_absent_latest_are_explicit() {
+        let old = br#"{"tag_name":"v7.1.0","draft":false,"prerelease":false}200"#;
+        assert_eq!(parse_http(old, false, "0.8.0").unwrap()["status"], "none");
+        assert_eq!(
+            parse_http(b"{}404", false, "0.8.0").unwrap()["status"],
+            "none"
+        );
+        assert!(parse_http(b"{}404", true, "0.8.0").is_err());
+        assert!(parse_http(b"{}403", false, "0.8.0").is_err());
+        let new = br#"{"tag_name":"v1.0.0","draft":false,"prerelease":false}200"#;
+        assert_eq!(parse_http(new, false, "0.9.9").unwrap()["status"], "newer");
+        let releases = br#"[{"tag_name":"v0.7.3","draft":false,"prerelease":true},
+            {"tag_name":"v7.0.0","draft":false,"prerelease":true},
+            {"tag_name":"v0.8.1","draft":false,"prerelease":true}]200"#;
+        assert_eq!(
+            parse_http(releases, true, "0.8.0").unwrap()["version"],
+            "0.8.1"
+        );
     }
     #[test]
     fn release_channels_filter_drafts_and_do_not_return_remote_urls() {

@@ -1,0 +1,199 @@
+//! Own every transform and the fragmenter on the media thread. Video and
+//! audio are independently timestamped from a shared monotonic epoch.
+use crate::{
+    audio::{AudioBlock, AudioEncoders, Mixer, Strip},
+    encode::Encoder,
+    gpu::{self, Device, Surfaces},
+    mf,
+    mux::{Mux, Sink},
+    pattern,
+    video::{ticks, Acceleration, Video, RATE},
+};
+use anyhow::{bail, ensure, Context, Result};
+use windows::Win32::Media::MediaFoundation::IMFSample;
+
+pub struct Hardware {
+    pub pool: Surfaces,
+    pub device: Device,
+}
+
+pub struct Pipeline {
+    encoder: Encoder,
+    hardware: Option<Hardware>,
+    config: Video,
+}
+
+impl Pipeline {
+    pub fn create(config: Video, preferred: Option<u64>) -> Result<Self> {
+        let v = config.validate()?;
+        if v.encoder == Acceleration::Software {
+            return Ok(Self {
+                encoder: Encoder::video(v, None, None)?,
+                hardware: None,
+                config: v,
+            });
+        }
+        let mut errors = vec![];
+        let mut adapters = gpu::adapters()?;
+        // Prefer a previously successful adapter, then an idle adapter
+        // without displays. All candidates must actually encode an IDR.
+        adapters.sort_by_key(|a| (Some(a.luid) != preferred, a.outputs != 0));
+        for adapter in adapters {
+            let name = adapter.name.clone();
+            let init = || -> Result<Self> {
+                let device = Device::new(adapter)?;
+                let pool = device.surfaces(v)?;
+                let mut probe =
+                    Encoder::video(v, Some(&device.manager), Some(device.adapter.luid))?;
+                let mut frame = vec![0; v.nv12_size()];
+                let mut valid = false;
+                for i in 0..12 {
+                    pattern::nv12(v, i, &mut frame);
+                    let time = ticks(i, v.fps);
+                    let surface = pool.upload(&device, &frame)?;
+                    let packets = probe.push(&surface, time, ticks(i + 1, v.fps) - time)?;
+                    for packet in packets {
+                        valid |= crate::avc::sample(&packet.data)?.0;
+                    }
+                    if valid {
+                        break;
+                    }
+                }
+                ensure!(valid, "Encoder did not return a key frame");
+                drop(probe);
+                let encoder = Encoder::video(v, Some(&device.manager), Some(device.adapter.luid))?;
+                Ok(Self {
+                    encoder,
+                    hardware: Some(Hardware { pool, device }),
+                    config: v,
+                })
+            };
+            match init() {
+                Ok(p) => return Ok(p),
+                Err(err) => errors.push(format!("{name}: {err:#}")),
+            }
+        }
+        bail!(
+            "Hardware encoding unavailable. Select software encoding or reduce resolution. {}",
+            errors.join("; ")
+        )
+    }
+    pub fn description(&self) -> String {
+        match &self.hardware {
+            Some(h) => format!("{} · {}", h.device.adapter.name, self.encoder.name()),
+            None => self.encoder.name(),
+        }
+    }
+    pub fn hardware(&self) -> Option<&Hardware> {
+        self.hardware.as_ref()
+    }
+    pub fn config(&self) -> Video {
+        self.config
+    }
+    pub fn upload(&self, nv12: &[u8]) -> Result<IMFSample> {
+        ensure!(
+            nv12.len() == self.config.nv12_size(),
+            "Invalid source dimensions"
+        );
+        match &self.hardware {
+            Some(h) => h.pool.upload(&h.device, nv12),
+            None => mf::sample_bytes(nv12),
+        }
+    }
+}
+
+pub struct Session<S> {
+    pub pipeline: Pipeline,
+    pub mixer: Mixer,
+    audio: AudioEncoders,
+    mux: Mux<S>,
+    next_video: u64,
+}
+
+impl<S: Sink> Session<S> {
+    pub fn new(pipeline: Pipeline, mixer: Mixer, sink: S) -> Result<Self> {
+        let header = pipeline.encoder.header().ok();
+        let audio = AudioEncoders::new(mixer.tracks().len())?;
+        let mux = Mux::new(
+            sink,
+            pipeline.config,
+            mixer.tracks().to_vec(),
+            header.as_deref(),
+        )?;
+        Ok(Self {
+            pipeline,
+            mixer,
+            audio,
+            mux,
+            next_video: 0,
+        })
+    }
+    pub fn position(&self) -> u64 {
+        self.audio.position
+    }
+    pub fn audio(&mut self, signals: &[Option<&AudioBlock>]) -> Result<()> {
+        self.audio.push(self.mixer.mix(signals)?, &mut self.mux)
+    }
+    pub fn frame(&mut self, index: u64, sample: &IMFSample) -> Result<()> {
+        ensure!(index >= self.next_video, "Frame already processed");
+        let v = self.pipeline.config;
+        if index > 0
+            && index / u64::from(v.fps * 2) > (self.next_video.max(1) - 1) / u64::from(v.fps * 2)
+        {
+            let _ = self.pipeline.encoder.key_frame();
+        }
+        let time = ticks(index, v.fps);
+        for packet in self
+            .pipeline
+            .encoder
+            .push(sample, time, ticks(index + 1, v.fps) - time)?
+        {
+            self.mux.video(packet)?;
+        }
+        self.next_video = index + 1;
+        Ok(())
+    }
+    pub fn sink_mut(&mut self) -> &mut S {
+        self.mux.sink_mut()
+    }
+    pub fn finish(mut self) -> Result<S> {
+        self.audio.finish(&mut self.mux)?;
+        for p in self.pipeline.encoder.finish()? {
+            self.mux.video(p)?;
+        }
+        self.mux.finish()
+    }
+}
+
+/// Synthetic end-to-end recording. The same encoders, audio buses, muxer,
+/// and storage used by a real recording run without screen or device access.
+pub fn reference<S: Sink>(pipeline: Pipeline, seconds: u32, count: usize, sink: S) -> Result<S> {
+    ensure!(
+        (1..=3600).contains(&seconds) && count <= 5,
+        "Invalid reference duration or audio count"
+    );
+    let v = pipeline.config;
+    let mixer = Mixer::new(
+        (0..count)
+            .map(|i| Strip::new(format!("Reference {}", i + 1)))
+            .collect(),
+        true,
+    )?;
+    let mut session = Session::new(pipeline, mixer, sink)?;
+    let mut frame = vec![0; v.nv12_size()];
+    let mut signals = vec![[0.0; crate::audio::BLOCK]; count];
+    for i in 0..u64::from(v.fps) * u64::from(seconds) {
+        while count != 0 && ticks(session.position(), RATE) < ticks(i + 1, v.fps) {
+            for (n, signal) in signals.iter_mut().enumerate() {
+                pattern::pulse(session.position(), n as u32, signal);
+            }
+            session.audio(&signals.iter().map(Some).collect::<Vec<_>>())?;
+        }
+        pattern::nv12(v, i, &mut frame);
+        let sample = session.pipeline.upload(&frame)?;
+        session
+            .frame(i, &sample)
+            .with_context(|| format!("Frame {i}"))?;
+    }
+    session.finish()
+}

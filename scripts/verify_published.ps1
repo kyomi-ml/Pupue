@@ -20,14 +20,14 @@ if ($env:PUBLISHED_TAG) {
     $reviewed = $env:REVIEWED_FILES | ConvertFrom-Json -AsHashtable
     Assert-SiluneReleaseHashes $package $reviewed
     $env:EXE_SHA256 = $reviewed['Silune.exe']
-    if ([version]$package -ge [version]'7.0.1') {
+    if ([version](Get-SiluneWindowsVersion $package) -ge [version]'7.0.1') {
         $env:MSI_SHA256 = $reviewed["Silune-$package-windows-x64.msi"]
     } else {
         $env:ZIP_SHA256 = $reviewed["Silune-$package-windows-x64.zip"]
     }
 }
 if ($env:ARCHIVE_5 -eq 'true' -and $env:MSI_SHA256) { throw 'The archived check has its own pinned files.' }
-if ($env:ARCHIVE_5 -ne 'true' -and [version]$package -ge [version]'7.0.1') {
+if ($env:ARCHIVE_5 -ne 'true' -and [version](Get-SiluneWindowsVersion $package) -ge [version]'7.0.1') {
     & "$PSScriptRoot/verify_installer.ps1" -Version $package -SourceRef $ref -Reviewed $reviewed
     return
 }
@@ -59,7 +59,7 @@ if ((Get-FileHash -LiteralPath $exe).Hash -ne $target.ExeHash) {
     throw 'The portable EXE differs from the standalone EXE.'
 }
 $info = (Get-Item -LiteralPath $exe).VersionInfo
-if ($info.FileVersion -ne "$version.0" -or ($target.Attest -and $info.ProductVersion -ne "$version.0")) {
+if ($info.FileVersion -ne "$(Get-SiluneWindowsVersion $version).0" -or ($target.Attest -and $info.ProductVersion -ne "$version.0")) {
     throw 'The Windows file version does not match the release.'
 }
 "VERIFIED_EXE=$exe" >> $env:GITHUB_ENV

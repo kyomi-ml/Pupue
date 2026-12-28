@@ -503,6 +503,25 @@ header strong {
   letter-spacing: -0.032em;
   font-weight: 630;
 }
+.studio-open {
+  margin-left: auto;
+  height: 44px;
+  min-width: 46px;
+  gap: 9px;
+  padding: 0 15px;
+  border-radius: 17px;
+  background: linear-gradient(125deg, #ffffff1a, #ffffff0a), #1d1e22;
+  box-shadow: var(--hairline), var(--edge);
+  font-size: 19px;
+  font-weight: 530;
+}
+.studio-open + .pause {
+  margin-left: 0;
+}
+@media (max-width: 1180px) {
+  .studio-open span { display: none; }
+  .studio-open { padding: 0; }
+}
 .pause {
   margin-left: auto;
   min-width: 147px;

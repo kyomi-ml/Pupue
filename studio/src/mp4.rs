@@ -1,0 +1,341 @@
+//! Small fragmented ISO BMFF writer. Each fragment is independently decodable,
+//! with one H.264 GOP and zero or more raw AAC-LC audio tracks.
+use crate::{
+    avc,
+    video::{Video, AAC_FRAMES, RATE, SECOND},
+};
+use anyhow::{ensure, Result};
+use std::io::Write;
+
+#[derive(Clone, Debug)]
+pub struct Format {
+    pub video: Video,
+    pub avc: avc::Parameters,
+    pub audio: Vec<String>,
+}
+
+#[derive(Default)]
+struct Boxes(Vec<u8>);
+impl Boxes {
+    fn push(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes)
+    }
+    fn u16(&mut self, v: u16) {
+        self.push(&v.to_be_bytes())
+    }
+    fn u32(&mut self, v: u32) {
+        self.push(&v.to_be_bytes())
+    }
+    fn u64(&mut self, v: u64) {
+        self.push(&v.to_be_bytes())
+    }
+    fn zeros(&mut self, n: usize) {
+        self.0.resize(self.0.len() + n, 0);
+    }
+    fn atom(&mut self, tag: &[u8; 4], body: impl FnOnce(&mut Self)) {
+        let start = self.0.len();
+        self.u32(0);
+        self.push(tag);
+        body(self);
+        let len = (self.0.len() - start) as u32;
+        self.0[start..start + 4].copy_from_slice(&len.to_be_bytes());
+    }
+    fn matrix(&mut self) {
+        for v in [65536, 0, 0, 0, 65536, 0, 0, 0, 0x40000000] {
+            self.u32(v);
+        }
+    }
+    fn video_entry(&mut self, f: &Format) {
+        self.atom(b"avc1", |b| {
+            b.zeros(6);
+            b.u16(1);
+            b.zeros(16);
+            b.u16(f.video.width as u16);
+            b.u16(f.video.height as u16);
+            b.u32(72 << 16);
+            b.u32(72 << 16);
+            b.u32(0);
+            b.u16(1);
+            b.zeros(32);
+            b.u16(24);
+            b.u16(0xffff);
+            b.atom(b"avcC", |c| c.push(&f.avc.config()));
+            // The converter outputs SDR Rec.709, limited range.
+            b.atom(b"colr", |c| {
+                c.push(b"nclx");
+                c.u16(1);
+                c.u16(1);
+                c.u16(1);
+                c.push(&[0]);
+            });
+        });
+    }
+    fn audio_entry(&mut self, id: u16) {
+        self.atom(b"mp4a", |b| {
+            b.zeros(6);
+            b.u16(1);
+            b.zeros(8);
+            b.u16(2);
+            b.u16(16);
+            b.u32(0);
+            b.u32(RATE << 16);
+            b.atom(b"esds", |b| {
+                b.u32(0);
+                b.push(&[0x03, 25]);
+                b.u16(id);
+                b.push(&[0]);
+                b.push(&[0x04, 17, 0x40, 0x15, 0, 0x10, 0]);
+                b.u32(160000);
+                b.u32(160000);
+                // MPEG-4 AAC LC, sampling index 3 (48 kHz), stereo.
+                b.push(&[0x05, 2, 0x11, 0x90, 0x06, 1, 2]);
+            });
+        });
+    }
+
+    fn track(&mut self, id: u32, name: &str, f: &Format) {
+        let video = id == 1;
+        self.atom(b"trak", |b| {
+            b.atom(b"tkhd", |b| {
+                b.u32(if id <= 2 { 3 } else { 2 });
+                b.u64(0);
+                b.u32(id);
+                b.u32(0);
+                b.u32(0);
+                b.u64(0);
+                b.u16(0);
+                b.u16(if video { 0 } else { 1 });
+                b.u16(if video { 0 } else { 0x100 });
+                b.u16(0);
+                b.matrix();
+                b.u32(if video { f.video.width << 16 } else { 0 });
+                b.u32(if video { f.video.height << 16 } else { 0 });
+            });
+            b.atom(b"mdia", |b| {
+                b.atom(b"mdhd", |b| {
+                    b.u32(0);
+                    b.u64(0);
+                    b.u32(if video { SECOND as u32 } else { RATE });
+                    b.u32(0);
+                    b.u16(0x55c4);
+                    b.u16(0);
+                });
+                b.atom(b"hdlr", |b| {
+                    b.u64(0);
+                    b.push(if video { b"vide" } else { b"soun" });
+                    b.zeros(12);
+                    b.push(name.as_bytes());
+                    b.push(&[0]);
+                });
+                b.atom(b"minf", |b| {
+                    if video {
+                        b.atom(b"vmhd", |b| {
+                            b.u32(1);
+                            b.u64(0);
+                        });
+                    } else {
+                        b.atom(b"smhd", |b| b.u64(0));
+                    }
+                    b.atom(b"dinf", |b| {
+                        b.atom(b"dref", |b| {
+                            b.u32(0);
+                            b.u32(1);
+                            b.atom(b"url ", |b| b.u32(1));
+                        })
+                    });
+                    b.atom(b"stbl", |b| {
+                        b.atom(b"stsd", |b| {
+                            b.u32(0);
+                            b.u32(1);
+                            if video {
+                                b.video_entry(f)
+                            } else {
+                                b.audio_entry(id as u16)
+                            }
+                        });
+                        for t in [b"stts", b"stsc", b"stco"] {
+                            b.atom(t, |b| b.u64(0));
+                        }
+                        b.atom(b"stsz", |b| b.zeros(12));
+                    });
+                });
+            });
+        });
+    }
+}
+
+impl Format {
+    pub fn init(&self) -> Result<Vec<u8>> {
+        self.video.validate()?;
+        ensure!(
+            self.audio.len() <= 6
+                && self
+                    .audio
+                    .iter()
+                    .all(|n| !n.is_empty() && n.len() <= 160 && !n.contains('\0')),
+            "Invalid audio track list"
+        );
+        let mut b = Boxes::default();
+        b.atom(b"ftyp", |b| {
+            b.push(b"iso6");
+            b.u32(512);
+            b.push(b"iso6isommp41avc1");
+        });
+        b.atom(b"moov", |b| {
+            b.atom(b"mvhd", |b| {
+                b.u32(0);
+                b.u64(0);
+                b.u32(1000);
+                b.u32(0);
+                b.u32(65536);
+                b.u16(256);
+                b.zeros(10);
+                b.matrix();
+                b.zeros(24);
+                b.u32(self.audio.len() as u32 + 2);
+            });
+            b.track(1, "Silune", self);
+            for (i, name) in self.audio.iter().enumerate() {
+                b.track(i as u32 + 2, name, self);
+            }
+            b.atom(b"mvex", |b| {
+                for id in 1..=self.audio.len() as u32 + 1 {
+                    b.atom(b"trex", |b| {
+                        b.u32(0);
+                        b.u32(id);
+                        b.u32(1);
+                        b.zeros(12);
+                    });
+                }
+            });
+        });
+        Ok(b.0)
+    }
+}
+
+/// Timing and sizes for a contiguous track. Only the small fragment header
+/// must be rewritten to move an intact fragment into another timeline.
+#[derive(Debug, Default)]
+pub struct Run {
+    pub base: u64,
+    pub durations: Vec<u32>,
+    pub sizes: Vec<u32>,
+    pub data: Vec<u8>,
+}
+
+impl Run {
+    pub fn add(&mut self, base: u64, duration: u32, sample: &[u8]) -> Result<()> {
+        ensure!(
+            duration > 0 && !sample.is_empty(),
+            "Missing audio/video data"
+        );
+        ensure!(
+            self.sizes.len() < 8192 && self.data.len() + sample.len() <= 128 * 1024 * 1024,
+            "Media fragment exceeded its budget"
+        );
+        if self.sizes.is_empty() {
+            self.base = base;
+        }
+        self.sizes.push(sample.len() as u32);
+        self.durations.push(duration);
+        self.data.extend_from_slice(sample);
+        Ok(())
+    }
+    pub fn add_aac(&mut self, base: u64, data: &[u8]) -> Result<()> {
+        self.add(base, AAC_FRAMES, data)
+    }
+    pub fn end(&self) -> u64 {
+        self.base + self.durations.iter().map(|n| u64::from(*n)).sum::<u64>()
+    }
+}
+
+#[derive(Debug)]
+pub struct Fragment {
+    pub video: Run,
+    pub audio: Vec<Run>,
+}
+
+impl Fragment {
+    pub fn empty(channels: usize) -> Self {
+        Self {
+            video: Run::default(),
+            audio: (0..channels).map(|_| Run::default()).collect(),
+        }
+    }
+    fn tracks(&self) -> impl Iterator<Item = &Run> {
+        std::iter::once(&self.video).chain(self.audio.iter())
+    }
+    pub fn bytes(&self) -> usize {
+        self.tracks().map(|r| r.data.len()).sum()
+    }
+    pub fn write(
+        &self,
+        mut dest: impl Write,
+        sequence: u32,
+        video_origin: u64,
+        audio_origin: u64,
+    ) -> Result<()> {
+        ensure!(
+            !self.video.sizes.is_empty() && self.audio.len() <= 6,
+            "Empty video fragment or too many tracks"
+        );
+        let mut b = Boxes::default();
+        let mut offsets = vec![];
+        let mut position = 0;
+        b.atom(b"moof", |b| {
+            b.atom(b"mfhd", |b| {
+                b.u32(0);
+                b.u32(sequence);
+            });
+            for (idx, run) in self.tracks().enumerate() {
+                if run.sizes.is_empty() {
+                    continue;
+                }
+                let video = idx == 0;
+                b.atom(b"traf", |b| {
+                    b.atom(b"tfhd", |b| {
+                        b.u32(0x20000);
+                        b.u32(1 + idx as u32);
+                    });
+                    b.atom(b"tfdt", |b| {
+                        b.u32(1 << 24);
+                        b.u64(run.base.saturating_sub(if video {
+                            video_origin
+                        } else {
+                            audio_origin
+                        }));
+                    });
+                    b.atom(b"trun", |b| {
+                        b.u32(0x701);
+                        b.u32(run.sizes.len() as u32);
+                        offsets.push((b.0.len(), position));
+                        b.u32(0);
+                        for (i, (len, duration)) in run.sizes.iter().zip(&run.durations).enumerate()
+                        {
+                            b.u32(*duration);
+                            b.u32(*len);
+                            b.u32(if video && i > 0 {
+                                0x01010000
+                            } else {
+                                0x02000000
+                            });
+                        }
+                    });
+                });
+                position += run.data.len();
+            }
+        });
+        let header = b.0.len() + 8;
+        ensure!(position + header <= i32::MAX as usize, "Fragment too large");
+        for (off, payload) in offsets {
+            b.0[off..off + 4].copy_from_slice(&((header + payload) as u32).to_be_bytes());
+        }
+        b.u32((position + 8) as u32);
+        b.push(b"mdat");
+        dest.write_all(&b.0)?;
+        for r in self.tracks() {
+            dest.write_all(&r.data)?;
+        }
+        Ok(())
+    }
+}
