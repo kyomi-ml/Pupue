@@ -15,7 +15,12 @@ if (packaging && (!version || process.env.RELEASE_TAG !== "v"+version ||
   throw Error("Expected the checked-out release version");
 const files=release.files;
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error("Invalid release version");
-const base = "https://github.com/kyomi-ml/Silune/releases/download/v"+version+"/";
+// Renaming the release preserves the existing MSI version and attested source ref.
+const archiveTag = packaging ? undefined : release.archiveTag;
+if (archiveTag !== undefined && (archiveTag !== "v0.7.3" || version !== "7.1.0"))
+  throw Error("Unexpected archive tag or binary version");
+const tag = archiveTag ?? "v"+version;
+const base = "https://github.com/kyomi-ml/Silune/releases/download/"+tag+"/";
 const msi = "Silune-"+version+"-windows-x64.msi";
 if (!packaging && (Object.keys(files).length!==1 || files.msi?.name!==msi || !/^[a-f0-9]{64}$/.test(files.msi.sha256)))
   throw Error("Expected one verified MSI download");
@@ -33,10 +38,11 @@ for (const name of ["README.md","README.en.md"]) {
     throw Error("Missing download blocks in "+name);
   const blocks=original.slice(start,end).replace(/(<!-- stable-buttons -->\r?\n[^\n]+|<!-- downloads -->[\s\S]*$)/g,
     region=>region.replace(/\b\d+\.\d+\.\d+\b/g,version).replace(/\/v\d+\.\d+\.\d+\b/g,"/v"+version)
+      .replaceAll("/releases/download/v"+version+"/","/releases/download/"+tag+"/")
       .replace(/^\$expected = [^\r\n]+/m,()=>checksum));
   const links=blocks.match(/https:\/\/github\.com\/kyomi-ml\/Silune\/releases\/download\/v[\d.]+\/[^"\s)]+/g) ?? [];
   if (!blocks.includes("("+base+msi+")") || !blocks.includes('href="'+base+msi+'"') ||
-      !blocks.includes(checksum) || links.some(url=>url.startsWith(base) && url!==base+msi))
+      !blocks.includes(checksum) || links.some(url=>url!==base+msi))
     throw Error(name+" must link to the verified MSI only");
   const next=original.slice(0,start)+blocks+original.slice(end);
   if(checking && next!==original) throw Error(name+" needs node scripts/sync_downloads.mjs --write");

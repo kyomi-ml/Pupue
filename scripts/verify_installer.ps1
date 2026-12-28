@@ -21,7 +21,8 @@ $install = Join-Path $env:RUNNER_TEMP 'silune-public-install'
 if (Test-Path -LiteralPath $install) { throw 'Installation directory already exists.' }
 $null = New-Item -ItemType Directory -Path $root
 $installer = Join-Path $root $msi
-Save-SiluneDownload "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$Version/$msi" $installer $env:MSI_SHA256
+$base = Get-SiluneDownloadBase $Version $env:GITHUB_REPOSITORY
+Save-SiluneDownload "$base/$msi" $installer $env:MSI_SHA256
 Assert-SiluneAttestation $installer
 foreach ($name in 'pupue.release.json', 'pupue.sbom.json', "$msi.sha256") {
     $file = Join-Path $root $name

@@ -1,8 +1,8 @@
 # Команды Silune 7.1.0
 
-Чтобы проверить свою версию и доступные команды, откройте PowerShell в папке установки, по умолчанию `%LOCALAPPDATA%\Programs\Silune`. Выполните `.\Silune.exe --version` и `.\Silune.exe --help`. После сборки через Cargo файл называется `pupue.exe`. Для [версии 7.0.2](https://github.com/kyomi-ml/Silune/releases/tag/v7.0.2) используйте справку `--help` из соответствующей установки.
+Чтобы проверить свою версию и доступные команды, откройте PowerShell в папке установки, по умолчанию `%LOCALAPPDATA%\Programs\Silune`. Выполните `.\Silune.exe --version` и `.\Silune.exe --help`. После сборки через Cargo файл называется `pupue.exe`. Для [версии 7.0.2](https://github.com/kyomi-ml/Silune/releases/tag/v0.7.2) используйте справку `--help` из соответствующей установки.
 
-[Руководство](GUIDE.ru.md) · [Отдельный тестовый профиль](SILUNE-6.md#ru) · [Справка версии 5.0.0](https://github.com/kyomi-ml/Silune/blob/v5.0.0/docs/CLI.ru.md)
+[Руководство](GUIDE.ru.md) · [Отдельный тестовый профиль](SILUNE-6.md#ru) · [Справка версии 5.0.0](https://github.com/kyomi-ml/Silune/blob/v0.5.0/docs/CLI.ru.md)
 
 ```text
 Silune.exe --selftest [--deep] | --dry-run --seconds N | --config PATH | --stock

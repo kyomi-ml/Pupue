@@ -1,6 +1,6 @@
 # Silune 6.0.0 · руководство / user guide
 
-[Русский](#ru) · [English](#en) · [Стабильная версия / Stable 6.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0) · [Каталог / Devices](DEVICES.md)
+[Русский](#ru) · [English](#en) · [Архив / Pre-release v0.6.0](https://github.com/kyomi-ml/Silune/releases/tag/v0.6.0) · [Каталог / Devices](DEVICES.md)
 
 <a id="ru"></a>
 
@@ -8,11 +8,11 @@
 
 **Silune 6.0.0 для Windows x64** объединяет редактор профилей, тесты мыши и экрана и диагностику платы. Для работы интерфейса нужен Microsoft Edge WebView2 Runtime. Мышь и экран можно проверить без контроллера.
 
-1. Скачайте [установщик MSI](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi) или [архив ZIP](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip) и подходящий файл `.sha256` из [выпуска 6.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0).
+1. Скачайте [установщик MSI](https://github.com/kyomi-ml/Silune/releases/download/v0.6.0/Silune-6.0.0-windows-x64.msi) или [архив ZIP](https://github.com/kyomi-ml/Silune/releases/download/v0.6.0/Silune-6.0.0-windows-x64.zip) и подходящий файл `.sha256` из [выпуска 6.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v0.6.0).
 2. [Сверьте контрольную сумму](../SECURITY.md#verify-silune-600). При обновлении завершите сеанс через «STOP и выход», сохраните предыдущий установщик и сделайте приватную копию папки `%LOCALAPPDATA%\Pupue`.
 3. Запустите MSI или извлеките весь ZIP в отдельную папку. Для просмотра редактора без подключения платы следуйте инструкции ниже.
 
-[Подробное руководство](GUIDE.ru.md) · [Команды](CLI.ru.md) · [Настройки окна](DESKTOP.md) · [Выпуск 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0)
+[Подробное руководство](GUIDE.ru.md) · [Команды](CLI.ru.md) · [Настройки окна](DESKTOP.md) · [Выпуск 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v0.5.0)
 
 ### Найти установленную Silune
 
@@ -52,9 +52,9 @@ $env:PUPUE_DATA_DIR = (New-Item -ItemType Directory -Path $testDir -ErrorAction 
 
 ### Что попробовать
 
-[Фильм со звуком · 48 секунд](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4) · [Обзор](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/overview-6.png) · [Silune Lab](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/lab-6.png) · [Дисплей](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/capture-6.png) · [Настройки](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/settings-6.png) · [Проверенные устройства](DEVICES.md)
+[Фильм со звуком · 48 секунд](https://github.com/kyomi-ml/Silune/releases/download/v0.6.0/silune-6.mp4) · [Обзор](https://github.com/kyomi-ml/Silune/blob/v0.6.0/media/overview-6.png) · [Silune Lab](https://github.com/kyomi-ml/Silune/blob/v0.6.0/media/lab-6.png) · [Дисплей](https://github.com/kyomi-ml/Silune/blob/v0.6.0/media/capture-6.png) · [Настройки](https://github.com/kyomi-ml/Silune/blob/v0.6.0/media/settings-6.png) · [Проверенные устройства](DEVICES.md)
 
-Для [проверки сайта](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/README.md) выполните `node site/build.mjs` из корня проекта. Откройте `site/dist/ru/index.html` и нажмите «Смотреть 6.0».
+Для [проверки сайта](https://github.com/kyomi-ml/Silune/blob/v0.6.0/site/README.md) выполните `node site/build.mjs` из корня проекта. Откройте `site/dist/ru/index.html` и нажмите «Смотреть 6.0».
 
 | В редакторе | Что сделать | Что проверить |
 | --- | --- | --- |
@@ -87,11 +87,11 @@ $env:PUPUE_DATA_DIR = (New-Item -ItemType Directory -Path $testDir -ErrorAction 
 
 **Silune 6.0.0 for Windows x64** includes a profile editor, mouse and display tests and controller diagnostics. The desktop editor requires the Microsoft Edge WebView2 Runtime. The mouse and display tests work without a controller.
 
-1. Download the [MSI installer](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.msi) or the [portable ZIP](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/Silune-6.0.0-windows-x64.zip) and the corresponding `.sha256` file from the [6.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0).
+1. Download the [MSI installer](https://github.com/kyomi-ml/Silune/releases/download/v0.6.0/Silune-6.0.0-windows-x64.msi) or the [portable ZIP](https://github.com/kyomi-ml/Silune/releases/download/v0.6.0/Silune-6.0.0-windows-x64.zip) and the corresponding `.sha256` file from the [6.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v0.6.0).
 2. [Verify the checksum](../SECURITY.md#verify-silune-600). Before upgrading, quit the tray session using “STOP и выход”, keep your previous installer and make a private backup of `%LOCALAPPDATA%\Pupue`.
 3. Run the MSI or extract the entire ZIP into its own folder. Follow the offline launch instructions below to explore the editor without a controller.
 
-[Command reference](CLI.en.md) · [5.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0)
+[Command reference](CLI.en.md) · [5.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v0.5.0)
 
 ### Find the installed app
 
@@ -131,9 +131,9 @@ The script checks versions, builds unsigned MSI and ZIP packages, verifies their
 
 ### Try these workflows
 
-[Film with sound · 48 seconds](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4) · [Overview](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/overview-6.png) · [Silune Lab](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/lab-6.png) · [Display](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/capture-6.png) · [Settings](https://github.com/kyomi-ml/Silune/blob/v6.0.0/media/settings-6.png) · [Device test records](DEVICES.md)
+[Film with sound · 48 seconds](https://github.com/kyomi-ml/Silune/releases/download/v0.6.0/silune-6.mp4) · [Overview](https://github.com/kyomi-ml/Silune/blob/v0.6.0/media/overview-6.png) · [Silune Lab](https://github.com/kyomi-ml/Silune/blob/v0.6.0/media/lab-6.png) · [Display](https://github.com/kyomi-ml/Silune/blob/v0.6.0/media/capture-6.png) · [Settings](https://github.com/kyomi-ml/Silune/blob/v0.6.0/media/settings-6.png) · [Device test records](DEVICES.md)
 
-To [preview the website](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/README.md), run `node site/build.mjs` from the repository root, open `site/dist/index.html` and select **Watch 6.0**.
+To [preview the website](https://github.com/kyomi-ml/Silune/blob/v0.6.0/site/README.md), run `node site/build.mjs` from the repository root, open `site/dist/index.html` and select **Watch 6.0**.
 
 | In the editor | Action | What to look for |
 | --- | --- | --- |

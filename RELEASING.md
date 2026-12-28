@@ -1,12 +1,16 @@
 # Releasing Silune
 
-This guide covers local QA and publication of a signed Silune manifest. Substitute the current package version for X.Y.Z. Preserve previously published tags and assets.
+## Archive and next release
 
-Cargo builds `target/release/pupue.exe`. Packaging copies that binary to `dist/Silune.exe` before hashing. The metadata files `pupue.release.json` and `pupue.sbom.json` keep their established names. The [5.0.0 instructions](https://github.com/kyomi-ml/Silune/blob/v5.0.0/RELEASING.md) apply to the older package layout.
+All [archived releases](https://github.com/kyomi-ml/Silune/releases) are pre-releases. There is no stable release. For example, `v0.7.3` hosts `Silune-7.1.0-windows-x64.msi`. Windows, signed records and checksums retain the original build number. For provenance use the original ref `refs/tags/v7.1.0` and the commit in the [verification guide](docs/SILUNE-7.md#verify). Preserve archived files and signed records unchanged.
 
-## Public downloads since v7.0.1
+The publication and recovery procedures below describe the original workflow. Before publishing again, update the tag and package version checks, Windows upgrade path, archive verification and first stable promotion for a repository without a previous latest release. See the [Silune 1.0 plan](docs/SILUNE-1.0.md). Do not rerun release workflows against renamed tags.
 
-A stable release lists one Windows x64 MSI. The workflow retains the signed final manifest, SBOM and MSI checksum as `silune-records-vX.Y.Z-<attempt>` for 14 days. After the public download passes, copy those exact three files to `docs/releases/vX.Y.Z/` on master. See [the verification steps](docs/SILUNE-7.md#verify). The [7.0.0 records](docs/releases/v7.0.0/) were preserved after the original nine-file publication.
+Cargo builds `target/release/pupue.exe`. Packaging copies that binary to `dist/Silune.exe` before hashing. The metadata files `pupue.release.json` and `pupue.sbom.json` keep their established names. The [5.0.0 instructions](https://github.com/kyomi-ml/Silune/blob/v0.5.0/RELEASING.md) apply to the older package layout.
+
+## Public downloads since build 7.0.1
+
+Each of these builds has one public Windows x64 MSI. The workflow retains the signed final manifest, SBOM and MSI checksum as `silune-records-vX.Y.Z-<attempt>` for 14 days. After the public download passes, copy those exact three files to `docs/releases/vX.Y.Z/` on master. See [the verification steps](docs/SILUNE-7.md#verify). The [7.0.0 records](docs/releases/v7.0.0/) were preserved after the original nine-file publication.
 
 ## One-time setup
 
@@ -104,10 +108,10 @@ powershell -NoProfile -File scripts/test_package_payload.ps1
 
 The release job records the tag, source commit, signing decision and SHA-256 of all nine checked files before upload. A separate [verification job](.github/workflows/verify-published.yml) gets only read permissions. It verifies the public MSI digest, build provenance and signing policy before starting Windows Installer on a disposable machine. The installed EXE, its checksum and the SBOM must match the signed records. The verifier checks the installed payload and final manifest, version resources and WebView2 interface. The full portable archive remains covered by the original build checks. No extra executables are published.
 
-For a separate audit of an ordinary tagged MSI release, first preserve the three attested files on master. Use independently reviewed 64-character hexadecimal digests for the installed EXE and MSI.
+For a separate audit of an MSI release whose tag still matches the build version, first preserve the three attested files on master. Use independently reviewed 64-character hexadecimal digests for the installed EXE and MSI.
 
 ```powershell
-$tag = Read-Host 'Published tag, e.g. v7.0.1'
+$tag = Read-Host 'Published tag matching the build version'
 $exeHash = Read-Host 'Reviewed SHA-256 for Silune.exe'
 $msiHash = Read-Host 'Reviewed SHA-256 for the corresponding Windows x64 MSI'
 gh workflow run verify-published.yml --ref $tag -f "exe_sha256=$exeHash" -f "msi_sha256=$msiHash"

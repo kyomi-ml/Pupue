@@ -62,6 +62,23 @@ function Assert-SilunePublisher($Exe, $Msi) {
     }
 }
 
+# Archive aliases affect GitHub downloads only. Filenames, signed records,
+# MSI versions and original attestation refs still identify the binary build.
+function Get-SiluneDownloadBase([string]$Version, [string]$Repository = 'kyomi-ml/Silune') {
+    if ($Version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Invalid download version.' }
+    $tag = switch ($Version) {
+        '4.0.0' { 'v0.4.0' }
+        '5.0.0' { 'v0.5.0' }
+        '6.0.0' { 'v0.6.0' }
+        '7.0.0' { 'v0.7.0' }
+        '7.0.1' { 'v0.7.1' }
+        '7.0.2' { 'v0.7.2' }
+        '7.1.0' { 'v0.7.3' }
+        default { "v$Version" }
+    }
+    return "https://github.com/$Repository/releases/download/$tag"
+}
+
 function Save-SiluneDownload {
     param([string]$Url, [string]$Path, [string]$Hash, [hashtable]$Headers = @{})
     # Retry a lost TLS connection as well as a temporary HTTP failure. Redact

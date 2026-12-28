@@ -1,8 +1,8 @@
 # Silune 7.1.0 commands
 
-Use `.\Silune.exe --version` and `.\Silune.exe --help` to check your copy from PowerShell in the installation folder, normally `%LOCALAPPDATA%\Programs\Silune`. Use `pupue.exe` for local Cargo builds. If you use [version 7.0.2](https://github.com/kyomi-ml/Silune/releases/tag/v7.0.2), run `--help` on that installation.
+Use `.\Silune.exe --version` and `.\Silune.exe --help` to check your copy from PowerShell in the installation folder, normally `%LOCALAPPDATA%\Programs\Silune`. Use `pupue.exe` for local Cargo builds. If you use [version 7.0.2](https://github.com/kyomi-ml/Silune/releases/tag/v0.7.2), run `--help` on that installation.
 
-[Silune 6 guide](SILUNE-6.md#en) · [5.0.0 command reference](https://github.com/kyomi-ml/Silune/blob/v5.0.0/docs/CLI.en.md)
+[Silune 6 guide](SILUNE-6.md#en) · [5.0.0 command reference](https://github.com/kyomi-ml/Silune/blob/v0.5.0/docs/CLI.en.md)
 
 ```text
 Silune.exe --selftest [--deep] | --dry-run --seconds N | --config PATH | --stock

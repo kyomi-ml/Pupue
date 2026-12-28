@@ -1,6 +1,6 @@
 # Silune device catalogue / Каталог устройств
 
-[Browse the records](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/catalog.mjs) · [Run the local site](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/README.md) · [Submit a device report](https://github.com/kyomi-ml/Silune/issues/new?template=device.yml)
+[Browse the records](https://github.com/kyomi-ml/Silune/blob/v0.6.0/site/catalog.mjs) · [Run the local site](https://github.com/kyomi-ml/Silune/blob/v0.6.0/site/README.md) · [Submit a device report](https://github.com/kyomi-ml/Silune/issues/new?template=device.yml)
 
 ## What the status means
 
@@ -56,4 +56,4 @@ To propose a catalogue change, edit `site/catalog.mjs` and add a unique lower-ca
 
 Уберите серийные номера, ключи, персональные пути, полные профили и сырые журналы. Проверьте снимки экрана. Черновик на странице сообщества формируется в браузере. В [форму GitHub](https://github.com/kyomi-ml/Silune/issues/new?template=device.yml) данные переносит сам автор. Уязвимости отправляйте [приватно](../SECURITY.md).
 
-Чтобы предложить изменение каталога, дополните [site/catalog.mjs](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/catalog.mjs). Добавьте уникальный идентификатор в нижнем регистре, тип, модель, статус и ссылку на воспроизводимую проверку или документацию. Кратко опишите результат и границы проверки на русском и английском языках. Затем [пересоберите сайт и проверьте ссылки](https://github.com/kyomi-ml/Silune/blob/v6.0.0/site/README.md).
+Чтобы предложить изменение каталога, дополните [site/catalog.mjs](https://github.com/kyomi-ml/Silune/blob/v0.6.0/site/catalog.mjs). Добавьте уникальный идентификатор в нижнем регистре, тип, модель, статус и ссылку на воспроизводимую проверку или документацию. Кратко опишите результат и границы проверки на русском и английском языках. Затем [пересоберите сайт и проверьте ссылки](https://github.com/kyomi-ml/Silune/blob/v0.6.0/site/README.md).

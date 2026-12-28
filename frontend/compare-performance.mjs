@@ -21,7 +21,7 @@ fixture.pictures = {
   mouse: await image("ulx.png"), monitor: await image("zowie.png"),
 };
 const editors = {
-  "6.0.0": execFileSync("git", ["show", "v6.0.0:frontend/silune.html"], {
+  "6.0.0": execFileSync("git", ["show", "v0.6.0:frontend/silune.html"], {
     cwd: root, encoding: "utf8", maxBuffer: 3_000_000,
   }),
   candidate: await readFile(new URL("./silune.html", import.meta.url), "utf8"),

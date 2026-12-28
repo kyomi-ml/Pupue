@@ -2,7 +2,9 @@
 
 ## Supported versions
 
-| Version | Supported |
+The table lists the original build numbers shown by Windows. GitHub now lists those builds as pre-releases. There is currently no stable release.
+
+| Build | Supported |
 |---|---|
 | 7.1.0 | yes |
 | 7.0.2 | yes |
@@ -16,13 +18,13 @@
 
 ## Verify Silune 7
 
-Choose the Windows x64 MSI from the [latest stable release](https://github.com/kyomi-ml/Silune/releases/latest). Before opening it, [compare its SHA-256 and verify the GitHub build attestation](docs/SILUNE-7.md#verify) in PowerShell. Use the filename, checksum and tag for the exact build you downloaded. Stop on any failure. Windows may show an unknown publisher warning for builds without an Authenticode signature.
+Choose `Silune-7.1.0-windows-x64.msi` from the [v0.7.3 archive](https://github.com/kyomi-ml/Silune/releases/tag/v0.7.3). Before opening it, [compare its SHA-256 and verify the GitHub build attestation](docs/SILUNE-7.md#verify) in PowerShell. The attestation still identifies the original build ref `refs/tags/v7.1.0`. Keep it in the verification command. Stop on any failure. Windows may show an unknown publisher warning for builds without an Authenticode signature.
 
 The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases) include the signed build manifest for each published Windows package. The desktop edition excludes board programming, image recovery and registration. References below to the embedded bundle apply to earlier versions.
 
 ## Verify Silune 6.0.0
 
-Download a package and its matching `.sha256` file from the [6.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v6.0.0). Open PowerShell in your download folder. For the ZIP or the standalone executable, replace the filename on the first line with `Silune-6.0.0-windows-x64.zip` or `Silune.exe`.
+Download a package and its matching `.sha256` file from the [6.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v0.6.0). Open PowerShell in your download folder. For the ZIP or the standalone executable, replace the filename on the first line with `Silune-6.0.0-windows-x64.zip` or `Silune.exe`.
 
 ```powershell
 $file = 'Silune-6.0.0-windows-x64.msi'
@@ -37,7 +39,7 @@ The checksum detects changes to a file. The GitHub CLI command checks the artifa
 
 ## Verify the 5.0.0 Windows executable
 
-Download `pupue.exe` from the [5.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) and run this command in the download directory with GitHub CLI.
+Download `pupue.exe` from the [5.0.0 release](https://github.com/kyomi-ml/Silune/releases/tag/v0.5.0) and run this command in the download directory with GitHub CLI.
 
 ```powershell
 gh attestation verify .\pupue.exe --owner kyomi-ml --signer-workflow kyomi-ml/Pupue/.github/workflows/release.yml --source-digest 62851746815e8c15e58ad79496b2c399a93e0837

@@ -2,7 +2,7 @@
 
 Thanks for considering a contribution. Please open an issue first for larger changes; security reports go through GitHub private advisories (see `SECURITY.md`).
 
-See the [Windows 7.0.0 guide](docs/SILUNE-7.md#en) for the application and the [release checklist](https://github.com/kyomi-ml/Silune/blob/master/RELEASING.md) for packaging. Cargo keeps the binary name `pupue.exe`. The packaged app is `Silune.exe`.
+The [archived Windows guide](docs/SILUNE-7.md#en) covers build 7.1.0, now listed as pre-release `v0.7.3`. See the [Silune 1.0 roadmap](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) and [packaging notes](https://github.com/kyomi-ml/Silune/blob/master/RELEASING.md) for the next release. Cargo keeps the binary name `pupue.exe`. The packaged app is `Silune.exe`.
 
 ## Prerequisites
 

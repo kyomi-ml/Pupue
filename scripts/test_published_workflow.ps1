@@ -36,6 +36,24 @@ if ($archive.Tag -cne 'v5.0.0' -or $archive.Exe -cne 'pupue.exe' -or $archive.At
 Write-Host 'PASS publish triggers, version selection, reviewed SHA-256 inputs and explicit archive'
 
 . "$PSScriptRoot/publish_release.ps1"
+# The archive changes the public download path, never the product identity.
+$downloads = @{
+    '4.0.0' = 'v0.4.0'; '5.0.0' = 'v0.5.0'; '6.0.0' = 'v0.6.0'
+    '7.0.0' = 'v0.7.0'; '7.0.1' = 'v0.7.1'; '7.0.2' = 'v0.7.2'; '7.1.0' = 'v0.7.3'
+    '0.8.0' = 'v0.8.0'; '1.0.0' = 'v1.0.0'
+}
+foreach ($build in $downloads.Keys) {
+    if ((Get-SiluneDownloadBase $build) -cne "https://github.com/kyomi-ml/Silune/releases/download/$($downloads[$build])") {
+        throw "Unexpected download route for build $build."
+    }
+}
+Assert-Rejected { Get-SiluneDownloadBase '7.1.0/../invalid' }
+if ((Get-SiluneDownloadBase $archive.Tag.Substring(1)) + '/' + $archive.Zip -cne
+    'https://github.com/kyomi-ml/Silune/releases/download/v0.5.0/pupue-5.0.0-windows-x64.zip') {
+    throw 'The archived ZIP must keep its original filename.'
+}
+Write-Host 'PASS archive download tags, original package names and ordinary release routes'
+
 $publish = Get-Content -LiteralPath (Join-Path $root '.github/workflows/release.yml') -Raw
 if ($publish -notmatch '(?ms)^  verify-public-downloads:\s+needs: release\s+permissions:\s+contents: read\s+attestations: read\s+uses: \./\.github/workflows/verify-published\.yml' -or
     $publish -notmatch '(?s)Assert-SiluneChannelReview.+Assert-SiluneReleaseNotes.+Validate release tag, version and secrets.+check_distribution.mjs.+Assert-SiluneSigningPolicy.+Get-SiluneReleaseHashes.+Publish-SiluneDraft.+verify-public-downloads:.+Complete-SilunePublication') {

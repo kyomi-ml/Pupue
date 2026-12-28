@@ -5,9 +5,9 @@ import release from "./release.json" with { type: "json" };
 import { DeviceList } from "./directory.jsx";
 import { widgets } from "./widgets.jsx";
 import { categories, devices, links, localize, pages, repo, route, source, types } from "./catalog.mjs";
-import { information, resources } from "./details.mjs";
+import { edition, information, resources } from "./details.mjs";
 
-const downloadText = ["Download Silune", "Скачать Silune"];
+const downloadText = ["Download " + edition, "Скачать " + edition];
 const nav = ["features", "lab", "devices", "docs"];
 const at = (choice, lang) => typeof choice === "string" ? choice : localize(lang, choice);
 
@@ -89,7 +89,7 @@ export function render({ lang, id }) {
   function Film() {
     const key = "film";
     const video = asset("silune-short.mp4");
-    const title = t("Silune 7.1 · Demo data", "Silune 7.1 · Тестовые данные");
+    const title = "Silune 0.7.3 · " + t("Demo data", "Тестовые данные");
     return <dialog id={key} aria-labelledby={key + "-name"}>
       <div className="dialog-head"><strong id={key + "-name"}>{title}</strong>
         <button type="button" className="icon-btn" data-close="" aria-label={t("Close video", "Закрыть видео")}><X /></button></div>
@@ -111,7 +111,7 @@ export function render({ lang, id }) {
     return <><div className="actions">
       <a className="button primary" href={link("download")}><ArrowDownToLine /> {l(downloadText)}</a>
       <button className="button secondary" type="button" data-open="film" aria-haspopup="dialog" aria-controls="film">
-        <CirclePlay /> {t("Watch 7.1", "Смотреть 7.1")}</button>
+        <CirclePlay /> {t("Watch demo", "Смотреть демо")}</button>
     </div>
     <div className="try-lab">
       <a className="text-link" href={link("lab")}>{t("Test your mouse in the browser", "Проверить мышь в браузере")} <ChevronRight /></a>
@@ -133,7 +133,12 @@ export function render({ lang, id }) {
       <div className="wrap">
         <div className="head">
           <h1>{t("Colour trigger", "Цветовой триггер")}<br />{t("for Windows", "для Windows")}</h1>
-          <div className="hero-intro"><p>{tagline}</p><MainActions /></div>
+          <div className="hero-intro">
+            {release.archiveTag && <a className="text-link" href={link("roadmap")}>
+              {edition} Pre-release · {t("Road to 1.0.0", "Планы на 1.0.0")} <ChevronRight />
+            </a>}
+            <p>{tagline}</p><MainActions />
+          </div>
         </div>
         <Widget name="Showcase" />
       </div>
@@ -164,12 +169,16 @@ export function render({ lang, id }) {
   }
   function Download() {
     return <div className="wrap page">
-      <h1>Silune {version} {t("for Windows", "для Windows")}</h1>
-      <p className="fine">{t("Released ", "Выпуск от ")}
+      <h1>Silune {edition} {t("for Windows", "для Windows")}</h1>
+      <p className="fine">{release.archiveTag && <strong>Pre-release · </strong>}{t("Released ", "Выпуск от ")}
         <time dateTime={release.publishedAt}>{new Date(release.publishedAt).toLocaleDateString(
           ru ? "ru-RU" : "en-GB", { dateStyle: "long", timeZone: "UTC" },
         )}</time>
       </p>
+      {release.archiveTag && <p className="fine">{t(
+        "This archive preserves the original installer. The MSI and Windows show version " + version + ". If you already have this build, you can keep it.",
+        "В архиве сохранён исходный установщик. В имени MSI и в Windows указана версия " + version + ". Если эта сборка уже установлена, обновлять её не нужно.",
+      )}</p>}
       <p className="intro">{t(
         "Requires Windows x64 and Microsoft Edge WebView2. Edit profiles and test your mouse and display offline. The trigger and single-pixel test require a compatible controller.",
         "Нужна Windows x64 с Microsoft Edge WebView2. Для редактирования профилей и проверки мыши и экрана плата не нужна. Для триггера и теста одного пикселя подключите совместимую плату.",
@@ -201,7 +210,7 @@ export function render({ lang, id }) {
       </div>
       <p className="fine">{t("Before upgrading, close Silune and back up %LOCALAPPDATA%\\Pupue. After installation, open Silune from Start.", "Перед обновлением закройте Silune и сохраните копию папки %LOCALAPPDATA%\\Pupue. После установки откройте Silune из меню «Пуск».")}</p>
       <div className="actions">
-        <a className="button secondary" href={resources.release}>{t("Latest release on GitHub", "Последний выпуск на GitHub")} <ArrowUpRight /></a>
+        <a className="button secondary" href={resources.release}>{t("Release on GitHub", "Выпуск на GitHub")} <ArrowUpRight /></a>
         <a className="button secondary" href={link("lab")}>{t("Test your mouse in the browser", "Проверить мышь в браузере")}</a>
       </div>
     </div>;

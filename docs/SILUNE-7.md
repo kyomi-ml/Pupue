@@ -5,7 +5,9 @@
 <a id="ru"></a>
 ## Первые пять минут
 
-1. Скачайте [MSI для Windows x64](https://github.com/kyomi-ml/Silune/releases/download/v7.1.0/Silune-7.1.0-windows-x64.msi), [проверьте его](#verify) и запустите установщик. Откройте **Пуск → Silune**. Для автономного редактора запустите `.\Silune.exe --silune` из папки приложения. Интерфейсу нужен Microsoft Edge WebView2 Runtime.
+На GitHub эта сборка доступна как предварительный выпуск [v0.7.3](https://github.com/kyomi-ml/Silune/releases/tag/v0.7.3). Установщик, Windows и подписанные файлы сохраняют номер 7.1.0.
+
+1. Скачайте [MSI для Windows x64](https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi), [проверьте его](#verify) и запустите установщик. Откройте **Пуск → Silune**. Для автономного редактора запустите `.\Silune.exe --silune` из папки приложения. Интерфейсу нужен Microsoft Edge WebView2 Runtime.
 2. На странице обзора выберите быстрый тест мыши. Двигайте мышь внутри поля 15 секунд. Сохраните два отчёта, проверьте длительность и число событий, затем сравните их. При потере фокуса повторите тест. Интервалы в Lab зависят от Windows и отрисовки.
 3. Откройте «Профили». Сохраните именованный набор и добавьте его в избранное. Измените поле, затем нажмите `Ctrl+Z` и `Ctrl+Y`. В окне проверки можно выбрать поля для переноса в черновик. «Применить» сохраняет правки в профиль.
 4. В «Копии и перенос» создайте копию сохранённых данных. Раскройте запись для просмотра даты, размера, числа наборов, списка файлов и результата проверки. Восстановление создаёт новую папку внутри `upgrade-backups`. Выберите отличающиеся поля и перенесите их в черновик. Старая копия без контрольных сумм сохраняется для ручного просмотра.
@@ -40,7 +42,9 @@ Windows-версия работает с подключённой совмест
 <a id="en"></a>
 ## First five minutes
 
-1. Download the [Windows x64 MSI](https://github.com/kyomi-ml/Silune/releases/download/v7.1.0/Silune-7.1.0-windows-x64.msi), [verify it](#verify) and run the installer. Open **Start → Silune**. For the offline editor, run `.\Silune.exe --silune` from the installation folder. The interface requires Microsoft Edge WebView2 Runtime.
+GitHub lists this build as [pre-release v0.7.3](https://github.com/kyomi-ml/Silune/releases/tag/v0.7.3). The installer, Windows and signed records retain version 7.1.0.
+
+1. Download the [Windows x64 MSI](https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi), [verify it](#verify) and run the installer. Open **Start → Silune**. For the offline editor, run `.\Silune.exe --silune` from the installation folder. The interface requires Microsoft Edge WebView2 Runtime.
 2. Start the 15-second mouse test from Overview. Move inside the test area, use the buttons and scroll. Save two runs, compare their duration and event count, then inspect the intervals in Lab. Repeat a run if the window lost focus. These are events delivered to the window.
 3. Save a named preset in Profiles. Compare two presets, select individual fields, copy them to the draft and review before applying. Use `Ctrl+Z` and `Ctrl+Y` for undo and redo. Use `Ctrl+K` to find actions.
 4. Under **Backups and transfer**, create a backup, expand it to see its size, contents and verification status, then restore to a separate folder. Select the changes you want to apply to the draft. Earlier backups without checksums remain available for manual inspection.
@@ -73,9 +77,9 @@ The desktop edition works with a compatible, already configured board. This rele
 <a id="verify"></a>
 ## Проверка загрузки / Verify the download
 
-У MSI и EXE нет подписи издателя Authenticode. Windows может показать предупреждение. Откройте PowerShell в папке загрузки. Команды сверяют SHA-256 установщика и проверяют его происхождение через [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify). Если проверка завершилась ошибкой, не запускайте установщик.
+В команде проверки оставьте исходный тег сборки `refs/tags/v7.1.0` из аттестации GitHub. У MSI и EXE нет подписи издателя Authenticode. Windows может показать предупреждение. Откройте PowerShell в папке загрузки. Команды сверяют SHA-256 установщика и проверяют его происхождение через [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify). Если проверка завершилась ошибкой, не запускайте установщик.
 
-The MSI and EXE have no Authenticode publisher signature. Windows may show an unknown publisher warning. Open PowerShell in your download folder. These commands compare the installer’s SHA-256 and verify its build provenance using [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify). Stop if either check fails.
+Keep the original build ref `refs/tags/v7.1.0` recorded in the GitHub attestation. The MSI and EXE have no Authenticode publisher signature. Windows may show an unknown publisher warning. Open PowerShell in your download folder. These commands compare the installer’s SHA-256 and verify its build provenance using [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify). Stop if either check fails.
 
 ```powershell
 $file = ".\Silune-7.1.0-windows-x64.msi"

@@ -33,7 +33,7 @@ if ($env:ARCHIVE_5 -ne 'true' -and [version]$package -ge [version]'7.0.1') {
 }
 $target = & "$PSScriptRoot/published_target.ps1" $ref $package $env:EXE_SHA256 $env:ZIP_SHA256 -Archive:($env:ARCHIVE_5 -eq 'true')
 $version = $target.Tag.Substring(1)
-$base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$($target.Tag)"
+$base = Get-SiluneDownloadBase $version $env:GITHUB_REPOSITORY
 $downloads = if ($target.Attest) { Get-SiluneReleaseNames $version } else { $target.Exe, $target.Zip }
 $reviewed[$target.Exe] = $target.ExeHash
 $reviewed[$target.Zip] = $target.ZipHash

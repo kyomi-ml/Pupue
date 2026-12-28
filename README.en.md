@@ -1,8 +1,14 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune</h1>
 <p align="center"><strong>A colour trigger for Windows you can test with a single pixel</strong></p>
+<p align="center"><strong>Silune 0.7.3 · Pre-release</strong></p>
+
+[Silune 1.0.0 roadmap (in Russian)](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Release and installer versions](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
+
+GitHub release **0.7.3** contains the original **7.1.0** Windows build. Existing installations need no changes. Screen recording, instant replay, editing and live streaming in Rust are planned for 1.0.0. All releases are currently pre-releases. Use the direct download below.
+
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v7.1.0/Silune-7.1.0-windows-x64.msi"><strong>Download Silune 7.1.0 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi"><strong>Download MSI 7.1.0 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
 
 <p align="center"><a href="#quick-start">Quick start</a>　·　<a href="#single-pixel-test">Test a connected board</a>　·　<a href="#screenshots">Screenshots</a>　·　<a href="https://kyomi-ml.github.io/Silune/assets/silune-short.mp4">Video with sound</a></p>
 
@@ -14,12 +20,12 @@ The **colour trigger** is the only automation in 7.1.0. Aim assist and recoil co
 
 [Website](https://kyomi-ml.github.io/Silune/) · [Try your mouse in the browser](https://kyomi-ml.github.io/Silune/lab/) · [Changelog](CHANGELOG.md) · [Windows CI](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [Download checks](#verify)
 
-For the previous version, see the [Silune 7.0.2 guide](https://github.com/kyomi-ml/Silune/blob/v7.0.2/docs/SILUNE-7.md#en).
+For the previous version, see the [Silune 7.0.2 guide](https://github.com/kyomi-ml/Silune/blob/v0.7.2/docs/SILUNE-7.md#en).
 
 <!-- downloads -->
-## Download Silune 7.1.0
+## Download MSI 7.1.0
 
-[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v7.1.0/Silune-7.1.0-windows-x64.msi) to install or upgrade Silune. Open Silune from Start. The editor requires Microsoft Edge WebView2 Runtime.
+[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi) to install or upgrade Silune. Open Silune from Start. The editor requires Microsoft Edge WebView2 Runtime.
 
 **Upgrading from Pupue?** Save your changes, quit through **STOP и выход** in the tray menu and make a private backup of `%LOCALAPPDATA%\Pupue`. Keep your previous installer. [Upgrade and recovery](#upgrade-and-recovery)
 
@@ -80,7 +86,7 @@ Expand **Last click relative to removal**. The first pass is on the left and the
 | **[Profiles](media/profiles-7.png)** | **[Settings](media/settings-7.png)** |
 | [![Named presets and folders](media/profiles-7.png)](media/profiles-7.png) | [![Scale, compact window, language and sound settings](media/settings-7.png)](media/settings-7.png) |
 
-Screenshots use sample data. Windows reports your display mode. **Events / s** in Lab measures motion events received by the window. [Measurement notes](docs/LAB.md) · [7.1 preview with sound](media/silune-short.mp4) · [Download the 6.0 video](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4)
+Screenshots use sample data. Windows reports your display mode. **Events / s** in Lab measures motion events received by the window. [Measurement notes](docs/LAB.md) · [7.1 preview with sound](media/silune-short.mp4) · [Download the 6.0 video](https://github.com/kyomi-ml/Silune/releases/download/v0.6.0/silune-6.mp4)
 
 - **Profiles.** Save a named preset and add tags or notes. On import, choose individual fields and review your draft. `Ctrl+K` opens search, `Ctrl+Z` and `Ctrl+Y` undo and redo changes, and `Ctrl+S` applies them.
 - **Reports.** Save two mouse tests in Lab and select both for comparison. Export the summary as JSON, CSV, PNG or PDF.
@@ -94,7 +100,7 @@ Screenshots use sample data. Windows reports your display mode. **Events / s** i
 
 > **Upgrading from 7.0.2.** Silune validates the v5 seal on your old profile. Saving in 7.1.0 writes a v6 seal and omits retired fields. The 7.0.2 build cannot verify v6. [Profile compatibility](docs/CLI.en.md#profile-compatibility)
 
-To roll back, quit Silune, keep any new data separately and reinstall the previous version. Restore your original profile backup under the same Windows account. [Version 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) used `pupue.exe`.
+To roll back, quit Silune, keep any new data separately and reinstall the previous version. Restore your original profile backup under the same Windows account. [Version 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v0.5.0) used `pupue.exe`.
 
 ## Troubleshooting
 

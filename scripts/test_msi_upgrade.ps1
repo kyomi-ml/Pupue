@@ -274,7 +274,7 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
     $data = Join-Path $work 'profile'
     $backup = Join-Path $work 'rollback'
     New-Item -ItemType Directory -Path $work,$data,$backup | Out-Null
-    $url = "https://github.com/kyomi-ml/Silune/releases/download/v$Version/$previousName-$Version-windows-x64.msi"
+    $url = "$(Get-SiluneDownloadBase $Version)/$previousName-$Version-windows-x64.msi"
     Save-SiluneDownload $url $old $ExpectedHash
     $oldCode = Get-PupueProductCode $old $Version
     if ($installer.ProductState($oldCode) -eq 5 -or $installer.ProductState($newCode) -eq 5) {

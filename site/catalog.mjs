@@ -2,7 +2,6 @@
 // have distinct meanings. Keep the labels paired with their evidence.
 export const repo = "https://github.com/kyomi-ml/Silune";
 export const source = (path) => repo + "/blob/master/" + path;
-export const publicRelease = repo + "/releases/latest";
 export const hardwareReport = "docs/engineering/QA-5.0.0.md";
 export const languages = ["en", "ru"];
 export const localize = (lang, words) => words[lang === "ru" ? 1 : 0];
@@ -17,7 +16,7 @@ export const types = {
   mouse: ["Mouse", "Мышь"],
   display: ["Display", "Монитор"],
 };
-const baseline = ["README.en.md", "README.md"].map((file) => repo + "/blob/v5.0.0/" + file);
+const baseline = ["README.en.md", "README.md"].map((file) => repo + "/blob/v0.5.0/" + file);
 const reports = [source(hardwareReport), source(hardwareReport)];
 export const devices = [
   {

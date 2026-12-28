@@ -7,6 +7,7 @@ import { releaseFromGitHub } from "./release.mjs";
 import { artwork, widths, file } from "./illustrations.mjs";
 
 const output = new URL("dist/", import.meta.url);
+const downloadTag = release.archiveTag ?? "v" + release.version;
 
 test("search handles alternate spacing, Russian device types and evidence filters", () => {
   assert.deepEqual(filterDevices("rival3").map((d) => d.slug), ["rival-3"]);
@@ -43,7 +44,7 @@ test("all built pages have localized markup, local resources and working interna
       assert.equal((html.match(/<h1(?:\s|>)/g) || []).length, 1, file.href);
       assert.ok(html.includes('hrefLang="en"') && html.includes('hrefLang="ru"'), file.href);
       assert.ok(!html.includes("localhost") && !html.includes("file:///"), file.href);
-      const current = "https://github.com/kyomi-ml/Silune/releases/download/v" + release.version + "/";
+      const current = "https://github.com/kyomi-ml/Silune/releases/download/" + downloadTag + "/";
       for (const [, value] of html.matchAll(/ (?:href|src|data-copy)="([^"]+)"/g)) {
         if (value.startsWith(current)) assert.equal(value, current + release.files.msi.name, file.href);
       }
@@ -62,6 +63,7 @@ test("all built pages have localized markup, local resources and working interna
           }
           assert.ok(["github.com", "docs.github.com"].includes(target.hostname));
           assert.doesNotMatch(target.pathname, /^\/kyomi-ml\/Pupue(?:\/|$)/i);
+          assert.doesNotMatch(target.pathname, /\/(?:releases\/latest|(?:blob|tree|raw|releases\/(?:tag|download))\/v[4-7]\.)/);
           continue;
         }
         assert.ok(target.href.startsWith(output.href), value);
@@ -93,7 +95,7 @@ test("the 5.0.0 attestation keeps the original workflow identity and build revis
   for (const lang of languages) {
     const security = await readFile(new URL(route(lang, "security"), output), "utf8");
     assert.ok(security.includes("gh attestation verify .\\pupue.exe --owner kyomi-ml --signer-workflow kyomi-ml/Pupue/.github/workflows/release.yml --source-digest 62851746815e8c15e58ad79496b2c399a93e0837"));
-    assert.ok(security.includes("gh attestation verify .\\" + release.files.msi.name + " --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml"));
+    assert.ok(security.includes("gh attestation verify .\\" + release.files.msi.name + " --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v" + release.version));
     assert.ok(security.includes("https://github.com/kyomi-ml/Silune/security/advisories/new"));
   }
 });
@@ -114,11 +116,11 @@ test("the 7.1 overview and short film match the checked-in assets and older tour
       const html = await readFile(new URL(route(lang, page), output), "utf8");
       assert.equal(html.match(/<video /g)?.length, 1);
       assert.match(html, /<video [^>]*src="[^"]*silune-short\.mp4"/);
-      assert.ok(html.includes("Silune 7.1 ·"));
+      assert.ok(html.includes("Silune 0.7.3 ·"));
       assert.doesNotMatch(html, /silune-[56]\.mp4|candidate|кандидат/i);
     }
     const history = await readFile(new URL(route(lang, "changelog"), output), "utf8");
-    assert.ok(history.includes("/releases/download/v5.0.0/silune.mp4"));
+    assert.ok(history.includes("/releases/download/v0.5.0/silune.mp4"));
   }
 });
 
@@ -131,10 +133,12 @@ test("the sole MSI, its copyable digest and verification instructions agree acro
   assert.equal(name, "Silune-" + version + "-windows-x64.msi");
   assert.ok(Number.isSafeInteger(size) && size > 0);
   assert.match(sha256, /^[a-f0-9]{64}$/);
-  const url = "https://github.com/kyomi-ml/Silune/releases/download/v" + version + "/" + name;
+  const url = "https://github.com/kyomi-ml/Silune/releases/download/" + downloadTag + "/" + name;
   for (const lang of languages) {
     const html = await readFile(new URL(route(lang, "download"), output), "utf8");
-    assert.ok(html.includes("github.com/kyomi-ml/Silune/releases/latest"));
+    assert.ok(html.includes('href="https://github.com/kyomi-ml/Silune/releases/tag/' + downloadTag + '"'));
+    assert.ok(html.includes("Silune " + downloadTag.slice(1)));
+    assert.equal(html.includes("Pre-release"), Boolean(release.archiveTag));
     assert.ok(html.includes('dateTime="' + release.publishedAt + '"'));
     assert.equal(html.split('href="' + url + '"').length - 1, 1);
     assert.ok(html.includes('data-copy="' + url + '"'));
@@ -150,6 +154,26 @@ test("the sole MSI, its copyable digest and verification instructions agree acro
   }
 });
 
+test("the archive keeps its original signed MSI and separates the 1.0.0 roadmap", async () => {
+  if (release.archiveTag) {
+    assert.equal(release.archiveTag, "v0.7.3");
+    assert.equal(release.version, "7.1.0");
+    const manifest = JSON.parse(await readFile(new URL("../docs/releases/v7.1.0/pupue.release.json", import.meta.url), "utf8"));
+    assert.equal(manifest.files[release.files.msi.name], release.files.msi.sha256);
+  }
+  for (const lang of languages) {
+    const roadmap = await readFile(new URL(route(lang, "roadmap"), output), "utf8");
+    assert.ok(roadmap.includes("/blob/master/docs/SILUNE-1.0.md"));
+    assert.match(roadmap, /1\.0\.0/);
+    assert.match(roadmap, /Rust/);
+    const history = await readFile(new URL(route(lang, "changelog"), output), "utf8");
+    for (const [label, build] of [["0.4.0", "4.0.0"], ["0.5.0", "5.0.0"], ["0.6.0", "6.0.0"],
+        ["0.7.0", "7.0.0"], ["0.7.1", "7.0.1"], ["0.7.2", "7.0.2"], ["0.7.3", "7.1.0"]]) {
+      assert.ok(history.includes(label + (lang === "ru" ? " · Сборка " : " · Build ") + build));
+    }
+  }
+});
+
 test("only a stable release with one complete, correctly addressed MSI can update the site", () => {
   const { version, files } = release;
   const base = "https://github.com/kyomi-ml/Silune/releases/";
@@ -158,7 +182,14 @@ test("only a stable release with one complete, correctly addressed MSI can updat
     browser_download_url: base + "download/v" + version + "/" + name };
   const good = { tag_name: "v" + version, html_url: base + "tag/v" + version,
     published_at: release.publishedAt, draft: false, prerelease: false, assets: [msi] };
-  assert.deepEqual(releaseFromGitHub(good, version, release.authenticode), release);
+  const { archiveTag, ...stable } = release;
+  assert.deepEqual(releaseFromGitHub(good, version, release.authenticode), stable);
+  if (archiveTag) {
+    const archived = { ...good, tag_name: archiveTag, html_url: base + "tag/" + archiveTag, prerelease: true,
+      assets: [{ ...msi, browser_download_url: base + "download/" + archiveTag + "/" + name }] };
+    assert.throws(() => releaseFromGitHub(archived, version));
+    assert.throws(() => releaseFromGitHub(archived, archiveTag.slice(1)));
+  }
   for (const bad of [{ draft: true }, { prerelease: true }, { tag_name: "v0.0.0" }, { published_at: null },
     { assets: [] }, { assets: [msi, msi] }, { assets: [msi, { name: name + ".sha256" }] }])
     assert.throws(() => releaseFromGitHub({ ...good, ...bad }, version));

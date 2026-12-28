@@ -4,9 +4,9 @@ The MSI installs Silune for the current Windows user. The default executable is 
 
 ## Install and remove
 
-**A QA MSI replaces the installed Silune MSI, including a stable version.** The filename includes `-QA-`, the installer displays **Silune QA**, and the welcome page warns about replacement. Use the QA MSI only on a disposable Windows machine. For a demo, close Silune and use [the isolated EXE procedure](../../RELEASING.md#independent-qa-without-keys).
+**A QA MSI replaces the installed Silune MSI.** The filename includes `-QA-`, the installer displays **Silune QA**, and the welcome page warns about replacement. Use the QA MSI only on a disposable Windows machine. For a demo, close Silune and use [the isolated EXE procedure](../../RELEASING.md#independent-qa-without-keys).
 
-1. Download the MSI and matching SHA-256 file from the [same release](https://github.com/kyomi-ml/Silune/releases/latest). Verify the [checksum and origin](../../SECURITY.md).
+1. Download `Silune-7.1.0-windows-x64.msi` from the [v0.7.3 pre-release](https://github.com/kyomi-ml/Silune/releases/tag/v0.7.3). Windows shows the original build number 7.1.0. [Check the SHA-256 and build provenance](../../docs/SILUNE-7.md#verify) before running it.
 2. Exit Silune, keep a private copy of `%LOCALAPPDATA%\Pupue` and launch the installer. To switch from a registered ZIP installation, remove it first without profile cleanup. An unregistered ZIP folder containing `.pupue-install.json` is also protected. Choose a separate folder for the MSI.
 3. Use **Settings → Apps → Silune** to remove the MSI. The profile, settings, history and backups in `%LOCALAPPDATA%\Pupue` remain available. A Run entry for another executable is preserved.
 

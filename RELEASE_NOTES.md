@@ -1,10 +1,12 @@
-## Silune 7.1.0 · Windows x64
+## Silune 0.7.3 · Pre-release · Windows x64
 
-[**Скачать Silune 7.1.0 для Windows x64 (MSI)**](https://github.com/kyomi-ml/Silune/releases/download/v7.1.0/Silune-7.1.0-windows-x64.msi) · [Видео со звуком](https://kyomi-ml.github.io/Silune/assets/silune-short.mp4)
+В архиве это исходная сборка 7.1.0. [Таблица соответствия выпусков и установщиков](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md).
+
+[**Скачать Silune 7.1.0 для Windows x64 (MSI)**](https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi) · [Видео со звуком](https://kyomi-ml.github.io/Silune/assets/silune-short.mp4)
 
 В Silune остался один автоматический режим — **цветовой триггер**. Вы выбираете точку на экране, цвет и кнопку активации. Когда цвет появляется в заданной области, подключённая плата выполняет клик. Движением мыши управляете вы.
 
-![Настройки триггера в Silune 7.1.0](https://raw.githubusercontent.com/kyomi-ml/Silune/v7.1.0/media/trigger-7.png)
+![Настройки триггера в Silune 7.1.0](https://raw.githubusercontent.com/kyomi-ml/Silune/v0.7.3/media/trigger-7.png)
 
 ### Что изменилось
 
@@ -32,4 +34,4 @@
 
 [Подписанный манифест, список зависимостей и контрольная сумма MSI](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v7.1.0)
 
-[Сайт и проверка мыши](https://kyomi-ml.github.io/Silune/ru/) · [Руководство](https://github.com/kyomi-ml/Silune/blob/v7.1.0/docs/SILUNE-7.md#ru) · [English guide](https://github.com/kyomi-ml/Silune/blob/v7.1.0/docs/SILUNE-7.md#en) · [Поддержка](https://github.com/kyomi-ml/Silune/blob/master/SUPPORT.md)
+[Сайт и проверка мыши](https://kyomi-ml.github.io/Silune/ru/) · [Руководство](https://github.com/kyomi-ml/Silune/blob/v0.7.3/docs/SILUNE-7.md#ru) · [English guide](https://github.com/kyomi-ml/Silune/blob/v0.7.3/docs/SILUNE-7.md#en) · [Поддержка](https://github.com/kyomi-ml/Silune/blob/master/SUPPORT.md)

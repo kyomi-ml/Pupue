@@ -1,8 +1,14 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune</h1>
 <p align="center"><strong>Цветовой триггер для Windows с проверкой на одном пикселе</strong></p>
+<p align="center"><strong>Silune 0.7.3 · Предварительный выпуск</strong></p>
+
+[План Silune 1.0.0](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Архив и версии установщиков](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
+
+В архиве GitHub выпуск **0.7.3** соответствует сборке **7.1.0** для Windows. Если она уже установлена, переустанавливать её не нужно. Запись экрана, мгновенные повторы, монтаж и трансляции на Rust запланированы к 1.0.0. Пока все выпуски предварительные, выбирайте установщик по прямой ссылке ниже.
+
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v7.1.0/Silune-7.1.0-windows-x64.msi"><strong>Скачать Silune 7.1.0 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi"><strong>Скачать MSI 7.1.0 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
 
 <p align="center"><a href="#первый-запуск">Быстрый старт</a>　·　<a href="#проверка-на-одном-пикселе">Тест с платой</a>　·　<a href="#интерфейс">Интерфейс</a>　·　<a href="https://kyomi-ml.github.io/Silune/assets/silune-short.mp4">Видео со звуком</a></p>
 
@@ -14,12 +20,12 @@
 
 [Сайт](https://kyomi-ml.github.io/Silune/ru/) · [Тест мыши в браузере](https://kyomi-ml.github.io/Silune/ru/lab/) · [История версий](CHANGELOG.md) · [Тесты Windows](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [Проверка загрузки](#verify)
 
-Для предыдущей версии доступно [руководство по Silune 7.0.2](https://github.com/kyomi-ml/Silune/blob/v7.0.2/docs/SILUNE-7.md#ru).
+Для предыдущей версии доступно [руководство по Silune 7.0.2](https://github.com/kyomi-ml/Silune/blob/v0.7.2/docs/SILUNE-7.md#ru).
 
 <!-- downloads -->
-## Скачать Silune 7.1.0
+## Скачать MSI 7.1.0
 
-[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v7.1.0/Silune-7.1.0-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск». Для редактора нужен Microsoft Edge WebView2 Runtime.
+[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск». Для редактора нужен Microsoft Edge WebView2 Runtime.
 
 **Обновляетесь с Pupue?** Сохраните изменения и завершите сеанс через «STOP и выход» в трее. Сделайте приватную копию `%LOCALAPPDATA%\Pupue` и сохраните старый установщик. [Как обновиться и вернуться к прежней версии](#обновление-и-возврат)
 
@@ -80,7 +86,7 @@ if ($actual -ne $expected) { throw "Сумма не совпала. Не зап�
 | **[Профили](media/profiles-7.png)** | **[Настройки](media/settings-7.png)** |
 | [![Именованные наборы и папки](media/profiles-7.png)](media/profiles-7.png) | [![Масштаб, компактное окно, язык и звуки](media/settings-7.png)](media/settings-7.png) |
 
-На снимках показаны демонстрационные данные. Режим экрана сообщает Windows. Счётчик «Событий / с» в Lab показывает, сколько событий движения получило окно. [Как читать результаты](docs/LAB.md#как-читать-результаты) · [Видеопревью 7.1 со звуком](media/silune-short.mp4) · [Скачать видео 6.0](https://github.com/kyomi-ml/Silune/releases/download/v6.0.0/silune-6.mp4)
+На снимках показаны демонстрационные данные. Режим экрана сообщает Windows. Счётчик «Событий / с» в Lab показывает, сколько событий движения получило окно. [Как читать результаты](docs/LAB.md#как-читать-результаты) · [Видеопревью 7.1 со звуком](media/silune-short.mp4) · [Скачать видео 6.0](https://github.com/kyomi-ml/Silune/releases/download/v0.6.0/silune-6.mp4)
 
 - **Профили.** Сохраните именованный набор, добавьте теги или заметку. При импорте выберите нужные поля и проверьте черновик. `Ctrl+K` открывает поиск, `Ctrl+Z` и `Ctrl+Y` отменяют и повторяют правку, `Ctrl+S` применяет изменения.
 - **Отчёты.** Сохраните два теста мыши в Lab и выберите их для сравнения. Сводку можно экспортировать в JSON, CSV, PNG или PDF.
@@ -94,7 +100,7 @@ if ($actual -ne $expected) { throw "Сумма не совпала. Не зап�
 
 > **Переход с 7.0.2.** Silune проверяет печать v5 старого профиля. При сохранении в 7.1.0 записывается печать v6 без полей удалённых режимов. Версия 7.0.2 не распознаёт v6. [Совместимость профилей](docs/CLI.ru.md#совместимость-профилей)
 
-Для возврата завершите Silune, сохраните новые данные отдельно и переустановите предыдущую версию. Верните исходную копию профиля в той же учётной записи Windows. В [версии 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v5.0.0) приложение называлось `pupue.exe`.
+Для возврата завершите Silune, сохраните новые данные отдельно и переустановите предыдущую версию. Верните исходную копию профиля в той же учётной записи Windows. В [версии 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v0.5.0) приложение называлось `pupue.exe`.
 
 ## Если что-то пошло не так
 

@@ -42,7 +42,7 @@ Over all rapid reversals, 6.0.0 had 0 intervals above 33.3 ms out of 2317. The c
 
 ## Reproduction
 
-Run from the repository root with Node.js, installed frontend dependencies, the local v6.0.0 tag, Chrome and Playwright. Follow the [frontend setup](../frontend/README.md) to set SILUNE_PLAYWRIGHT and SILUNE_CHROME when using external installations.
+Run from the repository root with Node.js, installed frontend dependencies, the local `v0.6.0` archive tag for build 6.0.0, Chrome and Playwright. Follow the [frontend setup](../frontend/README.md) to set SILUNE_PLAYWRIGHT and SILUNE_CHROME when using external installations.
 
 ```powershell
 $env:SILUNE_TEST_SCHEMA = Join-Path $env:TEMP 'silune-fixture.json'

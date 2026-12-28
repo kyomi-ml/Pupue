@@ -1,8 +1,13 @@
-import { source, repo, hardwareReport, publicRelease } from "./catalog.mjs";
+import { source, repo, hardwareReport } from "./catalog.mjs";
 import release from "./release.json" with { type: "json" };
 
-const { version, files, authenticode } = release;
-const download = repo + "/releases/download/v" + version + "/";
+// GitHub uses the archive tag. Windows, signed files and attestations retain
+// the original version. A fresh stable sync has no archiveTag.
+const { version, files, authenticode, archiveTag } = release;
+const tag = archiveTag ?? "v" + version;
+export const edition = tag.slice(1);
+const download = repo + "/releases/download/" + tag + "/";
+const publicRelease = repo + "/releases/tag/" + tag;
 
 // Copy and links are translated together. Claims attached to a specific build
 // stay versioned even when GitHub's latest release changes.
@@ -14,7 +19,7 @@ export const information = {
       "Начните с редактора на компьютере. На время знакомства можно оставить контроллер отключённым.",
     ],
     rows: [
-      [["Open Silune " + version, "Открыть Silune " + version],
+      [["Open Silune " + edition, "Открыть Silune " + edition],
        ["The MSI adds Silune to Start. To run the editor offline, quit the tray session and run this command in the folder containing Silune.exe.",
         "Установщик добавит Silune в меню «Пуск». Для автономного запуска завершите сеанс в трее и выполните команду в папке с Silune.exe."],
        ".\\Silune.exe --silune"],
@@ -42,7 +47,7 @@ export const information = {
       [["Silune Lab 2.0 guide", "Руководство Silune Lab 2.0"], source("docs/LAB.md")],
       [["Silune 7 guide", "Руководство Silune 7"], source("docs/SILUNE-7.md")],
       [["Silune 6 guide", "Руководство Silune 6"], source("docs/SILUNE-6.md")],
-      [["5.0 archive", "Архив 5.0"], [repo + "/blob/v5.0.0/README.en.md", repo + "/blob/v5.0.0/docs/GUIDE.ru.md"]],
+      [["0.5.0 archive", "Архив 0.5.0"], [repo + "/blob/v0.5.0/README.en.md", repo + "/blob/v0.5.0/docs/GUIDE.ru.md"]],
       [["See CLI commands", "Команды CLI"], [source("docs/CLI.en.md"), source("docs/CLI.ru.md")]],
       [["Get support", "Поддержка"], source("SUPPORT.md")],
     ],
@@ -50,68 +55,61 @@ export const information = {
   changelog: {
     title: ["Windows releases", "Выпуски для Windows"],
     intro: [
-      "Compare Windows releases and find the latest MSI installer on GitHub.",
-      "Сравните версии для Windows и скачайте последнюю версию установщика MSI с GitHub.",
+      "The 0.x releases are archived pre-releases. The build number is the version that Windows displays after installation.",
+      "В архиве 0.x собраны предварительные выпуски. Номер сборки — это версия, которую Windows показывает после установки.",
     ],
     rows: [
-      ...(version.startsWith("7.") && !version.startsWith("7.0.") ? [
-        [["Silune 7.1.0", "Silune 7.1.0"],
+      [["Silune 0.7.3 · Build 7.1.0", "Silune 0.7.3 · Сборка 7.1.0"],
          ["The colour trigger is the only automation. Pointer movement and recoil controls were removed. Your trigger settings and saved profiles carry over. Keep a private copy before upgrading if you plan to return to an earlier release.",
           "Из автоматических функций остался цветовой триггер. Убраны наведение и компенсация отдачи. Параметры триггера и сохранённые профили переносятся. Перед обновлением сделайте личную копию для возврата к предыдущей версии."]],
-      ] : []),
-      ...(version.startsWith("7.") && !["7.0.0", "7.0.1"].includes(version) ? [
-        [["Silune 7.0.2", "Silune 7.0.2"],
+      [["Silune 0.7.2 · Build 7.0.2", "Silune 0.7.2 · Сборка 7.0.2"],
          ["Fixed extra clicks after a target disappears in the desktop Lab. In Pixel, expand the last-click row to compare the reset and the first blank frame for both passes.",
           "Исправлены лишние клики после исчезновения мишени в настольном Lab. На вкладке «Пиксель» раскройте строку последнего клика, чтобы сравнить время сброса и первого пустого кадра в обоих проходах."]],
-      ] : []),
-      ...(version.startsWith("7.") && version !== "7.0.0" ? [
-        [["Silune 7.0.1", "Silune 7.0.1"],
+      [["Silune 0.7.1 · Build 7.0.1", "Silune 0.7.1 · Сборка 7.0.1"],
          ["Resume after a board timeout from the editor or tray. With a configured board and XButton 2, open Pixel in the desktop Lab to check the center and boundary of the detection zone.",
           "После тайм-аута платы можно возобновить сеанс из окна или трея. В настольном Silune Lab появилась вкладка «Пиксель» для проверки центра и границы зоны с платой и XButton 2."]],
-      ] : []),
-      ...(version.startsWith("7.") ? [
-        [["Silune 7.0.0", "Silune 7.0.0"],
+      [["Silune 0.7.0 · Build 7.0.0", "Silune 0.7.0 · Сборка 7.0.0"],
          ["Run a 15-second mouse test from Overview, compare results in Lab 2.0 and inspect backups before restoring. This desktop edition works with an already configured board.",
           "Запустите проверку мыши за 15 секунд с обзора, сравните результаты в Lab 2.0 и проверьте состав копий до восстановления. Настольная версия работает с уже настроенной платой."]],
-      ] : []),
-      [["Silune 6.0.0", "Silune 6.0.0"],
+      [["Silune 0.6.0 · Build 6.0.0", "Silune 0.6.0 · Сборка 6.0.0"],
        ["Test your mouse and display in Silune Lab, compare reports and pick a compact widget size. The Windows app now runs as Silune.exe. Existing profiles stay in their original folder.",
         "В Silune Lab можно проверить мышь и экран и сравнить отчёты. В настройках выбираются язык и размер виджета. Программа теперь запускается через Silune.exe. Профили остались в прежней папке."]],
-      [["Silune 5.0.0 · 26 Dec 2026", "Silune 5.0.0 · 26 декабря 2026"],
+      [["Silune 0.5.0 · Build 5.0.0", "Silune 0.5.0 · Сборка 5.0.0"],
        ["The editor gained eight sections, profile drafts, a compact view and a one-time connection check for Arduino Leonardo.",
         "В редакторе появились восемь разделов, черновики профилей, компактный режим и разовая проверка подключения Arduino Leonardo."]],
-      [["Pupue 4.0.0", "Pupue 4.0.0"],
+      [["Pupue 0.4.0 · Build 4.0.0", "Pupue 0.4.0 · Сборка 4.0.0"],
        ["This earlier release is the starting point for the tested MSI upgrade to 5.0.0. Keep a backup if you need to return to it.",
         "С этой версии проверен переход на 5.0.0 через MSI. Для возврата сохраните резервную копию профиля."]],
     ],
     links: [
-      [["Get Silune " + version, "Скачать Silune " + version], repo + "/releases/tag/v" + version],
-      [["Watch the 5.0 tour", "Видео версии 5.0"], repo + "/releases/download/v5.0.0/silune.mp4"],
+      [["Get Silune " + edition, "Скачать Silune " + edition], publicRelease],
+      [["Watch the 0.5.0 tour", "Видео версии 0.5.0"], repo + "/releases/download/v0.5.0/silune.mp4"],
       [["See all releases", "Все выпуски"], repo + "/releases"],
       [["Read the changelog", "История изменений"], source("CHANGELOG.md")],
     ],
   },
   roadmap: {
-    title: ["Testing priorities", "Что ещё проверяем"],
+    title: ["Road to Silune 1.0.0", "Планы на Silune 1.0.0"],
     intro: [
-      "These are areas where feedback helps us test Silune on more Windows setups.",
-      "Отзывы помогут проверить работу Silune на разных конфигурациях Windows.",
+      "We plan to build a recording and streaming studio in Rust for Windows. The 0.7.3 pre-release does not include these features.",
+      "К версии 1.0.0 планируем добавить студию записи и трансляций на Rust для Windows. В предварительном выпуске 0.7.3 этих функций пока нет.",
     ],
     rows: [
-      [["Setup and appearance", "Первый запуск и оформление"],
-       ["Test the ten language options, bring an existing profile forward, check the last connection and adjust the widget size and sounds.",
-        "Проверка десяти языков интерфейса, перенос профиля, результат последней проверки подключения, размер виджета и звуки."]],
-      [["Silune Lab", "Лаборатория Silune"],
-       ["Run mouse and display tests without a controller. Compare movement data, review the method and export reports for others to reproduce.",
-        "Тесты мыши и экрана без контроллера. Сравнение движений, методика измерений и экспорт отчётов для повторной проверки."]],
-      [["Device catalogue", "Каталог устройств"],
-       ["Publish results for specific models, firmware versions and connection types. Short reports from other setups help define compatibility.",
-        "Публикация результатов для конкретных моделей, версий прошивки и типов подключения. Короткие отчёты помогают уточнять совместимость."]],
-      [["Release checks", "Проверка выпусков"],
-       ["Exercise a clean install, profile restoration, an upgrade and a rollback on Windows before recommending a build.",
-        "Проверка чистой установки, восстановления профиля, обновления и отката на Windows перед выпуском."]],
+      [["Clips and recording", "Клипы и запись"],
+       ["A hotkey will save the last few seconds of play. We also plan to support full sessions and a local library for trimming and exporting clips.",
+        "Горячая клавиша позволит сохранить последние секунды игры. Планируем добавить запись всего сеанса и локальную библиотеку с обрезкой и экспортом клипов."]],
+      [["Scenes and sound", "Сцены и звук"],
+       ["Scenes will combine a game, a window or a display with a camera. A mixer will control the microphone and application audio separately.",
+        "В одной сцене можно будет совместить игру, окно или экран с изображением камеры. Микшер позволит раздельно регулировать громкость микрофона и приложений."]],
+      [["Live streaming", "Прямые трансляции"],
+       ["We plan to support scene previews, switching scenes on air and monitoring the connection during a stream.",
+        "В планах — предпросмотр перед эфиром, смена сцен во время трансляции и контроль качества соединения."]],
+      [["Memory and performance", "Память и производительность"],
+       ["Limit the replay buffer and measure memory, dropped frames and audio sync while idle, recording and streaming.",
+        "Ограничим размер буфера повторов и измерим расход памяти в простое, при записи и в эфире. Проверим пропуски кадров и синхронизацию звука."]],
     ],
     links: [
+      [["Read the 1.0.0 plan", "Полный план 1.0.0"], source("docs/SILUNE-1.0.md")],
       [["Propose a feature", "Предложить функцию"], repo + "/issues/new?template=feature_request.yml"],
       [["See past releases", "Прошлые выпуски"], repo + "/releases"],
     ],
@@ -157,10 +155,13 @@ export const information = {
         "Откройте PowerShell в папке загрузки и выполните команду. Если результат True, контрольная сумма совпадает. При False или ошибке не запускайте MSI."],
        "(Get-FileHash .\\" + files.msi.name + " -Algorithm SHA256).Hash -eq '" + files.msi.sha256 + "'"],
       [["Check the build for " + version, "Проверить сборку " + version],
-       ["Run this GitHub CLI command in the same folder to check the MSI against the Silune release workflow.",
+       archiveTag ? [
+         "Run this command in the same folder. The attestation for the " + edition + " archive records the original build tag v" + version + ". Keep it in the command.",
+         "Выполните команду в той же папке. В сведениях о сборке архива " + edition + " указан исходный тег v" + version + ". Оставьте его в команде.",
+       ] : ["Run this GitHub CLI command in the same folder to check the MSI against the Silune release workflow.",
         "В той же папке выполните команду GitHub CLI, чтобы убедиться, что MSI собран процессом выпуска Silune."],
-       "gh attestation verify .\\" + files.msi.name + " --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml"],
-      [["Older downloads · 5.0.0", "Архивный выпуск 5.0.0"],
+       "gh attestation verify .\\" + files.msi.name + " --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v" + version],
+      [["Archive 0.5.0 · Build 5.0.0", "Архив 0.5.0 · Сборка 5.0.0"],
        ["Run this GitHub CLI command in the folder containing the standalone 5.0.0 EXE. The build certificate records the original repository name, kyomi-ml/Pupue. Keep that name and the exact workflow revision in the command.",
         "Выполните команду GitHub CLI в папке с отдельным EXE версии 5.0.0. В сертификате сборки записано прежнее имя репозитория kyomi-ml/Pupue. Оставьте в команде это имя и точную ревизию сборки."],
        "gh attestation verify .\\pupue.exe --owner kyomi-ml --signer-workflow kyomi-ml/Pupue/.github/workflows/release.yml --source-digest 62851746815e8c15e58ad79496b2c399a93e0837"],
