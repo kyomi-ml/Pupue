@@ -32,18 +32,23 @@ try {
     @{ directory = $work } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $work 'capture-v1.json') -Encoding utf8NoBOM
     $p = Start-Process -FilePath $Exe -ArgumentList '--studio' -PassThru -WindowStyle Hidden
     $window = [IntPtr]::Zero
+    $lab = [IntPtr]::Zero
     $watch = [Diagnostics.Stopwatch]::StartNew()
     do {
         if ($p.HasExited) { throw "Studio did not open ($($p.ExitCode))." }
         Start-Sleep -Milliseconds 100
-        $candidate = [StudioFixture]::FindWindowW('Silune.Capture.Panel', $null)
+        # PowerShell coerces $null to an empty .NET string. Search for the real
+        # title so FindWindowW does not filter for windows with an empty caption.
+        $candidate = [StudioFixture]::FindWindowW('Silune.Capture.Panel', 'Silune Studio')
         $owner = 0
         if ($candidate -ne [IntPtr]::Zero -and [StudioFixture]::GetWindowThreadProcessId($candidate, [ref]$owner) -and $owner -eq $p.Id) {
             $lab = [StudioFixture]::GetDlgItem($candidate, 110)
             if ($lab -ne [IntPtr]::Zero -and [StudioFixture]::GetWindowTextLengthW($lab) -gt 0) { $window = $candidate }
         }
     } while ($window -eq [IntPtr]::Zero -and $watch.Elapsed.TotalSeconds -lt 20)
-    if ($window -eq [IntPtr]::Zero) { throw 'Missing native Studio Lab control.' }
+    if ($window -eq [IntPtr]::Zero) {
+        throw "Missing native Studio Lab control. Panel found=$($candidate -ne [IntPtr]::Zero), process matches=$($owner -eq $p.Id), button found=$($lab -ne [IntPtr]::Zero)."
+    }
     if (![StudioFixture]::PostMessageW($lab, 0x00F5, 0, 0)) { throw 'Could not invoke the Lab button.' }
     $watch.Restart()
     do {

@@ -4,6 +4,7 @@ import release from "./release.json" with { type: "json" };
 // GitHub uses the archive tag. Windows, signed files and attestations retain
 // the original version. A fresh stable sync has no archiveTag.
 const { version, files, authenticode, archiveTag } = release;
+const studio = !archiveTag;
 const tag = archiveTag ?? "v" + version;
 export const edition = tag.slice(1);
 const download = repo + "/releases/download/" + tag + "/";
@@ -14,11 +15,23 @@ const publicRelease = repo + "/releases/tag/" + tag;
 export const information = {
   docs: {
     title: ["Using Silune on Windows", "Работа с Silune в Windows"],
-    intro: [
+    intro: studio ? [
+      "Open Studio from Start to record without a controller. You can also launch it from the Silune editor.",
+      "Чтобы вести запись без контроллера, откройте Studio в меню «Пуск». В неё можно перейти и из редактора Silune.",
+    ] : [
       "Start with the desktop editor. Keep the controller disconnected while you learn the controls.",
       "Начните с редактора на компьютере. На время знакомства можно оставить контроллер отключённым.",
     ],
     rows: [
+      ...(studio ? [
+        [["Record a window", "Записать окно"],
+         ["Select a window, choose your audio sources and press Record. After stopping, open the output folder to play your MP4.",
+          "Выберите окно и источники звука. Начните запись. После остановки откройте папку с готовым MP4."],
+          ".\\Silune.exe --studio"],
+        [["Separate audio tracks", "Разделить звук"],
+         ["Select an app and the rest of the system, then add a microphone if needed. Players use the mix. Your editor can use the separate sources instead.",
+          "Разделите звук приложения и остальной системы. При необходимости добавьте микрофон. Проигрыватель откроет общий микс, а для монтажа доступны отдельные источники."]],
+      ] : []),
       [["Open Silune " + edition, "Открыть Silune " + edition],
        ["The MSI adds Silune to Start. To run the editor offline, quit the tray session and run this command in the folder containing Silune.exe.",
         "Установщик добавит Silune в меню «Пуск». Для автономного запуска завершите сеанс в трее и выполните команду в папке с Silune.exe."],
@@ -44,6 +57,7 @@ export const information = {
       ] : []),
     ],
     links: [
+      ...(studio ? [[["Studio guide", "Руководство по Studio"], source("docs/STUDIO.md")]] : []),
       [["Silune Lab 2.0 guide", "Руководство Silune Lab 2.0"], source("docs/LAB.md")],
       [["Silune 7 guide", "Руководство Silune 7"], source("docs/SILUNE-7.md")],
       [["Silune 6 guide", "Руководство Silune 6"], source("docs/SILUNE-6.md")],
@@ -55,10 +69,15 @@ export const information = {
   changelog: {
     title: ["Windows releases", "Выпуски для Windows"],
     intro: [
-      "The 0.x releases are archived pre-releases. The build number is the version that Windows displays after installation.",
-      "В архиве 0.x собраны предварительные выпуски. Номер сборки — это версия, которую Windows показывает после установки.",
+      "Versions below 1.0 are previews. Windows uses a separate build number so it can upgrade older installations.",
+      "Версии до 1.0 предварительные. Для обновления старых установок в Windows используется отдельный номер сборки.",
     ],
     rows: [
+      ...(studio ? [
+        [["Silune 0.8.0 · Studio", "Silune 0.8.0 · Studio"],
+         ["Record an application window or a display in MP4, pause without splitting the file and save separate audio tracks. You can test the encoder with generated video.",
+          "Записывайте окно или экран в MP4 с отдельными звуковыми дорожками. Пауза сохраняет всё в одном файле. Для проверки кодировщика есть тестовое видео."]],
+      ] : []),
       [["Silune 0.7.3 · Build 7.1.0", "Silune 0.7.3 · Сборка 7.1.0"],
          ["The colour trigger is the only automation. Pointer movement and recoil controls were removed. Your trigger settings and saved profiles carry over. Keep a private copy before upgrading if you plan to return to an earlier release.",
           "Из автоматических функций остался цветовой триггер. Убраны наведение и компенсация отдачи. Параметры триггера и сохранённые профили переносятся. Перед обновлением сделайте личную копию для возврата к предыдущей версии."]],
@@ -90,7 +109,10 @@ export const information = {
   },
   roadmap: {
     title: ["Road to Silune 1.0.0", "Планы на Silune 1.0.0"],
-    intro: [
+    intro: studio ? [
+      "The Windows recorder is built in Rust. See the release notes for available features and the roadmap for the remaining work.",
+      "Движок записи под Windows написан на Rust. В истории выпусков перечислены готовые функции, а в плане — следующие этапы.",
+    ] : [
       "We plan to build a recording and streaming studio in Rust for Windows. The 0.7.3 pre-release does not include these features.",
       "К версии 1.0.0 планируем добавить студию записи и трансляций на Rust для Windows. В предварительном выпуске 0.7.3 этих функций пока нет.",
     ],
@@ -127,6 +149,11 @@ export const information = {
       [["Contribution drafts", "Черновики отчётов"],
        ["Your draft stays on this page. The copy button writes it to your system clipboard. Only the text you choose to submit on GitHub goes into a public issue.",
         "Черновик остаётся на странице. Кнопка копирования помещает текст в системный буфер обмена. Публичная заявка появится, когда вы сами отправите её на GitHub."]],
+      ...(studio ? [
+        [["Your recordings", "Ваши записи"],
+         ["Studio writes MP4 files to the folder you choose. Recording requires an explicit source. Check the audio selection before starting. System audio can include calls and notification sounds.",
+          "Studio сохраняет MP4 в выбранной папке. Для записи нужно выбрать источник. Перед стартом проверьте настройки аудио. В системный звук могут попасть звонки и уведомления."]],
+      ] : []),
       [["Windows profiles", "Профили Windows"],
        ["Silune stores profiles and reports locally. The profile folder keeps its original name for compatibility. Review exports and screenshots for private details before sharing them.",
         "Silune хранит профили и отчёты локально. Папка профиля сохранила прежнее имя для совместимости. Перед отправкой проверьте экспорт и снимки экрана на личные данные."],

@@ -44,20 +44,26 @@ The script uses a new, offline browser context. It checks interaction, keyboard 
 | [artwork.jsx](artwork.jsx) · [illustrations.mjs](illustrations.mjs) | Responsive, transparent WebP with the original PNG fallback |
 | [release.json](release.json) · [sync-release.mjs](sync-release.mjs) | Publication date in UTC, installer filename, size, SHA-256 and publisher status |
 
-Keep English and Russian strings together. If a source PNG changes, check its dimensions in `illustrations.mjs`, run `node site/encode-artwork.mjs` with the same Playwright and Chrome configuration, inspect the result at multiple widths and include the updated files from `site/artwork/`. The browser requests the selected illustration only.
+Keep English and Russian strings together. If a source PNG changes, check its dimensions in `illustrations.mjs`, run `node site/encode-artwork.mjs` with the same Playwright and Chrome configuration, inspect the result at multiple widths and include the updated files from `site/artwork/`. The browser requests the selected illustration only. For the lossless recording panel variants run the following command at the repository root with FFmpeg on PATH.
+
+```powershell
+foreach ($lang in 'ru','en') {
+    ffmpeg -y -i "media/studio-$lang.png" -c:v libwebp -lossless 1 -compression_level 6 "site/artwork/studio-$lang.webp"
+}
+```
 
 ## Archived pre-releases
 
 The archive uses `archiveTag` for GitHub release pages and downloads. The 0.7.3 pre-release keeps the original build number in `version` because Windows reports 7.1.0 and the asset remains `Silune-7.1.0-windows-x64.msi`. Verify it against the [original manifest](../docs/releases/v7.1.0/pupue.release.json) and the original source ref `refs/tags/v7.1.0` in the build attestation. The [1.0.0 roadmap](../docs/SILUNE-1.0.md) covers future recording and streaming features.
 
-## Refresh stable downloads
+## Refresh verified downloads
 
-Use the following steps only after a stable version has shipped. A successful stable sync replaces the archive metadata and removes `archiveTag`.
+Run the sync after verifying a published Studio installer. It accepts a Preview for 0.8.x and 0.9.x and a stable release for 1.0.x. The version map defines the Windows Installer build. A successful sync replaces the archive metadata and removes `archiveTag`.
 
 Verify the published MSI, its SHA-256, GitHub build provenance and publisher status. Check that the signed manifest is available at `docs/releases/vX.Y.Z/pupue.release.json` in the repository. Run these PowerShell commands from the repository root with the published version. Only add `--authenticode` after the version in the sync command when the installer has a verified Windows publisher signature.
 
 ```powershell
-$version = Read-Host 'Published stable version without the v prefix'
+$version = Read-Host 'Published Studio version without the v prefix'
 gh api "repos/kyomi-ml/Silune/releases/tags/v$version" | node site/sync-release.mjs $version
 node scripts/sync_downloads.mjs --write
 node scripts/sync_downloads.mjs --check
@@ -66,7 +72,7 @@ node --test site/test.mjs
 node site/browser-test.mjs
 ```
 
-`sync-release.mjs` reads the MSI digest from the GitHub release API and writes local metadata only. It rejects drafts, prereleases, unexpected or extra assets, incorrect download URLs and missing SHA-256 digests. The two READMEs and site use the same release metadata. Review the download and security pages in both languages before publishing. Keep archive video links pinned to the edition they show.
+`sync-release.mjs` reads the MSI digest from the GitHub release API and writes local metadata only. It verifies the Ed25519 signature against the pinned public key, then checks the channel, Windows version and SHA-256. It rejects drafts, unexpected or extra assets, incorrect download URLs and mismatched records. The two READMEs and site use the same release metadata. Review the download and security pages in both languages before publishing. Keep archive video links pinned to the edition they show.
 
 ## Для локальной проверки
 

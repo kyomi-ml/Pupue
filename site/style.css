@@ -145,6 +145,21 @@ a,button { display: inline-flex; align-items: center; justify-content: center; g
   padding-bottom: .07em;
 }
 .hero-intro { max-width: 505px; justify-self: end }
+.recorder {
+  display: grid;
+  grid-template-columns: minmax(0,440px) minmax(0,480px);
+  justify-content: center;
+  align-items: center;
+  gap: clamp(36px,7vw,125px);
+  padding: clamp(28px,4vw,70px) 0;
+  background: radial-gradient(ellipse at 29% 56%, #acbdcc21, transparent 60%);
+}
+.recorder img { display: block; width: 100%; max-width: 440px; height: auto; margin: auto; border-radius: 16px; box-shadow: 0 25px 56px #0006 }
+.lab-heading { margin-top: 40px }
+@media (max-width: 760px) {
+  .recorder { display: block; padding-block-end: 0 }
+  .recorder .reading { padding-bottom: 4px }
+}
 .hero-intro p { font-size: clamp(17px, 1.35vw, 20px); line-height: 1.48; letter-spacing: -.02em }
 .hero-intro .actions,.lab-copy .actions,.reading .actions { margin-top: 24px }
 .try-lab { margin-top: 6px }

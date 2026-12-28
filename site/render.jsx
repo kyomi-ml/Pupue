@@ -20,16 +20,22 @@ export function render({ lang, id }) {
   const t = (en, translation) => ru ? translation : en;
   const { asset, link } = links(lang, id);
   const { files, version } = release;
+  const studio = !release.archiveTag;
+  const preview = Boolean(release.archiveTag) || release.channel === "preview";
   const msiSize = (files.msi.size / 1e6).toLocaleString(lang, {
     minimumFractionDigits: 1, maximumFractionDigits: 1,
   }) + t(" MB", " МБ");
   const device = devices.find((record) => "devices/" + record.slug === id);
-  const tagline = t(
+  const tagline = studio ? t(
+    "Record a window or display in MP4. Play the full mix or edit the game, other apps and microphone on separate tracks.",
+    "Запишите окно или экран в MP4. Слушайте весь звук вместе или монтируйте игру, остальные приложения и микрофон на отдельных дорожках.",
+  ) : t(
     "Choose a screen area and a colour. Connect a compatible Arduino Leonardo and use Silune Lab to check when clicks start and stop.",
     "Выберите область экрана и цвет. Подключите совместимую плату Arduino Leonardo и проверьте в Silune Lab, когда начинаются и прекращаются клики.",
   );
   const summary = device ? l(device.summary) : information[id] ? l(information[id].intro) : tagline;
-  const title = id === "home" ? t("Silune · Colour trigger for Windows", "Silune · Цветовой триггер для Windows") :
+  const title = id === "home" ? studio ? t("Silune Studio · Screen recorder for Windows", "Silune Studio · Запись экрана для Windows") :
+    t("Silune · Colour trigger for Windows", "Silune · Цветовой триггер для Windows") :
     l(pages[id]) + " · Silune";
   function Widget({ name }) {
     const Component = widgets[name];
@@ -111,7 +117,7 @@ export function render({ lang, id }) {
     return <><div className="actions">
       <a className="button primary" href={link("download")}><ArrowDownToLine /> {l(downloadText)}</a>
       <button className="button secondary" type="button" data-open="film" aria-haspopup="dialog" aria-controls="film">
-        <CirclePlay /> {t("Watch demo", "Смотреть демо")}</button>
+        <CirclePlay /> {studio ? t("Watch demo · Silune Lab", "Смотреть демо Lab") : t("Watch demo", "Смотреть демо")}</button>
     </div>
     <div className="try-lab">
       <a className="text-link" href={link("lab")}>{t("Test your mouse in the browser", "Проверить мышь в браузере")} <ChevronRight /></a>
@@ -132,14 +138,27 @@ export function render({ lang, id }) {
     return <section className="hero hero--product" data-hero="product" data-enter="">
       <div className="wrap">
         <div className="head">
-          <h1>{t("Colour trigger", "Цветовой триггер")}<br />{t("for Windows", "для Windows")}</h1>
+          <h1>{studio ? t("Screen recorder", "Запись экрана") : t("Colour trigger", "Цветовой триггер")}<br />{t("for Windows", "для Windows")}</h1>
           <div className="hero-intro">
-            {release.archiveTag && <a className="text-link" href={link("roadmap")}>
+            {preview && <a className="text-link" href={link("roadmap")}>
               {edition} Pre-release · {t("Road to 1.0.0", "Планы на 1.0.0")} <ChevronRight />
             </a>}
             <p>{tagline}</p><MainActions />
           </div>
         </div>
+        {studio && <div className="recorder">
+          <picture><source type="image/webp" srcSet={asset("studio-" + lang + ".webp")} />
+          <img src={asset("studio-" + lang + ".png")} width="440" height="504" alt={t("Silune Studio recording controls", "Панель записи Silune Studio")} /></picture>
+          <div className="reading">
+            <h2>{t("Hear each source on its own", "Каждый источник отдельно")}</h2>
+            <p>{t(
+              "Choose a window and split its sound from the rest of the system. Include the microphone only when you need it. Keep the mix for playback and use the individual tracks in your editor.",
+              "Выберите окно и отделите его звук от остальных приложений. Подключите микрофон, если он нужен. Для просмотра оставьте общий микс, для монтажа выберите отдельные дорожки.",
+            )}</p>
+            <a className="text-link" href={source("docs/STUDIO.md") + "#" + lang}>{t("Recording guide", "Как записать видео")} <ArrowUpRight /></a>
+          </div>
+        </div>}
+        {studio && <h2 className="lab-heading">{t("Trigger and Silune Lab", "Триггер и Silune Lab")}</h2>}
         <Widget name="Showcase" />
       </div>
     </section>;
@@ -170,7 +189,7 @@ export function render({ lang, id }) {
   function Download() {
     return <div className="wrap page">
       <h1>Silune {edition} {t("for Windows", "для Windows")}</h1>
-      <p className="fine">{release.archiveTag && <strong>Pre-release · </strong>}{t("Released ", "Выпуск от ")}
+      <p className="fine">{preview && <strong>Pre-release · </strong>}{t("Released ", "Выпуск от ")}
         <time dateTime={release.publishedAt}>{new Date(release.publishedAt).toLocaleDateString(
           ru ? "ru-RU" : "en-GB", { dateStyle: "long", timeZone: "UTC" },
         )}</time>
@@ -179,7 +198,14 @@ export function render({ lang, id }) {
         "This archive preserves the original installer. The MSI and Windows show version " + version + ". If you already have this build, you can keep it.",
         "В архиве сохранён исходный установщик. В имени MSI и в Windows указана версия " + version + ". Если эта сборка уже установлена, обновлять её не нужно.",
       )}</p>}
-      <p className="intro">{t(
+      {studio && <p className="fine">{t(
+        "Windows Installer shows build " + release.windowsVersion + " so it can upgrade older installations. ",
+        "Для обновления старых установок Windows Installer использует номер сборки " + release.windowsVersion + ". ",
+      )}<a href={source("docs/STUDIO.md") + "#" + lang}>{t("Recording guide", "Руководство по записи")}</a></p>}
+      <p className="intro">{studio ? t(
+        "On Windows x64, open Silune Studio from Start to record without a controller. The profile editor uses Microsoft Edge WebView2. The colour trigger requires a compatible controller.",
+        "В Windows x64 откройте Silune Studio через меню «Пуск». Для записи плата не нужна. Редактор профилей использует Microsoft Edge WebView2. Для цветового триггера нужна совместимая плата.",
+      ) : t(
         "Requires Windows x64 and Microsoft Edge WebView2. Edit profiles and test your mouse and display offline. The trigger and single-pixel test require a compatible controller.",
         "Нужна Windows x64 с Microsoft Edge WebView2. Для редактирования профилей и проверки мыши и экрана плата не нужна. Для триггера и теста одного пикселя подключите совместимую плату.",
       )}</p>

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
-// Use one private offline context per locale. The host stores preferences only
-// in this tab, so a reload exercises the same initial read as a second launch.
+// One private offline context per locale. As in WebView2, the host owns saved
+// preferences across document lifetimes, independent of file: storage.
 export async function testModes(browser, fixture) {
   const url = new URL("./silune.html", import.meta.url);
   for (const locale of ["en-US", "ru-RU", "pt-BR", "fr-FR", "de-DE", "es-ES", "tr-TR", "zh-CN", "ja-JP", "ko-KR"]) {
@@ -13,14 +13,17 @@ export async function testModes(browser, fixture) {
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     page.setDefaultTimeout(5000);
+    let saved = {};
+    let startPage = 6;
+    await page.exposeFunction("readHost", () => ({ prefs: saved, page: startPage }));
+    await page.exposeFunction("writeHost", (prefs) => { saved = prefs; });
     await page.addInitScript((fixture) => {
       const state = {
         standalone: true, checked: false, connected: false, paused: true,
         lastProbe: null, trigger: false,
-        page: Number(sessionStorage.getItem("startPage") ?? 6),
       };
       const monitors = [{ index: 1, name: "Дисплей 1", width: 1920, height: 1080 }];
-      const host = window.testHost = { requests: [], prefs: JSON.parse(sessionStorage.getItem("prefs") || "{}") };
+      const host = window.testHost = { requests: [], prefs: {} };
       let receive;
       window.chrome.webview = {
         addEventListener(_, cb) { receive = cb; },
@@ -28,14 +31,19 @@ export async function testModes(browser, fixture) {
           const send = (data) => queueMicrotask(() => receive({ data: { seq, data } }));
           host.requests.push(action);
           switch (action) {
-            case "init": return send({
-              ...fixture, state, monitors, desktopOnly: true, profileName: "Studio",
-              firstRun: !host.prefs.still, prefs: host.prefs, pictures: {},
+            case "init": return window.readHost().then((snapshot) => {
+              host.prefs = snapshot.prefs;
+              state.page = snapshot.page;
+              send({
+                ...fixture, state, monitors, desktopOnly: true, profileName: "Studio",
+                firstRun: !host.prefs.still, prefs: host.prefs, pictures: {},
+              });
             });
             case "preferences":
-              host.prefs = prefs;
-              sessionStorage.setItem("prefs", JSON.stringify(prefs));
-              return send(prefs);
+              return window.writeHost(prefs).then(() => {
+                host.prefs = prefs;
+                send(prefs);
+              });
             case "state": return send(state);
             case "openStudio": return send({ opened: true });
             case "monitors": case "devices": return send({ monitors, mice: [] });
@@ -74,6 +82,7 @@ export async function testModes(browser, fixture) {
       if (exit === "finish")
         for (let i = 0; i < 5; i++) await page.locator(".tourActions button.primary").click();
       await page.locator("dialog[open]").waitFor({ state: "detached" });
+      await page.waitForFunction(() => window.testHost.prefs.lang === "auto");
       assert.equal(await page.evaluate(() => window.testHost.prefs.lang), "auto", locale + " " + exit);
       assert.equal(await page.evaluate(() => !!window.testHost.prefs.onboarded), ["skip", "finish"].includes(exit));
       assert.deepEqual(
@@ -89,19 +98,22 @@ export async function testModes(browser, fixture) {
       await page.waitForFunction(() => window.testHost.prefs.still === true);
       await page.reload();
       await page.locator(".hero").waitFor();
+      assert.equal(await page.evaluate(() => window.testHost.prefs.still), true, locale + " restored preferences");
+      assert.equal(await page.locator(".welcome").count(), 0, locale + " returning session");
       assert.equal(await page.locator("html").getAttribute("lang"), lang);
       assert.equal(await page.locator(".hero > img").getAttribute("alt"), "");
       assert.equal(await page.locator(".activeProfile button").textContent(), "Studio");
       if (lang === "ru" && exit === "finish") {
         for (const id of [2, 3]) {
-          await page.evaluate((id) => sessionStorage.setItem("startPage", id), id);
+          startPage = id;
           await page.reload();
           await page.locator(".hero").waitFor();
           assert.equal(await nav(0).getAttribute("aria-current"), "page");
         }
       }
       if (exit !== "finish" && ["ru", "en"].includes(lang)) {
-        await page.evaluate(() => sessionStorage.clear());
+        saved = {};
+        startPage = 6;
         await open();
       }
     }
@@ -111,7 +123,7 @@ export async function testModes(browser, fixture) {
     if (lang !== "ru") assert.doesNotMatch(await page.locator(".diagnosis").innerText(), /[а-яё]/i);
     assert.equal(await page.evaluate(() => window.testHost.requests.includes("firmwareInfo")), false);
     if (lang === "en") {
-      await page.evaluate(() => sessionStorage.setItem("prefs", JSON.stringify({ lang: "ru", still: true })));
+      saved = { lang: "ru", still: true };
       await page.reload();
       await page.locator(".hero").waitFor();
       assert.equal(await page.locator("html").getAttribute("lang"), "ru");

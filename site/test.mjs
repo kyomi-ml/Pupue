@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import { categories, devices, filterDevices, languages, pages, route, types } from "./catalog.mjs";
 import release from "./release.json" with { type: "json" };
-import { releaseFromGitHub } from "./release.mjs";
+import { checkRecord, releaseFromGitHub } from "./release.mjs";
 import { artwork, widths, file } from "./illustrations.mjs";
 
 const output = new URL("dist/", import.meta.url);
@@ -138,7 +138,11 @@ test("the sole MSI, its copyable digest and verification instructions agree acro
     const html = await readFile(new URL(route(lang, "download"), output), "utf8");
     assert.ok(html.includes('href="https://github.com/kyomi-ml/Silune/releases/tag/' + downloadTag + '"'));
     assert.ok(html.includes("Silune " + downloadTag.slice(1)));
-    assert.equal(html.includes("Pre-release"), Boolean(release.archiveTag));
+    assert.equal(html.includes("Pre-release"), Boolean(release.archiveTag) || release.channel === "preview");
+    if (!release.archiveTag) {
+      assert.ok(html.includes(release.windowsVersion));
+      assert.ok(html.includes("/blob/master/docs/STUDIO.md"));
+    }
     assert.ok(html.includes('dateTime="' + release.publishedAt + '"'));
     assert.equal(html.split('href="' + url + '"').length - 1, 1);
     assert.ok(html.includes('data-copy="' + url + '"'));
@@ -174,23 +178,35 @@ test("the archive keeps its original signed MSI and separates the 1.0.0 roadmap"
   }
 });
 
-test("only a stable release with one complete, correctly addressed MSI can update the site", () => {
-  const { version, files } = release;
+test("the public download matches a signed record and modified records are refused", async () => {
+  const record = JSON.parse(await readFile(new URL("../docs/releases/v" + release.version + "/pupue.release.json", import.meta.url), "utf8"));
+  checkRecord(release, record);
+  assert.throws(() => checkRecord(release, { ...record, attacker: true }), /Invalid release signature/);
+  assert.throws(() => checkRecord(release, { ...record, files: {} }));
+  assert.throws(() => checkRecord(release, { ...record, signature: null }));
+});
+
+for (const [version, windowsVersion, channel] of [["0.8.0", "8.0.0", "preview"],
+    ["0.9.9", "8.1.9", "preview"], ["1.0.0", "8.2.0", "stable"]])
+test("only one correctly addressed MSI on the intended channel can advertise " + version, () => {
+  const name = "Silune-" + version + "-windows-x64.msi";
+  const files = { msi: { name, size: 12, sha256: "a".repeat(64) } };
   const base = "https://github.com/kyomi-ml/Silune/releases/";
-  const { name, size, sha256 } = files.msi;
+  const { size, sha256 } = files.msi;
   const msi = { name, state: "uploaded", size, digest: "sha256:" + sha256,
     browser_download_url: base + "download/v" + version + "/" + name };
   const good = { tag_name: "v" + version, html_url: base + "tag/v" + version,
-    published_at: release.publishedAt, draft: false, prerelease: false, assets: [msi] };
-  const { archiveTag, ...stable } = release;
-  assert.deepEqual(releaseFromGitHub(good, version, release.authenticode), stable);
-  if (archiveTag) {
+    published_at: release.publishedAt, draft: false, prerelease: channel === "preview", assets: [msi] };
+  const { publishedAt, authenticode } = release;
+  assert.deepEqual(releaseFromGitHub(good, version, authenticode), { version, windowsVersion, channel, publishedAt, authenticode, files });
+  {
+    const archiveTag = "v0.7.3";
     const archived = { ...good, tag_name: archiveTag, html_url: base + "tag/" + archiveTag, prerelease: true,
       assets: [{ ...msi, browser_download_url: base + "download/" + archiveTag + "/" + name }] };
     assert.throws(() => releaseFromGitHub(archived, version));
     assert.throws(() => releaseFromGitHub(archived, archiveTag.slice(1)));
   }
-  for (const bad of [{ draft: true }, { prerelease: true }, { tag_name: "v0.0.0" }, { published_at: null },
+  for (const bad of [{ draft: true }, { prerelease: !good.prerelease }, { tag_name: "v0.0.0" }, { published_at: null },
     { assets: [] }, { assets: [msi, msi] }, { assets: [msi, { name: name + ".sha256" }] }])
     assert.throws(() => releaseFromGitHub({ ...good, ...bad }, version));
   for (const bad of [{ name: "Silune.exe" }, { size: 0 }, { state: "starter" }, { digest: "" },
