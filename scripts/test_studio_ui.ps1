@@ -17,7 +17,14 @@ public static class StudioFixture {
     [DllImport("user32.dll")]
     public static extern IntPtr GetDlgItem(IntPtr parent, int id);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
-    public static extern int GetWindowTextLengthW(IntPtr handle);
+    private static extern IntPtr SendMessageTimeoutW(IntPtr handle, uint message, UIntPtr count,
+        System.Text.StringBuilder text, uint flags, uint timeout, out UIntPtr copied);
+    public static bool IsLab(IntPtr handle) {
+        var label = new System.Text.StringBuilder(256);
+        UIntPtr copied;
+        return SendMessageTimeoutW(handle, 0x000D, (UIntPtr)256, label, 2, 1000, out copied) != IntPtr.Zero
+            && copied.ToUInt64() > 0 && label.ToString().Contains("Lab");
+    }
     [DllImport("user32.dll")]
     public static extern bool PostMessageW(IntPtr handle, uint message, IntPtr wp, IntPtr lp);
 }
@@ -42,8 +49,8 @@ try {
         $candidate = [StudioFixture]::FindWindowW('Silune.Capture.Panel', 'Silune Studio')
         $owner = 0
         if ($candidate -ne [IntPtr]::Zero -and [StudioFixture]::GetWindowThreadProcessId($candidate, [ref]$owner) -and $owner -eq $p.Id) {
-            $lab = [StudioFixture]::GetDlgItem($candidate, 110)
-            if ($lab -ne [IntPtr]::Zero -and [StudioFixture]::GetWindowTextLengthW($lab) -gt 0) { $window = $candidate }
+            $lab = [StudioFixture]::GetDlgItem($candidate, 109)
+            if ($lab -ne [IntPtr]::Zero -and [StudioFixture]::IsLab($lab)) { $window = $candidate }
         }
     } while ($window -eq [IntPtr]::Zero -and $watch.Elapsed.TotalSeconds -lt 20)
     if ($window -eq [IntPtr]::Zero) {
