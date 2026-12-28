@@ -64,6 +64,22 @@ if ((Get-SiluneDownloadBase $archive.Tag.Substring(1)) + '/' + $archive.Zip -cne
 Write-Host 'PASS archive download tags, original package names and ordinary release routes'
 
 $publish = Get-Content -LiteralPath (Join-Path $root '.github/workflows/release.yml') -Raw
+function Test-SparseInputs([string]$WorkflowText, [string[]]$Paths) {
+    $files = [regex]::Match($WorkflowText, '(?m)^          sparse-checkout: \|\r?\n((?:            [^\r\n]+\r?\n)+)').Groups[1].Value
+    foreach ($path in $Paths) {
+        if ($files -cnotmatch ('(?m)^            ' + [regex]::Escape($path) + '\r?$') -or
+            !(Test-Path -LiteralPath (Join-Path $root $path) -PathType Leaf)) {
+            throw "Required release verification input is missing from sparse checkout: $path"
+        }
+    }
+}
+$shared = @('packaging/version-map.txt', 'scripts/release_checks.ps1', 'scripts/windows_version.ps1')
+Test-SparseInputs $publish ($shared + 'scripts/publish_release.ps1')
+Test-SparseInputs $workflow ($shared + @('Cargo.toml', 'packaging/distribution.txt', 'scripts/published_target.ps1',
+    'scripts/verify_published.ps1', 'scripts/verify_installer.ps1', 'scripts/test_silune.ps1',
+    'scripts/test_studio_ui.ps1', 'scripts/test_studio_exe.ps1', 'scripts/test_studio_media.py'))
+Assert-Rejected { Test-SparseInputs ($workflow.Replace('scripts/test_studio_ui.ps1','')) @('scripts/test_studio_ui.ps1') }
+Write-Host 'PASS all inputs for sparse public verification and promotion are present'
 if ($publish -notmatch '(?ms)^  verify-public-downloads:\s+needs: release\s+permissions:\s+contents: read\s+attestations: read\s+uses: \./\.github/workflows/verify-published\.yml' -or
     $publish -notmatch '(?s)Assert-SiluneChannelReview.+Assert-SiluneReleaseNotes.+Validate release tag, version and secrets.+check_distribution.mjs.+Assert-SiluneSigningPolicy.+Get-SiluneReleaseHashes.+Publish-SiluneDraft.+verify-public-downloads:.+Complete-SilunePublication') {
     throw 'Check distribution and signatures before upload, then verify the public release on a read-only runner.'

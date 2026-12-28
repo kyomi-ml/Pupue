@@ -504,8 +504,10 @@ jobs:
           ref: ${{ needs.release.outputs.tagged_commit }}
           persist-credentials: false
           sparse-checkout: |
+            packaging/version-map.txt
             scripts/publish_release.ps1
             scripts/release_checks.ps1
+            scripts/windows_version.ps1
           sparse-checkout-cone-mode: false
       - name: Promote verified downloads or preserve the previous latest
         shell: pwsh

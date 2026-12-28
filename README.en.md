@@ -18,9 +18,9 @@ The button below follows the last verified public download. The archive entry 0.
 
 [![Silune Lab shows the clicks recorded in each of six test phases. Sample data](media/pixel-7.png)](#single-pixel-test)
 
-**Silune 7.1.0** checks a small area of your screen for a colour. While you hold the activation button, a compatible controller can send clicks when the colour matches. Silune Lab lets you check both parts of the response. Did a click arrive when the dot appeared? Did the clicks stop when it disappeared?
+**The colour trigger** checks a small area of your screen for a colour. While you hold the activation button, a compatible controller can send clicks when the colour matches. Silune Lab lets you check both parts of the response. Did a click arrive when the dot appeared? Did the clicks stop when it disappeared?
 
-The **colour trigger** is the only automation in 7.1.0. Aim assist and recoil control have been removed along with their settings, shortcuts and commands. You control the pointer. The profile editor, mouse tests and display checks run locally without a controller or an account.
+The **colour trigger** is the only remaining mouse automation. Aim assist and recoil control have been removed along with their settings, shortcuts and commands. You control the pointer. The profile editor, mouse tests and display checks run locally without a controller or an account.
 
 [Website](https://kyomi-ml.github.io/Silune/) · [Try your mouse in the browser](https://kyomi-ml.github.io/Silune/lab/) · [Changelog](CHANGELOG.md) · [Windows CI](https://github.com/kyomi-ml/Silune/actions/workflows/ci.yml) · [Download checks](#verify)
 
@@ -53,6 +53,10 @@ To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyo
 <!-- /downloads -->
 
 ## Quick start
+
+To record, open **Silune Studio** from Start. Check the output directory, choose a window and enable only the audio you want. With two or more sources, the MP4 contains both the mix and the separate tracks. **Lab** creates a reference recording without capturing your screen. [Recording guide](docs/STUDIO.md#en)
+
+### Colour trigger
 
 [![Colour trigger settings](media/trigger-7.png)](media/trigger-7.png)
 
@@ -100,9 +104,9 @@ Screenshots use sample data. Windows reports your display mode. **Events / s** i
 
 1. Save your changes and choose **STOP и выход** from the tray menu. During a live session the red button only hides the editor. Back up the entire `%LOCALAPPDATA%\Pupue` folder privately and keep your previous installer. If you set `PUPUE_DATA_DIR`, back up that folder instead.
 2. Run the verified MSI over an earlier MSI installation. The default installation folder is `%LOCALAPPDATA%\Programs\Silune`. Updating Silune leaves the board firmware untouched. The Windows package contains no firmware image or programmer.
-3. Review your presets, draft and trigger settings. On the first normal launch with a valid existing profile, 7.1.0 creates a checkpoint under `upgrade-backups\before-v7.1`. The full backup from step one also preserves credentials and Lab results.
+3. Review your presets, draft and trigger settings. On the first normal launch with a valid existing profile, Silune creates a checkpoint under `upgrade-backups\before-v0.8`. The full backup from step one also preserves credentials and Lab results.
 
-> **Upgrading from 7.0.2.** Silune validates the v5 seal on your old profile. Saving in 7.1.0 writes a v6 seal and omits retired fields. The 7.0.2 build cannot verify v6. [Profile compatibility](docs/CLI.en.md#profile-compatibility)
+> **Upgrading from 7.0.2.** Silune validates the v5 seal on your old profile. Saving writes a v6 seal and omits retired fields. The 7.0.2 build cannot verify v6. [Profile compatibility](docs/CLI.en.md#profile-compatibility)
 
 To roll back, quit Silune, keep any new data separately and reinstall the previous version. Restore your original profile backup under the same Windows account. [Version 5.0.0](https://github.com/kyomi-ml/Silune/releases/tag/v0.5.0) used `pupue.exe`.
 

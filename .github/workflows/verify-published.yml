@@ -58,11 +58,16 @@ jobs:
           sparse-checkout: |
             Cargo.toml
             packaging/distribution.txt
+            packaging/version-map.txt
             scripts/published_target.ps1
             scripts/release_checks.ps1
+            scripts/windows_version.ps1
             scripts/verify_published.ps1
             scripts/verify_installer.ps1
             scripts/test_silune.ps1
+            scripts/test_studio_ui.ps1
+            scripts/test_studio_exe.ps1
+            scripts/test_studio_media.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -75,6 +80,11 @@ jobs:
           sparse-checkout: scripts/test_silune.ps1
           sparse-checkout-cone-mode: false
           persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        if: inputs.archive_5 != true
+        with:
+          python-version: '3.12'
 
       - name: Retrieve signed records from this release run
         if: inputs.records
