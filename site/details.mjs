@@ -28,10 +28,15 @@ export const information = {
       [["Save a profile", "Сохранить профиль"],
        ["Select a setting and choose Apply to save it. Use Profiles to compare revisions or import selected settings.",
         "Измените настройку и нажмите «Применить». В разделе «Профили» можно сравнить ревизии или импортировать выбранные параметры."]],
-      [["Upgrade from 4.0 or 5.0", "Обновить версию 4.0 или 5.0"],
-       ["Quit the previous release from its tray menu. Back up the entire profile folder and keep the previous installer until you check the new version.",
-        "Завершите работу старой версии через трей. Скопируйте папку профиля целиком. Сохраните предыдущий установщик до проверки новой версии."],
+      [["Upgrade Silune", "Обновить Silune"],
+       ["Quit Silune from the tray. Back up the entire profile folder and keep the previous installer for rollback.",
+        "Завершите Silune через трей. Скопируйте папку профиля целиком и сохраните прежний установщик для возврата к предыдущей версии."],
        "%LOCALAPPDATA%\\Pupue"],
+      ...(version.startsWith("7.") && !version.startsWith("7.0.") ? [
+        [["Profiles from 7.0.x", "Профили из 7.0.x"],
+         ["Silune checks the v5 profile seal before migration and writes v6 on save. To return to 7.0.x, restore your original backup.",
+          "Silune проверяет печать профиля v5 перед переносом и записывает v6 при сохранении. Для возврата к 7.0.x восстановите исходную копию профиля."]],
+      ] : []),
     ],
     links: [
       [["Silune Lab 2.0 guide", "Руководство Silune Lab 2.0"], source("docs/LAB.md")],

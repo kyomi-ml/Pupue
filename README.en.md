@@ -49,7 +49,8 @@ To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyo
 1. **Open Silune from Start.** On a fresh profile, choose a language and scale. If the editor is hidden, click the tray icon. Right-click it for quick actions.
 2. **Check Overview.** With a controller connected, you can see its connection state, firmware version and protocol. A live session needs a compatible board that is already set up and a mouse connected to it. [Tested devices](docs/DEVICES.md)
 3. **Open Trigger.** Check the three tabs below. For your first test, choose XButton 2 and turn off always-on mode. Select **Apply**.
-4. **Go to Silune Lab → Pixel.** Select **Open test window** and follow the prompts. Press `Esc` to cancel the test.
+4. If you are in the offline editor, close it and start Silune again from the Start menu. In the live session, check that the board is connected and the trigger is on. If paused, release XButton 2 and select **Resume**.
+5. **Go to Silune Lab → Pixel.** Select **Open test window** and follow the prompts. Press `Esc` to cancel the test.
 
 | Tab | What to set | What to check |
 | --- | --- | --- |
@@ -97,7 +98,7 @@ To roll back, quit Silune, keep any new data separately and reinstall the previo
 
 ## Troubleshooting
 
-- **[Observing](media/observation-7.png).** Clicks are disabled. Once the board reconnects, release the activation button and choose **Check and resume**. If STOP is unconfirmed, keep the session paused and check the USB connection.
+- **[Monitoring only](media/observation-7.png).** Clicks are disabled. Once the board reconnects, release the activation button and choose **Check and resume**. If STOP is unconfirmed, keep the session paused and check the USB connection.
 - **Editor unavailable.** Check that WebView2 Runtime is installed. Quit the tray session and try the classic editor with `.\Silune.exe --control-center`.
 - **Need diagnostics?** Quit the tray session. From the application folder run `.\Silune.exe --selftest --deep`, then `.\Silune.exe --doctor`. For a separate controller check, run `.\Silune.exe --board-status`. Inspect reports before sharing them.
 

@@ -17,6 +17,8 @@
 
 ### Проверка сеанса в 7.1.0
 
+Для теста выберите XButton 2, отключите постоянную активацию и примените настройки. Если открыт автономный редактор, закройте его и снова запустите Silune через «Пуск». В рабочем сеансе убедитесь, что плата подключена и триггер включён. Если сеанс на паузе, отпустите XButton 2 и нажмите **Продолжить**.
+
 Обычный сеанс с платой позволяет проверить реакцию на один физический пиксель. Выберите **Silune Lab → Пиксель → Открыть окно теста**. Удерживайте XButton 2 над светлым полем до подсказки об отпускании. В [руководстве Lab](LAB.md#проверка-одного-пикселя) показаны все шесть этапов и пример результата.
 
 Проверьте этапы 4 и 6. В обоих должно быть ноль кликов. Раскройте **Последний клик относительно удаления** и сравните время клика, отправки сброса и первого пустого кадра. Если клик и удаление попали в одну миллисекунду, Lab укажет порядок событий.
@@ -50,7 +52,9 @@ Open **Trigger** and review the monitor, capture area, colour and tolerance. Sel
 
 ### Checking a session in 7.1.0
 
-For a live session with a configured board and mouse, open **Silune Lab → Pixel → Open test window**. Hold XButton 2 over the light pad until the release prompt. The test checks six phases, including a pixel outside the detection zone and two appearances at the center. The [example report](../media/pixel-7.png) uses sample data. The times include Windows event delivery. Manual clicks also count.
+For this test, choose XButton 2, turn off always-on mode and apply your changes. If you are in the offline editor, close it and start Silune again from the Start menu. In the live session, check that the board is connected and the trigger is on. If paused, release XButton 2 and select **Resume**.
+
+Open **Silune Lab → Pixel → Open test window**. Hold XButton 2 over the light pad until the release prompt. The test checks six phases, including a pixel outside the detection zone and two appearances at the center. The [example report](../media/pixel-7.png) uses sample data. The times include Windows event delivery. Manual clicks also count.
 
 Check for zero clicks in stages 4 and 6. Expand the last-click row to compare each click with the reset sent by the PC and the first captured frame without a match. If two events share a millisecond, Lab still shows which came first.
 

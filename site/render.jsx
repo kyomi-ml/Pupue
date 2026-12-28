@@ -25,11 +25,11 @@ export function render({ lang, id }) {
   }) + t(" MB", " МБ");
   const device = devices.find((record) => "devices/" + record.slug === id);
   const tagline = t(
-    "Test mouse input and edit profiles on Windows x64. Check an Arduino Leonardo connection or open Silune with the board unplugged.",
-    "Проверяйте мышь и меняйте профили в Windows x64. Подключите Arduino Leonardo или откройте Silune без платы.",
+    "Choose a screen area and a colour. Connect a compatible Arduino Leonardo and use Silune Lab to check when clicks start and stop.",
+    "Выберите область экрана и цвет. Подключите совместимую плату Arduino Leonardo и проверьте в Silune Lab, когда начинаются и прекращаются клики.",
   );
   const summary = device ? l(device.summary) : information[id] ? l(information[id].intro) : tagline;
-  const title = id === "home" ? t("Silune · Mouse tools for Windows", "Silune · Инструменты для мыши в Windows") :
+  const title = id === "home" ? t("Silune · Colour trigger for Windows", "Silune · Цветовой триггер для Windows") :
     l(pages[id]) + " · Silune";
   function Widget({ name }) {
     const Component = widgets[name];
@@ -132,7 +132,7 @@ export function render({ lang, id }) {
     return <section className="hero hero--product" data-hero="product" data-enter="">
       <div className="wrap">
         <div className="head">
-          <h1>{t("Mouse diagnostics", "Диагностика мыши")}<br />{t("for Windows", "в Windows")}</h1>
+          <h1>{t("Colour trigger", "Цветовой триггер")}<br />{t("for Windows", "для Windows")}</h1>
           <div className="hero-intro"><p>{tagline}</p><MainActions /></div>
         </div>
         <Widget name="Showcase" />
@@ -171,8 +171,8 @@ export function render({ lang, id }) {
         )}</time>
       </p>
       <p className="intro">{t(
-        "Requires Windows x64 and Microsoft Edge WebView2. The editor and Silune Lab work without a controller.",
-        "Нужна Windows x64 с Microsoft Edge WebView2. Редактор и тесты Silune Lab работают без подключения платы.",
+        "Requires Windows x64 and Microsoft Edge WebView2. Edit profiles and test your mouse and display offline. The trigger and single-pixel test require a compatible controller.",
+        "Нужна Windows x64 с Microsoft Edge WebView2. Для редактирования профилей и проверки мыши и экрана плата не нужна. Для триггера и теста одного пикселя подключите совместимую плату.",
       )}</p>
       <aside className="signature">
         <p>{release.authenticode ? t(
@@ -241,8 +241,8 @@ export function render({ lang, id }) {
           "Нажмите Ctrl+K для поиска настроек. Сравнивайте ревизии профиля и сохраняйте черновик при смене вкладок. Для проверки мыши и экрана без платы откройте Silune Lab.",
         )}</p>
         <p>{t(
-          "A working session uses a compatible board, reads a region of the screen and supports automated mouse actions. The desktop editor can also run on its own.",
-          "Рабочий сеанс использует совместимую плату, считывает область экрана и поддерживает автоматические действия мыши. Редактор можно открыть отдельно.",
+          "In a live session, Silune tells the board when the chosen colour appears or disappears. Open Silune Lab → Pixel to check the trigger across six phases.",
+          "В рабочем сеансе Silune сообщает плате о появлении и исчезновении выбранного цвета. Откройте «Silune Lab → Пиксель», чтобы проверить срабатывание триггера на шести этапах.",
         )}</p>
         <MainActions />
       </div>
