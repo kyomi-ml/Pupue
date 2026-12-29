@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.2 · Studio Preview
+
+- Under **Recording → Instant replay**, choose 15 seconds to 20 minutes of history. Save independent clips and place markers while optionally keeping the full recording. Every clip preserves the recording's audio tracks.
+- Use SSD for long sessions or a 96 MiB compressed RAM buffer for short clips. Active capture now waits for frame deadlines independently of Windows channel timeout rounding.
+- Configure up to 24 per-action keyboard or side-button shortcuts. Pair press and hold actions on one key, set independent clip lengths and thresholds, and use **While held** for momentary recording. Shortcuts are opt-in. Existing recording bindings are preserved.
+
 ## 0.8.1 · Studio Preview
 
 - Use **Recording** and **Silune Lab → Test recording** inside the main Silune window. The MSI installs one shortcut. The pixel test stays within the main frame and checks that the target fits before starting. The tray reopens Silune or stops the session.

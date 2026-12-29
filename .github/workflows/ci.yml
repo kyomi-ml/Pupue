@@ -67,6 +67,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           cargo test --all-targets --locked --features desktop-only
           cargo test --all-targets --locked --no-default-features
+          cargo test --locked -p silune-studio --lib windows_shortcut_registration_and_message_queue -- --ignored
 
       - name: Build release
         shell: pwsh
@@ -75,6 +76,9 @@ jobs:
           cargo build --release --locked --features desktop-only
           node scripts/check_distribution.mjs
           ./scripts/test_studio_exe.ps1 -Exe ./target/release/pupue.exe
+          $clips = Join-Path $env:RUNNER_TEMP ("studio-replay-" + [guid]::NewGuid().ToString("N"))
+          cargo run --locked -p silune-studio --example replay -- $clips ssd sw
+          python -X utf8 scripts/test_studio_replay.py $clips
 
       - name: Test scripted install ownership and rollback
         shell: powershell

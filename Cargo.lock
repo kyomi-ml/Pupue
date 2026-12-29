@@ -684,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "pupue"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -943,7 +943,7 @@ dependencies = [
 
 [[package]]
 name = "silune-studio"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "chrono",

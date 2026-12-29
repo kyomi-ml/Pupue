@@ -1,5 +1,38 @@
 # Studio verification on Windows
 
+## 0.8.2 instant replay
+
+The test clock drives the Media Foundation encoders for 22 seconds with 400, 600 and 800 Hz pulses. At 18.5 s it requests twenty 15 s clips, then requests one at the end and immediately stops. Each burst produced twenty matching MP4 hashes and matching marker files within its run. A separate FFmpeg decode read the frame IDs and checked timing, mix and isolation in all four audio tracks. The 15.5 s clip started at the preceding IDR at 3.0 s. The last clip began at 7.0 s. The first burst contains two markers, the last clip three.
+
+| Windows 11 output | Encoder | First burst, frame interval | Final clip |
+| --- | --- | --- | --- |
+| SSD and simultaneous session | CPU 360p30 | [90, 555) | [210, 660) |
+| RAM only | CPU 360p30 | [90, 555) | [210, 660) |
+| SSD only | AMD integrated 1080p60 | [180, 1110) | [420, 1320) |
+
+Separate WGC tests used the actual worker from the local release build, a small non-activating window and only its silent audio process. Software replay in RAM produced two clips of 462 and 470 frames. Hardware recording and disk replay produced 1,056 frames plus clips of 920 and 936 frames. Both runs reported zero missed deadlines. All five outputs passed independent checks of colour bars, motion, seek, duration and silence. A separate unit test uses simulated timestamps to verify rotation, eviction and pinned data over 20 minutes.
+
+Two additional 20-minute wall-clock runs wrote a full recording and two overlapping 20-minute clips each on the SSD. All six MP4 files decoded from start to finish (325,153 frames in total), including seeks, motion and silent process-only audio. The debug workers accepted 52.86 and 37.37 frames/s at a 60 fps target. Their p95 Private Bytes after 120 seconds were 96.1 and 95.4 MiB. These numbers exclude the desktop and GPU allocations. Do not treat them as a 60 fps guarantee. A separate 392.7-second instrumented run accepted 23,554 frames and missed nine deadlines. The small test window updates less often than the configured encode rate.
+
+Shortcut tests cover presses just below and exactly at the configured threshold, late release, key repeat, never starting a momentary recording on release, failed preference writes and restoration after abandoned input capture. Browser fixtures assign the same chord to two clip lengths, edit a threshold and select recording until release. A separate disposable Windows test registers and releases one chord and posts a notification only to its own thread. It does not exercise a physical keyboard.
+
+Run in fresh folders with the decoder from the reproduction section.
+
+```powershell
+cargo run --locked -p silune-studio --example replay -- ./target/clip-ssd ssd sw
+python scripts/test_studio_replay.py ./target/clip-ssd
+cargo run --locked -p silune-studio --example replay -- ./target/clip-ram ram sw only
+python scripts/test_studio_replay.py ./target/clip-ram
+cargo run --locked -p silune-studio --example replay -- ./target/clip-gpu ssd hw only
+python scripts/test_studio_replay.py ./target/clip-gpu --fps 60
+cargo build -p silune-studio --locked --example host
+./target/debug/examples/host.exe ./target/release/pupue.exe ./target/ram.mp4 replay
+./target/debug/examples/host.exe ./target/release/pupue.exe ./target/combined.mp4 combined
+./target/debug/examples/host.exe ./target/release/pupue.exe ./target/long-window.mp4 combined 1200
+# Supply the accepted frame count printed for each file.
+python scripts/test_studio_window.py ./target/long-window.mp4 $acceptedFrames --silent
+```
+
 ## 0.8.1 selection and capture
 
 On the Windows 11 rig below, an independent decoder verified the two selected bars of a four-colour Win32 fixture. The 156 × 88 PNG and 126 MP4 frames excluded both outer bars. A separate recording changed windows while paused, closed the old window, then resumed. All 123 frames contained one of the two expected colours, with a single cut at frame 31. Both runs reported zero missed deadlines. Counts vary with command timing.

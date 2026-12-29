@@ -215,7 +215,7 @@ impl Format {
 
 /// Timing and sizes for a contiguous track. Only the small fragment header
 /// must be rewritten to move an intact fragment into another timeline.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Run {
     pub base: u64,
     pub durations: Vec<u32>,
@@ -249,7 +249,7 @@ impl Run {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Fragment {
     pub video: Run,
     pub audio: Vec<Run>,

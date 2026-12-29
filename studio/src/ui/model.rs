@@ -3,6 +3,7 @@ use crate::{
     capture::{Source, Target},
     convert::Crop,
     recorder::{Settings, Stats},
+    replay::Options,
     video::Video,
     wasapi::{Endpoint, Source as Audio},
     worker::{Action, Client, Event},
@@ -38,12 +39,20 @@ pub enum Sound {
 pub struct Preferences {
     pub video: Video,
     pub shortcuts: super::keys::Set,
+    pub replay: Option<Options>,
+    pub clip_shortcuts: super::keys::Set,
+    pub bindings: Option<Vec<super::keys::Binding>>,
     pub directory: Option<PathBuf>,
     pub cursor: bool,
     pub adapter: Option<u64>,
 }
 
 impl Preferences {
+    pub fn bindings(&self) -> Vec<super::keys::Binding> {
+        self.bindings
+            .clone()
+            .unwrap_or_else(|| super::keys::legacy(self.shortcuts, self.clip_shortcuts))
+    }
     fn load(path: &Path) -> Result<Self> {
         if !path.try_exists()? {
             return Ok(Self::default());
@@ -54,6 +63,11 @@ impl Preferences {
         );
         let p: Self = serde_json::from_slice(&std::fs::read(path)?)?;
         p.video.validate()?;
+        super::keys::validate(&p.bindings())?;
+        ensure!(
+            p.replay.is_none_or(|o| (15..=1200).contains(&o.seconds)),
+            "Invalid replay duration"
+        );
         ensure!(
             p.directory.as_ref().is_none_or(|d| d.is_absolute()),
             "Invalid recording folder"
@@ -119,6 +133,8 @@ pub struct Model {
     pub started: bool,
     pub client: Option<Client>,
     pub note: String,
+    pub saved_clips: usize,
+    clip_number: u64,
     settings_file: PathBuf,
     valid_settings: bool,
     default_folder: PathBuf,
@@ -148,6 +164,8 @@ impl Model {
             started: false,
             client: None,
             note: String::new(),
+            saved_clips: 0,
+            clip_number: 0,
             settings_file,
             valid_settings,
             default_folder: videos()?,
@@ -298,17 +316,25 @@ impl Model {
                 .context("Select a capture source")?
                 .target;
             target.check()?;
-            Action::Start {
-                path,
-                settings: Settings {
-                    video: self.prefs.video,
-                    target,
-                    crop: self.crop,
-                    cursor: self.prefs.cursor,
-                    sources: self.sources()?,
-                    mix_only: false,
-                    adapter: self.prefs.adapter,
-                },
+            let settings = Settings {
+                video: self.prefs.video,
+                target,
+                crop: self.crop,
+                cursor: self.prefs.cursor,
+                sources: self.sources()?,
+                mix_only: false,
+                adapter: self.prefs.adapter,
+            };
+            if let Some(options) = self.prefs.replay {
+                let count = settings.sources.len();
+                options.validate(settings.video, count + usize::from(count > 1))?;
+                Action::Buffered {
+                    settings,
+                    path,
+                    options,
+                }
+            } else {
+                Action::Start { settings, path }
             }
         };
         self.ensure_dir()?;
@@ -317,7 +343,12 @@ impl Model {
         self.lab = lab;
         self.pending = true;
         self.stats = Stats::default();
-        self.detail = filename;
+        self.saved_clips = 0;
+        self.detail = if self.prefs.replay.is_some() && !lab {
+            String::new()
+        } else {
+            filename
+        };
         self.error = false;
         self.note.clear();
         self.status = if lab {
@@ -326,6 +357,41 @@ impl Model {
             self.tr("Подготовка записи", "Preparing")
         }
         .into();
+        Ok(())
+    }
+    pub fn clip(&mut self, length: Option<u32>) -> Result<()> {
+        ensure!(
+            self.active() && self.started && !self.pending,
+            "Start replay first"
+        );
+        let options = self.prefs.replay.context("Instant replay is off")?;
+        let seconds = length.unwrap_or(options.seconds);
+        ensure!(
+            (15..=options.seconds).contains(&seconds),
+            "Choose a clip length within the replay buffer"
+        );
+        self.clip_number += 1;
+        let path = self.folder().join(format!(
+            "Clip {} {:04}.mp4",
+            Local::now().format("%Y-%m-%d %H-%M-%S-%3f"),
+            self.clip_number
+        ));
+        self.client
+            .as_mut()
+            .context("Start replay first")?
+            .command(Action::Clip { seconds, path })?;
+        self.detail = self.tr("Сохранение клипа…", "Saving clip…").into();
+        Ok(())
+    }
+    pub fn mark(&mut self) -> Result<()> {
+        ensure!(
+            self.active() && self.started && !self.pending,
+            "Start recording first"
+        );
+        self.client
+            .as_mut()
+            .context("Start recording first")?
+            .command(Action::Mark)?;
         Ok(())
     }
     pub fn stop(&mut self) -> Result<()> {
@@ -464,7 +530,44 @@ impl Model {
                 }
             }
             Event::State { stats } => {
+                if stats.markers > self.stats.markers {
+                    self.detail = format!(
+                        "{} {} · {:.2} s",
+                        self.tr("Метка", "Marker"),
+                        stats.markers,
+                        stats.elapsed_ms as f64 / 1000.
+                    );
+                }
                 self.stats = stats;
+            }
+            Event::ClipSaved { clip } => {
+                self.saved_clips += 1;
+                self.error = clip.warning.is_some();
+                self.detail = clip.warning.unwrap_or_else(|| {
+                    format!(
+                        "{} {} · {:.2} – {:.2} s",
+                        self.tr("Клип", "Clip"),
+                        self.saved_clips,
+                        clip.start_ms as f64 / 1000.,
+                        clip.end_ms as f64 / 1000.
+                    )
+                });
+                if !self.pending {
+                    self.status.clear();
+                }
+            }
+            Event::Ended { stats, warning } => {
+                self.stats = stats;
+                self.reset();
+                self.error = warning.is_some();
+                self.status = self.tr("Повторы остановлены", "Replay stopped").into();
+                self.detail = warning.unwrap_or_else(|| {
+                    format!(
+                        "{} · {}",
+                        self.tr("Сохранено клипов", "Clips saved"),
+                        self.saved_clips
+                    )
+                });
             }
             Event::Saved {
                 path,
@@ -528,6 +631,7 @@ mod tests {
             height: 300,
         });
         m.prefs.shortcuts = super::super::keys::Set::ControlShift;
+        m.prefs.replay = Some(Options::default());
         m.prefs.video = preset(4);
         assert_eq!(m.sources().unwrap().len(), 3);
         m.persist().unwrap();
@@ -540,6 +644,8 @@ mod tests {
         let m = Model::new(dir.path(), false).unwrap();
         assert!(m.crop.is_none());
         assert_eq!(m.prefs.shortcuts, super::super::keys::Set::ControlShift);
+        assert_eq!(m.prefs.replay, Some(Options::default()));
+        assert!(!m.active());
         assert_eq!(m.prefs.video.encoder, Acceleration::Software);
         assert!(m.source.is_none() && !m.mic && m.sources().unwrap().is_empty());
     }

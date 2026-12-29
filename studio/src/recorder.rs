@@ -40,6 +40,12 @@ pub struct Stats {
     pub paused: bool,
     pub levels: Vec<f32>,
     pub disconnected: Vec<usize>,
+    #[serde(default)]
+    pub replay_ms: u64,
+    #[serde(default)]
+    pub pending_clips: usize,
+    #[serde(default)]
+    pub markers: usize,
 }
 
 pub struct Recorder<S> {
@@ -100,6 +106,9 @@ impl<S: Sink> Recorder<S> {
     }
     pub fn sink(&mut self) -> &mut S {
         self.session.sink_mut()
+    }
+    pub fn endpoint(&self) -> u64 {
+        ticks(self.next, self.settings.video.fps) as u64
     }
     pub fn change_strip(&mut self, index: usize, settings: Strip) -> Result<()> {
         self.session.mixer.update(index, settings)

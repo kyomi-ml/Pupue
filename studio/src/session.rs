@@ -108,11 +108,13 @@ pub struct Session<S> {
     audio: AudioEncoders,
     mux: Mux<S>,
     next_video: u64,
+    key_frames: u64,
 }
 
 impl<S: Sink> Session<S> {
     pub fn new(pipeline: Pipeline, mixer: Mixer, sink: S) -> Result<Self> {
         let header = pipeline.encoder.header().ok();
+        let key_frames = u64::from(pipeline.config.fps) * u64::from(sink.key_seconds().clamp(1, 5));
         let audio = AudioEncoders::new(mixer.tracks().len())?;
         let mux = Mux::new(
             sink,
@@ -126,6 +128,7 @@ impl<S: Sink> Session<S> {
             audio,
             mux,
             next_video: 0,
+            key_frames,
         })
     }
     pub fn position(&self) -> u64 {
@@ -137,9 +140,7 @@ impl<S: Sink> Session<S> {
     pub fn frame(&mut self, index: u64, sample: &IMFSample) -> Result<()> {
         ensure!(index >= self.next_video, "Frame already processed");
         let v = self.pipeline.config;
-        if index > 0
-            && index / u64::from(v.fps * 2) > (self.next_video.max(1) - 1) / u64::from(v.fps * 2)
-        {
+        if index > 0 && index / self.key_frames > (self.next_video.max(1) - 1) / self.key_frames {
             let _ = self.pipeline.encoder.key_frame();
         }
         let time = ticks(index, v.fps);
@@ -168,6 +169,16 @@ impl<S: Sink> Session<S> {
 /// Synthetic end-to-end recording. The same encoders, audio buses, muxer,
 /// and storage used by a real recording run without screen or device access.
 pub fn reference<S: Sink>(pipeline: Pipeline, seconds: u32, count: usize, sink: S) -> Result<S> {
+    reference_with(pipeline, seconds, count, sink, |_, _| Ok(()))
+}
+
+pub fn reference_with<S: Sink>(
+    pipeline: Pipeline,
+    seconds: u32,
+    count: usize,
+    sink: S,
+    mut after: impl FnMut(&mut S, u64) -> Result<()>,
+) -> Result<S> {
     ensure!(
         (1..=3600).contains(&seconds) && count <= 5,
         "Invalid reference duration or audio count"
@@ -194,6 +205,7 @@ pub fn reference<S: Sink>(pipeline: Pipeline, seconds: u32, count: usize, sink: 
         session
             .frame(i, &sample)
             .with_context(|| format!("Frame {i}"))?;
+        after(session.sink_mut(), i + 1)?;
     }
     session.finish()
 }

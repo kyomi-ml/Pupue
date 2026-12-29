@@ -5,6 +5,7 @@ use crate::{
     mf::MediaRuntime,
     mux::Movie,
     recorder::{Recorder, Settings, Stats},
+    replay::{Clip, Options, Outputs},
     session::{self, Pipeline},
     video::Video,
 };
@@ -46,6 +47,16 @@ pub enum Action {
         settings: Settings,
         path: PathBuf,
     },
+    Buffered {
+        settings: Settings,
+        path: PathBuf,
+        options: Options,
+    },
+    Clip {
+        seconds: u32,
+        path: PathBuf,
+    },
+    Mark,
     Reference {
         video: Video,
         path: PathBuf,
@@ -79,6 +90,13 @@ pub enum Event {
     },
     State {
         stats: Stats,
+    },
+    ClipSaved {
+        clip: Clip,
+    },
+    Ended {
+        stats: Stats,
+        warning: Option<String>,
     },
     Saved {
         path: PathBuf,
@@ -141,6 +159,62 @@ pub(crate) fn check_path(path: &Path) -> Result<()> {
         "Invalid recording path"
     );
     Ok(())
+}
+
+fn begin(settings: Settings, path: PathBuf, options: Option<Options>) -> Result<Recorder<Outputs>> {
+    check_path(&path)?;
+    let count = settings.sources.len();
+    let tracks = if count == 0 {
+        0
+    } else if settings.mix_only || count == 1 {
+        1
+    } else {
+        count + 1
+    };
+    let sink = Outputs::open(&path, settings.video, tracks, options)?;
+    Recorder::start(settings, sink)
+}
+fn state(rec: &mut Recorder<Outputs>) -> Stats {
+    let mut stats = rec.stats();
+    let output = rec.sink();
+    stats.replay_ms = output.available_ms();
+    stats.pending_clips = output.pending();
+    stats.markers = output.markers();
+    stats
+}
+fn notify(w: &mut impl Write, output: &mut Outputs) -> Result<()> {
+    while let Some(done) = output.completed() {
+        let event = match done.result {
+            Ok(clip) => Event::ClipSaved { clip },
+            Err(error) => Event::Rejected {
+                reason: format!("{error:#}"),
+            },
+        };
+        send(w, done.seq, event)?;
+    }
+    Ok(())
+}
+/// Timed channel waits on Windows can round a 1 ms frame deadline up to
+/// a whole scheduler tick. Use the thread's precise sleep for active frame
+/// deadlines. A paused recorder has no media deadline, so keep its wait
+/// interruptible. The capture loop clamps each active wait to 12.5 ms.
+fn wait_command<T>(rx: &Receiver<T>, delay: Duration) -> Result<T, RecvTimeoutError> {
+    if delay > Duration::from_micros(12_500) {
+        return rx.recv_timeout(delay);
+    }
+    let receive = || {
+        rx.try_recv().map_err(|e| match e {
+            TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+            TryRecvError::Empty => RecvTimeoutError::Timeout,
+        })
+    };
+    match receive() {
+        Err(RecvTimeoutError::Timeout) if !delay.is_zero() => {
+            thread::sleep(delay);
+            receive()
+        }
+        result => result,
+    }
 }
 
 fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
@@ -213,10 +287,12 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
                 },
             );
         }
-        Action::Start { settings, path } => {
-            check_path(&path)?;
-            Recorder::start(settings, Movie::create(&path)?)?
-        }
+        Action::Start { settings, path } => begin(settings, path, None)?,
+        Action::Buffered {
+            settings,
+            path,
+            options,
+        } => begin(settings, path, Some(options))?,
         _ => bail!("Expected a start request"),
     };
     send(
@@ -239,12 +315,16 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
                 break;
             }
         };
+        let after_step = Instant::now();
+        if notify(w, recorder.sink()).is_err() {
+            break;
+        }
         if feedback.elapsed() >= Duration::from_millis(250) {
             if send(
                 w,
                 0,
                 Event::State {
-                    stats: recorder.stats(),
+                    stats: state(&mut recorder),
                 },
             )
             .is_err()
@@ -253,7 +333,7 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
             }
             feedback = Instant::now();
         }
-        let msg = match rx.recv_timeout(sleep) {
+        let msg = match wait_command(&rx, sleep.saturating_sub(after_step.elapsed())) {
             Ok(m) => m,
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => continue,
@@ -263,8 +343,22 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
         } else {
             last = msg.seq;
             match msg.body {
-                Action::Start { .. } | Action::Reference { .. } | Action::Snapshot { .. } => {
-                    Err(anyhow::anyhow!("Recording already started"))
+                Action::Buffered { .. }
+                | Action::Start { .. }
+                | Action::Reference { .. }
+                | Action::Snapshot { .. } => Err(anyhow::anyhow!("Recording already started")),
+                Action::Mark => {
+                    let at = recorder.endpoint();
+                    recorder.sink().mark(at)
+                }
+                Action::Clip { seconds, path } => {
+                    let at = recorder.endpoint();
+                    match check_path(&path)
+                        .and_then(|_| recorder.sink().save(last, path, seconds, at))
+                    {
+                        Ok(()) => continue, // exactly one reply after atomic publication
+                        Err(e) => Err(e),
+                    }
                 }
                 Action::Pause => recorder.pause(),
                 Action::Resume => recorder.resume(),
@@ -278,7 +372,7 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
         };
         let event = match res {
             Ok(()) => Event::State {
-                stats: recorder.stats(),
+                stats: state(&mut recorder),
             },
             Err(e) => Event::Rejected {
                 reason: format!("{e:#}"),
@@ -288,16 +382,21 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
             break;
         }
     }
-    let (movie, stats) = recorder.finish()?;
-    send(
-        w,
-        stop,
+    let markers = recorder.sink().markers();
+    let (mut output, mut stats) = recorder.finish()?;
+    stats.markers = markers;
+    notify(w, &mut output)?;
+    let warning = warning.or_else(|| output.warning.take());
+    let event = if let Some(path) = output.full.clone() {
         Event::Saved {
-            path: movie.path.clone(),
+            path,
             stats,
             warning,
-        },
-    )
+        }
+    } else {
+        Event::Ended { stats, warning }
+    };
+    send(w, stop, event)
 }
 
 pub fn serve() -> Result<()> {
@@ -397,7 +496,7 @@ impl Client {
     pub fn poll(&mut self) -> Result<Option<Message<Event>>> {
         match self.responses.try_recv(){
             Ok(msg)=>{
-                if matches!(msg.body,Event::Saved{..}|Event::Failed{..}|Event::Image{..}){
+                if matches!(msg.body,Event::Saved{..}|Event::Ended{..}|Event::Failed{..}|Event::Image{..}){
                     self.finished=true;
                     self.input.take();
                 }
@@ -415,6 +514,35 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frame_wait_handles_ready_and_disconnected_commands() {
+        let (tx, rx) = mpsc::channel();
+        for delay in [
+            Duration::ZERO,
+            Duration::from_millis(6),
+            Duration::from_millis(100),
+        ] {
+            tx.send(7).unwrap();
+            assert_eq!(wait_command(&rx, delay), Ok(7));
+        }
+        assert_eq!(
+            wait_command(&rx, Duration::ZERO),
+            Err(RecvTimeoutError::Timeout)
+        );
+        assert_eq!(
+            wait_command(&rx, Duration::from_micros(500)),
+            Err(RecvTimeoutError::Timeout)
+        );
+        drop(tx);
+        assert_eq!(
+            wait_command(&rx, Duration::from_millis(12)),
+            Err(RecvTimeoutError::Disconnected)
+        );
+        assert_eq!(
+            wait_command(&rx, Duration::from_millis(100)),
+            Err(RecvTimeoutError::Disconnected)
+        );
+    }
     #[test]
     fn path_and_protocol_limits() {
         assert!(check_path(Path::new(r"D:\Clips\Demo.mp4")).is_ok());

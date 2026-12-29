@@ -204,6 +204,23 @@ try {
        $before=Get-ControllerDigest
        Invoke-SiluneClick 'Запись'
        [void](Find-SiluneControl 'Показывать курсор')
+       if ($appVersion -ge [version]'8.0.2') {
+         Invoke-SiluneClick 'Горячие клавиши'
+         Invoke-SiluneClick 'Добавить сочетание'
+         [void](Find-SiluneControl 'Назначить')
+         [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+         Invoke-SiluneClick 'Удалить'
+         Invoke-SiluneClick 'Применить'
+         $watch=[Diagnostics.Stopwatch]::StartNew()
+         do {
+           Start-Sleep -Milliseconds 100
+           $editor=Get-Content -LiteralPath (Join-Path $work 'capture-v1.json') -Raw | ConvertFrom-Json
+         } while ($null -eq $editor.bindings -and $watch.Elapsed.TotalSeconds -lt 8)
+         if ($null -eq $editor.bindings -or $editor.bindings.Count -ne 0 -or $editor.directory -cne $work) {
+           throw 'Shortcut settings were not saved or the video folder changed.'
+         }
+         Write-Host 'PASS installed shortcut editor and retained video folder'
+       }
        [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
        Invoke-SiluneClick 'Silune Lab'
        Invoke-SiluneClick 'Проверить запись'

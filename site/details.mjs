@@ -34,7 +34,17 @@ export const information = {
         [["Record a window", "Записать окно"],
          ["Select a window, choose your audio sources and press Record. After stopping, open the output folder to play your MP4.",
           "Выберите окно и источники звука. Начните запись. После остановки откройте папку с готовым MP4."],
-          ...(introduced(8, 1) ? [] : [".\\Silune.exe --studio"])],
+          ...(introduced(8, 2) ? [
+        [["Silune 0.8.2 · Instant replay", "Silune 0.8.2 · Мгновенный повтор"],
+         ["Keep the last 15 seconds to 20 minutes. Save clips, add markers or keep the entire recording with separate audio tracks.",
+          "Сохраняйте последние 15 секунд или до 20 минут видео. Добавляйте метки, сохраняйте клипы и весь сеанс с раздельным звуком."]],
+      ] : []),
+      ...(introduced(8, 1) ? [] : [".\\Silune.exe --studio"])],
+        ...(introduced(8, 2) ? [
+          [["Save a clip", "Сохранить клип"],
+           ["In Recording, open Instant replay and choose the duration. Enable Save full session for a continuous copy. Select Apply and start the buffer. Save clips or add markers below the timer.",
+            "В разделе «Запись» откройте «Мгновенный повтор» и выберите длительность. Если нужна полная копия, включите «Сохранять весь сеанс». Примените настройки и запустите буфер. Кнопки клипа и метки появятся под таймером."]],
+        ] : []),
         [["Separate audio tracks", "Разделить звук"],
          ["Select an app and the rest of the system, then add a microphone if needed. Players use the mix. Your editor can use the separate sources instead.",
           "Разделите звук приложения и остальной системы. При необходимости добавьте микрофон. Проигрыватель откроет общий микс, а для монтажа доступны отдельные источники."]],

@@ -6,6 +6,7 @@ use silune_studio::{
     capture::Target,
     convert::Crop,
     recorder::Settings,
+    replay::{Options, Storage},
     video::{Acceleration, Video},
     wasapi::{Endpoint, Source},
     worker::{Action, Client, Event, Message},
@@ -60,8 +61,10 @@ fn next(client: &mut Client) -> Result<Message<Event>> {
     }
 }
 
-fn run(exe: &Path, path: PathBuf, mode: &str) -> Result<()> {
-    let video = if mode == "hardware" {
+fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
+    let ms = u64::from(seconds) * 1000;
+    let replay = matches!(mode, "replay" | "combined");
+    let video = if matches!(mode, "hardware" | "combined") {
         Video::default()
     } else {
         Video {
@@ -136,9 +139,25 @@ fn run(exe: &Path, path: PathBuf, mode: &str) -> Result<()> {
             crop,
             cursor: false,
         };
-        Action::Start {
-            settings,
-            path: path.clone(),
+        if replay {
+            Action::Buffered {
+                settings,
+                path: path.clone(),
+                options: Options {
+                    seconds,
+                    storage: if mode == "combined" {
+                        Storage::Ssd
+                    } else {
+                        Storage::Ram
+                    },
+                    also_record: mode == "combined",
+                },
+            }
+        } else {
+            Action::Start {
+                settings,
+                path: path.clone(),
+            }
         }
     };
     let mut client = Client::spawn(exe, cmd)?;
@@ -152,9 +171,24 @@ fn run(exe: &Path, path: PathBuf, mode: &str) -> Result<()> {
     let mut second = None;
     let mut paused = 0;
     let mut expected = 0;
+    let mut completed = 0;
+    let mut requests = std::collections::BTreeMap::new();
     loop {
         let msg = next(&mut client)?;
         match msg.body {
+            Event::ClipSaved { clip } if replay => {
+                println!("Clip: {clip:?}");
+                ensure!(requests.remove(&msg.seq).as_ref() == Some(&clip.path));
+                ensure!(clip.warning.is_none() && clip.markers == 1 && clip.path.is_file());
+                ensure!((ms..=ms + 2_000).contains(&(clip.end_ms - clip.start_ms)));
+                completed += 1;
+            }
+            Event::Ended { stats, warning } if mode == "replay" => {
+                ensure!(warning.is_none() && stats.disconnected.is_empty() && !path.exists());
+                ensure!(completed == 2 && msg.seq == expected && stats.markers == 1);
+                println!("Replay only: {stats:?}");
+                break;
+            }
             Event::Saved {
                 path: actual,
                 stats,
@@ -165,7 +199,10 @@ fn run(exe: &Path, path: PathBuf, mode: &str) -> Result<()> {
                     path == actual && path.is_file() && stats.frames > 0,
                     "Invalid output"
                 );
-                if mode == "close" {
+                if mode == "combined" {
+                    ensure!(warning.is_none() && stats.disconnected.is_empty());
+                    ensure!(completed == 2 && msg.seq == expected && stats.markers == 1);
+                } else if mode == "close" {
                     ensure!(
                         warning.is_some() && stage == 1,
                         "Lost source was not reported"
@@ -185,6 +222,28 @@ fn run(exe: &Path, path: PathBuf, mode: &str) -> Result<()> {
                 break;
             }
             Event::State { stats } => {
+                if replay {
+                    match stage {
+                        0 if stats.elapsed_ms >= ms - 6_000 => {
+                            client.command(Action::Mark)?;
+                            stage = 1;
+                        }
+                        1 | 2 if stats.elapsed_ms >= ms + 1_300 + (stage - 1) * 1_300 => {
+                            let clip = path.with_extension(format!("{stage}.mp4"));
+                            let seq = client.command(Action::Clip {
+                                seconds,
+                                path: clip.clone(),
+                            })?;
+                            requests.insert(seq, clip);
+                            stage += 1;
+                            if stage == 3 {
+                                expected = client.command(Action::Stop)?;
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
                 if mode == "close" {
                     if stage == 0 && stats.elapsed_ms >= 2000 {
                         w.take();
@@ -265,15 +324,29 @@ fn main() -> Result<()> {
     let path = std::path::absolute(PathBuf::from(args.next().context("Movie path")?))?;
     let mode = args
         .next()
-        .context("reference, hardware, software, close, snapshot, crop")?
+        .context("reference, hardware, software, close, snapshot, crop, switch, replay, combined")?
         .to_string_lossy()
         .to_string();
     ensure!(
         matches!(
             mode.as_str(),
-            "reference" | "hardware" | "software" | "close" | "snapshot" | "crop" | "switch"
+            "reference"
+                | "hardware"
+                | "software"
+                | "close"
+                | "snapshot"
+                | "crop"
+                | "switch"
+                | "combined"
+                | "replay"
         ),
         "Unknown mode"
     );
-    run(&exe, path, &mode)
+    let seconds = args
+        .next()
+        .map(|n| n.to_string_lossy().parse::<u32>())
+        .transpose()?
+        .unwrap_or(15);
+    ensure!((15..=1200).contains(&seconds));
+    run(&exe, path, &mode, seconds)
 }

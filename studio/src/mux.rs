@@ -8,12 +8,15 @@ use crate::{
 use anyhow::{ensure, Context, Result};
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 
 pub trait Sink {
     fn init(&mut self, format: &Format) -> Result<()>;
-    fn fragment(&mut self, part: &Fragment) -> Result<()>;
+    fn fragment(&mut self, part: Fragment) -> Result<()>;
+    fn key_seconds(&self) -> u32 {
+        2
+    }
     fn finish(&mut self) -> Result<()>;
 }
 
@@ -23,6 +26,7 @@ pub struct Mux<S> {
     names: Vec<String>,
     header: Option<avc::Parameters>,
     current: Fragment,
+    pending: VecDeque<Fragment>,
     streams: Vec<VecDeque<Packet>>,
     initialized: bool,
     next_audio: Vec<u64>,
@@ -44,6 +48,7 @@ impl<S: Sink> Mux<S> {
             names,
             header: header.and_then(|h| avc::Parameters::from_annex_b(h).ok()),
             current,
+            pending: VecDeque::new(),
             streams,
             initialized: false,
             next_audio,
@@ -58,22 +63,46 @@ impl<S: Sink> Mux<S> {
             "Encoder audio backlog exceeded"
         );
         q.push_back(p);
-        Ok(())
+        self.emit(false)
     }
 
-    fn flush(&mut self, until: i64) -> Result<()> {
-        for (i, q) in self.streams.iter_mut().enumerate() {
-            let run = &mut self.current.audio[i];
-            while q.front().is_some_and(|p| p.time < until) {
-                if let Some(p) = q.pop_front() {
-                    run.add_aac(self.next_audio[i], &p.data)?;
-                    self.next_audio[i] += u64::from(AAC_FRAMES);
+    // AAC and video encoders have different delays. Never publish a GOP
+    // until its matching sound is available, even if the next IDR arrived.
+    fn emit(&mut self, finalizing: bool) -> Result<()> {
+        let frame = u64::from(AAC_FRAMES);
+        while let Some(part) = self.pending.front() {
+            let until = audio_position(part.video.end());
+            if !finalizing
+                && self
+                    .streams
+                    .iter()
+                    .zip(&self.next_audio)
+                    .any(|(q, next)| *next + q.len() as u64 * frame < until)
+            {
+                break;
+            }
+            let tail = finalizing && self.pending.len() == 1;
+            let mut part = self.pending.pop_front().context("Missing video segment")?;
+            for (i, q) in self.streams.iter_mut().enumerate() {
+                while tail || self.next_audio[i] < until {
+                    let Some(p) = q.pop_front() else {
+                        break;
+                    };
+                    part.audio[i].add_aac(self.next_audio[i], &p.data)?;
+                    self.next_audio[i] += frame;
                 }
             }
+            self.sink.fragment(part)?;
         }
-        self.sink.fragment(&self.current)?;
-        self.current = Fragment::empty(self.names.len());
         Ok(())
+    }
+    fn flush(&mut self, finalizing: bool) -> Result<()> {
+        ensure!(self.pending.len() < 8, "Video is waiting for missing audio");
+        self.pending.push_back(std::mem::replace(
+            &mut self.current,
+            Fragment::empty(self.names.len()),
+        ));
+        self.emit(finalizing)
     }
 
     pub fn video(&mut self, p: Packet) -> Result<()> {
@@ -110,7 +139,7 @@ impl<S: Sink> Mux<S> {
                 "No key frame for 10 seconds"
             );
             if key {
-                self.flush(p.time)?;
+                self.flush(false)?;
             }
         }
         let duration = if p.duration > 0 {
@@ -126,7 +155,7 @@ impl<S: Sink> Mux<S> {
 
     pub fn finish(mut self) -> Result<S> {
         ensure!(self.initialized, "No frames were recorded");
-        self.flush(i64::MAX)?;
+        self.flush(true)?;
         self.sink.finish()?;
         Ok(self.sink)
     }
@@ -179,6 +208,14 @@ impl Movie {
     pub fn fragments(&self) -> u32 {
         self.fragments
     }
+    /// MP4 fragments end with a contiguous mdat payload. The replay reader
+    /// can borrow that byte range without a second write to the same drive.
+    pub(crate) fn payload_offset(&mut self, len: usize) -> Result<u64> {
+        self.writer()?
+            .stream_position()?
+            .checked_sub(len as u64)
+            .context("Missing segment data")
+    }
     fn writer(&mut self) -> Result<&mut BufWriter<File>> {
         self.file.as_mut().context("Recording is closed")
     }
@@ -189,16 +226,19 @@ impl Sink for Movie {
         self.writer()?.write_all(&format.init()?)?;
         Ok(())
     }
-    fn fragment(&mut self, part: &Fragment) -> Result<()> {
-        let (video, audio) = *self.origin.get_or_insert_with(|| {
-            (
-                part.video.base,
-                part.audio
-                    .first()
-                    .map(|r| r.base)
-                    .unwrap_or_else(|| audio_position(part.video.base)),
-            )
-        });
+    fn fragment(&mut self, part: Fragment) -> Result<()> {
+        self.append(&part)
+    }
+    fn finish(&mut self) -> Result<()> {
+        self.finalize()
+    }
+}
+
+impl Movie {
+    pub fn append(&mut self, part: &Fragment) -> Result<()> {
+        let (video, audio) = *self
+            .origin
+            .get_or_insert_with(|| (part.video.base, audio_position(part.video.base)));
         let seq = self
             .fragments
             .checked_add(1)
@@ -210,7 +250,7 @@ impl Sink for Movie {
         self.frames += part.video.sizes.len() as u64;
         Ok(())
     }
-    fn finish(&mut self) -> Result<()> {
+    fn finalize(&mut self) -> Result<()> {
         ensure!(self.fragments > 0, "No complete video fragments");
         let mut file = self.file.take().context("Movie already closed")?;
         file.flush()?;
@@ -258,7 +298,7 @@ mod tests {
         assert!(Movie::create(&path).is_err());
         let mut f = Fragment::empty(0);
         f.video.add(0, 100, &[1, 2]).unwrap();
-        movie.fragment(&f).unwrap();
+        movie.fragment(f).unwrap();
         std::fs::write(&path, b"user data").unwrap();
         assert!(movie.finish().is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"user data");

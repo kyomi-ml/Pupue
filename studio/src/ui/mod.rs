@@ -5,10 +5,11 @@ mod model;
 use crate::{
     capture::{self, Source, Target},
     convert::Crop,
+    replay::Options,
     video::Video,
 };
 use anyhow::{ensure, Context, Result};
-use keys::{Keys, Set};
+use keys::{Binding, Command, Event as KeyEvent, Gesture, Keys};
 use model::{Control, Model, Sound};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -17,7 +18,6 @@ use std::{
     sync::mpsc::{Receiver, RecvTimeoutError},
     time::{Duration, Instant},
 };
-use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, MSG, PM_REMOVE, WM_HOTKEY};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -29,7 +29,11 @@ enum Request {
     Video { video: Video },
     Cursor { enabled: bool },
     Folder { path: Option<PathBuf> },
-    Shortcuts { set: Set },
+    Bindings { bindings: Vec<Binding> },
+    Learn { enabled: bool },
+    Replay { options: Option<Options> },
+    Clip { short: bool },
+    Mark,
     Sound { sound: Sound },
     Microphone { enabled: bool },
     Start,
@@ -42,6 +46,9 @@ enum Request {
 struct Menu {
     model: Model,
     keys: Keys,
+    holding: Option<Binding>,
+    conflict: bool,
+    learning: Option<Instant>,
     list: Vec<(u64, Source)>,
     counter: u64,
     revision: u64,
@@ -50,14 +57,17 @@ struct Menu {
 impl Menu {
     fn new(dir: &Path) -> Result<Self> {
         let mut model = Model::new(dir, true)?;
-        let mut keys = Keys::new();
-        if let Err(e) = keys.set(model.prefs.shortcuts) {
-            model.prefs.shortcuts = Set::Off;
-            model.fail(e.to_string());
-        }
+        let mut keys = Keys::default();
+        let conflict = keys
+            .install(&model.prefs.bindings(), || Ok(()))
+            .map_err(|e| model.fail(e.to_string()))
+            .is_err();
         Ok(Self {
             model,
             keys,
+            conflict,
+            learning: None,
+            holding: None,
             list: vec![],
             counter: 0,
             revision: 0,
@@ -77,7 +87,8 @@ impl Menu {
         json!({"revision":self.revision,"source":source,
             "folder":m.folder(),"defaultFolder":m.prefs.directory.is_none(),
             "sound":m.sound,"mic":m.mic,"video":m.prefs.video,"cursor":m.prefs.cursor,
-            "shortcuts":m.prefs.shortcuts,"tracks":m.sources().unwrap_or_default().into_iter().map(|s|s.strip.name).collect::<Vec<_>>(),
+            "replay":m.prefs.replay, "bindingConflict":self.conflict, "learning":self.learning.is_some(), "savedClips":m.saved_clips,
+            "bindings":m.prefs.bindings(),"tracks":m.sources().unwrap_or_default().into_iter().map(|s|s.strip.name).collect::<Vec<_>>(),
             "status":m.status,"detail":m.detail,"note":m.note,"stats":m.stats,"error":m.error,
             "active":m.active(),"lab":m.lab,"started":m.started,"pending":m.pending,
             "photo":m.photo.is_some(),"canSnapshot":m.available(Control::Snapshot)})
@@ -136,7 +147,8 @@ impl Menu {
                         | Request::Stop
                         | Request::Pause
                         | Request::Snapshot
-                        | Request::Shortcuts { .. }
+                        | Request::Mark
+                        | Request::Clip { .. }
                 )
                 || (m.active()
                     && m.stats.paused
@@ -146,6 +158,14 @@ impl Menu {
                         Request::Sources | Request::Select { .. } | Request::Crop { .. }
                     )),
             "Finish the current operation first"
+        );
+        ensure!(
+            self.learning.is_none()
+                || matches!(
+                    r,
+                    Request::Learn { .. } | Request::Inspect { .. } | Request::Bindings { .. }
+                ),
+            "Finish assigning the shortcut first"
         );
         let old = m.prefs.clone();
         let mut save = false;
@@ -196,11 +216,43 @@ impl Menu {
                 m.prefs.directory = path;
                 save = true;
             }
-            Request::Shortcuts { set } => {
-                self.keys.set(set)?;
-                m.prefs.shortcuts = set;
+            Request::Learn { enabled: true } => {
+                self.keys.install(&[], || Ok(()))?;
+                self.learning = Some(Instant::now() + Duration::from_secs(12));
+            }
+            Request::Learn { enabled: false } => {
+                self.end_learning();
+                return Ok(self.view());
+            }
+            Request::Bindings { bindings } => {
+                keys::check_buffer(&bindings, m.prefs.replay.map(|o| o.seconds))?;
+                if let Err(e) = self.keys.install(&bindings, || {
+                    m.prefs.bindings = Some(bindings.clone());
+                    m.prefs.shortcuts = keys::Set::Off;
+                    m.prefs.clip_shortcuts = keys::Set::Off;
+                    m.persist()
+                }) {
+                    m.prefs = old;
+                    return Err(e);
+                }
+                self.conflict = false;
+                self.learning = None;
+                m.status.clear();
+                m.detail.clear();
+                m.error = false;
+                return Ok(self.view());
+            }
+            Request::Replay { options } => {
+                if let Some(o) = options {
+                    keys::check_buffer(&m.prefs.bindings(), Some(o.seconds))?;
+                    let count = m.sources()?.len();
+                    o.validate(m.prefs.video, count + usize::from(count > 1))?;
+                }
+                m.prefs.replay = options;
                 save = true;
             }
+            Request::Clip { short } => m.clip(short.then_some(15))?,
+            Request::Mark => m.mark()?,
             Request::Sound { sound } => {
                 ensure!(
                     m.app_pid().is_some() || !matches!(sound, Sound::App | Sound::Split),
@@ -213,6 +265,7 @@ impl Menu {
             Request::Stop => {
                 ensure!(m.active() && !m.pending, "No active recording");
                 m.stop()?;
+                self.holding = None;
             }
             Request::Pause => {
                 ensure!(m.available(Control::Pause), "No active recording");
@@ -224,7 +277,6 @@ impl Menu {
         if save {
             if let Err(e) = m.persist() {
                 m.prefs = old;
-                self.keys.set(m.prefs.shortcuts)?;
                 return Err(e);
             }
             if !m.busy() {
@@ -235,7 +287,23 @@ impl Menu {
         }
         Ok(self.view())
     }
+    fn end_learning(&mut self) {
+        if self.learning.take().is_some() {
+            self.conflict = self
+                .keys
+                .install(&self.model.prefs.bindings(), || Ok(()))
+                .map_err(|e| self.model.fail(e.to_string()))
+                .is_err();
+        }
+    }
     fn tick(&mut self) -> Result<bool> {
+        if self
+            .learning
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            self.end_learning();
+            return Ok(true);
+        }
         let m = &mut self.model;
         let mut changed = false;
         let switching = m.selection.is_some();
@@ -245,37 +313,64 @@ impl Menu {
         if switching && m.selection.is_none() {
             self.size = m.source.as_ref().and_then(|s| s.target.dimensions().ok());
         }
-        if m.prefs.shortcuts != Set::Off {
-            let mut msg = MSG::default();
-            // SAFETY: this dedicated thread owns these key registrations. No
-            // hooks or global input history. The queue contains key IDs only.
-            while unsafe { PeekMessageW(&mut msg, None, WM_HOTKEY, WM_HOTKEY, PM_REMOVE).as_bool() }
-            {
-                let Some(c) = self.keys.action(msg.wParam.0) else {
-                    continue;
-                };
-                if !m.available(c) || m.source.is_none() {
-                    continue;
+        if !m.active() {
+            self.holding = None;
+        }
+        let events = self.keys.poll();
+        // Releasing a momentary recording always wins over a simultaneous
+        // invalid command, including while its encoder is still starting.
+        for event in &events {
+            if let KeyEvent::ReleaseRecord(b) = event {
+                if self.holding == Some(*b) {
+                    self.holding = None;
+                    if m.active() {
+                        m.stop()?;
+                        changed = true;
+                    }
                 }
-                match c {
-                    Control::Primary if m.active() => m.stop()?,
-                    Control::Primary => m.start(false)?,
-                    Control::Pause => m.pause()?,
-                    Control::Snapshot => m.snapshot()?,
-                }
-                changed = true;
             }
+        }
+        for event in events {
+            let KeyEvent::Fire(b) = event else {
+                continue;
+            };
+            if m.lab || m.pending || m.source.is_none() {
+                continue;
+            }
+            match b.command {
+                Command::Record if b.gesture == Gesture::WhileHeld => {
+                    if !m.active() && !m.busy() {
+                        m.start(false)?;
+                        self.holding = Some(b);
+                    } else {
+                        continue;
+                    }
+                }
+                Command::Record if m.active() && m.available(Control::Primary) => {
+                    m.stop()?;
+                    self.holding = None;
+                }
+                Command::Record if !m.busy() => m.start(false)?,
+                Command::Pause if m.available(Control::Pause) => m.pause()?,
+                Command::Snapshot if m.available(Control::Snapshot) => m.snapshot()?,
+                Command::Mark if m.active() && m.started => m.mark()?,
+                Command::Clip if m.active() && m.started && m.prefs.replay.is_some() => {
+                    m.clip(b.seconds)?
+                }
+                _ => continue,
+            }
+            changed = true;
         }
         Ok(changed)
     }
     fn delay(&self) -> Option<Duration> {
-        if self.model.prefs.shortcuts != Set::Off {
-            Some(Duration::from_millis(25))
-        } else if self.model.busy() {
-            Some(Duration::from_millis(60))
-        } else {
-            None
+        if let Some(deadline) = self.learning {
+            return Some(deadline.saturating_duration_since(Instant::now()));
         }
+        self.keys
+            .delay()
+            .map(Duration::from_millis)
+            .or_else(|| self.model.busy().then_some(Duration::from_millis(60)))
     }
     fn shutdown(&mut self) {
         if self.model.active() {
@@ -355,6 +450,71 @@ mod tests {
             })
             .is_err());
         assert!(!m.model.busy());
+    }
+    #[test]
+    fn replay_uses_single_menu_and_never_arms_on_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut m = Menu::new(dir.path()).unwrap();
+        assert!(m.request(Request::Mark).is_err());
+        assert!(m.request(Request::Clip { short: false }).is_err());
+        assert!(m
+            .request(Request::Replay {
+                options: Some(Options {
+                    seconds: 14,
+                    ..Default::default()
+                })
+            })
+            .is_err());
+        let mut o = Options {
+            seconds: 1200,
+            storage: crate::replay::Storage::Ram,
+            also_record: true,
+        };
+        assert!(m.request(Request::Replay { options: Some(o) }).is_err());
+        o.storage = crate::replay::Storage::Ssd;
+        m.request(Request::Replay { options: Some(o) }).unwrap();
+        let mut restored = Menu::new(dir.path()).unwrap();
+        let state = restored.request(Request::Inspect { ru: true }).unwrap();
+        assert_eq!(state["replay"]["seconds"], 1200);
+        assert_eq!(state["replay"]["also_record"], true);
+        assert_eq!(state["active"], false);
+        assert_eq!(state["bindings"], json!([]));
+        assert_eq!(restored.delay(), None);
+        restored.request(Request::Replay { options: None }).unwrap();
+        assert!(Menu::new(dir.path()).unwrap().model.prefs.replay.is_none());
+    }
+    #[test]
+    fn assignments_are_durable_and_a_lost_editor_does_not_suspend_shortcuts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut menu = Menu::new(dir.path()).unwrap();
+        let b = Binding {
+            command: Command::Clip,
+            key: 5,
+            modifiers: 2,
+            gesture: Gesture::Hold,
+            hold_ms: 650,
+            seconds: Some(45),
+        };
+        let bind = |v| Request::Bindings { bindings: v };
+        menu.request(bind(vec![b])).unwrap();
+        assert!(menu.request(bind(vec![b, b])).is_err());
+        assert_eq!(menu.model.prefs.bindings(), vec![b]);
+        let mut restored = Menu::new(dir.path()).unwrap();
+        assert_eq!(restored.model.prefs.bindings(), vec![b]);
+        restored.request(Request::Learn { enabled: true }).unwrap();
+        assert!(restored.keys.delay().is_none());
+        assert!(restored.request(Request::Lab).is_err());
+        restored.learning = Some(Instant::now());
+        assert!(restored.tick().unwrap());
+        assert!(restored.keys.delay().is_some());
+        restored.request(bind(vec![])).unwrap();
+        assert_eq!(restored.delay(), None);
+        assert!(Menu::new(dir.path())
+            .unwrap()
+            .model
+            .prefs
+            .bindings()
+            .is_empty());
     }
     #[test]
     fn preferences_roundtrip_without_transient_source_or_audio_permissions() {

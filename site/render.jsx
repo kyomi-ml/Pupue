@@ -150,7 +150,7 @@ export function render({ lang, id }) {
           <picture><source type="image/webp" srcSet={asset("studio-" + lang + ".webp")} />
           <img src={asset("studio-" + lang + ".png")} width="1332" height="864" alt={t("Recording in the main Silune window", "Запись в главном окне Silune")} /></picture>
           <div className="reading">
-            {!introduced(8,1) && <small>{t("Preview of the 0.8.1 menu", "Меню будущей версии 0.8.1")}</small>}
+            {!introduced(8,2) && <small>{t("Preview of the 0.8.2 menu", "Меню будущей версии 0.8.2")}</small>}
             <h2>{t("Hear each source on its own", "Каждый источник отдельно")}</h2>
             <p>{t(
               "Choose a window and split its sound from the rest of the system. Include the microphone only when you need it. Keep the mix for playback and use the individual tracks in your editor.",

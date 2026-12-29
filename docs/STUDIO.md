@@ -31,7 +31,26 @@
 
 ### Горячие клавиши
 
-Откройте **Горячие клавиши** внизу раздела «Запись» и выберите **Ctrl + Alt** либо **Ctrl + Shift**. Добавьте к сочетанию **F8** для старта или остановки, **F9** для паузы или продолжения, **F10** для снимка. Клавиши действуют и при свёрнутом окне Silune. Они выключены при первой установке. Если Windows сообщает о конфликте, выберите другой набор. После выхода из Silune все сочетания освобождаются.
+В разделе **Запись → Горячие клавиши** нажмите **Добавить сочетание**. Выберите действие и способ срабатывания. Задайте клавишу и модификаторы в списке или нажмите **Назначить** и введите сочетание. **Esc** отменяет ввод. Сохраните изменения кнопкой **Применить**.
+
+- **Нажатие** выполняет действие один раз. Если на тех же клавишах есть удержание, короткое действие сработает при отпускании до порога.
+- **Удержание** выполняет второе действие один раз через 100–5000 мс. Порог задаётся в поле **Удерживать, мс**. Удержание не создаёт серию клипов.
+- **Пока держу** доступно для записи. Укажите 0 мс для запуска сразу либо задайте задержку. Отпускание останавливает только сеанс, запущенный этим сочетанием. Если на сочетании есть короткое действие, нужен ненулевой порог.
+
+Например, включите 90-секундный буфер. Добавьте два действия **Сохранить клип** на **Ctrl + Alt + F5**. Для нажатия выключите **По длине буфера** и введите **15** в поле **Длина клипа, с**. Для удержания оставьте **По длине буфера** и укажите **600** мс. При коротком нажатии получите последние 15 секунд, при долгом — до 90. Пока буфер наполняется, сохранится доступная часть.
+
+Можно настроить до 24 сочетаний. В готовых наборах **Ctrl + Alt** и **Ctrl + Shift** клавиша **F8** запускает или останавливает запись, **F9** управляет паузой, **F10** сохраняет снимок. Клавиши действуют и при свёрнутом окне. При первой установке они выключены. Если другое приложение заняло сочетание, измените его. Боковые кнопки мыши по-прежнему действуют в других программах. Оставьте кнопку триггера свободной. После выхода из Silune все сочетания освобождаются.
+
+### Повторы и метки
+
+1. Выберите источник и нужный звук. В разделе **Запись → Мгновенный повтор** включите **Хранить последние кадры**. Выберите SSD или RAM.
+2. Укажите длительность от 15 секунд до 20 минут. При необходимости включите **Сохранять весь сеанс**. Нажмите **Применить**. Без этой опции Silune сохраняет только запрошенные клипы. Остановка очищает несохранённый буфер.
+3. Нажмите **Запустить буфер** или **Начать запись**. В игре используйте горячие клавиши или выберите **Сохранить клип** под таймером. Пока буфер наполняется, доступна более короткая запись.
+4. В готовых наборах горячих клавиш **F5** с выбранными модификаторами сохраняет 15 секунд, **F6** использует длину буфера, **F7** добавляет метку. Метки сохраняются рядом с видео в `.mp4.silune.json` относительно начала конкретного файла. Переносите оба файла вместе.
+
+Клип копирует готовые кадры и все звуковые дорожки без повторного сжатия. Начало сдвигается к предыдущему ключевому кадру. После сохранения под таймером показаны фактическое начало и конец клипа в секундах от начала записи. При сохранении на паузе завершение экспорта может ждать продолжения или остановки. Не закрывайте процесс принудительно, пока сохраняются клипы.
+
+Для экономии оперативной памяти выберите SSD. При записи всего сеанса на диск повторы читают готовые фрагменты из того же файла. Иначе на диске используются временные фрагменты в папке записи. Оставьте место для буфера, всех экспортов и запаса 512 МиБ. На 20 Мбит/с за 20 минут набирается примерно 3 ГБ видео. Объём рядом с длительностью рассчитан с учётом звука и двух дополнительных секунд. У RAM есть отдельный лимит 96 МиБ для сжатых данных, помимо памяти кодировщика и приложения. Если профиль не помещается, уменьшите длину или битрейт либо выберите SSD. На пиках битрейта доступная длина в RAM может сокращаться.
 
 ### Как устроены аудиодорожки
 
@@ -65,6 +84,14 @@ Open **Silune** from Start and select **Recording** in the sidebar. Starting wit
 3. Enable audio and microphone only when needed. **Application only** includes child processes. **App and other audio** records other applications separately and excludes the selected process tree from that background track. A single process may own multiple windows. **System audio** includes all sounds on the default output. Application audio requires Windows build 20348 or later.
 4. Choose a local folder, then **Start recording**. Minimize to keep recording. Pause and resume exclude the paused interval. Stop and wait for confirmation. A dot in the sidebar shows when recording is active. Switching pages keeps it running.
 5. **Silune Lab → Test recording** writes six seconds of synthetic video and audio without accessing the screen, microphone or speakers. The file itself contains audible reference signals.
+
+### Instant replay and markers
+
+Select the capture source and audio, then open **Recording → Instant replay**. Enable **Keep recent footage** and select SSD or RAM. Choose a duration from 15 seconds to 20 minutes and optionally enable **Save full session**. Select **Apply**, then **Start buffer** or **Start recording**. The menu shows available time and lets you save a clip or add a marker. Stopping clears unsaved history.
+
+Choose **Ctrl + Alt** or **Ctrl + Shift** under **Shortcuts** to enable **F5** for 15 seconds, **F6** for the selected duration and **F7** for a marker. All shortcuts start disabled. A clip includes every audio track. It starts at the preceding keyframe, so check the actual range under the timer. Early clips use available history. A request on pause may complete after resuming or stopping. Keep the adjacent `.mp4.silune.json` file with your video to preserve relative marker times.
+
+Disk mode shares the session file when possible, otherwise using temporary segments. Allow about 3 GB for 20 minutes at 20 Mbps, plus audio, saved clips and a 512 MiB reserve. Estimates include two seconds of headroom. The optional 96 MiB compressed RAM buffer is separate from application and codec memory. High bitrate peaks can shorten available RAM history. Choose a shorter window, a lower bitrate or SSD for longer clips.
 
 ### Regions, displays and shortcuts
 

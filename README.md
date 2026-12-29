@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune</h1>
 <p align="center"><strong>Записывайте окно или экран, сохраняйте звук на отдельных дорожках</strong></p>
-<p align="center"><strong>Silune 0.8.1 · Studio Preview</strong></p>
+<p align="center"><strong>Silune 0.8.2 · Studio Preview</strong></p>
 
 [План Silune 1.0.0](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Архив и версии установщиков](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
@@ -9,10 +9,12 @@
 
 <p align="center"><a href="docs/STUDIO.md"><img src="media/studio-ru.png" width="832" alt="Раздел Запись в главном окне Silune"></a></p>
 
-Выберите окно, укажите **Область захвата** и настройте **Горячие клавиши** для записи и снимков. Ниже указана последняя проверенная загрузка. У версий Studio до 1.0.0 на GitHub стоит пометка Pre-release.
+В разделе **Запись → Мгновенный повтор** выберите длительность от 15 секунд до 20 минут. Кнопка **Сохранить клип** под таймером сохранит последние моменты вместе с отдельными аудиодорожками. При желании включите запись всего сеанса. Ниже указана последняя проверенная загрузка. У версий Studio до 1.0.0 на GitHub стоит пометка Pre-release.
+
+В **Запись → Горячие клавиши** можно назначить на одну комбинацию короткое нажатие для 15-секундного клипа и удержание в течение 600 мс для более длинного повтора. Для записи есть вариант **Пока держу**. [Пример настройки](docs/STUDIO.md#горячие-клавиши).
 
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.0/Silune-0.8.0-windows-x64.msi"><strong>Скачать MSI 0.8.0 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.1/Silune-0.8.1-windows-x64.msi"><strong>Скачать MSI 0.8.1 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
 
 <p align="center"><a href="#первый-запуск">Быстрый старт</a>　·　<a href="#проверка-на-одном-пикселе">Тест с платой</a>　·　<a href="#интерфейс">Интерфейс</a>　·　<a href="https://kyomi-ml.github.io/Silune/assets/silune-short.mp4">Видео со звуком</a></p>
 
@@ -27,9 +29,9 @@
 Для предыдущей версии доступно [руководство по Silune 7.0.2](https://github.com/kyomi-ml/Silune/blob/v0.7.2/docs/SILUNE-7.md#ru).
 
 <!-- downloads -->
-## Скачать MSI 0.8.0
+## Скачать MSI 0.8.1
 
-[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.0/Silune-0.8.0-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск». Для редактора нужен Microsoft Edge WebView2 Runtime.
+[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.1/Silune-0.8.1-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск». Для редактора нужен Microsoft Edge WebView2 Runtime.
 
 **Обновляетесь с Pupue?** Сохраните изменения и завершите сеанс через «STOP и выход» в трее. Сделайте приватную копию `%LOCALAPPDATA%\Pupue` и сохраните старый установщик. [Как обновиться и вернуться к прежней версии](#обновление-и-возврат)
 
@@ -40,14 +42,14 @@
 У MSI нет подписи издателя Authenticode. Откройте PowerShell в папке загрузки и проверьте файл перед запуском.
 
 ```powershell
-$file = ".\Silune-0.8.0-windows-x64.msi"
-$expected = '0eef22f199a282f62b19a87a0d372ca620af936e816ad181bfa204f621dddce0'
+$file = ".\Silune-0.8.1-windows-x64.msi"
+$expected = '8ffa9d1c7a5f805a8c8f289fcf6e1b63e178d6b05c41194bb44a67a90d410513'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Сумма не совпала. Не запускайте файл." }
 "SHA-256 совпадает"
 ```
 
-Проверьте происхождение сборки через GitHub CLI командой `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.0`. В [репозитории](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.0) сохранены подписанный манифест сборки, список зависимостей и контрольная сумма MSI.
+Проверьте происхождение сборки через GitHub CLI командой `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.1`. В [репозитории](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.1) сохранены подписанный манифест сборки, список зависимостей и контрольная сумма MSI.
 
 </details>
 <!-- /downloads -->

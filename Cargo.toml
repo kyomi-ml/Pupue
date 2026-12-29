@@ -1,6 +1,6 @@
 [package]
 name = "pupue"
-version = "0.8.1"
+version = "0.8.2"
 edition = "2021"
 rust-version = "1.85"
 description = "Silune - native Windows screen recording, audio tracks and device diagnostics"

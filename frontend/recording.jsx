@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AudioLines, Camera, Check, ChevronDown, ChevronRight, Circle, Crop, Folder, Keyboard, Mic, Monitor, MousePointer2, Pause, Play, RefreshCw, SlidersHorizontal, Square, Volume2 } from "lucide-react";
+import { AudioLines, Camera, Check, ChevronDown, ChevronRight, Circle, Crop, Folder, Keyboard, Mic, Monitor, MousePointer2, Pause, Play, RefreshCw, History, SlidersHorizontal, Square, Volume2 } from "lucide-react";
 import { Action, Card, Row, Select, Switch } from "./controls";
 import { call } from "./bridge";
+import { Shortcuts } from "./shortcuts";
+import { duration, Moment, ReplaySettings, tooLarge } from "./replay";
 import { recordText } from "./recording-strings.mjs";
 export { recordText };
 
@@ -65,7 +67,7 @@ const time = ms => [Math.floor(ms/3600000), Math.floor(ms/60000)%60, Math.floor(
 const sourceName = (s,t) => s.kind === "window" ? s.label : s.kind === "displays" ? t("displays")+" · "+s.label : t("monitor")+" "+s.label+(s.kind==="duplicate" ? " · DXGI" : "");
 function Picker({name,icon:Icon,label,disabled,open,pick,children}) {
   return <div className="rec-picker">
-    <button className="rec-expand" disabled={disabled} aria-expanded={open} onClick={pick}>
+    <button className="rec-expand" disabled={disabled} aria-expanded={open} aria-label={name} aria-description={label} onClick={pick}>
       <Icon aria-hidden="true"/><strong>{name}</strong><span title={label}>{label}</span>
       {open ? <ChevronDown/> : <ChevronRight/>}
     </button>
@@ -148,12 +150,13 @@ export function Recording({ui}){
   const apply = async (op,args) => {if(await send(op,args))expand("");};
   const controls = (name,icon,label,disabled) => ({icon,name:t(name),label,disabled,open:open===name,pick:()=>toggle(name)});
   if (!data) return <div className="rec-empty" role="status">{problem || t("working")}{problem && <Action onClick={()=>send("inspect",{ru:ui.lang==="ru"})}>{t("refresh")}</Action>}</div>;
-  const {stats,active,source,video,tracks} = data;
+  const {stats,active,source,video,tracks,replay} = data;
+  const buffering = replay && !replay.also_record;
+  const over = !active && tooLarge(data);
   const locked = busy || active || data.lab || data.photo;
   const editing = locked && !(active && stats.paused && !busy);
   const sound = ["off","output",...(source?.window?["app","split"]:[])];
-  const keysets=[["off",t("off")],["control_alt","Ctrl + Alt"],["control_shift","Ctrl + Shift"]];
-  const status = data.status || (stats.paused ? t("pause") : active ? t("recording") : t("ready"));
+  const status = data.status || (stats.paused ? t("pause") : active ? t(buffering?"buffering":"recording") : t("ready"));
   const caption = [data.detail, data.note].filter(Boolean).join(" · ");
   return <div className="recording" onKeyDown={e=>{if(e.key==="Escape" && open){e.stopPropagation();expand("");}}}>
     <section ref={transport} className="rec-console glass" data-live={active && !stats.paused}>
@@ -167,15 +170,18 @@ export function Recording({ui}){
         {active && <Action disabled={busy || !data.started} onClick={()=>send("pause")} aria-label={t(stats.paused?"resume":"pause")} title={t(stats.paused?"resume":"pause")}>
           {stats.paused?<Play size={25}/>:<Pause size={25}/>}
         </Action>}
-        <Action primary disabled={busy || data.lab || (active && !data.started)} onClick={()=>{
+        <Action primary disabled={busy || data.lab || (active && !data.started) || (source && over)} onClick={()=>{
           if (!source && !active){expand("source");return;}
           expand("");transport.current?.scrollIntoView({block:"start"});send(active?"stop":"start");
         }}>
           {active?<Square size={20} fill="currentColor"/>:<Circle size={21} fill="currentColor"/>}
-          {busy?t("working"):t(active?"stop":source?"start":"pick")}
+          {busy?t("working"):t(active?"stop":!source?"pick":buffering?"buffer":"start")}
         </Action>
       </div>
     </section>
+    {active && <Moment menu={menu}/>}
+    {over && <div role="alert" className="rec-feedback">{t("limit")}</div>}
+    {buffering && !active && <div className="rec-feedback">{t("bufferOnly")}</div>}
     {(problem || caption || stats.disconnected?.length>0 || stats.missed>0) &&
       <div className="rec-feedback" role={problem || data.error ? "alert":"status"}>
         {problem || (stats.disconnected?.length ? t("lost") : caption)}
@@ -184,6 +190,9 @@ export function Recording({ui}){
     <section className="rec-settings card glass">
       <Picker {...controls("source",Monitor,source?.label || t("pick"),editing)}><Sources menu={menu} apply={apply}/></Picker>
       {source && <Picker {...controls("area",Crop,source.crop ? source.crop.width+" × "+source.crop.height : t("whole"),editing)}><Numbers menu={menu} apply={apply} crop/></Picker>}
+      <Picker {...controls("replay",History,replay?duration(replay.seconds)+" · "+replay.storage.toUpperCase()+(replay.also_record?" + MP4":""):t("off"),locked)}>
+        <ReplaySettings menu={menu} apply={apply}/>
+      </Picker>
       <Picker {...controls("quality",SlidersHorizontal,quality(video),locked)}><Numbers menu={menu} apply={apply}/></Picker>
       <Row title={t("cursor")} icon={MousePointer2}>{source?.duplicate ? <span>{t("driver")}</span> :
         <Switch name={t("cursor")} disabled={locked} value={data.cursor} onChange={enabled=>send("cursor",{enabled})}/>}</Row>
@@ -200,9 +209,9 @@ export function Recording({ui}){
     </section>
     <section className="rec-settings card glass">
       <Picker {...controls("folder",Folder,data.folder,locked)}><Directory menu={menu} apply={apply}/></Picker>
-      <Picker {...controls("keys",Keyboard,keysets.find(([k])=>k===data.shortcuts)?.[1],running)}>
-        <div className="rec-fields"><Select id="record-keys" name={t("keys")} options={keysets} value={data.shortcuts} change={set=>send("shortcuts",{set})}/>
-        <small>F8 · {t("title")} &nbsp; F9 · {t("pause")} &nbsp; F10 · PNG</small></div>
+      <Picker {...controls("keys",Keyboard,data.bindingConflict?t("conflict"):data.bindings?.length?String(data.bindings.length):t("off"),locked)}>
+        <Shortcuts menu={menu} gate={ui.f?.gate_button ?? ui.base?.gate_button}
+          release={()=>action("learn",{enabled:false}).catch(()=>{})} apply={apply}/>
       </Picker>
     </section>
   </div>

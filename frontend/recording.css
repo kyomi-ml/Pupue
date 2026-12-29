@@ -25,7 +25,7 @@
   justify-content:space-between;
   align-items:center;
   gap:24px;
-  padding:35px 36px;
+  padding:31px 36px;
   border-radius:30px;
   color:#fafafa;
   background:linear-gradient(112deg,#28292c,#111215 58%,#232429);
@@ -61,7 +61,7 @@
 .rec-feedback {padding:0 15px;user-select:text}
 .rec-feedback[role="alert"],.rec-numbers [role="alert"] {color:#ffbdb8}
 .rec-settings {padding:0 29px}
-.rec-settings>.row, .rec-picker>.rec-expand {min-height:70px;height:auto;padding:10px 0}
+.rec-settings>.row, .rec-picker>.rec-expand {min-height:64px;height:auto;padding:8px 0}
 .rec-settings .tile {box-shadow:none;background:transparent;color:#dedee2}
 .rec-settings .tile svg, .rec-expand>svg:first-child {stroke-width:1.65}
 .rec-picker+.rec-picker,.rec-picker+.row,.rec-tracks {border-top:1px solid var(--line)}
@@ -89,6 +89,43 @@
 .rec-list button>span {overflow-wrap:anywhere}
 .rec-list button>svg {flex:none}
 .rec-directory .rec-fields {margin-top:15px}
+.rec-moment,.rec-replay {display:grid;grid-template-columns:minmax(0,1fr);gap:17px;font-size:20px}
+.rec-moment {padding:20px 29px}
+.rec-moment .rec-fields {justify-content:start;gap:12px}
+.rec-moment .button {display:flex;align-items:center;justify-content:center;gap:12px;font-size:20px}
+.rec-line,.rec-duration {display:flex;align-items:center;flex-wrap:wrap;gap:12px;font-variant-numeric:tabular-nums}
+.rec-line progress {flex:1;min-width:80px;height:7px;accent-color:#e4e6eb}
+.rec-replay p,.rec-replay .rec-fields>span {margin:0;color:#d4d4d8}
+.rec-replay [role=alert] {color:#ffbdb8;font-size:19px}
+.rec-replay .row {height:auto;min-height:42px}
+.rec-replay label {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.rec-replay .button.primary {margin-left:auto}
+.rec-replay input {width:118px;flex:none}
+.rec-duration button {background:#ffffff0b;padding:9px 13px;border-radius:12px}
+.rec-duration button:hover {background:#ffffff17}
+.rec-duration [aria-pressed=true] {background:#eeeef0;color:#19191b}
+.rec-binds,.rec-bind-edit {display:grid;grid-template-columns:minmax(0,1fr);gap:18px;font-size:20px}
+.rec-binds p {margin:0;color:var(--muted);font-size:19px;line-height:1.35}
+.rec-binds [role=alert]{color:#ffbdb8}
+.rec-key-list {display:grid;grid-template-columns:minmax(0,1fr)}
+.rec-key-list button {display:grid;grid-template-columns:1fr 1fr max-content;gap:14px;align-items:center;text-align:left;padding:13px;border-radius:14px}
+.rec-key-list button:hover,.rec-key-list button[aria-expanded=true]{background:#ffffff14}
+.rec-key-list kbd {font:inherit;color:#f9f9fa;padding:5px 10px;border-radius:9px;box-shadow:inset 0 0 0 1px #fff3,0 1px 3px #0005;background:#fff1}
+.rec-key-list small {font-size:18px;color:var(--muted)}
+.rec-bind-edit {border-radius:18px;padding:20px;background:#0002;border:1px solid var(--line)}
+.rec-bind-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.rec-bind-edit label {display:grid;grid-template-columns:minmax(0,1fr);gap:7px;line-height:1.35;color:#dadadd}
+.rec-bind-edit .select {width:100%;height:46px;color:white}
+.rec-bind-edit .select select{text-overflow:ellipsis}
+.rec-bind-edit input {height:46px;font-size:21px}
+.rec-bind-edit .rec-fields label{width:205px}
+.rec-learn[aria-pressed=true]{background:#eee;color:#19191b}
+@container(max-width:670px) {
+  .rec-key-list button {grid-template-columns:1fr auto;column-gap:9px;row-gap:5px}
+  .rec-key-list kbd {grid-column:2;grid-row:1/3;max-width:185px}
+  .rec-key-list small{grid-column:1}
+  .rec-bind-grid {grid-template-columns:minmax(0,1fr)}
+}
 .rec-settings fieldset {margin:0;padding:0;min-width:0;max-width:100%;border:0}
 .rec-settings fieldset .select {width:max-content;min-width:min(199px,100%)}
 .rec-settings fieldset .select select {width:auto;min-width:0;text-overflow:ellipsis}

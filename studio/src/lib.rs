@@ -13,6 +13,7 @@ pub mod mp4;
 pub mod mux;
 pub mod pattern;
 pub mod recorder;
+pub mod replay;
 pub mod session;
 pub mod snapshot;
 pub mod ui;
