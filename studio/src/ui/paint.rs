@@ -137,15 +137,25 @@ pub fn draw(c: &mut Canvas, m: &Model, hover: Option<Control>) -> Result<()> {
             WHITE,
             false,
         )?;
-        c.text(
-            Area(346., 6., 74., 32.),
-            env!("CARGO_PKG_VERSION"),
-            11,
-            false,
-            Right,
-            DIM,
-            false,
-        )?;
+        for (control, icon) in [(Control::Snapshot, "\u{e722}"), (Control::More, "\u{e712}")] {
+            let r = control.area(m.active());
+            if hover == Some(control) && m.available(control) {
+                c.rect(r.inset(2.), 11., WHITE, 0.10, 0.);
+            }
+            c.text(
+                r,
+                icon,
+                16,
+                false,
+                Center,
+                if m.available(control) {
+                    WHITE
+                } else {
+                    0x686870
+                },
+                true,
+            )?;
+        }
         meter(c, m)?;
         for top in [188., 292.] {
             let area = Area(18., top, 404., 92.);
@@ -157,8 +167,14 @@ pub fn draw(c: &mut Canvas, m: &Model, hover: Option<Control>) -> Result<()> {
             (
                 Control::Source,
                 "\u{e7f8}",
-                m.tr("Источник", "Source"),
-                m.source_label().to_owned(),
+                if m.crop.is_some() {
+                    m.tr("Область", "Region")
+                } else {
+                    m.tr("Источник", "Source")
+                },
+                m.crop
+                    .map(|r| format!("{} × {} · {}", r.width, r.height, m.source_label()))
+                    .unwrap_or_else(|| m.source_label().to_owned()),
             ),
             (
                 Control::Quality,

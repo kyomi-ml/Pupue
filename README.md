@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune</h1>
 <p align="center"><strong>Записывайте окно или экран, сохраняйте звук на отдельных дорожках</strong></p>
-<p align="center"><strong>Silune 0.8.0 · Studio Preview</strong></p>
+<p align="center"><strong>Silune 0.8.1 · Studio Preview</strong></p>
 
 [План Silune 1.0.0](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Архив и версии установщиков](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
@@ -9,7 +9,7 @@
 
 <p align="center"><a href="docs/STUDIO.md"><img src="media/studio-ru.png" width="440" alt="Silune Studio"></a></p>
 
-Кнопка ниже ведёт на последнюю проверенную загрузку. Архивный выпуск 0.7.3 содержит прежний установщик 7.1.0 без Studio.
+В меню **Источник** можно обрезать кадр, а в **…** включить горячие клавиши записи и снимков. Ниже указана последняя проверенная загрузка. У версий Studio до 1.0.0 на GitHub стоит пометка Pre-release.
 
 <!-- stable-buttons -->
 <p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi"><strong>Скачать MSI 7.1.0 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>

@@ -5,6 +5,10 @@ import release from "./release.json" with { type: "json" };
 // the original version. A fresh stable sync has no archiveTag.
 const { version, files, authenticode, archiveTag } = release;
 const studio = !archiveTag;
+const introduced = (minor, patch) => {
+  const [a, b, c] = version.split(".").map(Number);
+  return studio && (a > 0 || b > minor || (b === minor && c >= patch));
+};
 const tag = archiveTag ?? "v" + version;
 export const edition = tag.slice(1);
 const download = repo + "/releases/download/" + tag + "/";
@@ -73,6 +77,11 @@ export const information = {
       "Версии до 1.0 предварительные. Для обновления старых установок в Windows используется отдельный номер сборки.",
     ],
     rows: [
+      ...(introduced(8, 1) ? [
+        [["Silune 0.8.1 · Capture controls", "Silune 0.8.1 · Управление записью"],
+         ["Crop a window, save a PNG, switch windows while paused and adjust bitrate and FPS. Open the menu in the title bar for recording shortcuts.",
+          "Обрезайте кадр, сохраняйте PNG, переключайте окна на паузе и задавайте битрейт и FPS. Сочетания клавиш включаются в меню заголовка."]],
+      ] : []),
       ...(studio ? [
         [["Silune 0.8.0 · Studio", "Silune 0.8.0 · Studio"],
          ["Record an application window or a display in MP4, pause without splitting the file and save separate audio tracks. You can test the encoder with generated video.",

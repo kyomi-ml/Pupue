@@ -72,7 +72,10 @@ pub fn display(tx: mpsc::SyncSender<usize>) -> Result<()> {
             lpszClassName: class,
             ..Default::default()
         };
-        ensure!(RegisterClassW(&wc) != 0, "Cannot register test source");
+        ensure!(
+            RegisterClassW(&wc) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS,
+            "Cannot register test source"
+        );
         let w = CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
             class,

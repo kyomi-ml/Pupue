@@ -1,6 +1,8 @@
 mod actions;
 mod canvas;
+mod fields;
 mod glass;
+mod keys;
 mod model;
 mod native;
 mod paint;

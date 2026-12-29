@@ -356,6 +356,14 @@ pub fn run(dir: &Path) -> Result<()> {
     let w = panel.0;
     let (ru, glass) = options(dir);
     let mut m = Model::new(dir, ru)?;
+    let mut keys = super::keys::Keys::new(w);
+    if let Err(e) = keys.set(m.prefs.shortcuts) {
+        m.prefs.shortcuts = super::keys::Set::Off;
+        m.fail(format!(
+            "{} · {e}",
+            m.tr("Сочетание занято", "Shortcut unavailable")
+        ));
+    }
     resize(w, false, glass, true)?;
     render(w, &m, None, true)?;
     let mut hover = None;
@@ -375,13 +383,24 @@ pub fn run(dir: &Path) -> Result<()> {
             match msg.message {
                 ACTION if msg.hwnd == w => {
                     if let Some(c) = Control::from_id(msg.wParam.0) {
-                        if let Err(e) = actions::activate(&mut m, w, c) {
+                        if let Err(e) = actions::activate(&mut m, w, c, &mut keys) {
                             m.fail(format!("{e:#}"));
                         }
                         if c == Control::Expand {
                             resize(w, m.expanded, glass, false)?;
                         }
                         layout = true;
+                    }
+                }
+                WM_HOTKEY if msg.hwnd == w => {
+                    if let Some(c) = keys.action(msg.wParam.0) {
+                        // Never open a popup or steal focus from the game.
+                        if m.source.is_some() && m.available(c) {
+                            if let Err(e) = actions::activate(&mut m, w, c, &mut keys) {
+                                m.fail(format!("{e:#}"));
+                            }
+                            layout = true;
+                        }
                     }
                 }
                 HOVER if msg.hwnd == w => {
@@ -392,7 +411,12 @@ pub fn run(dir: &Path) -> Result<()> {
                     layout = true;
                 }
                 WM_TIMER if msg.hwnd == w && msg.wParam.0 == 1 => {
-                    let before = (m.client.is_some(), m.pending, m.stats.paused);
+                    let before = (
+                        m.client.is_some(),
+                        m.pending,
+                        m.stats.paused,
+                        m.photo.is_some(),
+                    );
                     let mut changed = false;
                     loop {
                         match m.poll() {
@@ -408,7 +432,13 @@ pub fn run(dir: &Path) -> Result<()> {
                     if !changed {
                         continue;
                     }
-                    layout = before != (m.client.is_some(), m.pending, m.stats.paused);
+                    layout = before
+                        != (
+                            m.client.is_some(),
+                            m.pending,
+                            m.stats.paused,
+                            m.photo.is_some(),
+                        );
                     if !layout && IsIconic(w).as_bool() {
                         continue;
                     }
@@ -432,11 +462,11 @@ pub fn run(dir: &Path) -> Result<()> {
                     continue;
                 }
             }
-            if m.closing && m.client.is_none() {
+            if m.closing && !m.busy() {
                 break;
             }
-            if timer != m.client.is_some() {
-                timer = m.client.is_some();
+            if timer != m.busy() {
+                timer = m.busy();
                 if timer {
                     if SetTimer(Some(w), 1, 60, None) == 0 {
                         bail!("Cannot monitor recording");
@@ -460,6 +490,9 @@ mod tests {
         let panel = create(true)?;
         let w = panel.0;
         let m = Model::new(dir.path(), true)?;
+        assert_eq!(Control::Lab as usize, 109);
+        assert!(m.label(Control::Lab).contains("Lab"));
+        assert!(!m.label(Control::Primary).contains("Lab"));
         for expanded in [false, true, false] {
             resize(w, expanded, true, true)?;
             render(w, &m, None, true)?;

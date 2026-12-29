@@ -28,8 +28,20 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Target {
-    Monitor { handle: usize },
-    Window { handle: usize, pid: u32 },
+    Duplicate {
+        handle: usize,
+    },
+    Monitor {
+        handle: usize,
+    },
+    Window {
+        handle: usize,
+        pid: u32,
+    },
+    /// Explicit set at selection time. Never include a newly connected screen.
+    Displays {
+        handles: [usize; 8],
+    },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -110,12 +122,73 @@ pub fn windows() -> Result<Vec<Source>> {
 }
 
 impl Target {
+    pub fn displays(selected: &[Source]) -> Result<Self> {
+        ensure!((2..=8).contains(&selected.len()), "Select 2–8 displays");
+        let mut handles = [0; 8];
+        for (i, source) in selected.iter().enumerate() {
+            let Self::Monitor { handle } = source.target else {
+                bail!("Expected displays");
+            };
+            ensure!(!handles.contains(&handle), "Invalid or duplicate display");
+            handles[i] = handle;
+        }
+        Ok(Self::Displays { handles })
+    }
+
+    pub(crate) fn display_rects(handles: &[usize; 8]) -> Result<Vec<(Target, RECT)>> {
+        let mut out = Vec::new();
+        for (i, &handle) in handles.iter().enumerate() {
+            if handle == 0 {
+                continue;
+            }
+            ensure!(!handles[..i].contains(&handle), "Duplicate display");
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: the OS validates the borrowed HMONITOR; info lives across the call.
+            ensure!(
+                unsafe { GetMonitorInfoW(HMONITOR(handle as _), &mut info) }.as_bool(),
+                "Display disconnected"
+            );
+            out.push((Self::Monitor { handle }, info.rcMonitor));
+        }
+        ensure!(out.len() >= 2, "Select at least two displays");
+        Ok(out)
+    }
+
+    pub fn dimensions(self) -> Result<(u32, u32)> {
+        if let Target::Duplicate { handle } = self {
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: a borrowed monitor and writable MONITORINFO.
+            ensure!(
+                unsafe { GetMonitorInfoW(HMONITOR(handle as _), &mut info) }.as_bool(),
+                "Display disconnected"
+            );
+            let r = info.rcMonitor;
+            return Ok((r.right.abs_diff(r.left), r.bottom.abs_diff(r.top)));
+        }
+        if let Target::Displays { handles } = self {
+            let rects = Self::display_rects(&handles)?;
+            return Ok(crate::input::layout(rects.iter().map(|(_, r)| *r))?.size);
+        }
+        let size = self.item()?.Size()?;
+        check_size(size)?;
+        Ok((size.Width as u32, size.Height as u32))
+    }
+
     pub fn check(&self) -> Result<()> {
         // SAFETY: the OS checks validity of the supplied handles. None of the
         // borrowed desktop objects are destroyed or retained by these calls.
         unsafe {
             match *self {
-                Self::Monitor { handle } => {
+                Self::Displays { handles } => {
+                    Self::display_rects(&handles)?;
+                }
+                Self::Monitor { handle } | Self::Duplicate { handle } => {
                     let mut info = MONITORINFO {
                         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                         ..Default::default()
@@ -150,6 +223,8 @@ impl Target {
             match *self {
                 Self::Monitor { handle } => Ok(f.CreateForMonitor(HMONITOR(handle as _))?),
                 Self::Window { handle, .. } => Ok(f.CreateForWindow(HWND(handle as _))?),
+                Self::Displays { .. } => bail!("A display set requires one session per monitor"),
+                Self::Duplicate { .. } => bail!("Select DXGI for duplication"),
             }
         }
     }

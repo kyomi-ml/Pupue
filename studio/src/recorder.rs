@@ -161,6 +161,28 @@ impl<S: Sink> Recorder<S> {
         Ok(())
     }
 
+    /// Change the video binding only on pause. Never transfer per-application
+    /// sound to a different process as a side effect of selecting its window.
+    pub fn select(&mut self, target: Target, crop: Option<Crop>) -> Result<()> {
+        ensure!(self.stats.paused, "Pause before changing the source");
+        for source in &self.settings.sources {
+            use wasapi::Endpoint::*;
+            if let Application { pid } | OtherApplications { exclude_pid: pid } = source.endpoint {
+                if matches!(self.settings.target,Target::Window{pid:p,..} if p==pid) {
+                    ensure!(matches!(target,Target::Window{pid:p,..} if p==pid),
+                        "This recording uses application audio. Choose a window of the same application.");
+                }
+            }
+        }
+        let (width, height) = target.dimensions()?;
+        if let Some(region) = crop {
+            region.checked(width, height)?;
+        }
+        self.settings.target = target;
+        self.settings.crop = crop;
+        Ok(())
+    }
+
     /// Wait at most one audio poll period. A late encoder may drop a frame,
     /// but a duplicate frame number is never emitted and time never drifts.
     pub fn step(&mut self) -> Result<Duration> {

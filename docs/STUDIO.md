@@ -17,6 +17,22 @@
 
 **Чтобы проверить без захвата экрана**, нажмите **Lab** в панели записи. Создаётся шестисекундный ролик с синтетическим видео и тремя различимыми сигналами. Ничего не воспроизводится в колонках. Готовый файл содержит звук. Перед его просмотром проверьте громкость. В редакторе устройств остаётся отдельный Silune Lab с тестом мыши.
 
+### Область, дисплеи и снимки
+
+После выбора окна или экрана снова откройте **Источник → Область источника**. Задайте отступы слева и сверху, ширину и высоту в физических пикселях. Координаты отсчитываются от выбранного источника. **Весь источник** сбрасывает рамку. Если окно стало меньше рамки, Studio остановит запись. Область и источник сбрасываются при закрытии приложения.
+
+- Чтобы сменить окно в одном файле, поставьте запись на паузу, выберите новый источник и продолжите. При записи звука приложения доступны только окна того же процесса. Для смены звуковой привязки начните отдельную запись.
+- Игра в окне или без рамки выбирается по названию окна. Если игра не отдаёт кадры в эксклюзивном режиме, перейдите в оконный режим. Захват экрана включает всё видимое, в том числе всплывающие сообщения.
+- **Все экраны** доступно для двух и более дисплеев, максимум восьми. Порядок и отступы соответствуют расположению в Windows. Пустые участки чёрные. После изменения конфигурации дисплеев проверьте выбор заново.
+- Для обычной записи используйте первый вариант дисплея. Дополнительный вариант [DXGI](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/desktop-dup-api) подходит для одного экрана без поворота. Видимость указателя зависит от драйвера. Для управления видимостью курсора выберите стандартный режим.
+- Кнопка с камерой сохраняет выбранную область в PNG с исходным разрешением. Нажмите её до или во время записи. Снимки не запрашивают микрофон.
+
+В меню **Качество** можно задать разрешение, частоту в кадрах в секунду и битрейт в кбит/с. Например, для 20 Мбит/с укажите 20000. Оба размера должны быть чётными. Возможности конкретного кодировщика могут быть ниже предельных значений полей.
+
+### Горячие клавиши
+
+Откройте **…** справа в заголовке и выберите **Ctrl + Alt** либо **Ctrl + Shift**. Добавьте к сочетанию **F8** для старта или остановки, **F9** для паузы или продолжения, **F10** для снимка. Клавиши действуют и при свёрнутом окне Studio. Они выключены при первой установке. Если Windows сообщает о конфликте, выберите другой набор. После выхода из Studio все сочетания освобождаются.
+
 ### Как устроены аудиодорожки
 
 | Выбор | Что попадает в MP4 |
@@ -49,6 +65,16 @@ Open **Silune Studio** from Start, the tray, the **Studio** button in the device
 3. Enable audio and microphone only when needed. **Application only** includes child processes. **Application + other audio** records other applications separately and excludes the selected process tree from that background track. A single process may own multiple windows. **System audio** includes all sounds on the default output. Application audio requires Windows build 20348 or later.
 4. Choose a local folder, then **Start recording**. Minimize to keep recording. Pause and resume exclude the paused interval. Stop and wait for confirmation. Closing the panel finalizes the recording. The folder button opens the output directory.
 5. **Lab** writes six seconds of synthetic video and audio without accessing the screen, microphone or speakers. The file itself contains audible reference signals.
+
+### Regions, displays and shortcuts
+
+Reopen **Source** after choosing a window or display and select **Crop source**. Enter the left and top offsets, width and height in physical pixels relative to the source. **Full source** resets the crop. If a smaller window no longer contains your entire crop, recording stops. The camera button saves a native-resolution PNG of the selected area with no audio, before or during a recording.
+
+Pause to switch windows within the same recording. With per-application audio, choose another window in the same process or start a separate recording. Use windowed or borderless mode for games. Exclusive fullscreen support depends on the application. A display capture includes all visible content.
+
+**All displays** combines two to eight screens in their Windows layout. Uncovered gaps stay black. Review the selection after display changes. For a single unrotated display you can explicitly select [DXGI Desktop Duplication](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/desktop-dup-api). The display driver determines pointer visibility in this mode. Use the standard capture option to control the pointer.
+
+In **Quality**, choose even dimensions, frame rate and bitrate in kbit/s. A value of 20000 means 20 Mbps. Hardware limits vary by encoder. In **…**, opt into **Ctrl + Alt** or **Ctrl + Shift** with **F8** to start or stop recording, **F9** to pause or resume and **F10** for a screenshot. Shortcuts stay active while minimized and are released when Studio closes. Choose a different group if another app already uses a key.
 
 The default location is Silune under Videos. Plan for about 9 GB per hour of video at 20 Mbps, plus audio. Every enabled input is recorded as stereo AAC at 48 kHz. With two or more inputs, track one is the playback mix, followed by isolated inputs. In an editor mute the mix when using the individual tracks. Disconnected devices leave silence in their original track. Restart recording to reconnect them. Source and audio selection reset on restart. The folder and quality preset persist separately from device settings.
 

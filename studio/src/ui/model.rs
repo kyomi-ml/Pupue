@@ -1,6 +1,7 @@
 use super::canvas::Area;
 use crate::{
     capture::{Source, Target},
+    convert::Crop,
     recorder::{Settings, Stats},
     video::{Acceleration, Video},
     wasapi::{Endpoint, Source as Audio},
@@ -30,11 +31,15 @@ pub enum Control {
     Primary,
     Pause,
     Destination,
+    Snapshot,
+    More,
 }
-pub const CONTROLS: [Control; 12] = [
+pub const CONTROLS: [Control; 14] = [
     Control::Close,
     Control::Minimize,
     Control::Expand,
+    Control::Snapshot,
+    Control::More,
     Control::Source,
     Control::Quality,
     Control::Sound,
@@ -55,6 +60,8 @@ impl Control {
             Close => Area(11., 8., 20., 28.),
             Minimize => Area(31., 8., 20., 28.),
             Expand => Area(51., 8., 20., 28.),
+            Snapshot => Area(351., 4., 36., 36.),
+            More => Area(389., 4., 36., 36.),
             Source => Area(18., 188., 404., 46.),
             Quality => Area(18., 234., 404., 46.),
             Sound => Area(18., 292., 404., 46.),
@@ -88,6 +95,7 @@ pub enum Sound {
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
     pub video: Video,
+    pub shortcuts: super::keys::Set,
     pub directory: Option<PathBuf>,
     pub cursor: bool,
     pub adapter: Option<u64>,
@@ -167,6 +175,8 @@ fn videos() -> Result<PathBuf> {
 pub struct Model {
     pub ru: bool,
     pub source: Option<Source>,
+    pub crop: Option<Crop>,
+    pub photo: Option<Client>,
     pub sound: Sound,
     pub mic: bool,
     pub prefs: Preferences,
@@ -185,6 +195,7 @@ pub struct Model {
     valid_settings: bool,
     default_folder: PathBuf,
     ack: Option<u64>,
+    selection: Option<(u64, Source, Option<Crop>)>,
 }
 
 impl Model {
@@ -195,6 +206,8 @@ impl Model {
         let mut model = Self {
             ru,
             source: None,
+            crop: None,
+            photo: None,
             sound: Sound::Off,
             mic: false,
             prefs: options.unwrap_or_default(),
@@ -213,6 +226,7 @@ impl Model {
             valid_settings,
             default_folder: videos()?,
             ack: None,
+            selection: None,
         };
         if !valid_settings {
             model.fail(model.tr("Проверьте настройки записи", "Check recording preferences"));
@@ -246,10 +260,23 @@ impl Model {
     pub fn active(&self) -> bool {
         self.client.is_some() && !self.lab
     }
+    pub fn busy(&self) -> bool {
+        self.client.is_some() || self.photo.is_some()
+    }
     pub fn available(&self, c: Control) -> bool {
         use Control::*;
         match c {
             Close | Minimize | Expand | Folder => true,
+            Snapshot => {
+                self.photo.is_none()
+                    && self.source.is_some()
+                    && !self.pending
+                    && !self.closing
+                    && !self.stats.paused
+                    && !self.lab
+            }
+            More => true,
+            Source => !self.busy() || self.active() && self.stats.paused && !self.pending,
             Primary => !self.pending && !self.lab && (!self.active() || self.started),
             Pause => self.active() && self.started && !self.pending,
             _ => self.client.is_none(),
@@ -261,7 +288,33 @@ impl Model {
             _ => None,
         }
     }
+    pub fn bind(&mut self, source: Source, crop: Option<Crop>) -> Result<()> {
+        if let Some(worker) = &mut self.client {
+            ensure!(
+                self.stats.paused && !self.pending,
+                "Pause before changing source"
+            );
+            let seq = worker.command(Action::Select {
+                target: source.target,
+                crop,
+            })?;
+            self.selection = Some((seq, source, crop));
+            self.ack = Some(seq);
+            self.pending = true;
+        } else {
+            self.select_source(source);
+            self.crop = crop;
+        }
+        Ok(())
+    }
     pub fn select_source(&mut self, source: Source) {
+        if self
+            .source
+            .as_ref()
+            .is_none_or(|old| old.target != source.target)
+        {
+            self.crop = None;
+        }
         // Changing the selected window never transfers audio permission.
         if self
             .source
@@ -295,6 +348,11 @@ impl Model {
         match c {
             Close => self.tr("Закрыть", "Close"),
             Minimize => self.tr("Свернуть", "Minimize"),
+            More => self.tr(
+                "Параметры записи и сочетания клавиш",
+                "Recording options and shortcuts",
+            ),
+            Snapshot => self.tr("Сохранить кадр PNG", "Save PNG screenshot"),
             Expand => {
                 if self.expanded {
                     self.tr("Уменьшить", "Restore")
@@ -412,7 +470,7 @@ impl Model {
                 settings: Settings {
                     video: self.prefs.video,
                     target,
-                    crop: None,
+                    crop: self.crop,
                     cursor: self.prefs.cursor,
                     sources: self.sources()?,
                     mix_only: false,
@@ -464,7 +522,67 @@ impl Model {
         self.status = self.tr("Проверьте параметры", "Check settings").into();
         self.detail = detail.into();
     }
+    pub fn snapshot(&mut self) -> Result<()> {
+        ensure!(self.available(Control::Snapshot), "Select an active source");
+        let target = self
+            .source
+            .as_ref()
+            .context("Select a capture source")?
+            .target;
+        target.check()?;
+        self.ensure_dir()?;
+        let path = self.folder().join(format!(
+            "Silune {}.png",
+            Local::now().format("%Y-%m-%d %H-%M-%S-%3f")
+        ));
+        self.photo = Some(Client::spawn(
+            &std::env::current_exe()?,
+            Action::Snapshot {
+                path,
+                target,
+                crop: self.crop,
+                cursor: self.prefs.cursor,
+            },
+        )?);
+        Ok(())
+    }
+    fn poll_photo(&mut self) -> Result<bool> {
+        let Some(client) = &mut self.photo else {
+            return Ok(false);
+        };
+        let response = client.poll();
+        if matches!(response, Ok(None)) {
+            return Ok(false);
+        }
+        self.photo = None;
+        match response?.context("Screenshot unavailable")?.body {
+            Event::Image {
+                path,
+                width,
+                height,
+            } => {
+                if !self.active() {
+                    self.error = false;
+                    self.status = format!(
+                        "{} · {width} × {height}",
+                        self.tr("Кадр сохранён", "Screenshot saved")
+                    );
+                }
+                self.detail = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                Ok(true)
+            }
+            Event::Failed { reason } => bail!("{reason}"),
+            _ => bail!("Unexpected screenshot response"),
+        }
+    }
     pub fn poll(&mut self) -> Result<bool> {
+        if self.poll_photo()? {
+            return Ok(true);
+        }
         let Some(client) = &mut self.client else {
             return Ok(false);
         };
@@ -479,8 +597,19 @@ impl Model {
         if self.ack == Some(msg.seq) {
             self.pending = false;
             self.ack = None;
+            if let Some((seq, source, crop)) = self.selection.take() {
+                if seq == msg.seq && matches!(msg.body, Event::State { .. }) {
+                    self.source = Some(source);
+                    self.crop = crop;
+                }
+            }
+            if matches!(msg.body, Event::State { .. }) {
+                self.error = false;
+                self.status.clear();
+            }
         }
         match msg.body {
+            Event::Image { .. } => bail!("Unexpected image event"),
             Event::Started {
                 encoder,
                 adapter,
@@ -536,6 +665,8 @@ impl Model {
         Ok(true)
     }
     fn reset(&mut self) {
+        self.selection = None;
+        self.stats.paused = false;
         self.client.take();
         self.started = false;
         self.pending = false;
@@ -557,6 +688,13 @@ mod tests {
         });
         m.mic = true;
         m.sound = Sound::Split;
+        m.crop = Some(Crop {
+            x: 4,
+            y: 2,
+            width: 500,
+            height: 300,
+        });
+        m.prefs.shortcuts = super::super::keys::Set::ControlShift;
         m.prefs.video = preset(4);
         assert_eq!(m.sources().unwrap().len(), 3);
         m.persist().unwrap();
@@ -565,7 +703,10 @@ mod tests {
             target: Target::Window { handle: 2, pid: 20 },
         });
         assert_eq!(m.sound, Sound::Off);
+        assert!(m.crop.is_none());
         let m = Model::new(dir.path(), false).unwrap();
+        assert!(m.crop.is_none());
+        assert_eq!(m.prefs.shortcuts, super::super::keys::Set::ControlShift);
         assert_eq!(m.prefs.video.encoder, Acceleration::Software);
         assert!(m.source.is_none() && !m.mic && m.sources().unwrap().is_empty());
     }

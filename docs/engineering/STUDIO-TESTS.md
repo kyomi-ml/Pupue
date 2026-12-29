@@ -1,5 +1,27 @@
 # Studio verification on Windows
 
+## 0.8.1 selection and capture
+
+On the Windows 11 rig below, an independent decoder verified the two selected bars of a four-colour Win32 fixture. The 156 × 88 PNG and 126 MP4 frames excluded both outer bars. A separate recording changed windows while paused, closed the old window, then resumed. All 123 frames contained one of the two expected colours, with a single cut at frame 31. Both runs reported zero missed deadlines. Counts vary with command timing.
+
+The hidden numeric editor accepted 144 FPS and kept the previous settings on 241 FPS. Panel checks verify native button names and hit rectangles. Negative desktop origins, vertical offsets and oversized layouts have geometry tests. A generated 103 × 71 BGRA texture made a byte-exact trip between two physical D3D11 adapters with independent row pitches. This transfer test does not capture a desktop.
+
+Pending physical checks include simultaneous displays, display removal during a recording, exclusive fullscreen games and actual DXGI display capture. No personal desktop, system audio or microphone was needed for these fixtures.
+
+Run the reproduction commands below first. Set `$env:FFMPEG` to an independent FFmpeg executable. Use a new folder for each run.
+
+```powershell
+cargo test -p silune-studio --locked --lib transfer_only -- --ignored
+cargo build -p silune-studio --locked --example host
+$hostExe = './target/debug/examples/host.exe'
+$app = './target/release/pupue.exe'
+& $hostExe $app "$work/part.png" snapshot
+& $hostExe $app "$work/part.mp4" crop
+& $hostExe $app "$work/change.mp4" switch
+python scripts/test_studio_crop.py "$work/part.png" "$work/part.mp4"
+python scripts/test_studio_crop.py --switch "$work/change.mp4"
+```
+
 ## 0.8.0 baseline
 
 Windows 11 x64 build 26300. Hardware tests used the AMD Radeon integrated adapter and its Media Foundation H.264 transform. The display-connected RX 580 did not pass the hardware encoder probe. The successful run used the second adapter. The software path used the Windows H.264 Encoder MFT. No controller, desktop pixels, microphone, audible output or external streaming service was used for these tests.

@@ -36,6 +36,12 @@ pub struct Message<T> {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    Snapshot {
+        target: crate::capture::Target,
+        crop: Option<crate::convert::Crop>,
+        cursor: bool,
+        path: PathBuf,
+    },
     Start {
         settings: Settings,
         path: PathBuf,
@@ -47,6 +53,10 @@ pub enum Action {
     },
     Pause,
     Resume,
+    Select {
+        target: crate::capture::Target,
+        crop: Option<crate::convert::Crop>,
+    },
     Stop,
     Strip {
         index: usize,
@@ -57,6 +67,11 @@ pub enum Action {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
+    Image {
+        path: PathBuf,
+        width: u32,
+        height: u32,
+    },
     Started {
         encoder: String,
         adapter: Option<u64>,
@@ -135,7 +150,31 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
     let mut last = msg.seq;
     ensure!(last != 0, "Invalid operation ID");
     let _runtime = MediaRuntime::start()?;
+    // SAFETY: this dedicated worker thread uses physical pixel coordinates,
+    // including across monitors with different scaling factors.
+    unsafe {
+        use windows::Win32::UI::HiDpi::*;
+        let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
     let mut recorder = match msg.body {
+        Action::Snapshot {
+            target,
+            crop,
+            cursor,
+            path,
+        } => {
+            check_path(&path)?;
+            let (width, height) = crate::snapshot::save(&path, target, crop, cursor)?;
+            return send(
+                w,
+                last,
+                Event::Image {
+                    path,
+                    width,
+                    height,
+                },
+            );
+        }
         Action::Reference {
             video,
             path,
@@ -224,11 +263,12 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
         } else {
             last = msg.seq;
             match msg.body {
-                Action::Start { .. } | Action::Reference { .. } => {
+                Action::Start { .. } | Action::Reference { .. } | Action::Snapshot { .. } => {
                     Err(anyhow::anyhow!("Recording already started"))
                 }
                 Action::Pause => recorder.pause(),
                 Action::Resume => recorder.resume(),
+                Action::Select { target, crop } => recorder.select(target, crop),
                 Action::Stop => {
                     stop = last;
                     break;
@@ -357,7 +397,7 @@ impl Client {
     pub fn poll(&mut self) -> Result<Option<Message<Event>>> {
         match self.responses.try_recv(){
             Ok(msg)=>{
-                if matches!(msg.body,Event::Saved{..}|Event::Failed{..}){
+                if matches!(msg.body,Event::Saved{..}|Event::Failed{..}|Event::Image{..}){
                     self.finished=true;
                     self.input.take();
                 }

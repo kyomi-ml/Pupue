@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune</h1>
 <p align="center"><strong>Record a window, isolate audio tracks and keep the original video on your PC</strong></p>
-<p align="center"><strong>Silune 0.8.0 · Studio Preview</strong></p>
+<p align="center"><strong>Silune 0.8.1 · Studio Preview</strong></p>
 
 [Silune 1.0.0 roadmap (in Russian)](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Release and installer versions](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
@@ -9,7 +9,7 @@
 
 <p align="center"><a href="docs/STUDIO.md"><img src="media/studio-en.png" width="440" alt="Silune Studio"></a></p>
 
-The button below follows the last verified public download. The archive entry 0.7.3 contains the original 7.1.0 installer without Studio.
+Crop a frame under **Source** or enable recording and screenshot shortcuts in **…**. The download below tracks the last verified installer. Studio versions below 1.0.0 are marked Pre-release on GitHub.
 
 <!-- stable-buttons -->
 <p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi"><strong>Download MSI 7.1.0 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>

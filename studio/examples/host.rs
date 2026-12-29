@@ -4,6 +4,7 @@ mod common;
 use anyhow::{bail, ensure, Context, Result};
 use silune_studio::{
     capture::Target,
+    convert::Crop,
     recorder::Settings,
     video::{Acceleration, Video},
     wasapi::{Endpoint, Source},
@@ -85,6 +86,45 @@ fn run(exe: &Path, path: PathBuf, mode: &str) -> Result<()> {
             handle: win.handle,
             pid,
         };
+        let crop = if mode == "switch" {
+            Some(Crop {
+                x: 82,
+                y: 10,
+                width: 72,
+                height: 40,
+            })
+        } else {
+            matches!(mode, "crop" | "snapshot").then_some(Crop {
+                x: 82,
+                y: 10,
+                width: 156,
+                height: 88,
+            })
+        };
+        if mode == "snapshot" {
+            let mut client = Client::spawn(
+                exe,
+                Action::Snapshot {
+                    target,
+                    crop,
+                    cursor: false,
+                    path: path.clone(),
+                },
+            )?;
+            let msg = next(&mut client)?;
+            ensure!(
+                matches!(msg.body,Event::Image{path:ref saved,width:156,height:88} if *saved==path),
+                "Incorrect screenshot: {:?}",
+                msg.body
+            );
+            let until = Instant::now() + Duration::from_secs(5);
+            while !client.has_exited()? {
+                ensure!(Instant::now() < until, "Screenshot worker did not exit");
+                thread::sleep(Duration::from_millis(20));
+            }
+            println!("PNG 156×88 · worker exited");
+            return Ok(());
+        }
         w = Some(win);
         let sources = vec![Source::new("Test process", Endpoint::Application { pid })];
         let settings = Settings {
@@ -93,7 +133,7 @@ fn run(exe: &Path, path: PathBuf, mode: &str) -> Result<()> {
             video,
             adapter: None,
             mix_only: false,
-            crop: None,
+            crop,
             cursor: false,
         };
         Action::Start {
@@ -109,6 +149,7 @@ fn run(exe: &Path, path: PathBuf, mode: &str) -> Result<()> {
     );
     println!("Worker {} started: {:?}", client.pid(), start.body);
     let mut stage = 0;
+    let mut second = None;
     let mut paused = 0;
     let mut expected = 0;
     loop {
@@ -160,6 +201,35 @@ fn run(exe: &Path, path: PathBuf, mode: &str) -> Result<()> {
                         ensure!(stats.paused, "Pause did not take effect");
                         paused = stats.elapsed_ms;
                         thread::sleep(Duration::from_millis(1200));
+                        if mode == "switch" {
+                            let win = Window::new()?;
+                            let target = Target::Window {
+                                handle: win.handle,
+                                pid: std::process::id(),
+                            };
+                            second = Some(win);
+                            expected = client.command(Action::Select {
+                                target,
+                                crop: Some(Crop {
+                                    x: 164,
+                                    y: 10,
+                                    width: 72,
+                                    height: 40,
+                                }),
+                            })?;
+                            stage = 5;
+                        } else {
+                            expected = client.command(Action::Resume)?;
+                            stage = 2;
+                        }
+                    }
+                    5 if msg.seq == expected => {
+                        ensure!(
+                            stats.paused && stats.elapsed_ms == paused,
+                            "Retarget changed the timeline"
+                        );
+                        w.take();
+                        w = second.take();
                         expected = client.command(Action::Resume)?;
                         stage = 2;
                     }
@@ -195,13 +265,13 @@ fn main() -> Result<()> {
     let path = std::path::absolute(PathBuf::from(args.next().context("Movie path")?))?;
     let mode = args
         .next()
-        .context("reference, hardware, software, close")?
+        .context("reference, hardware, software, close, snapshot, crop")?
         .to_string_lossy()
         .to_string();
     ensure!(
         matches!(
             mode.as_str(),
-            "reference" | "hardware" | "software" | "close"
+            "reference" | "hardware" | "software" | "close" | "snapshot" | "crop" | "switch"
         ),
         "Unknown mode"
     );

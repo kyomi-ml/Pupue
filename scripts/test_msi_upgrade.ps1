@@ -31,6 +31,14 @@ $previousExe = @{
     '7.1.0' = '017af731a1c432b7715c6ec4f79ea05e7291495946a92f4f22e304f076e3f9c1'
 }
 
+$studioJson = node (Join-Path $PSScriptRoot 'previous_studio.mjs') $target
+if ($LASTEXITCODE) { throw 'Cannot authenticate the previous Studio installer.' }
+$studioSource = $studioJson | ConvertFrom-Json
+if ($studioSource) {
+    $previous[$studioSource.version] = $studioSource.msi
+    $previousExe[$studioSource.version] = $studioSource.exe
+}
+
 function Get-PupueProductCode([string]$File, [string]$Expected) {
     $database = $installer.OpenDatabase($File, 0)
     $view = $database.OpenView('SELECT Property, Value FROM Property')
@@ -294,6 +302,13 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         Test-PupueStart $Version
         $legacyEditor = $Version -like '7.0.*'
         $fixture = Write-SiluneUpgradeFixture $data $sameName $legacyEditor
+        if (Test-SiluneStudioVersion $Version) {
+            # Include the exact old v1 structure without optional fields added
+            # by later versions. It must survive all installs byte-for-byte.
+            $captureFile = Join-Path $data 'capture-v1.json'
+            [IO.File]::WriteAllText($captureFile, '{"video":{"width":1280,"height":720,"fps":30,"kbps":5000,"encoder":"software"},"cursor":true}')
+            $fixture = @($fixture) + 'capture-v1.json'
+        }
         $hashes = @{}
         foreach ($name in $fixture) {
             $file = Join-Path $data $name
