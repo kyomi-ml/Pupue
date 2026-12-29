@@ -89,11 +89,7 @@ fn frame(file: File) -> Result<Value> {
                         && t.GetUINT64(&MF_MT_FRAME_SIZE)? == shape,
                     "Unexpected video format"
                 );
-                let stride = t
-                    .GetUINT32(&MF_MT_DEFAULT_STRIDE)
-                    .map(|v| v as i32)
-                    .unwrap_or(-((w * 4) as i32));
-                let data = mf::read_bytes(&sample)?;
+                let (data, stride) = mf::read_rgb32(&sample, &t, w, h)?;
                 let rgb = packed(w, h, stride, &data)?;
                 let image = crate::preview::jpeg(w, h, &rgb)?;
                 return Ok(json!({"image":image,"duration":duration}));

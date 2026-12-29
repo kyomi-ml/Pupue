@@ -356,6 +356,34 @@ fn silent_clip_yields_one_small_frame_and_a_revocable_url() -> Result<()> {
     assert_eq!(&b[..2], &[0xff, 0xd8]);
     assert_eq!(&b[b.len() - 2..], &[0xff, 0xd9]);
     assert!((512..256 * 144 * 3).contains(&b.len()));
+    {
+        use windows::Win32::{Graphics::Imaging::*, System::Com::*};
+        let _runtime = MediaRuntime::start()?;
+        // SAFETY: b outlives the read-only WIC stream. The generated wrapper
+        // passes the destination length to CopyPixels. Check actual JPEG
+        // positions against frame zero of the Lab reference pattern.
+        let mut pixels = vec![0u8; 256 * 144 * 3];
+        unsafe {
+            let wic: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let stream = wic.CreateStream()?;
+            stream.InitializeFromMemory(&b)?;
+            let decoder = wic.CreateDecoderFromStream(
+                &stream,
+                std::ptr::null(),
+                WICDecodeMetadataCacheOnLoad,
+            )?;
+            let image =
+                WICConvertBitmapSource(&GUID_WICPixelFormat24bppBGR, &decoder.GetFrame(0)?)?;
+            image.CopyPixels(std::ptr::null(), 256 * 3, &mut pixels)?;
+        }
+        let at = |x: usize, y: usize| pixels[(y * 256 + x) * 3];
+        let (top, pulse, bottom) = (at(96, 8), at(96, 27), at(96, 135));
+        assert!(
+            top < 30 && pulse > 220 && bottom > 135 && bottom < 210,
+            "Expected upright Lab thumbnail, got rows {top}, {pulse}, {bottom}"
+        );
+    }
     // JPEG Start of Frame carries the big endian height and width.
     assert!(b
         .windows(9)

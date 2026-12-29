@@ -176,3 +176,64 @@ pub fn read_bytes(sample: &IMFSample) -> Result<Vec<u8>> {
         data.ok_or_else(|| anyhow::anyhow!("Empty or oversized media sample"))
     }
 }
+
+/// An RGB media type can describe a bottom-up DIB even when its actual
+/// texture is top-down. Prefer the sample's own scan line and signed pitch.
+pub(crate) fn read_rgb32(
+    sample: &IMFSample,
+    ty: &IMFMediaType,
+    w: u32,
+    h: u32,
+) -> Result<(Vec<u8>, i32)> {
+    use windows::core::Interface;
+    let width = w as usize * 4;
+    ensure!(
+        (2..=8192).contains(&w)
+            && (2..=8192).contains(&h)
+            && u64::from(w) * u64::from(h) <= 4096 * 2304,
+        "Invalid RGB32 geometry"
+    );
+    // SAFETY: this is a synchronous read lock. Validate each signed row
+    // against the backing allocation before forming a slice. Ignore padding.
+    // Keep the COM reference alive until the unlock on both result paths.
+    unsafe {
+        let buffer = sample.GetBufferByIndex(0)?;
+        if let Ok(plane) = buffer.cast::<IMF2DBuffer2>() {
+            let (mut scan, mut base) = (std::ptr::null_mut(), std::ptr::null_mut());
+            let (mut pitch, mut len) = (0, 0);
+            plane.Lock2DSize(
+                MF2DBuffer_LockFlags_Read,
+                &mut scan,
+                &mut pitch,
+                &mut base,
+                &mut len,
+            )?;
+            let result = (|| -> Result<_> {
+                ensure!(
+                    !scan.is_null() && !base.is_null() && pitch.unsigned_abs() as usize >= width,
+                    "Invalid surface pitch"
+                );
+                let mut out = Vec::with_capacity(width * h as usize);
+                for y in 0..h {
+                    let offset = scan as i128 - base as i128 + i128::from(y) * i128::from(pitch);
+                    ensure!(
+                        offset >= 0 && offset + width as i128 <= i128::from(len),
+                        "Invalid RGB32 span"
+                    );
+                    out.extend_from_slice(std::slice::from_raw_parts(
+                        base.add(offset as usize),
+                        width,
+                    ));
+                }
+                Ok((out, width as i32))
+            })();
+            plane.Unlock2D()?;
+            return result;
+        }
+        let stride = ty
+            .GetUINT32(&MF_MT_DEFAULT_STRIDE)
+            .map(|p| p as i32)
+            .unwrap_or(-(width as i32));
+        Ok((read_bytes(sample)?, stride))
+    }
+}
