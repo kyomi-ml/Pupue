@@ -2,7 +2,7 @@
 
 ## Reporting a problem with Silune
 
-Start with the [Silune 7 guide](docs/SILUNE-7.md#en) and [download verification](SECURITY.md#verify-silune-7). If the editor does not open, check that the Microsoft Edge WebView2 Runtime is installed. Close any running session in the tray before trying `.\Silune.exe --silune` from the application folder.
+See the [recording guide](docs/STUDIO.md#en) and [download verification](SECURITY.md). Close a running session in the tray before trying `.\Silune.exe --silune` from the application folder. The 0.8.4 Windows desktop uses native Rust controls.
 
 Open PowerShell in the installation folder (by default, `%LOCALAPPDATA%\Programs\Silune`). Prefix commands with `.\` to run an executable from the current folder. For a 5.0.0 package or a local Cargo build, replace `Silune.exe` with `pupue.exe`. Include your exact version when reporting a problem.
 
@@ -13,7 +13,7 @@ Open PowerShell in the installation folder (by default, `%LOCALAPPDATA%\Programs
 ## Common issues
 
 - **No tray icon:** Windows 11 hides new icons under `^`; pin Silune or enable it under Other system tray icons. A clean first launch opens a welcome tour. If a second copy is started, it exits 3 without a console; use the tray icon of the running instance.
-- **Opening Silune.** Left-click the tray icon or choose `N` in the menu to open Silune for the current session. Right-click for quick actions. To edit without connecting to the board, exit the tray instance and run `Silune.exe --silune`. If Microsoft Edge WebView2 Runtime is unavailable, run `Silune.exe --control-center` for the original Win32 editor.
+- **Opening Silune**. Launch the app from Start. If an optional controller session is already running, left-click its tray icon to reopen the same window. Exit the session before launching `Silune.exe --silune` offline.
 - **Saving a profile.** The 7.0.2 MSI uses v5 seals. Silune 7.1.0 reads valid v5 profiles and writes v6 on save. Back up your profile before upgrading so you can return to 7.0.2. [Profile compatibility](docs/CLI.en.md#profile-compatibility) Changes to `dry_run`, `hid_*`, `auth_key`, `expected_build` or `board_trigger` require a restart. If a field changed on disk while the editor was open, review the competing values before saving.
 - **Exit code 2 with `--dry-run`.** Commands that access a board, including `--board-status`, are incompatible with `--dry-run` and `--safe-mode`. Request a hardware check separately.
 - **Profile verification failed.** Back up the data folder. If you returned to 7.0.2 after saving with a newer build, use your pre-upgrade backup. For damaged files, review [profile recovery](docs/CLI.en.md#profile-recovery-from-601). Normal saves refuse to replace an invalid seal. Only use `Silune.exe --seal-config` after verifying that all changes were intentional.

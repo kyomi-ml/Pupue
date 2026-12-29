@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, CirclePause, Monitor, Mouse, SlidersHorizontal, RotateCcw, Sun, Waves } from "lucide-react";
-import { GlassTabs } from "../frontend/glass/glass-tabs";
+import { GlassTabs } from "./glass/glass-tabs";
 import { links } from "./catalog.mjs";
 import { Illustration } from "./artwork.jsx";
 

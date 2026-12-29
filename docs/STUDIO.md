@@ -92,6 +92,8 @@
 
 ### Источник и видеокарта в 0.8.4
 
+Начиная с 0.8.4, главное окно Silune работает на Rust через Direct2D и DirectWrite. Браузерный движок для приложения больше не нужен. При обновлении сохраняются локальные настройки и записи. Прозрачность и движение настраиваются в **Настройках**, а Ctrl+K открывает поиск команд.
+
 Выберите окно или дисплей. В обзоре нажмите **Показать кадр**, чтобы проверить границы. Один кадр берётся только по запросу. После смены источника или области обновите его. Показ кадра не начинает запись и не сохраняет снимок на диск.
 
 В **Запись → Качество** доступен автоматический выбор GPU или выбор конкретной карты. Проверьте её в **Silune Lab → Проверить GPU**. Тест создаёт двухсекундный ролик с синтетическим изображением. В автоматическом режиме Silune может использовать другой совместимый адаптер. При ручном выборе ошибка карты не переключит запись на другой GPU или CPU. Если кодировщик недоступен, проверьте автоматический режим или профиль 720p30 на CPU.
@@ -129,6 +131,8 @@ Open **Silune** from Start and select **Recording** on the main menu. Starting w
 <a id="mixer-en"></a>
 
 ### Source frame, GPU and Clips in 0.8.4
+
+From 0.8.4 the Rust desktop draws the main window with Direct2D and DirectWrite. No browser runtime is required. Updates retain recording settings and local media. Open **Settings** for reduced motion and transparency, or press Ctrl+K for command search.
 
 Choose a source and request one preview frame on the overview. Check the crop and request a new frame if the selection changes. The preview does not save a screenshot or start a recording. Choose a GPU under **Recording → Quality**. **Silune Lab** can run a two-second synthetic video test on the selected adapter. Automatic selection can try another GPU. A specific selection never silently switches adapters or enables software encoding.
 

@@ -14,15 +14,19 @@ if ($Recording -and ($UpgradeProfile -or $appVersion -lt [version]'8.0.1' -or
 }
 $triggerOnly = $appVersion -ge [version]'7.1.0'
 $optionalInput = $appVersion -ge [version]'8.0.4'
+$frameClass = if ($optionalInput) { 'Silune.Native.1' } else { 'Silune.WebView2.1' }
 $originalUi = $null
 $previousData = $env:PUPUE_DATA_DIR
+$previousAppDir = $env:PUPUE_APP_DIR
+$previousQuiet = $env:SILUNE_QUIET
 $previousBrowserArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 try {
     $ErrorActionPreference='Stop'
-    # Enable accessibility at renderer creation for the test process only.
-    # Otherwise UI Automation can attach to the native frame before WebView2
-    # publishes its first accessibility tree on a cold Windows runner.
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "$previousBrowserArgs --force-renderer-accessibility --mute-audio".Trim()
+    $env:SILUNE_QUIET = '1'
+    # Only historical upgrade fixtures need a browser accessibility tree.
+    if (!$optionalInput) {
+      $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "$previousBrowserArgs --force-renderer-accessibility --mute-audio".Trim()
+    }
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
     if ($UpgradeProfile) {
@@ -33,6 +37,15 @@ try {
     } else {
         $env:PUPUE_DATA_DIR=Join-Path ([System.IO.Path]::GetTempPath()) ('silune-ui-'+[guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $env:PUPUE_DATA_DIR|Out-Null
+    }
+    # A debug build reads the developer sidecar. Keep GUI tests out of
+    # the repository as well as out of the signed-in user's local profile.
+    if ($env:SILUNE_DEBUG_QA -eq '1' -or $Exe -match '[\\/]target[\\/]debug[\\/]') {
+        $env:PUPUE_APP_DIR=$env:PUPUE_DATA_DIR
+        if (!$UpgradeProfile -and !$Recording) {
+            $defaults = Join-Path $PSScriptRoot '../assets/default-config.json'
+            Copy-Item -LiteralPath $defaults -Destination (Join-Path $env:PUPUE_DATA_DIR 'config.json')
+        }
     }
     if ($optionalInput -and $UpgradeProfile) {
         $uiPath = Join-Path $env:PUPUE_DATA_DIR 'silune-ui.json'
@@ -105,7 +118,7 @@ try {
     function Find-OwnSiluneWindow{
      $h=[IntPtr]::Zero
      do {
-      $h=[SiluneWindowTest]::FindWindowEx([IntPtr]::Zero,$h,'Silune.WebView2.1','Silune')
+      $h=[SiluneWindowTest]::FindWindowEx([IntPtr]::Zero,$h,$frameClass,'Silune')
       [uint32]$owner=0
       [void][SiluneWindowTest]::GetWindowThreadProcessId($h,[ref]$owner)
       if($owner -eq $proc.Id){return $h}
@@ -127,6 +140,11 @@ try {
          Start-Sleep -Milliseconds 120
        }
        if($h -eq [IntPtr]::Zero){throw 'Window missing'}
+       if ($optionalInput) {
+         # The HWND exists while the first Direct2D frame and accessibility
+         # provider are being prepared. Wait for the process to dispatch.
+         if (!$proc.WaitForInputIdle(10000)) {throw 'Native window has no responsive message loop'}
+       }
        [void][SiluneWindowTest]::ShowWindowAsync($h,4)
        return $h
      }
@@ -142,7 +160,7 @@ try {
             $current=[System.Windows.Automation.AutomationElement]::FromHandle($h)
             $item=$current.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$q)
             if ($null -ne $item -and ($name -notin @('Проверить запись','Воспроизвести') -or $item.Current.IsEnabled)) {
-              if ($name -eq 'Триггер') {Write-Host "WebView2 controls ready after $($clock.ElapsedMilliseconds) ms"}
+              if ($name -eq 'Триггер') {Write-Host "Desktop controls ready after $($clock.ElapsedMilliseconds) ms"}
               return $item
             }
           } catch [System.Windows.Automation.ElementNotAvailableException] {
@@ -150,7 +168,11 @@ try {
           }
           Start-Sleep -Milliseconds 150
         }
-        throw "Control missing $name after $($clock.ElapsedMilliseconds) ms (window $($root.Current.BoundingRectangle))"
+        $latest=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+        $visibleTree=$latest.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+        $prefsFile=Join-Path $env:PUPUE_DATA_DIR 'silune-ui.json'
+        $optIn=if (Test-Path -LiteralPath $prefsFile) { (Get-Content -Raw -LiteralPath $prefsFile|ConvertFrom-Json).showTrigger }
+        throw "Control missing $name after $($clock.ElapsedMilliseconds) ms (window $($latest.Current.BoundingRectangle), $($visibleTree.Count) accessible nodes, developer opt-in $optIn)"
      }
      function Wait-SiluneSetting([string]$File, [string]$Key, $Expected) {
         $path = Join-Path $env:PUPUE_DATA_DIR $File
@@ -217,6 +239,14 @@ try {
      if ($optionalInput) {
        [void](Find-SiluneControl 'Запись')
        [void](Find-SiluneControl 'Клипы')
+       $proc.Refresh()
+       $embedded = @($proc.Modules | Where-Object { $_.ModuleName -match '(?i)webview|libcef|node\.dll' })
+       $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($proc.Id)" | Where-Object {
+           $_.Name -match '(?i)webview|chrome|node\.exe|electron'
+       })
+       if ($embedded.Count -or $children.Count) { throw 'Unexpected embedded browser dependency in the desktop app.' }
+       Write-Host ('PASS native Rust window, no browser library or child. Private memory {0:N1} MiB' -f ($proc.PrivateMemorySize64 / 1MB))
+       $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
        foreach ($absent in 'Триггер','Цветовой триггер','Диагностика','Профили','Настройки разработчика') {
          $condition = [System.Windows.Automation.PropertyCondition]::new(
              [System.Windows.Automation.AutomationElement]::NameProperty,$absent)
@@ -231,6 +261,9 @@ try {
          for ($press=0;$press -lt 10;$press++) { $invoke.Invoke(); Start-Sleep -Milliseconds 80 }
          $label='Показывать раздел «Триггер»'
          [void](Find-SiluneControl $label)
+         # A cold launch can initially return the generic Win32 provider.
+         # Refresh the root after the application has published its controls.
+         $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
          $matching = [System.Windows.Automation.PropertyCondition]::new(
              [System.Windows.Automation.AutomationElement]::NameProperty,$label)
          $revealed=$false
@@ -344,10 +377,12 @@ try {
      $i=Find-SiluneControl 'Применить'
      Write-Host "Apply button $($i.Current.Name)"
      $spin=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) |Where-Object {$_.Current.Name -eq 'Допуск цвета' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Spinner'}|Select-Object -First 1
-     $spin.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('69')
+     $valuePattern=$spin.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+     $changedTolerance=if ($valuePattern.Current.Value -eq '69') {68} else {69}
+     $valuePattern.SetValue([string]$changedTolerance)
      Start-Sleep -Milliseconds 300
      Invoke-SiluneClick 'Применить'
-     $profile = Wait-SiluneSetting 'config.json' 'color_tolerance' 69
+     $profile = Wait-SiluneSetting 'config.json' 'color_tolerance' $changedTolerance
      Write-Host "Saved $($profile.color_tolerance)"
      $legacyPages = @('Наведение','Отдача')
      $pages = @('Профили','Диагностика')
@@ -369,6 +404,11 @@ try {
      if ($distribution -eq 'bundled') { $pages += 'Прошивка' }
      foreach($page in ($pages + @('Настройки','Обзор'))) {
       Invoke-SiluneClick $page
+      if ($optionalInput -and $page -in @('Профили','Диагностика')) {
+        # Native detail sheets temporarily replace navigation in the accessibility tree.
+        Invoke-SiluneClick 'Назад'
+        [void](Find-SiluneControl 'Применить')
+      }
       if ($page -eq 'Настройки') {
         if ($appVersion -lt [version]'8.0.1') {
           Invoke-SiluneClick 'Открыть'
@@ -417,6 +457,13 @@ try {
      foreach ($test in 'saved','detached') {
        [void][SiluneWindowTest]::PostMessage($h,16,[IntPtr]::Zero,[IntPtr]::Zero)
        if (!$proc.WaitForExit(6000) -or $proc.ExitCode -ne 0) { throw 'Restart failed' }
+       if ($optionalInput -and $test -eq 'saved') {
+         $lastDraft = Join-Path $env:PUPUE_DATA_DIR 'silune-draft.json'
+         if ((Test-Path -LiteralPath $lastDraft) -and
+             (Get-Content -Raw -LiteralPath $lastDraft | ConvertFrom-Json).edits) {
+           throw 'A completed profile save left an unapplied draft on disk.'
+         }
+       }
        $h=[IntPtr]::Zero
        if ($test -eq 'detached') {
          # Simulate stored coordinates from a monitor that no longer exists.
@@ -455,5 +502,7 @@ try {
     }
 } finally {
     $env:PUPUE_DATA_DIR = $previousData
+    $env:PUPUE_APP_DIR = $previousAppDir
+    $env:SILUNE_QUIET = $previousQuiet
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previousBrowserArgs
 }

@@ -42,17 +42,17 @@ The installers are current-user PowerShell scripts: `install.ps1` copies the exe
 - **Accessibility.** In an isolated editor, open the command palette with Ctrl+K, start a backup, inspect the copy, close the dialog with Escape and check focus returns to the previous action. Record the exact keyboard sequence.
 - **Compatibility.** Use the [device report form](https://github.com/kyomi-ml/Silune/issues/new?template=device.yml). State the application version, Windows version, scaling, connection and whether a physical device or a simulated bridge was used. Remove serial numbers, identities, paths and private settings.
 
-The default build includes the desktop editor and Lab. It excludes the firmware image and writer. Run the following in a fresh PowerShell session in the repository root with Edge WebView2 Runtime installed.
+The default build includes the desktop editor and Lab. It excludes the firmware image and writer. Run the following in a fresh PowerShell session in the repository root with Rust MSVC and the Windows SDK installed.
 
 ```powershell
 $env:PUPUE_DATA_DIR = Join-Path $env:TEMP ("silune-editor-" + [guid]::NewGuid().ToString("N"))
-npm ci --prefix frontend
-npm run build --prefix frontend
+$env:PUPUE_APP_DIR = $env:PUPUE_DATA_DIR
+.\scripts\test_native_desktop.ps1 -Preview
 cargo test --locked --all-targets
 cargo run --locked --bin pupue -- --silune
 ```
 
-See the [editor test guide](https://github.com/kyomi-ml/Silune/blob/master/frontend/README.md) for the offline browser harness. Avoid changing Windows autostart during testing.
+The [native desktop guide](https://github.com/kyomi-ml/Silune/blob/master/desktop/README.md) explains the offline harness. Keep Windows autostart and user profiles unchanged during testing.
 
 ## Coding rules
 

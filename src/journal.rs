@@ -191,7 +191,7 @@ fn latest_in(dir: &Path) -> Result<Option<(PathBuf, Value)>, String> {
 }
 
 /// Dashboard commands accept only simple, internally minted record IDs. The
-/// CLI's direct-file replay path is intentionally unavailable to the WebView.
+/// CLI's direct-file replay path is intentionally unavailable to the desktop.
 fn session_view(dir: &Path, id: &str) -> Result<Value, String> {
     if !retention::session_name(id) || safeio::has_reparse_component(dir) {
         return Err("Invalid session ID".into());

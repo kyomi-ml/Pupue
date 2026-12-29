@@ -1,4 +1,4 @@
-//! A single observation of this host process. The WebView owns the start and
+//! A single observation of this host process. The native menu owns the start and
 //! stop of the measurement. No timer or process inventory runs on the host.
 use crate::performance::ProcessSample;
 use serde_json::{json, Value};

@@ -1,46 +1,95 @@
-//! Single STA for the webview. No worker thread owns an HWND or COM interface.
+//! The STA owns one top-level Rust/Direct2D window. Workers communicate through
+//! bounded queues and never access mutable presentation state.
+mod input;
+mod playback;
 use super::*;
+use silune_desktop::{
+    platform,
+    scene::{Frame, WindowOp},
+    Access, App, Effect, Renderer,
+};
+use silune_studio::library::{stream::MediaGate, Job};
 use std::cell::RefCell;
 use std::sync::atomic::AtomicBool;
-use webview2_com::{
-    CoTaskMemPWSTR, CreateCoreWebView2ControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, DownloadStartingEventHandler,
-    Microsoft::Web::WebView2::Win32::*, NavigationStartingEventHandler,
-    NewWindowRequestedEventHandler, WebMessageReceivedEventHandler,
-    WebResourceRequestedEventHandler,
-};
 use windows::{
-    core::{w, Interface, HSTRING, PCWSTR, PWSTR},
+    core::{w, PCWSTR},
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
         System::{Com::*, LibraryLoader::GetModuleHandleW},
-        UI::WindowsAndMessaging::*,
+        UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
-
-// Only this in-memory document may access the native bridge.
-const EDITOR_URL: &str = "https://silune.invalid/editor";
-const EDITOR: &[u8] = include_bytes!("../../frontend/silune.html");
 const REPLY: u32 = WM_APP + 10;
 const RESTORE: u32 = WM_APP + 11;
 const QUIT: u32 = WM_APP + 12;
-const WINDOW: u32 = WM_APP + 13;
+
+const ACTION: u32 = WM_APP + 13;
+const VIDEO: u32 = WM_APP + 14;
+const REDRAW: u32 = WM_APP + 15;
+const TICK: usize = 11;
 enum Work {
     Message(Value),
     Placement(placement::Placement),
 }
 
+struct Queue {
+    profile: mpsc::SyncSender<Work>,
+    respond: mpsc::Sender<Value>,
+    media: mpsc::SyncSender<(u64, Value)>,
+    clips: mpsc::SyncSender<Job>,
+    updates: mpsc::SyncSender<(u64, Value)>,
+    pending: Arc<AtomicBool>,
+    pause: mpsc::SyncSender<(u64, u64)>,
+    live: bool,
+}
+impl Queue {
+    fn send(&self, seq: u64, data: Value) -> bool {
+        match data["action"].as_str() {
+            Some("clips") => self
+                .clips
+                .try_send(Job::Request(seq, data["request"].clone()))
+                .is_ok(),
+            Some("recording") => self.media.try_send((seq, data["request"].clone())).is_ok(),
+            Some("pause") if data["enabled"] == true && self.live => self
+                .pause
+                .try_send((seq, data["connection"].as_u64().unwrap_or_default()))
+                .is_ok(),
+            Some("updates" | "distribution") => {
+                if self.pending.swap(true, Ordering::AcqRel) {
+                    false
+                } else if self.updates.try_send((seq, data)).is_err() {
+                    self.pending.store(false, Ordering::Release);
+                    false
+                } else {
+                    true
+                }
+            }
+            Some(action) if !action.is_empty() && action.len() <= 64 && action.is_ascii() => {
+                self.profile.try_send(Work::Message(data)).is_ok()
+            }
+            _ => false,
+        }
+    }
+}
 struct WindowState {
-    storage: Option<mpsc::SyncSender<Work>>,
-    controller: ICoreWebView2Controller,
-    web: ICoreWebView2,
+    app: App,
+    frame: Frame,
+    renderer: Option<Renderer>,
+    access: Access,
+    player: playback::Panel,
+    feedback: crate::sounds::Feedback,
+    clock: Instant,
+    bus: Queue,
     results: mpsc::Receiver<Value>,
-    tray: bool,
     original: Option<RECT>,
     lab_restore: Option<RECT>,
     lab_moving: bool,
     clip: Option<(i32, i32, i32)>,
+    size: (i32, i32, u32),
+    timer: Option<Instant>,
+    redraw: bool,
+    composed: bool,
 }
 thread_local! {static STATE: RefCell<Option<WindowState>> =const { RefCell::new(None) };}
 fn hwnd(id: isize) -> HWND {
@@ -66,7 +115,7 @@ fn corner_radius(width: i32, dpi: i32) -> i32 {
 }
 unsafe fn clip_frame(h: HWND, width: i32, height: i32) {
     let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96) as i32;
-    let Some((radius, changed_mode, web)) = STATE.with_borrow_mut(|state| {
+    let Some(radius) = STATE.with_borrow_mut(|state| {
         let s = state.as_mut()?;
         let full = s.original.is_some() || s.lab_restore.is_some();
         let radius = if full { 0 } else { corner_radius(width, dpi) };
@@ -75,19 +124,11 @@ unsafe fn clip_frame(h: HWND, width: i32, height: i32) {
             return None;
         }
         // SetWindowRgn can synchronously re-enter the window procedure.
-        let previous = s.clip.replace(next);
-        Some((
-            radius,
-            previous.is_some_and(|(_, _, r)| (r == 0) != full),
-            s.web.clone(),
-        ))
+        s.clip = Some(next);
+        Some(radius)
     }) else {
         return;
     };
-    if changed_mode {
-        let message = json!({"fullscreen":radius==0});
-        let _ = web.PostWebMessageAsJson(&HSTRING::from(message.to_string()));
-    }
     if radius == 0 {
         SetWindowRgn(h, None, true);
         return;
@@ -107,24 +148,27 @@ unsafe fn clip_frame(h: HWND, width: i32, height: i32) {
         });
     }
 }
+
 unsafe fn resize(h: HWND) {
-    let ctrl = STATE.with_borrow(|slot| slot.as_ref().map(|s| s.controller.clone()));
-    if let Some(ctrl) = ctrl {
-        let mut r = RECT::default();
-        if GetClientRect(h, &mut r).is_ok() && r.right > 0 && r.bottom > 0 {
-            if !IsIconic(h).as_bool() {
-                clip_frame(h, r.right, r.bottom);
-            }
-            let _ = ctrl.SetBounds(r);
+    let mut r = RECT::default();
+    let visible = IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool();
+    if GetClientRect(h, &mut r).is_err() {
+        return;
+    }
+    if r.right > 0 && r.bottom > 0 && !IsIconic(h).as_bool() {
+        clip_frame(h, r.right, r.bottom);
+    }
+    let dpi = GetDpiForWindow(h);
+    change(h, |s| {
+        if r.right > 0 && r.bottom > 0 {
+            s.size = (r.right, r.bottom, dpi);
         }
-        let _ = ctrl.SetIsVisible(IsVisible::test(h));
-    }
-}
-struct IsVisible;
-impl IsVisible {
-    unsafe fn test(h: HWND) -> bool {
-        IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool()
-    }
+        s.app.set_visible(visible);
+        if !visible {
+            s.renderer = None;
+            s.composed = false;
+        }
+    });
 }
 unsafe fn toggle_fullscreen(h: HWND) {
     let mut bounds = RECT::default();
@@ -243,16 +287,195 @@ unsafe fn lab_window(h: HWND, request: Option<&Value>) -> Result<Value, String> 
 }
 
 unsafe fn cancel_lab_window(h: HWND) {
-    let web = STATE.with_borrow(|slot| {
-        let s = slot.as_ref()?;
-        s.lab_restore.map(|_| s.web.clone())
-    });
-    if let Some(web) = web {
+    if STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.lab_restore.is_some())) {
         let _ = lab_window(h, None);
-        let _ = web.PostWebMessageAsJson(&HSTRING::from(r#"{"labDisplayClosed":true}"#));
+        change(h, |s| s.app.display_closed());
     }
 }
 
+fn change(h: HWND, action: impl FnOnce(&mut WindowState)) {
+    let wake = STATE.with(|cell| {
+        let Ok(mut slot) = cell.try_borrow_mut() else {
+            return false;
+        };
+        let Some(s) = slot.as_mut() else { return false };
+        s.app.set_time(s.clock.elapsed().as_millis() as u64);
+        action(s);
+        !std::mem::replace(&mut s.redraw, true)
+    });
+    if wake {
+        // SAFETY: arguments carry no borrowed or owned data.
+        unsafe {
+            let _ = PostMessageW(Some(h), REDRAW, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+unsafe fn schedule(h: HWND) {
+    STATE.with_borrow_mut(|slot| {
+        let Some(s) = slot else { return };
+        let wanted = s
+            .app
+            .next_delay()
+            .map(|delay| Duration::from_millis(delay.max(10) as u64));
+        let now = Instant::now();
+        if let Some(old) = s.timer {
+            if wanted.is_some_and(|after| old <= now + after) {
+                return;
+            }
+            let _ = KillTimer(Some(h), TICK);
+            s.timer = None;
+        }
+        if let Some(delay) = wanted {
+            if SetTimer(Some(h), TICK, delay.as_millis() as u32, None) != 0 {
+                s.timer = Some(now + delay);
+            }
+        }
+    });
+}
+unsafe fn window_command(h: HWND, op: WindowOp) {
+    match op {
+        WindowOp::Quit => {
+            let _ = DestroyWindow(h);
+        }
+        WindowOp::Close => {
+            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        WindowOp::Minimize => {
+            let _ = ShowWindow(h, SW_MINIMIZE);
+        }
+        WindowOp::Maximize => toggle_fullscreen(h),
+        WindowOp::Hide => {
+            let _ = ShowWindow(h, SW_HIDE);
+            resize(h);
+        }
+        WindowOp::Drag => {
+            let _ = ReleaseCapture();
+            let _ = PostMessageW(
+                Some(h),
+                WM_SYSCOMMAND,
+                WPARAM(SC_MOVE as usize + HTCAPTION as usize),
+                LPARAM(0),
+            );
+        }
+    }
+}
+unsafe fn dispatch_ready(h: HWND) {
+    STATE.with_borrow_mut(|slot| {
+        if let Some(s) = slot {
+            s.redraw = false;
+        }
+    });
+    // Release the state borrow before operations that may synchronously dispatch
+    // another window message, including the clipboard and UI Automation.
+    while let Some(effect) = STATE.with_borrow_mut(|slot| slot.as_mut()?.app.effect()) {
+        match effect {
+            Effect::Feedback(cue, volume) => STATE.with_borrow_mut(|slot| {
+                if let Some(s) = slot {
+                    s.feedback.play(cue, volume);
+                }
+            }),
+            Effect::Request { seq, data } => {
+                if data["action"] == "labDisplay" || data["action"] == "labRestore" {
+                    let reply = lab_window(h, (data["action"] == "labDisplay").then_some(&data));
+                    change(h, |s| s.app.reply(seq, reply));
+                } else {
+                    STATE.with_borrow(|slot| {
+                        if let Some(s) = slot {
+                            if !s.bus.send(seq, data) {
+                                answer(
+                                    &s.bus.respond,
+                                    h.0 as isize,
+                                    seq,
+                                    Err("Предыдущая операция ещё выполняется.".into()),
+                                );
+                            }
+                        }
+                    });
+                }
+            }
+            Effect::Window(op) => {
+                window_command(h, op);
+                if op == WindowOp::Quit {
+                    return;
+                }
+            }
+            Effect::Paste => {
+                if let Some(text) = platform::paste(h) {
+                    change(h, |s| s.app.paste(&s.frame, &text));
+                }
+            }
+            Effect::Clipboard(text) => {
+                if !platform::copy(h, &text) {
+                    change(h, |s| s.app.clipboard_error());
+                }
+            }
+            Effect::Player(action) => change(h, |s| s.player.action(action, &mut s.app)),
+        }
+    }
+    let (events, video, repaint) = STATE.with_borrow_mut(|slot| {
+        let Some(s) = slot else {
+            return (None, None, false);
+        };
+        if !s.app.is_dirty() {
+            return (None, None, false);
+        }
+        let (w, h, dpi) = s.size;
+        s.frame = s.app.layout(w, h, dpi);
+        s.composed = false;
+        let events = s.access.update(&s.app, &s.frame);
+        (events, s.player.place(&s.frame), true)
+    });
+    if let Some((child, placement)) = video {
+        playback::apply(child, placement);
+    }
+    if let Some(events) = events {
+        events.raise();
+    }
+    if repaint {
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+    schedule(h);
+}
+unsafe fn draw(h: HWND) {
+    let mut ps = PAINTSTRUCT::default();
+    let dc = BeginPaint(h, &mut ps);
+    let ok = STATE.with(|cell| {
+        let Ok(mut slot) = cell.try_borrow_mut() else {
+            return false;
+        };
+        let Some(s) = slot.as_mut() else { return false };
+        let (w, h, _) = s.size;
+        if w < 1 || h < 1 || s.frame.w < 1. {
+            return false;
+        }
+        for _ in 0..2 {
+            if s.renderer.is_none() {
+                s.renderer = Renderer::new(w, h).ok();
+                s.composed = false;
+            }
+            let Some(renderer) = s.renderer.as_mut() else {
+                break;
+            };
+            if !s.composed {
+                if renderer
+                    .resize(w, h)
+                    .and_then(|_| renderer.render(&s.frame))
+                    .is_err()
+                {
+                    s.renderer = None;
+                    continue;
+                }
+                s.composed = true;
+            }
+            return renderer.copy_to(dc).is_ok();
+        }
+        false
+    });
+    if !ok {
+        FillRect(dc, &ps.rcPaint, HBRUSH(GetStockObject(BLACK_BRUSH).0));
+    }
+    let _ = EndPaint(h, &ps);
+}
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         // The entire window is our client area. Prevent the system from
@@ -297,26 +520,59 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 STATE.with_borrow(|slot| {
                     let Some(state) = slot else { return };
                     if state.original.is_none() && state.lab_restore.is_none() {
-                        if let Some(tx) = &state.storage {
+                        {
+                            let tx = &state.bus.profile;
                             let _ = tx.try_send(Work::Placement(position));
                         }
                     }
                 });
             }
         }
-        WM_CLOSE => {
-            cancel_lab_window(h);
-            let tray = STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.tray));
-            if tray {
-                let _ = ShowWindow(h, SW_HIDE);
-                resize(h);
-            } else {
-                let _ = DestroyWindow(h);
+
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => {
+            draw(h);
+            return LRESULT(0);
+        }
+        WM_GETOBJECT => {
+            let result = STATE.with(|s| {
+                let mut slot = s.try_borrow_mut().ok()?;
+                let state = slot.as_mut()?;
+                state.access.object(wp, lp, &state.app, &state.frame)
+            });
+            if let Some(obj) = result {
+                return obj.into();
             }
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            if let Some(events) = STATE.with(|s| {
+                s.try_borrow_mut()
+                    .ok()?
+                    .as_mut()?
+                    .access
+                    .window_focus(msg == WM_SETFOCUS)
+            }) {
+                events.raise();
+            }
+            if msg == WM_KILLFOCUS {
+                change(h, |s| s.app.blur());
+            }
+        }
+        WM_SETTINGCHANGE => change(h, |s| platform::preferences(&mut s.app)),
+        WM_CLOSE => {
+            change(h, |s| s.app.request_close(false));
             return LRESULT(0);
         }
         WM_DESTROY => {
             PostQuitMessage(0);
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == TICK => {
+            let _ = KillTimer(Some(h), TICK);
+            change(h, |s| {
+                s.timer = None;
+                s.app.advance(s.clock.elapsed().as_millis() as u64);
+            });
             return LRESULT(0);
         }
         QUIT => {
@@ -337,50 +593,41 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             return LRESULT(0);
         }
         REPLY => {
-            while let Some((web, reply)) = STATE.with_borrow(|s| {
-                let s = s.as_ref()?;
-                Some((s.web.clone(), s.results.try_recv().ok()?))
-            }) {
-                let _ = web.PostWebMessageAsJson(&HSTRING::from(reply.to_string()));
-            }
-            return LRESULT(0);
-        }
-        WINDOW => {
-            if wp.0 != 0
-                && STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.lab_restore.is_some()))
-            {
-                return LRESULT(0);
-            }
-            match wp.0 {
-                1 => {
-                    let _ = ShowWindow(h, SW_MINIMIZE);
-                }
-                2 => toggle_fullscreen(h),
-                6 => {
-                    if STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.original.is_some())) {
-                        toggle_fullscreen(h);
+            change(h, |s| {
+                for _ in 0..96 {
+                    let Ok(mut result) = s.results.try_recv() else {
+                        break;
+                    };
+                    let seq = result["seq"].as_u64().unwrap_or_default();
+                    if let Some(error) = result["error"].as_str() {
+                        s.app.reply(seq, Err(error.into()));
+                    } else {
+                        s.app.reply(seq, Ok(result["data"].take()));
                     }
                 }
-                7 => {
-                    let _ = PostMessageW(
-                        Some(h),
-                        WM_SYSCOMMAND,
-                        WPARAM(SC_SIZE as usize + lp.0 as usize),
-                        LPARAM(0),
-                    );
-                }
-                0 => {
-                    let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
-                }
-                _ => {}
-            }
+            });
             return LRESULT(0);
         }
-        _ => {}
+        ACTION => {
+            change(h, |s| s.access.dispatch(&mut s.app, &s.frame));
+            return LRESULT(0);
+        }
+        VIDEO => {
+            change(h, |s| s.player.tick(&mut s.app));
+            return LRESULT(0);
+        }
+        REDRAW => {
+            dispatch_ready(h);
+            return LRESULT(0);
+        }
+        _ => {
+            if let Some(result) = input::handle(h, msg, wp, lp) {
+                return result;
+            }
+        }
     }
     DefWindowProcW(h, msg, wp, lp)
 }
-
 pub(super) fn show(
     cfg: Config,
     link: Option<Link>,
@@ -392,13 +639,10 @@ pub(super) fn show(
             .ok()
             .map_err(|e| e.to_string())?;
         let result = run(cfg, link, handle, first_run);
-        STATE.with_borrow_mut(|slot| {
-            if let Some(s) = slot.take() {
-                let _ = s.controller.Close();
-            }
-        });
+        let state = STATE.with_borrow_mut(Option::take);
+        drop(state);
         CoUninitialize();
-        result.map_err(|e| format!("Silune · WebView2: {e}"))
+        result.map_err(|e| format!("Silune · Windows: {e}"))
     }
 }
 fn answer(tx: &mpsc::Sender<Value>, id: isize, seq: u64, result: Result<Value, String>) {
@@ -412,13 +656,7 @@ fn answer(tx: &mpsc::Sender<Value>, id: isize, seq: u64, result: Result<Value, S
         }
     }
 }
-fn valid_lab_export(uri: &str, filename: &str) -> bool {
-    let ext = std::path::Path::new(filename)
-        .extension()
-        .and_then(|v| v.to_str());
-    uri.starts_with("blob:https://silune.invalid/")
-        && matches!(ext, Some("csv" | "png" | "json" | "pdf"))
-}
+
 unsafe fn run(
     cfg: Config,
     link: Option<Link>,
@@ -426,7 +664,7 @@ unsafe fn run(
     first_run: bool,
 ) -> anyhow::Result<()> {
     let instance: HINSTANCE = GetModuleHandleW(None)?.into();
-    let class = w!("Silune.WebView2.1");
+    let class = w!("Silune.Native.1");
     let wc = WNDCLASSW {
         lpfnWndProc: Some(proc),
         hInstance: instance,
@@ -462,7 +700,7 @@ unsafe fn run(
     let h = CreateWindowExW(
         WS_EX_APPWINDOW,
         class,
-        w!("Silune"),
+        None,
         WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN,
         x,
         y,
@@ -473,7 +711,7 @@ unsafe fn run(
         Some(instance),
         None,
     )?;
-    // A second DWM outline is visible outside the silver webview stroke on
+    // A second DWM outline is visible outside the custom frame on
     // Windows 11. Older Windows versions simply ignore these optional hints.
     for (attr, value) in [
         (DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE),
@@ -489,167 +727,27 @@ unsafe fn run(
         let _ = DestroyWindow(h);
         return Ok(());
     }
-    let dir = HSTRING::from(
-        crate::paths::app_data_dir()
-            .join("SiluneWebView")
-            .as_os_str(),
+
+    let media_gate = MediaGate::default();
+    let player = playback::Panel::new(h, media_gate.clone());
+    // Load persisted appearance before the first frame, including language
+    // and motion preferences. The worker keeps ownership of future writes.
+    let appearance = super::preferences::Preferences::load(&crate::paths::app_data_dir()).initial();
+    let mut app = App::with_appearance(
+        link.is_some(),
+        &silune_desktop::system_locale(),
+        appearance,
+        first_run,
     );
-    let (tx, rx) = mpsc::channel();
-    CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
-        Box::new(move |handler| {
-            // The first appearance of new controls stalled the GPU raster worker
-            // on Windows. Use CPU raster only in this WebView2 profile, while
-            // keeping compositing available for transform/opacity animations.
-            let options = webview2_com::CoreWebView2EnvironmentOptions::default();
-            // The options are local and have not yet been shared with WebView2.
-            options.set_additional_browser_arguments("--disable-gpu-rasterization".into());
-            let options: ICoreWebView2EnvironmentOptions = options.into();
-            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &dir, &options, &handler)
-                .map_err(webview2_com::Error::WindowsError)
-        }),
-        Box::new(move |err, env| {
-            err?;
-            let _ = tx.send(env);
-            Ok(())
-        }),
-    )?;
-    let env = rx
-        .recv()?
-        .ok_or_else(|| anyhow::anyhow!("WebView2 Runtime отсутствует"))?;
-    let (tx, rx) = mpsc::channel();
-    let resources = env.clone();
-    let media_gate = silune_studio::library::stream::MediaGate::default();
-    let playback = media_gate.clone();
-    CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
-        Box::new(move |handler| {
-            env.CreateCoreWebView2Controller(h, &handler)
-                .map_err(webview2_com::Error::WindowsError)
-        }),
-        Box::new(move |err, ctrl| {
-            err?;
-            let _ = tx.send(ctrl);
-            Ok(())
-        }),
-    )?;
-    let controller = rx
-        .recv()?
-        .ok_or_else(|| anyhow::anyhow!("Контроллер WebView2 недоступен"))?;
-    let web = controller.CoreWebView2()?;
-    let settings = web.Settings()?;
-    settings.SetAreDevToolsEnabled(false)?;
-    settings.SetAreDefaultContextMenusEnabled(false)?;
-    settings.SetIsZoomControlEnabled(false)?;
-    settings.SetAreHostObjectsAllowed(false)?;
-    if let Ok(s) = settings.cast::<ICoreWebView2Settings3>() {
-        s.SetAreBrowserAcceleratorKeysEnabled(false)?;
-    }
-    if let Ok(s) = settings.cast::<ICoreWebView2Settings9>() {
-        s.SetIsNonClientRegionSupportEnabled(true)?;
-    }
-    if let Ok(c) = controller.cast::<ICoreWebView2Controller2>() {
-        let _ = c.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
-            A: 0,
-            R: 0,
-            G: 0,
-            B: 0,
-        });
-    }
-    let mut token = 0;
-    // NavigateToString rejects large UTF-16 documents. Stream the bundled editor
-    // directly from the executable, without a loopback server or writable UI files.
-    // Unknown HTTP(S) requests never fall through to the network.
-    for pattern in [w!("https://*"), w!("http://*")] {
-        web.AddWebResourceRequestedFilter(pattern, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
-    }
-    web.add_WebResourceRequested(
-        &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
-            let Some(args) = args else {return Ok(())};
-            let mut uri = PWSTR::null();
-            let request = args.Request()?;
-            request.Uri(&mut uri)?;
-            let url = CoTaskMemPWSTR::from(uri).to_string();
-            let clip = if url.starts_with(silune_studio::library::stream::ORIGIN) {
-                let mut method = PWSTR::null();
-                request.Method(&mut method)?;
-                let method = CoTaskMemPWSTR::from(method).to_string();
-                let headers = request.Headers()?;
-                let mut has_range = windows::core::BOOL::default();
-                headers.Contains(w!("Range"), &mut has_range)?;
-                let range = if has_range.as_bool() {
-                    let mut value = PWSTR::null();
-                    headers.GetHeader(w!("Range"), &mut value)?;
-                    Some(CoTaskMemPWSTR::from(value).to_string())
-                } else {None};
-                playback.respond(&url,&method,range.as_deref())
-            } else {None};
-            let response = if url == EDITOR_URL {
-                // SHCreateMemStream copies the immutable resource and owns its cursor.
-                let input = windows::Win32::UI::Shell::SHCreateMemStream(Some(EDITOR))
-                    .ok_or_else(|| windows::core::Error::from_hresult(E_OUTOFMEMORY))?;
-                resources.CreateWebResourceResponse(&input,200,w!("OK"),w!("Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff"))?
-            } else if let Some(clip)=clip{
-                let reason=match clip.status {
-                    206=>w!("Partial Content"),
-                    416=>w!("Range Not Satisfiable"),
-                    _=>w!("OK")
-                };
-                resources.CreateWebResourceResponse(clip.stream.as_ref(),clip.status,reason,&HSTRING::from(clip.headers))?
-            } else {
-                resources.CreateWebResourceResponse(None,403,w!("Forbidden"),w!("Cache-Control: no-store"))?
-            };
-            args.SetResponse(&response)
-        })), &mut token
-    )?;
-    let first = std::cell::Cell::new(true);
-    web.add_NavigationStarting(
-        &NavigationStartingEventHandler::create(Box::new(move |_, args| {
-            if let Some(args) = args {
-                let mut uri = PWSTR::null();
-                args.Uri(&mut uri)?;
-                if CoTaskMemPWSTR::from(uri).to_string() != EDITOR_URL || !first.replace(false) {
-                    args.SetCancel(true)?;
-                }
-            }
-            Ok(())
-        })),
-        &mut token,
-    )?;
-    web.add_NewWindowRequested(
-        &NewWindowRequestedEventHandler::create(Box::new(|_, args| {
-            if let Some(args) = args {
-                args.SetHandled(true)?;
-            }
-            Ok(())
-        })),
-        &mut token,
-    )?;
-    // Keep WebView2's own download UI and path selection. Do not give the
-    // embedded page an arbitrary file-writing primitive through the bridge.
-    let mut download_token = 0;
-    let downloads = web.cast::<ICoreWebView2_4>().ok();
-    if let Some(api) = &downloads {
-        api.add_DownloadStarting(
-            &DownloadStartingEventHandler::create(Box::new(|_, args| {
-                let Some(args) = args else { return Ok(()) };
-                args.SetCancel(true)?;
-                let mut uri = PWSTR::null();
-                args.DownloadOperation()?.Uri(&mut uri)?;
-                let uri = CoTaskMemPWSTR::from(uri).to_string();
-                let mut name = PWSTR::null();
-                args.ResultFilePath(&mut name)?;
-                let filename = CoTaskMemPWSTR::from(name).to_string();
-                if valid_lab_export(&uri, &filename) {
-                    args.SetHandled(false)?;
-                    args.SetCancel(false)?;
-                }
-                Ok(())
-            })),
-            &mut download_token,
-        )?;
-    }
+    platform::preferences(&mut app);
+    let dpi = GetDpiForWindow(h);
+    let frame = app.layout(width, height, dpi);
+    let mut renderer = Renderer::new(width, height)?;
+    renderer.render(&frame)?;
+    let access = Access::new(h, ACTION);
     let (respond, results) = mpsc::channel();
     let (send, requests) = mpsc::sync_channel::<Work>(24);
-    let storage = Some(send.clone());
+
     let tray = link.is_some();
     let replies = respond.clone();
     let (media, media_rx) = mpsc::sync_channel::<(u64, Value)>(24);
@@ -685,7 +783,7 @@ unsafe fn run(
     let (updates, checks) = mpsc::sync_channel::<(u64, Value)>(1);
     let pending = Arc::new(AtomicBool::new(false));
     let busy = pending.clone();
-    std::thread::Builder::new()
+    let update_thread = std::thread::Builder::new()
         .name("silune-release".into())
         .spawn(move || {
             while let Ok((seq, request)) = checks.recv() {
@@ -740,130 +838,62 @@ unsafe fn run(
                 }
             }
         })?;
-    web.add_WebMessageReceived(
-        &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
-            let Some(args) = args else { return Ok(()) };
-            let mut value = PWSTR::null();
-            let mut source = PWSTR::null();
-            args.Source(&mut source)?;
-            if CoTaskMemPWSTR::from(source).to_string() != EDITOR_URL {
-                return Ok(());
-            }
-            args.WebMessageAsJson(&mut value)?;
-            let text = CoTaskMemPWSTR::from(value).to_string();
-            let (seq, data) = match protocol::decode(&text) {
-                Some(protocol::Message::Frame(op, edge)) => {
-                    let _ = PostMessageW(Some(h), WINDOW, WPARAM(op), LPARAM(edge));
-                    return Ok(());
-                }
-                Some(protocol::Message::Request { seq, data }) => (seq, data),
-                None => return Ok(()),
-            };
-            if data["action"] == "labDisplay" || data["action"] == "labRestore" {
-                let request = (data["action"] == "labDisplay").then_some(&data);
-                answer(&respond, id, seq, lab_window(h, request));
-                return Ok(());
-            }
-            let queued = if data["action"] == "clips" {
-                clips
-                    .try_send(silune_studio::library::Job::Request(
-                        seq,
-                        data["request"].clone(),
-                    ))
-                    .is_ok()
-            } else if data["action"] == "recording" {
-                media.try_send((seq, data["request"].clone())).is_ok()
-            } else if data["action"] == "pause" && data["enabled"] == true && tray {
-                pause_tx
-                    .try_send((seq, data["connection"].as_u64().unwrap_or_default()))
-                    .is_ok()
-            } else if data["action"] == "updates" || data["action"] == "distribution" {
-                if pending.swap(true, Ordering::AcqRel) {
-                    false
-                } else if updates.try_send((seq, data)).is_ok() {
-                    true
-                } else {
-                    pending.store(false, Ordering::Release);
-                    false
-                }
-            } else {
-                send.try_send(Work::Message(data)).is_ok()
-            };
-            if !queued {
-                answer(
-                    &respond,
-                    id,
-                    seq,
-                    Err("Предыдущая операция ещё выполняется.".into()),
-                );
-            }
-            Ok(())
-        })),
-        &mut token,
-    )?;
-    web.Navigate(&HSTRING::from(EDITOR_URL))?;
+
+    let bus = Queue {
+        profile: send,
+        respond,
+        media,
+        clips,
+        updates,
+        pending,
+        pause: pause_tx,
+        live: tray,
+    };
     STATE.with_borrow_mut(|slot| {
         *slot = Some(WindowState {
-            storage,
-            controller: controller.clone(),
-            web: web.clone(),
+            app,
+            frame,
+            clock: Instant::now(),
+            bus,
+            renderer: Some(renderer),
+            access,
+            player,
+            feedback: Default::default(),
             results,
-            tray,
             original: None,
             lab_restore: None,
             lab_moving: false,
             clip: None,
-        })
+            size: (width, height, dpi),
+            timer: None,
+            redraw: false,
+            composed: true,
+        });
     });
+    dispatch_ready(h);
     resize(h);
+    // The test harness, screen readers and launchers can discover a window
+    // by caption before ShowWindow. Do not expose it while Direct2D and the
+    // custom UI Automation provider are still being created.
+    let _ = SetWindowTextW(h, w!("Silune"));
     let _ = ShowWindow(h, SW_SHOW);
     resize(h);
-    let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
     let mut msg = MSG::default();
     while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
         let _ = TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    let _ = web.remove_WebMessageReceived(token);
-    if let Some(api) = downloads {
-        let _ = api.remove_DownloadStarting(download_token);
-    }
     handle.store(-1, Ordering::Release);
-    STATE.with_borrow_mut(|slot| {
-        if let Some(state) = slot.as_mut() {
-            state.storage.take();
-        }
-    });
+    // Drop queue senders and the AccessKit provider outside any RefCell borrow.
+    let state = STATE.with_borrow_mut(Option::take);
+    drop(state);
     let _ = recorder.join();
-    let _ = stop_index.send(silune_studio::library::Job::Shutdown);
+    let _ = stop_index.send(Job::Shutdown);
     let _ = library.join();
     let _ = worker.join();
-    if let Some(emergency) = emergency {
-        let _ = emergency.join();
+    if let Some(priority) = emergency {
+        let _ = priority.join();
     }
+    let _ = update_thread.join();
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn downloads_require_local_blobs_and_expected_extensions() {
-        for ext in ["pdf", "json", "csv", "png"] {
-            assert!(valid_lab_export(
-                "blob:https://silune.invalid/id",
-                &format!("Silune-Lab.{ext}")
-            ));
-        }
-        assert!(!valid_lab_export(
-            "blob:https://silune.invalid/id",
-            "Silune-Lab.csv.exe"
-        ));
-        assert!(!valid_lab_export(
-            "blob:https://unrelated.invalid/x",
-            "Silune-Lab.csv"
-        ));
-        assert!(!valid_lab_export("https://example.com", "Silune-Lab.png"));
-        assert!(!valid_lab_export("file:///data", "Silune-Lab.pdf"));
-    }
 }

@@ -1,6 +1,7 @@
 //! Single owner for the clip index, separate from the capture clock and
-//! the WebView STA. Disk scans are cancellable and yield after each batch.
+//! the window thread. Disk scans are cancellable and yield after each batch.
 mod files;
+pub mod player;
 mod poster;
 mod quota;
 mod scan;
@@ -87,7 +88,7 @@ enum Request {
         id: i64,
     },
     Close {
-        url: String,
+        token: String,
     },
 }
 #[derive(Deserialize)]
@@ -215,10 +216,10 @@ impl Library {
                     .confirm(db, &ticket)?;
             }
             Request::Play { id } => {
-                let url = self.media.enable(db.read(id)?)?;
-                return Ok(json!({"url":url}));
+                let token = self.media.enable(db.read(id)?)?;
+                return Ok(json!({"token":token}));
             }
-            Request::Close { url } => self.media.revoke(Some(&url)),
+            Request::Close { token } => self.media.revoke(Some(&token)),
         }
         Ok(json!({"ok":true}))
     }

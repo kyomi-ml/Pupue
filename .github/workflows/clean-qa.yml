@@ -21,16 +21,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - name: Rebuild the editor and verify the checked-in output
+      - name: Verify the source revision
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'Unexpected source revision.' }
-          npm ci --prefix frontend
-          npm run build --prefix frontend
-          git diff --exit-code -- frontend/silune.html frontend/LICENSES.txt
-          node --test (Get-ChildItem frontend -File -Filter '*.test.mjs').FullName
       - name: Build unsigned Windows QA packages and verify their contents
         shell: pwsh
         run: |
@@ -40,6 +36,7 @@ jobs:
           $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'qa-target'
           $env:PUPUE_DATA_DIR = Join-Path $env:RUNNER_TEMP 'qa-data'
           rustc --version
+          ./scripts/test_native_desktop.ps1
           cargo build --release --locked --bin pupue --features desktop-only
           $exe = Join-Path $env:CARGO_TARGET_DIR 'release/pupue.exe'
           node scripts/check_distribution.mjs $exe

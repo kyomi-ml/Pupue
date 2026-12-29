@@ -533,7 +533,7 @@ impl Menu {
 }
 
 /// Called once on the main application's private control thread. Unsolicited
-/// state changes use sequence zero. The webview never receives capture handles.
+/// state changes use sequence zero. Capture handles stay on the media worker.
 pub fn serve(
     dir: &Path,
     rx: Receiver<(u64, Value)>,

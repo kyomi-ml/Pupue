@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 use std::io::Read;
 use std::path::Path;
 use windows::Win32::Foundation::RECT;
+mod export;
+pub(super) use export::write as export_report;
 
 const FILE: &str = "lab-reports.json";
 const MAX_BYTES: usize = 100_000;
@@ -164,7 +166,7 @@ pub(super) fn save(dir: &Path, values: &Value, expected: Option<&Value>) -> Resu
     if bytes.len() > MAX_BYTES {
         return Err(INVALID.into());
     }
-    // Compare typed values. The JS bridge may serialize 1.0 as 1.
+    // Older reports may use either 1.0 or 1 for the same measurement.
     let expected = Vec::<Report>::deserialize(expected.ok_or(INVALID)?).map_err(|_| INVALID)?;
     validate(&expected)?;
     let _lock = crate::config::ProfileLock::acquire(&dir.join(FILE))
@@ -211,6 +213,71 @@ mod tests {
             "intervals": [1.0,1.0,1.0,1.0], "bins": [1,0,0,0,0,0,0],
             "buttons": vec![[0,0,0,0]; 5], "wheel": [0,0,0,0], "trace":[[5,0,0],[6,1000,920]]
         })
+    }
+
+    #[test]
+    fn export_files_are_independent_private_and_readable() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let mut other = report();
+        other["created"] = json!(2000);
+        let mut q = json!({"reports":[report(),other],"lang":"ru"});
+        let read = |data: &Value| {
+            let result = export_report(dir, data).unwrap();
+            let file = Path::new(result["path"].as_str().unwrap());
+            assert_eq!(file.parent(), Some(dir));
+            std::fs::read(file).unwrap()
+        };
+        q["format"] = json!("json");
+        let data = read(&q);
+        let parsed: Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(parsed["schema"], "silune.lab/1");
+        assert_eq!(parsed["rows"][0]["valid_intervals"], 1);
+        assert_eq!(parsed["rows"][1]["comparable"], false);
+        let text = String::from_utf8(data).unwrap();
+        for field in [
+            "trace",
+            "created",
+            "started_unix_ms",
+            "display_width_px",
+            "mouse_slot",
+            "path",
+        ] {
+            assert!(!text.contains(field), "{field}");
+        }
+        q["format"] = json!("csv");
+        q["includeSetup"] = json!(true);
+        let csv = String::from_utf8(read(&q)).unwrap();
+        assert!(csv.contains("started_unix_ms"));
+        assert_eq!(csv.lines().count(), 3);
+        assert!(csv
+            .lines()
+            .all(|l| l.split(',').count() == csv.lines().next().unwrap().split(',').count()));
+        q["format"] = json!("png");
+        let png = read(&q);
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(&png[16..20], &1440u32.to_be_bytes());
+        assert!(png.len() > 10000);
+        q["format"] = json!("pdf");
+        let pdf = read(&q);
+        assert!(pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"));
+        let off = pdf.windows(10).rposition(|w| w == b"startxref\n").unwrap() + 10;
+        let index = std::str::from_utf8(&pdf[off..])
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert_eq!(&pdf[index..index + 4], b"xref");
+        for bad in ["svg", "../json", "txt"] {
+            q["format"] = json!(bad);
+            assert!(export_report(dir, &q).is_err());
+        }
+        q["format"] = json!("json");
+        q["reports"][0]["id"] = json!("unexpected");
+        assert!(export_report(dir, &q).is_err());
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 4);
     }
 
     #[test]

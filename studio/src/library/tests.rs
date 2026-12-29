@@ -322,20 +322,24 @@ fn silent_clip_yields_one_small_frame_and_a_revocable_url() -> Result<()> {
     let id = run(1, json!({"op":"import","path":path}))?["id"]
         .as_i64()
         .unwrap();
-    let url = run(2, json!({"op":"play","id":id}))?["url"]
+    let token = run(2, json!({"op":"play","id":id}))?["token"]
         .as_str()
         .unwrap()
         .to_string();
     let index = run(20, json!({"op":"list","query":{}}))?;
     assert_eq!(index["items"][0]["duration"], 2000);
     let preview = run(3, json!({"op":"thumbnail","id":id}))?;
-    assert_eq!(
-        media
-            .respond(&url, "GET", Some("bytes=-32"))
-            .unwrap()
-            .status,
-        206
-    );
+    let input = media.stream(&token).expect("authorized playback stream");
+    let mut tail = [0u8; 32];
+    // SAFETY: the stack buffer covers the requested suffix.
+    unsafe {
+        use windows::Win32::System::Com::STREAM_SEEK_END;
+        input.Seek(-32, STREAM_SEEK_END, None)?;
+        assert_eq!(
+            input.Read(tail.as_mut_ptr().cast(), 32, None),
+            windows::Win32::Foundation::S_OK
+        );
+    }
     let b = STANDARD.decode(
         preview["image"]
             .as_str()
@@ -356,8 +360,8 @@ fn silent_clip_yields_one_small_frame_and_a_revocable_url() -> Result<()> {
     assert!(b
         .windows(9)
         .any(|p| p[..2] == [0xff, 0xc0] && p[5..9] == [0, 144, 1, 0]));
-    run(4, json!({"op":"close","url":url}))?;
-    assert!(media.respond(&url, "GET", None).is_none());
+    run(4, json!({"op":"close","token":token}))?;
+    assert!(media.stream(&token).is_none());
     writer.send(Job::Shutdown).unwrap();
     worker.join().unwrap();
     Ok(())

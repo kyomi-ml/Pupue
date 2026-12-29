@@ -41,11 +41,8 @@ fn fit(w: u32, h: u32) -> Result<(u32, u32)> {
 fn frame(file: File) -> Result<Value> {
     let _runtime = mf::MediaRuntime::start()?;
     let gate = MediaGate::default();
-    let url = gate.enable(file)?;
-    let stream = gate
-        .respond(&url, "GET", None)
-        .and_then(|r| r.stream)
-        .context("No local media stream")?;
+    let token = gate.enable(file)?;
+    let stream = gate.stream(&token).context("No local media stream")?;
     let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
     // SAFETY: the MTA and media runtime outlive all COM objects. The source
     // owns a read-only stream, never an input URL. All out pointers refer to

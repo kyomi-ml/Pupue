@@ -7,23 +7,18 @@ The MSI payload, the portable ZIP and installing with `install.ps1` include `LIC
 The desktop distribution includes the following components and notices.
 
 - the Rust crates pinned in `Cargo.lock` and linked into `Silune.exe`;
-- the editor components listed in [frontend/LICENSES.txt](frontend/LICENSES.txt)
+- the [Lucide vector icon license](desktop/assets/LICENSE-lucide.txt)
 - historical attribution and the GPL-3.0-or-later notice for Unibot (see `NOTICE-UNIBOT.md`).
 
 `dist/pupue.sbom.json` (CycloneDX 1.5) is the machine-readable inventory of the Rust dependency graph. Full license texts are reproduced under [License texts](#3-license-texts); the links point at the upstream projects.
 
-### Silune desktop editor
+### Silune desktop
 
-The editor bundles React, React DOM, Scheduler, Lucide, Inter, UI SDK and the
-[Liquid Glass components](https://github.com/bilalgursen/liquid-glass/tree/2107a389cc0afecacc98e94c3ebb935123eea4d9).
-The compact renderer adapts GlassTabs and GlassLens to the zoomed WebView2 window.
-The background shader in `frontend/material.js` adapts kyomi-ml's Luma
-3.4.0 source (`fabric-renderer.js`, GPL-3.0-only).
-The [GPL v3 text](LICENSE) and [component notices](frontend/LICENSES.txt) accompany the installer.
-The lockfile is in `frontend/package-lock.json`. The build collects the upstream
-license texts, including the glass materials notice, in `frontend/LICENSES.txt`.
-Run `Silune.exe --licenses` to read those notices in the executable.
-The WebView2 Runtime is supplied by the operating system or installed separately.
+The application draws native controls using Rust, Direct2D and DirectWrite.
+Its icon paths are derived from [Lucide 0.539.0](https://github.com/lucide-icons/lucide/tree/0.539.0)
+and are distributed under the [Lucide ISC notice](desktop/assets/LICENSE-lucide.txt).
+Run `Silune.exe --licenses` to read the included notices. Website assets and
+their dependency licenses are distributed separately with the static site.
 
 ## 1. Historical firmware bundle in the source tree
 
@@ -55,12 +50,15 @@ The separate Caterina bootloader already on the board is not distributed with Si
 
 ## 2. Rust dependencies
 
-The host executable links the crates pinned in `Cargo.lock`. `dist/pupue.sbom.json` lists the same 168 third-party packages. The lock file also pins packages for other targets (WASM, Android, Redox, UEFI and non-MSVC Windows targets); those are listed for completeness but are not compiled into the Windows x64 `Silune.exe`.
+The host executable links the crates pinned in `Cargo.lock`. `dist/pupue.sbom.json` lists the same 170 third-party packages. The lock file also pins packages for other targets (WASM, Android, Redox, UEFI and non-MSVC Windows targets); those are listed for completeness but are not compiled into the Windows x64 `Silune.exe`.
 
 The **Declared license** column copies the SPDX expression from each crate's `Cargo.toml`. Where a crate offers a choice, Silune relies on the MIT license, except `ryu`, which is used under the Boost Software License 1.0. The three BSD-3-Clause-only crates are used under BSD-3-Clause, `foldhash` under the Zlib License, and `unicode-ident` under MIT **and** the Unicode License v3. The **Used under** column records that choice; each license text is reproduced in section 3.
 
 | Crate | Version | Declared license | Used under | Upstream |
 | --- | --- | --- | --- | --- |
+| `accesskit` | 0.25.0 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/AccessKit/accesskit>) |
+| `accesskit_consumer` | 0.39.0 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/AccessKit/accesskit>) |
+| `accesskit_windows` | 0.35.0 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/AccessKit/accesskit>) |
 | `aho-corasick` | 1.1.5 | `Unlicense OR MIT` | `MIT` | [source](<https://github.com/BurntSushi/aho-corasick>) |
 | `android_system_properties` | 0.1.7 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/nical/android_system_properties>) |
 | `anstream` | 1.0.1 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/rust-cli/anstyle.git>) |
@@ -174,6 +172,7 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 | `smallvec` | 1.16.7 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/smallvec/smallvec>) |
 | `spki` | 0.7.3 | `Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/RustCrypto/formats/tree/master/spki>) |
 | `sqlite-wasm-rs` | 0.5.5 | `MIT` | `MIT` | [source](<https://github.com/Spxg/sqlite-wasm-rs>) |
+| `static_assertions` | 1.1.0 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/nvzqz/static-assertions-rs>) |
 | `strsim` | 0.11.1 | `MIT` | `MIT` | [source](<https://github.com/rapidfuzz/strsim-rs>) |
 | `subtle` | 2.6.1 | `BSD-3-Clause` | `BSD-3-Clause` | [source](<https://github.com/dalek-cryptography/subtle>) |
 | `syn` | 2.0.119 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/dtolnay/syn>) |
@@ -187,6 +186,7 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 | `unicode-segmentation` | 1.14.0 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/unicode-rs/unicode-segmentation>) |
 | `unicode-width` | 0.2.3 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/unicode-rs/unicode-width>) |
 | `utf8parse` | 0.2.2 | `Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/alacritty/vte>) |
+| `uuid` | 1.18.1 | `Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/uuid-rs/uuid>) |
 | `vcpkg` | 0.2.15 | `MIT/Apache-2.0` | `MIT` | [source](<https://github.com/mcgoo/vcpkg-rs>) |
 | `version_check` | 0.9.5 | `MIT/Apache-2.0` | `MIT` | [source](<https://github.com/SergioBenitez/version_check>) |
 | `wasi` | 0.11.1+wasi-snapshot-preview1 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/bytecodealliance/wasi>) |
@@ -194,9 +194,6 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 | `wasm-bindgen-macro` | 0.2.130 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro>) |
 | `wasm-bindgen-macro-support` | 0.2.130 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support>) |
 | `wasm-bindgen-shared` | 0.2.130 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared>) |
-| `webview2-com` | 0.39.1 | `MIT` | `MIT` | [source](<https://github.com/wravery/webview2-rs>) |
-| `webview2-com-macros` | 0.8.1 | `MIT` | `MIT` | [source](<https://github.com/wravery/webview2-rs>) |
-| `webview2-com-sys` | 0.39.1 | `MIT` | `MIT` | [source](<https://github.com/wravery/webview2-rs>) |
 | `winapi` | 0.3.9 | `MIT/Apache-2.0` | `MIT` | [source](<https://github.com/retep998/winapi-rs>) |
 | `winapi-i686-pc-windows-gnu` | 0.4.0 | `MIT/Apache-2.0` | `MIT` | [source](<https://github.com/retep998/winapi-rs>) |
 | `winapi-x86_64-pc-windows-gnu` | 0.4.0 | `MIT/Apache-2.0` | `MIT` | [source](<https://github.com/retep998/winapi-rs>) |
@@ -233,7 +230,7 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 Notes on individual rows:
 
 - The bundled SQLite amalgamation in `libsqlite3-sys` carries the upstream public domain dedication in `sqlite3.c`. The Rust bindings use the MIT text included below.
-- WebView2 bindings and `rsqlite-vfs` use the MIT text from the root of their respective upstream repositories at the commit pinned by the crate.
+- AccessKit crates and `rsqlite-vfs` use the MIT text from the root of their respective upstream repositories at the commit pinned by the crate.
 
 - `r-efi` 7.2.0 ships its MIT text in its `AUTHORS` file (`AUTHORS-MIT` section); that text is reproduced in section 3.
 - `winapi-i686-pc-windows-gnu` 0.4.0 and `winapi-x86_64-pc-windows-gnu` 0.4.0 ship no license file of their own. They are placeholder crates from the same project as `winapi` 0.3.9, whose MIT text is reproduced for all three in section 3.
@@ -2528,32 +2525,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-Applies to: `webview2-com 0.39.1`, `webview2-com-macros 0.8.1`, `webview2-com-sys 0.39.1`
-
-````text
-MIT License
-
-Copyright (c) 2021 Bill Avery
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-````
-
 Applies to: `windows 0.62.2`, `windows-collections 0.3.2`, `windows-future 0.3.2`, `windows-numerics 0.3.1`, `windows-threading 0.2.1`
 
 ````text
@@ -2578,6 +2549,94 @@ MIT License
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE
+````
+
+
+#### Additional MIT notices for desktop and media crates
+
+Applies to: `accesskit 0.25.0`, `accesskit_consumer 0.39.0`, `accesskit_windows 0.35.0`
+
+````text
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+Applies to: `static_assertions 1.1.0`
+
+````text
+MIT License
+
+Copyright (c) 2017 Nikolai Vazquez
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+````
+
+Applies to: `uuid 1.18.1`
+
+````text
+Copyright (c) 2014 The Rust Project Developers
+Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ````
 
 

@@ -12,7 +12,7 @@ const asset = async (path, type) => "data:" + type + ";base64," + (await readFil
 try {
   const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 640 } });
   await page.setContent(`<!doctype html><meta charset="utf-8"><style>
-    @font-face{font-family:Inter;src:url("${await asset("frontend/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2","font/woff2")}") format("woff2")}
+    @font-face{font-family:Inter;src:url("${await asset("site/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2","font/woff2")}") format("woff2")}
     body{margin:0;color:white;background:radial-gradient(ellipse at 82% -13%,#616369 0,transparent 58%),linear-gradient(140deg,#1c1d21,#07080a 72%);height:640px;overflow:hidden;font:500 27px Inter}
     main{position:absolute;left:62px;top:125px}
     .icon{width:82px;height:82px;filter:drop-shadow(0 10px 24px #0009)}
@@ -37,7 +37,7 @@ try {
 } finally { await browser.close(); }
 
 async function renderFilm(browser) {
-  // Export the UI with recording-browser-test and clips-browser-test.
+  // Export the native UI with scripts/render_silune.ps1 first.
   // Keep the original local audio edits in sync with the camera movements.
   const names = ["studio-ru", "recording-active-ru", "recording-mixer-ru", "clips-ru", "studio-en"];
   const labels = ["Overview", "Instant replay", "Audio mixer", "Clips", "Record for Windows"];
@@ -63,7 +63,7 @@ async function renderFilm(browser) {
     const page = await browser.newPage({ offline: true, viewport: { width: 1920, height: 1080 } });
     const panels = await Promise.all(names.map(async name => `<img class="screen" src="${await asset("media/" + name + ".png","image/png")}">`));
     await page.setContent(`<!doctype html><meta charset="utf-8"><style>
-      @font-face{font-family:Inter;src:url("${await asset("frontend/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2","font/woff2")}") format("woff2")}
+      @font-face{font-family:Inter;src:url("${await asset("site/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2","font/woff2")}") format("woff2")}
       body{margin:0;overflow:hidden;background:radial-gradient(ellipse at 60% -28%,#4b4d51 0,#1d1e21 48%,#070709 90%);height:1080px;color:#fff;font-family:Inter,sans-serif}
       header{position:absolute;inset:18px auto auto 48px;display:flex;align-items:center;gap:12px;font-size:29px;font-weight:580;letter-spacing:-1.6px}
       header img{width:40px;height:40px} header span{font-size:23px;color:#c7c7cb;font-weight:450;letter-spacing:-.7px}

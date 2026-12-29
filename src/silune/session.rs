@@ -48,7 +48,7 @@ impl SessionOrder {
     }
 
     pub fn new_window(&mut self) {
-        // UI sequence numbers are local to the lifetime of one webview.
+        // UI sequence numbers are local to the lifetime of one desktop window.
         self.paused_at = 0;
     }
 }

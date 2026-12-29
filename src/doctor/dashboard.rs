@@ -1,4 +1,4 @@
-//! Local diagnostics commands. Inputs from the WebView are IDs, never paths.
+//! Local diagnostics commands. Inputs from the desktop are IDs, never paths.
 //! The caller owns the profile path and supplies the trusted runner snapshot.
 
 use std::path::{Path, PathBuf};

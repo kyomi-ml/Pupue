@@ -144,14 +144,12 @@ jobs:
           ./scripts/test_package_payload.ps1
           ./scripts/test_install_ownership.ps1
 
-      - name: Verify the embedded editor
+      - name: Check native dependencies and desktop tests
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          npm ci --prefix frontend
-          node --test (Get-ChildItem frontend -File -Filter '*.test.mjs').FullName
-          npm run build --prefix frontend
-          git diff --exit-code -- frontend/silune.html frontend/LICENSES.txt
+          ./scripts/test_native_desktop.ps1
+          cargo test --locked -p silune-desktop --all-targets
 
       - name: Setup Python
         if: env.SILUNE_DISTRIBUTION == 'bundled'

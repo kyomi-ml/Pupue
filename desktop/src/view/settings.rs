@@ -1,0 +1,433 @@
+use super::*;
+use crate::locale::LANGUAGES;
+impl View<'_> {
+    pub(super) fn settings_page(&mut self) {
+        let a = self.a;
+        self.title("Настройки");
+        if a.dev {
+            self.section("clip.developers");
+            self.toggle(
+                "pref.showTrigger",
+                "clip.reveal",
+                a.trigger_visible(),
+                Command::TogglePref("showTrigger"),
+                !a.live && !a.tools.dirty(),
+            );
+            if a.trigger_visible() {
+                self.toggle(
+                    "pref.startTrigger",
+                    "clip.optIn",
+                    a.prefs["startTrigger"] == true,
+                    Command::TogglePref("startTrigger"),
+                    a.initial["controllerUnavailable"] != true,
+                );
+                self.detail(if a.live {
+                    "clip.activeDevice"
+                } else if a.initial["controllerUnavailable"] == true {
+                    "clip.inspectProfile"
+                } else {
+                    "clip.nextLaunch"
+                });
+            }
+            self.gap(12.);
+        }
+        let left = self.x;
+        let all = self.w;
+        let pad = 18.;
+        let first = self.y;
+        let w = (all - 12.) / 2.;
+        let first_card = rect(left, first, w, 330.);
+        self.card(first_card, 20.);
+        self.x += pad;
+        self.w = w - pad * 2.;
+        self.gap(11.);
+        self.section("studio.personalise");
+        self.row(
+            "pref.lang",
+            "studio.language",
+            "Languages",
+            a.tr.name(),
+            Command::Show(Panel::Languages),
+            true,
+        );
+        self.row(
+            "pref.scale",
+            "Масштаб интерфейса",
+            "Maximize2",
+            &format!("{} %", a.prefs["scale"].as_u64().unwrap_or(100)),
+            Command::Show(Panel::Scale),
+            true,
+        );
+        for (k, name) in [
+            ("still", "Уменьшить движение"),
+            ("opaque", "Уменьшить прозрачность"),
+            ("highContrast", "Высокая контрастность"),
+        ] {
+            self.toggle(
+                &format!("pref.{k}"),
+                name,
+                a.prefs[k] == true,
+                Command::TogglePref(k),
+                true,
+            );
+        }
+        self.row(
+            "appearance",
+            "Прозрачность",
+            "SlidersHorizontal",
+            &format!("{} %", a.prefs["transparency"].as_u64().unwrap_or(68)),
+            do_it("appearance.open"),
+            true,
+        );
+        self.y = first + 11.;
+        self.x = left + w + 12. + pad;
+        self.card(first_card.shift(w + 12., 0.), 20.);
+        self.section("Silune");
+        self.toggle(
+            "pref.start",
+            "Запускать вместе с Windows",
+            a.initial["autostart"] == true,
+            Command::Main(json!({"action":"autostart","enabled":a.initial["autostart"]!=true})),
+            !a.pending("autostart", ""),
+        );
+        self.row(
+            "pref.folder",
+            "rec.folder",
+            "Folder",
+            s(&a.media.state["folder"]),
+            Command::Show(Panel::Folder),
+            !a.media.busy(),
+        );
+        self.row(
+            "pref.keys",
+            "rec.keys",
+            "Keyboard",
+            &rows(&a.media.state["bindings"]).len().to_string(),
+            Command::Show(Panel::Keys),
+            !a.media.busy(),
+        );
+        self.row(
+            "pref.library",
+            "clip.folders",
+            "HardDrive",
+            "",
+            Command::Show(Panel::Library),
+            true,
+        );
+        self.row(
+            "pref.updates",
+            "updates.updates",
+            "Download",
+            s(&a.initial["version"]),
+            Command::Show(Panel::Custom("updates")),
+            true,
+        );
+        self.row(
+            "pref.tour",
+            "studio.tour",
+            "BookOpen",
+            a.t("studio.show"),
+            Command::Show(Panel::Custom("tour")),
+            true,
+        );
+        self.w = all;
+        self.x = left;
+        self.y = first_card.bottom() + 14.;
+        self.f.text(
+            rect(self.x + 6., self.y, self.w - 12., 31.),
+            format!(
+                "Silune  {}   ·   {}",
+                s(&a.initial["version"]),
+                a.t("studio.local")
+            ),
+            font(13),
+            SOFT,
+        );
+        self.gap(34.);
+    }
+    pub(super) fn sheet(&mut self, p: Panel) {
+        let a = self.a;
+        let (w, h) = (self.f.w, self.f.h);
+        let title = match p {
+            Panel::Search => "Поиск",
+            Panel::Sources => "rec.pick",
+            Panel::Crop => "rec.area",
+            Panel::Quality => "rec.quality",
+            Panel::Folder => "rec.folder",
+            Panel::Sound => "rec.sound",
+            Panel::Mixer => "rec.mixer",
+            Panel::Channel => "rec.channelName",
+            Panel::AudioDevices => "rec.devices",
+            Panel::Headphones => "rec.headphones",
+            Panel::Replay => "rec.replay",
+            Panel::Keys => "rec.keys",
+            Panel::Languages => "studio.language",
+            Panel::Scale => "Масштаб интерфейса",
+            Panel::Quit => "rec.finish",
+            Panel::Import => "clip.import",
+            Panel::Filters => "clip.filters",
+            Panel::Library => "clip.folders",
+            Panel::Budget => "clip.budget",
+            Panel::Erase => "clip.deleteFile",
+            Panel::Detail => "clip.change",
+            Panel::Player => s(&a.clips.item["title"]),
+            Panel::Profiles => "Профили",
+            Panel::Diagnostics => "Диагностика",
+            Panel::Draft => "Восстановить черновик?",
+            Panel::Vault => "vault.title",
+            Panel::Display => "rec.monitor",
+            Panel::Pixel => "pixel.title",
+            Panel::Confirm => "Применить изменения",
+            Panel::Custom(key) => match key {
+                "tour" => "studio.welcome",
+                "appearance" => "studio.personalise",
+                "updates" => "updates.updates",
+                "profile" => "Профиль",
+                "extraChoice" => s(&a.initial["schema"]
+                    .as_array()
+                    .and_then(|list| list.iter().find(|f| f["key"] == a.tools.editor))
+                    .unwrap_or(&Value::Null)["label"]),
+                "report" => "lab.fullReport",
+                "reportCompare" => "lab.compare",
+                "reportExport" => "lab.export",
+                "removeReport" => "lab.confirmDelete",
+                "conflict" => "Профиль изменён на диске",
+                "unsaved" => "Закрыть без сохранения?",
+                "archive" => "vault.title",
+                _ => "Silune",
+            },
+        };
+        let desired = match p {
+            Panel::Player => (w - 70., h - 62.),
+            Panel::Detail
+            | Panel::Keys
+            | Panel::Mixer
+            | Panel::Diagnostics
+            | Panel::Profiles
+            | Panel::Custom("report" | "info" | "reportExport" | "reportCompare") => (700., 640.),
+            Panel::Quit
+            | Panel::Draft
+            | Panel::Erase
+            | Panel::Custom("unsaved" | "removeReport") => (460., 220.),
+            Panel::Folder | Panel::Import | Panel::Scale | Panel::Confirm => (560., 300.),
+            Panel::Sound | Panel::Custom("tour") => (485., 345.),
+            _ => (572., 580.),
+        };
+        let r = rect(0., 0., w, h).center(desired.0.min(w - 56.), desired.1.min(h - 48.));
+        self.f.controls.clear();
+        self.f.fill(rect(0., 0., w, h), 0., Ink(0x9e000000));
+        self.f
+            .fill(r.inset(-8., -8.).shift(0., 7.), 31., Ink(0x50000000));
+        self.f.fill(
+            r,
+            24.,
+            if self.f.optics.solid {
+                Ink(0xff17171a)
+            } else {
+                Ink(0xf719191c)
+            },
+        );
+        self.f.edge(r.inset(0.5, 0.5), 23., Ink(0x50ffffff), 1.);
+        let header = rect(r.x + 18., r.y + 13., r.w - 36., 39.);
+        self.button(
+            "sheet.back",
+            rect(header.x, header.y + 2., 35., 35.),
+            "rec.back",
+            "ArrowLeft",
+            Command::Back,
+            Glass,
+            true,
+        );
+        self.f.text(
+            header.inset(48., 0.),
+            self.t(title),
+            font(19).strong().mid(),
+            WHITE,
+        );
+        self.rule(rect(header.x, r.y + 57., header.w, 3.));
+        self.begin(rect(r.x + 23., r.y + 69., r.w - 46., r.h - 86.));
+        match p {
+            Panel::Search => {
+                let r = self.take(42.);
+                self.input_at("query", r, "Поиск", &a.search, None, true);
+                self.gap(7.);
+                let entries = a.search_entries();
+                if entries.is_empty() {
+                    self.detail("clip.noResults");
+                }
+                for (i, key, _) in entries {
+                    self.row(
+                        &format!("go.{i}"),
+                        key,
+                        "ArrowUpRight",
+                        "",
+                        choose("action", i),
+                        true,
+                    );
+                }
+            }
+            Panel::Languages => {
+                for &(k, label) in &LANGUAGES {
+                    let selected =
+                        a.prefs["lang"]
+                            .as_str()
+                            .unwrap_or(if a.first { "auto" } else { "ru" })
+                            == k;
+                    self.row(
+                        k,
+                        label,
+                        if selected { "Check" } else { "" },
+                        "",
+                        choose("setLanguage", k),
+                        true,
+                    );
+                }
+            }
+            Panel::Scale => {
+                for size in [90, 100, 110] {
+                    self.row(
+                        &format!("zoom.{size}"),
+                        &format!("{size} %"),
+                        if a.prefs["scale"] == size {
+                            "Check"
+                        } else {
+                            "Maximize"
+                        },
+                        "",
+                        choose("setScale", size),
+                        true,
+                    );
+                }
+            }
+            Panel::Quit => {
+                self.detail("rec.finishHint");
+                self.gap(14.);
+                self.pair(
+                    ("cancel", "Отмена", Command::Back),
+                    ("ok", "Завершить и выйти", do_it("finish")),
+                    true,
+                );
+            }
+            Panel::Custom("appearance") => {
+                self.toggle(
+                    "pref.pauseWave",
+                    "Остановить фоновую волну",
+                    a.prefs["pauseWave"] == true,
+                    Command::TogglePref("pauseWave"),
+                    a.motion(),
+                );
+                self.number("transparency", "Прозрачность", 0., 100., 5.);
+                self.toggle(
+                    "pref.sound",
+                    "studio.sounds",
+                    a.prefs["uiSounds"] == true,
+                    Command::TogglePref("uiSounds"),
+                    true,
+                );
+                self.number("volume", "studio.volume", 0., 100., 5.);
+                self.gap(16.);
+                self.pill(
+                    "appearance.apply",
+                    "rec.apply",
+                    "Check",
+                    do_it("appearance.apply"),
+                    Main,
+                    true,
+                );
+            }
+            Panel::Custom("tour") => {
+                let step = a.tools.section.min(2);
+                let r = self.take(87.);
+                self.f.paint.push(Paint::Symbol(r.center(98., 73.)));
+                self.detail(["studio.intro", "studio.discovery", "studio.newProfile"][step]);
+                self.gap(11.);
+                self.pair(
+                    ("skip", "studio.skip", do_it("tour.skip")),
+                    (
+                        "tour.next",
+                        if step == 2 {
+                            "studio.ready"
+                        } else {
+                            "studio.next"
+                        },
+                        do_it("tour.next"),
+                    ),
+                    true,
+                );
+            }
+            Panel::Custom("updates") => self.updates(),
+            Panel::Sources
+            | Panel::Quality
+            | Panel::Folder
+            | Panel::Replay
+            | Panel::Keys
+            | Panel::Sound
+            | Panel::AudioDevices
+            | Panel::Mixer
+            | Panel::Headphones
+            | Panel::Channel
+            | Panel::Crop => self.record_sheet(p),
+            Panel::Library
+            | Panel::Import
+            | Panel::Budget
+            | Panel::Erase
+            | Panel::Detail
+            | Panel::Player
+            | Panel::Filters => self.clip_sheet(p),
+            Panel::Display
+            | Panel::Pixel
+            | Panel::Custom("report" | "removeReport" | "reportExport" | "reportCompare") => {
+                self.lab_sheet(p)
+            }
+            _ => self.tool_sheet(p),
+        }
+        self.finish();
+    }
+    fn updates(&mut self) {
+        let a = self.a;
+        let d = &a.tools.distribution;
+        let busy = a.pending("distribution", "check");
+        self.section(&format!("Silune  {}", s(&a.initial["version"])));
+        self.pill(
+            "local",
+            "Проверить установку",
+            "ShieldCheck",
+            Command::Main(json!({"action":"checkLocal"})),
+            Glass,
+            true,
+        );
+        self.detail("updates.internet");
+        for (k, label) in [
+            ("stable", "Stable"),
+            ("preview", "Preview"),
+            ("offline", "Offline"),
+        ] {
+            self.row(
+                k,
+                label,
+                "Download",
+                a.t("Проверить"),
+                Command::Main(json!({"action":"distribution","op":"check","channel":k})),
+                !busy,
+            );
+        }
+        if !d.is_null() {
+            self.detail(&format!(
+                "{}  {}",
+                a.t(&format!("updates.{}", s(&d["status"]))),
+                s(&d["version"])
+            ));
+            if d["status"] == "verified" {
+                self.pill("stage","updates.prepare","Package",choose("confirm",json!({"action":"distribution","channel":"offline","op":"stage","version":d["version"],"confirmed":true})),Main,true);
+            }
+            if d["status"] == "ready" {
+                self.detail("updates.prepared");
+            }
+            for ver in rows(&d["archives"]) {
+                self.row(&format!("rollback.{ver}"),"updates.rollback","History",s(ver),choose("confirm",json!({"action":"distribution","channel":"offline","op":"rollback","version":ver,"confirmed":true})),true);
+            }
+        }
+        self.detail("updates.local");
+        self.detail(r"%LOCALAPPDATA%\Pupue\updates\incoming");
+    }
+}

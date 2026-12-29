@@ -1,4 +1,4 @@
-//! Trusted native side of Silune. Only whitelisted fields cross the local webview boundary.
+//! Rust application services for the native window and profile editor.
 mod extensions;
 mod lab;
 mod native;
@@ -6,12 +6,10 @@ mod performance;
 mod placement;
 mod preferences;
 mod probe;
-mod protocol;
 mod session;
 pub mod upgrade;
 mod vault;
 use crate::{config::Config, control_center as editor};
-use base64::{engine::general_purpose::STANDARD, Engine};
 use preferences::Preferences;
 use serde_json::{json, Value};
 pub(crate) use session::SessionOrder;
@@ -126,12 +124,6 @@ pub fn welcome(cfg: Config) -> Result<(), String> {
     native::show(cfg, None, Arc::new(AtomicIsize::new(0)), true)
 }
 
-fn pictures() -> Value {
-    let png = |bytes: &[u8]| format!("data:image/png;base64,{}", STANDARD.encode(bytes));
-    json!({"logo":format!("data:image/svg+xml;base64,{}", STANDARD.encode(include_bytes!("../assets/silune/mark.svg"))), "mouse":png(include_bytes!("../assets/silune/ulx.png")),
-           "monitor":png(include_bytes!("../assets/silune/zowie.png"))})
-}
-
 fn monitors() -> Vec<Value> {
     use windows_sys::Win32::Graphics::Gdi::{
         EnumDisplayDevicesW, EnumDisplaySettingsW, DEVMODEW, DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS,
@@ -231,6 +223,9 @@ impl Backend {
                     | "checkLocal"
                     | "autostart"
                     | "performanceSample"
+                    | "labLoad"
+                    | "labSave"
+                    | "labExport"
                     | "monitors"
             )
         {
@@ -245,7 +240,7 @@ impl Backend {
                     json!({"version":crate::VERSION,"desktopOnly":cfg!(feature="desktop-only"),"controllerUnavailable":unavailable,"profileName":if unavailable||self.live.is_none()&&prefs.show_trigger!=Some(true){None}else{crate::profiles::matching_name(&self.base)},"schema":editor::editor_schema(), "values":editor::editor_values(&self.base),
                     "state":self.state()?, "monitors":monitors,"sound":self.base.get_bool("sound_enabled").unwrap_or(true),
                     "prefs":prefs.initial(), "firstRun":first_run,
-                    "autostart":crate::autostart::is_enabled(),"pictures":pictures()}),
+                    "autostart":crate::autostart::is_enabled()}),
                 )
             }
             "probe" if self.live.is_none() => {
@@ -265,6 +260,7 @@ impl Backend {
             }
             "vault" => vault::execute(&self.base, data),
             "labLoad" => lab::load(&crate::paths::app_data_dir()),
+            "labExport" => lab::export_report(&crate::paths::reports_dir(), data),
             "performanceSample" => Ok(performance::observe()),
             "labSave" => lab::save(
                 &crate::paths::app_data_dir(),

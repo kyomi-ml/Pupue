@@ -11,7 +11,7 @@ $PupueDocs = @(
     'LICENSE', 'LICENSE-MIT-PUPUE.txt', 'LICENSE-UNIBOT-GPL-3.0.txt', 'NOTICE-UNIBOT.md',
     'README.md', 'README.en.md', 'CHANGELOG.md', 'SECURITY.md', 'PRIVACY.md', 'SUPPORT.md',
     'CONTRIBUTING.md', 'PERFORMANCE.md', 'THIRD_PARTY_NOTICES.md',
-    'assets\branding\silune.svg', 'frontend\LICENSES.txt',
+    'assets\branding\silune.svg', 'desktop\assets\LICENSE-lucide.txt',
     'assets\app.png', 'assets\app.ico', 'assets\branding\banner.png',
     'assets\screenshots\board-status.png', 'assets\screenshots\capture.png', 'assets\screenshots\overview.png',
     'assets\firmware_update\LICENSE.avrdude.txt', 'assets\firmware_update\THIRD-PARTY-NOTICES.txt',
@@ -27,7 +27,7 @@ $PupueDocs = @(
     'docs\engineering\ARCHITECTURE.md', 'docs\engineering\QA-5.0.0.md', 'docs\engineering\STATUS.md'
 )
 $PupuePayload = $PupueBinaries + $PupueDocs + $PupueScripts
-$SiluneDocFolders = @('assets', 'assets\branding', 'assets\firmware_update', 'assets\screenshots', 'docs', 'docs\engineering', 'frontend', 'media')
+$SiluneDocFolders = @('assets', 'assets\branding', 'assets\firmware_update', 'assets\screenshots', 'docs', 'docs\engineering', 'desktop', 'desktop\assets', 'media')
 
 # An installed 6.0.0 can have a shortcut key but no owner value. In that case
 # Get-ItemPropertyValue throws even with -ErrorAction SilentlyContinue.

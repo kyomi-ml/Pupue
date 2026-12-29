@@ -35,20 +35,17 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Verify the embedded Silune editor
+      - name: Check the native desktop and render test frames
         shell: pwsh
         run: |
-          npm ci --prefix frontend
-          if ($LASTEXITCODE -ne 0) { throw 'Frontend install failed' }
-          node --test (Get-ChildItem -Path frontend -Filter *.test.mjs -File).FullName
-          if ($LASTEXITCODE -ne 0) { throw "Editor regression tests failed" }
-          npm run build --prefix frontend
-          if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed' }
-          git diff --exit-code -- frontend/silune.html frontend/LICENSES.txt
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./scripts/test_native_desktop.ps1 -Preview
 
       - name: Check the offline site
         shell: pwsh
         run: |
+          npm ci --prefix site
+          if ($LASTEXITCODE -ne 0) { throw 'Website install failed' }
           node site/build.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Site build failed' }
           node --test site/test.mjs
@@ -159,7 +156,7 @@ jobs:
           & .\scripts\test_msi_upgrade.ps1 -MsiPath $msi[0].FullName
 
   browser:
-    name: editor and site in Chrome
+    name: website in Chrome
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -169,24 +166,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: browser
-      - name: Build offline surfaces and generate the Rust editor fixture
+      - name: Build the website
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          npm ci --prefix frontend
+          npm ci --prefix site
           npm ci --prefix scripts/browser-qa --ignore-scripts --no-audit --no-fund
-          $env:SILUNE_TEST_SCHEMA = Join-Path $env:RUNNER_TEMP 'silune-fixture.json'
-          cargo test --locked --lib export_ui_fixture -- --ignored
-          if (!(Test-Path -LiteralPath $env:SILUNE_TEST_SCHEMA -PathType Leaf)) { throw 'Missing Rust test fixture.' }
-          node frontend/build.mjs $env:SILUNE_TEST_SCHEMA (Join-Path $env:RUNNER_TEMP 'preview.html')
           node site/build.mjs
-          git diff --exit-code -- frontend/silune.html frontend/LICENSES.txt
-      - name: Test editor and website with offline browser contexts
+      - name: Test the website in an offline browser
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -194,14 +181,6 @@ jobs:
           $env:SILUNE_PLAYWRIGHT = (Resolve-Path 'scripts/browser-qa/node_modules/playwright').Path
           $env:SILUNE_CHROME = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
           if (!(Test-Path -LiteralPath $env:SILUNE_CHROME -PathType Leaf)) { throw 'Google Chrome is required.' }
-          node frontend/browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
-          node frontend/recording-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
-          node frontend/clips-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
-          node frontend/lab-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
-          node frontend/session-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
-          node frontend/vault-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
-          node frontend/motion-test.mjs (Join-Path $env:RUNNER_TEMP 'preview.html')
-          node frontend/desktop-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'preview.html')
           node site/browser-test.mjs
 
   firmware:

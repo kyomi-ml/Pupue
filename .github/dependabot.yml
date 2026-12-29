@@ -7,7 +7,7 @@ updates:
     open-pull-requests-limit: 5
     groups:
       windows-bindings:
-        patterns: ["windows*", "webview2-com*", "winreg"]
+        patterns: ["windows*", "winreg"]
         update-types: ["minor", "patch"]
       rust-utilities:
         patterns: ["anyhow", "chrono", "clap", "csv", "hex", "log", "regex", "serde*", "tempfile", "thiserror", "unicode-width"]

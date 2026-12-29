@@ -202,7 +202,10 @@ export function render({ lang, id }) {
         "Windows Installer shows build " + release.windowsVersion + " so it can upgrade older installations. ",
         "Для обновления старых установок Windows Installer использует номер сборки " + release.windowsVersion + ". ",
       )}<a href={source("docs/STUDIO.md") + "#" + lang}>{t("Recording guide", "Руководство по записи")}</a></p>}
-      <p className="intro">{introduced(8,1) ? t(
+      <p className="intro">{introduced(8,4) ? t(
+        "On Windows x64, open Silune from Start and choose a source. The Rust desktop records and plays clips in one window without a browser runtime.",
+        "В Windows x64 откройте Silune через «Пуск» и выберите источник. Запись и просмотр клипов работают в одном окне на Rust без браузерного движка.",
+      ) : introduced(8,1) ? t(
         "Open Silune from Start and select Recording in the main menu. You need Windows x64 and Microsoft Edge WebView2.",
         "Откройте Silune через «Пуск» и выберите «Запись» в главном меню. Для работы нужны Windows x64 и Microsoft Edge WebView2.",
       ) : studio ? t(

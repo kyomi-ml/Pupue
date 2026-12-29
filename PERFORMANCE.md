@@ -2,7 +2,9 @@
 
 ## Silune 6.0 desktop editor
 
-Open **Diagnostics** in the Windows app to measure frame intervals and the host process for three seconds. See [Silune Lab](docs/LAB.md) for what the counters include. The earlier measurements below apply to the named builds only.
+## Native Rust desktop from 0.8.4
+
+Use the [recording checks](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/STUDIO-TESTS.md) for recent memory and hardware measurements. To compare rendering changes on one machine, build the [native motion example](https://github.com/kyomi-ml/Silune/blob/master/desktop/README.md). Separate cold start, rapid reversals, dragging, playback and idle. During capture include the headless worker in memory totals. The historical results below apply to earlier versions only.
 
 ## 5.0.0 desktop editor
 

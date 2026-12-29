@@ -1,0 +1,503 @@
+use super::*;
+use std::sync::Arc;
+#[derive(Default)]
+pub(crate) struct Recorder {
+    pub state: Value,
+    pub failure: String,
+    pub preview: Option<Arc<str>>,
+    pub preview_failed: bool,
+    pub sources: Value,
+    pub gpus: Value,
+    pub audio: Value,
+    pub voice: bool,
+    pub gpu: Value,
+    pub encoder: String,
+    pub history: bool,
+    pub full: bool,
+    pub ram: bool,
+    pub channel: usize,
+    pub strip: Value,
+    pub shortcuts: Vec<Value>,
+    pub selected: usize,
+}
+impl Recorder {
+    pub fn active(&self) -> bool {
+        self.state["active"] == true
+    }
+    pub fn busy(&self) -> bool {
+        self.active() || self.state["lab"] == true || self.state["photo"] == true
+    }
+    pub fn switch_source(&self) -> bool {
+        !self.busy()
+            || (self.active()
+                && self.state["stats"]["paused"] == true
+                && self.state["pending"] != true)
+    }
+    pub fn ready(&self) -> bool {
+        self.state["source"].is_object() && !self.busy()
+    }
+    pub fn sound_label(&self) -> &'static str {
+        match s(&self.state["sound"]) {
+            "output" => "rec.output",
+            "app" => "rec.app",
+            "split" => "rec.split",
+            _ => "rec.off",
+        }
+    }
+    pub fn length(&self) -> u64 {
+        n(&self.state["replay"]["seconds"])
+    }
+    pub fn time(&self) -> String {
+        time(n(&self.state["stats"]["elapsed_ms"]), true)
+    }
+    pub fn label(&self) -> &'static str {
+        if self.state["lab"] == true {
+            return "rec.working";
+        }
+        if self.active() {
+            "rec.stop"
+        } else if self.state["replay"]["also_record"] == false {
+            "rec.buffer"
+        } else {
+            "rec.start"
+        }
+    }
+    pub fn quality(&self, full: bool) -> String {
+        let v = &self.state["video"];
+        let (w, h, f) = (n(&v["width"]), n(&v["height"]), n(&v["fps"]));
+        let (w, h, f) = if w == 0 { (1920, 1080, 60) } else { (w, h, f) };
+        if full {
+            format!("{w} × {h} · {f} FPS")
+        } else {
+            format!("{h}p · {f} FPS")
+        }
+    }
+    pub fn route_mask(&self) -> u64 {
+        self.strip["routes"]
+            .as_u64()
+            .or_else(|| self.state["mixer"]["channels"][self.channel]["assigned"].as_u64())
+            .unwrap_or(1)
+    }
+}
+pub(crate) fn chord(key: u64, mods: u64) -> String {
+    let mut names = vec![];
+    for (m, f) in [(2, "Ctrl"), (1, "Alt"), (4, "Shift")] {
+        if mods & m != 0 {
+            names.push(f.to_string());
+        }
+    }
+    names.push(match key {
+        5 | 6 => format!("XButton {}", key - 4),
+        112..=135 => format!("F{}", key - 111),
+        96..=105 => format!("Num {}", key - 96),
+        48..=57 | 65..=90 => (key as u8 as char).to_string(),
+        _ => "—".into(),
+    });
+    names.join(" + ")
+}
+pub(crate) fn command_label(key: &str) -> &'static str {
+    match key {
+        "clip" => "rec.clip",
+        "mark" => "rec.marker",
+        "snapshot" => "rec.screenshot",
+        "pause" => "rec.pause",
+        _ => "rec.title",
+    }
+}
+pub(crate) fn valid_chord(key: u64, mods: u64) -> bool {
+    matches!(key,5|6|48..=57|65..=90|96..=105|112..=122|124..=135)
+        && (!(48..112).contains(&key) || mods & 3 != 0)
+        && mods <= 7
+        && !(key == 115 && mods & 1 != 0)
+}
+pub(crate) fn shortcuts_problem(list: &[Value], gate: &str, limit: u64) -> Option<&'static str> {
+    for (index, b) in list.iter().enumerate() {
+        let (key, mods) = (n(&b["key"]), n(&b["modifiers"]));
+        if matches!((key, gate), (5, "xbutton1") | (6, "xbutton2")) {
+            return Some("rec.gateKey");
+        }
+        if !valid_chord(key, mods) {
+            return Some("rec.invalid");
+        }
+        let hold = n(&b["hold_ms"]);
+        match s(&b["gesture"]) {
+            "press" if hold == 0 => {}
+            "hold" if (100..=5000).contains(&hold) => {}
+            "while_held" if b["command"] == "record" && hold <= 5000 => {}
+            _ => return Some("rec.invalid"),
+        }
+        if !b["seconds"].is_null() {
+            let len = n(&b["seconds"]);
+            if b["command"] != "clip" || !(15..=1200).contains(&len) {
+                return Some("rec.invalid");
+            }
+            if limit > 0 && len > limit {
+                return Some("rec.shortBuffer");
+            }
+        }
+        if list[..index].iter().any(|a| {
+            n(&a["key"]) == key
+                && n(&a["modifiers"]) == mods
+                && ((a["gesture"] == "press") == (b["gesture"] == "press")
+                    || a["gesture"] == "while_held" && n(&a["hold_ms"]) == 0
+                    || b["gesture"] == "while_held" && hold == 0)
+        }) {
+            return Some("rec.conflict");
+        }
+    }
+    None
+}
+impl App {
+    pub(super) fn recording(&mut self, data: Value) {
+        self.request(json!({"action":"recording","request":data}))
+    }
+    pub(super) fn inspect(&mut self) {
+        self.recording(json!({"op":"inspect","ru":self.tr.ru()}))
+    }
+    pub(super) fn accept_media(&mut self, v: Value) {
+        if n(&v["revision"]) <= n(&self.media.state["revision"]) {
+            return;
+        }
+        if v["source"]["key"] != self.media.state["source"]["key"] {
+            self.media.preview = None;
+            self.media.preview_failed = false;
+        }
+        if v["learning"] != true && !self.pending("recording", "learn") {
+            self.input.chord = None
+        }
+        if v["error"] == true
+            && (self.media.state["error"] != true || v["status"] != self.media.state["status"])
+        {
+            self.note(format!("{} {}", s(&v["status"]), s(&v["detail"])), true);
+        }
+        self.media.state = v;
+        self.media.failure.clear();
+        if self.closing && !self.media.busy() {
+            self.closing = false;
+            self.request_close(false)
+        }
+    }
+    pub(super) fn media_reply(&mut self, p: Pending, data: Value) {
+        match p.op.as_str() {
+            "sources" => self.media.sources = data["items"].clone(),
+            "gpus" => self.media.gpus = data["items"].clone(),
+            "audio_list" => self.media.audio = data["items"].clone(),
+            "preview" => {
+                if data["key"] == self.media.state["source"]["key"]
+                    && self.tab == Tab::Home
+                    && self.visible
+                {
+                    self.media.preview = data["image"].as_str().map(Arc::from);
+                    self.media.preview_failed = false;
+                }
+            }
+            _ => {
+                self.accept_media(data);
+                if p.page == self.page
+                    && matches!(
+                        p.op.as_str(),
+                        "select"
+                            | "crop"
+                            | "video"
+                            | "folder"
+                            | "replay"
+                            | "bindings"
+                            | "sound"
+                            | "headphones"
+                            | "add_audio"
+                            | "remove_audio"
+                            | "channel"
+                    )
+                {
+                    self.leave_panel();
+                }
+            }
+        }
+    }
+    pub(super) fn media_panel(&mut self, panel: Panel) {
+        let m = &mut self.media;
+        let d = &m.state;
+        match panel {
+            Panel::Sources => {
+                self.fields.remove("window");
+                self.recording(json!({"op":"sources"}));
+            }
+            Panel::Folder => {
+                self.fields
+                    .insert("directory".into(), s(&d["folder"]).into());
+            }
+            Panel::Quality => {
+                for k in ["width", "height", "fps", "kbps"] {
+                    self.fields.insert(k.into(), strval(&d["video"][k]));
+                }
+                m.encoder = s(&d["video"]["encoder"]).into();
+                m.gpu = d["gpu"].clone();
+                self.recording(json!({"op":"gpus"}));
+            }
+            Panel::Crop => {
+                for (k, v) in [
+                    ("x", 0),
+                    ("y", 0),
+                    ("width", n(&d["source"]["size"][0])),
+                    ("height", n(&d["source"]["size"][1])),
+                ] {
+                    self.fields.insert(
+                        format!("crop.{k}"),
+                        d["source"]["crop"][k].as_u64().unwrap_or(v).to_string(),
+                    );
+                }
+            }
+            Panel::Replay => {
+                m.history = d["replay"].is_object();
+                m.full = d["replay"]["also_record"] == true;
+                m.ram = d["replay"]["storage"] == "ram";
+                self.fields.insert(
+                    "seconds".into(),
+                    d["replay"]["seconds"].as_u64().unwrap_or(30).to_string(),
+                );
+            }
+            Panel::AudioDevices | Panel::Headphones => {
+                m.voice = false;
+                self.recording(json!({"op":"audio_list"}));
+            }
+            Panel::Channel => {
+                m.strip = d["mixer"]["channels"][m.channel]["settings"].clone();
+                self.fields
+                    .insert("strip.name".into(), s(&m.strip["name"]).to_string());
+                self.fields
+                    .insert("strip.delay".into(), strval(&m.strip["delay_ms"]));
+                self.fields.insert(
+                    "strip.gain".into(),
+                    format!("{:.0}", 100. * m.strip["volume"].as_f64().unwrap_or(1.)),
+                );
+            }
+            Panel::Keys => {
+                m.shortcuts = rows(&d["bindings"]).to_vec();
+                m.selected = 0;
+            }
+            _ => {}
+        }
+    }
+    pub(crate) fn number(&self, id: &str) -> Value {
+        self.field(id)
+            .trim()
+            .parse::<i64>()
+            .map_or(Value::Null, |x| json!(x))
+    }
+    pub(crate) fn key_problem(&self) -> Option<&'static str> {
+        let gate = if self.trigger_visible() {
+            s(&self.tools.values["gate_button"])
+        } else {
+            ""
+        };
+        shortcuts_problem(&self.media.shortcuts, gate, self.media.length())
+    }
+    pub(super) fn end_learn(&mut self) {
+        if self.input.chord.take().is_some() || self.media.state["learning"] == true {
+            self.recording(json!({"op":"learn","enabled":false}));
+        }
+    }
+    pub fn learning(&self) -> bool {
+        self.input.chord.is_some()
+    }
+    pub fn receive_key(&mut self, key: u16, mods: u8) -> bool {
+        let Some(index) = self.input.chord else {
+            return false;
+        };
+        if key == 27 {
+            self.end_learn();
+            self.dirty = true;
+            return true;
+        }
+        if matches!(key,16..=18|160..=165) {
+            return true;
+        }
+        if !valid_chord(key.into(), mods.into()) {
+            self.invalid();
+            return true;
+        }
+        if index == usize::MAX {
+            self.media.strip["ptt"] = json!([key, mods]);
+        } else if let Some(b) = self.media.shortcuts.get_mut(index) {
+            b["key"] = json!(key);
+            b["modifiers"] = json!(mods);
+        }
+        self.dirty = true;
+        self.end_learn();
+        true
+    }
+    fn key_do(&mut self, op: &str, v: Value) {
+        let m = &mut self.media;
+        let i = m.selected;
+        match op {
+            "rec.addKey" => {
+                if m.shortcuts.len() >= 24 {
+                    return;
+                }
+                let free = (116..=135)
+                    .find(|k| {
+                        *k != 123
+                            && !m
+                                .shortcuts
+                                .iter()
+                                .any(|b| b["key"] == *k && b["modifiers"] == 3)
+                    })
+                    .unwrap_or(116);
+                m.shortcuts.push(json!({"command":"clip","key":free,"modifiers":3,"gesture":"press","hold_ms":0,"seconds":null}));
+                m.selected = m.shortcuts.len() - 1;
+            }
+            "rec.keyIndex" => m.selected = n(&v) as usize,
+            "rec.keyLearn" | "rec.pttLearn" => {
+                self.input.chord = Some(if op == "rec.pttLearn" { usize::MAX } else { i });
+                self.recording(json!({"op":"learn","enabled":true}));
+            }
+            "rec.removeKey" if i < m.shortcuts.len() => {
+                m.shortcuts.remove(i);
+                m.selected = i.saturating_sub(1);
+            }
+            "rec.bind" => {
+                if let Some(k) = self.key_problem() {
+                    self.note(self.t(k).to_string(), true);
+                } else {
+                    self.recording(json!({"op":"bindings","bindings":self.media.shortcuts}));
+                }
+            }
+            _ => {
+                let Some(b) = m.shortcuts.get_mut(i) else {
+                    return;
+                };
+                match op {
+                    "rec.keyCommand" => {
+                        b["command"] = v;
+                        b["seconds"] = Value::Null;
+                        if b["gesture"] == "while_held" {
+                            b["gesture"] = json!("press");
+                            b["hold_ms"] = json!(0);
+                        }
+                    }
+                    "rec.keyGesture" => {
+                        b["hold_ms"] = json!(if v == "hold" { 500 } else { 0 });
+                        b["gesture"] = v;
+                    }
+                    "rec.keyDuration" => {
+                        b["seconds"] = if b["seconds"].is_null() {
+                            json!(15)
+                        } else {
+                            Value::Null
+                        }
+                    }
+                    "rec.keyMod" => b["modifiers"] = json!(n(&b["modifiers"]) ^ n(&v)),
+                    _ => {}
+                }
+            }
+        }
+    }
+    pub(super) fn media_do(&mut self, k: &str, v: Value) {
+        match k {
+            "rec.preview" => {
+                if self.media.state["source"].is_object() {
+                    self.recording(json!({"op":"preview","key":self.media.state["source"]["key"]}));
+                }
+            }
+            "rec.quick" => {
+                if self.media.state["source"].is_null() {
+                    self.show(Panel::Sources)
+                } else {
+                    self.recording(json!({"op":"start"}));
+                }
+            }
+            "rec.area" => {
+                let region = json!({"x":self.number("crop.x"),"y":self.number("crop.y"),"width":self.number("crop.width"),"height":self.number("crop.height")});
+                if region
+                    .as_object()
+                    .is_some_and(|o| o.values().all(Value::is_u64))
+                {
+                    self.recording(json!({"op":"crop","region":region}));
+                } else {
+                    self.invalid();
+                }
+            }
+            "rec.size" => {
+                for (i, key) in ["width", "height", "fps", "kbps"].into_iter().enumerate() {
+                    self.fields.insert(key.into(), strval(&v[i]));
+                }
+            }
+            "rec.gpu" => self.media.gpu = v,
+            "rec.encoder" => self.media.encoder = s(&v).into(),
+            "rec.video" => {
+                let video = json!({"width":self.number("width"),"height":self.number("height"),"fps":self.number("fps"),"kbps":self.number("kbps"),"encoder":self.media.encoder});
+                self.recording(json!({"op":"video","video":video,"gpu":self.media.gpu}));
+            }
+            "rec.directory" => {
+                self.recording(json!({"op":"folder","path":self.field("directory").trim()}))
+            }
+            "rec.full" => self.media.full = !self.media.full,
+            "rec.ram" => self.media.ram = !self.media.ram,
+            "rec.history" => self.media.history = !self.media.history,
+            "rec.replay" => {
+                let options = if self.media.history {
+                    json!({"storage":if self.media.ram{"ram"}else{"ssd"},"seconds":self.number("seconds"),"also_record":self.media.full})
+                } else {
+                    Value::Null
+                };
+                self.recording(json!({"op":"replay","options":options}));
+            }
+            "rec.voice" => self.media.voice = !self.media.voice,
+            "rec.channel" => {
+                self.media.channel = n(&v) as usize;
+                self.show(Panel::Channel);
+            }
+            "rec.channelSwitch" => {
+                let key = s(&v);
+                self.media.strip[key] = json!(self.media.strip[key] != true);
+            }
+            "rec.automatic" => {
+                self.media.strip["routes"] = if self.media.strip["routes"].is_null() {
+                    json!(self.media.route_mask())
+                } else {
+                    Value::Null
+                }
+            }
+            "rec.track" => self.media.strip["routes"] = json!(self.media.route_mask() ^ n(&v)),
+            "rec.ptt" => {
+                self.media.strip["ptt"] = if self.media.strip["ptt"].is_null() {
+                    json!([115, 0])
+                } else {
+                    Value::Null
+                }
+            }
+            "rec.saveStrip" => {
+                let mut strip = self.media.strip.clone();
+                strip["name"] = json!(self.field("strip.name").trim());
+                strip["volume"] = json!(self.number("strip.gain").as_f64().unwrap_or(-1.) / 100.);
+                strip["delay_ms"] = self.number("strip.delay");
+                self.recording(json!({"op":"channel","index":self.media.channel,"settings":strip}));
+            }
+            _ => self.key_do(k, v),
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn paired_shortcuts_follow_clip_bounds() {
+        let press = json!({"command":"clip","key":6,"modifiers":0,"gesture":"press","hold_ms":0,"seconds":15});
+        let hold = json!({"command":"clip","key":6,"modifiers":0,"gesture":"hold","hold_ms":500,"seconds":60});
+        let pair = [press.clone(), hold];
+        assert_eq!(shortcuts_problem(&pair, "", 60), None);
+        assert_eq!(shortcuts_problem(&pair, "", 30), Some("rec.shortBuffer"));
+        assert_eq!(
+            shortcuts_problem(&pair, "xbutton2", 60),
+            Some("rec.gateKey")
+        );
+        assert_eq!(
+            shortcuts_problem(&[press.clone(), press], "", 60),
+            Some("rec.conflict")
+        );
+        assert!(!valid_chord(123, 0));
+        assert!(!valid_chord(115, 1));
+        assert!(!valid_chord(65, 0));
+        assert!(valid_chord(65, 2));
+    }
+}

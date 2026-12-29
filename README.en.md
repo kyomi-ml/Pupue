@@ -11,14 +11,14 @@
 
 <p align="center"><a href="docs/STUDIO.md#en"><img src="media/studio-en.png" width="832" alt="Silune overview with source, timer, recent clips and audio"></a></p>
 
-**Studio Preview** · Pre-release builds for Windows x64. The screenshots show the 0.8.4 layout with sample data. The verified installer below may be for an earlier build. Local recording works offline without an account.
+**Studio Preview** · Pre-release builds for Windows x64. The screenshots show the native Rust 0.8.4 interface with sample data. The verified installer below may be for an earlier build. This version uses a single Rust window with Direct2D and DirectWrite. Earlier previews require WebView2. Local recording works offline without an account.
 
 [Silune 1.0.0 roadmap (in Russian)](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Release and installer versions](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
 <!-- downloads -->
 ## Download MSI 0.8.3
 
-[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.3/Silune-0.8.3-windows-x64.msi) to install or upgrade Silune. Open Silune from Start. The editor requires Microsoft Edge WebView2 Runtime.
+[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.3/Silune-0.8.3-windows-x64.msi) to install or upgrade Silune. Open Silune from Start.
 
 **Upgrading from Pupue?** Save your changes, quit through **STOP и выход** in the tray menu and make a private backup of `%LOCALAPPDATA%\Pupue`. Keep your previous installer. [Upgrade and recovery](#upgrade-and-recovery)
 
@@ -71,18 +71,16 @@ Originals stay on disk. Moving a clip to Silune's **Trash** hides it from the li
 
 - **Black frame**. Try a different source and a Lab recording. Protected windows may restrict capture.
 - **Recording will not start**. Check free space in your output folder, test the encoder in Lab and choose another quality profile.
-- **The main window does not open**. Check Microsoft Edge WebView2 Runtime. Exit the current session completely and run `Silune.exe --silune`.
+- If **the main window does not open**, exit the current session completely and run `Silune.exe --silune`. Include the Windows version and application build when contacting support.
 
 [Support](SUPPORT.md) · [CLI reference](docs/CLI.en.md) · [Privacy](PRIVACY.md) · [Report a bug](https://github.com/kyomi-ml/Silune/issues/new/choose) · [Security](SECURITY.md)
 
 ## Development
 
-The Windows app requires Windows x64, stable Rust MSVC, Visual Studio C++ Build Tools, Windows SDK and Node.js with npm. Quit Silune to release the profile lock before testing. Run these commands from the repository root.
+The Windows app requires Windows x64, stable Rust MSVC, Visual Studio C++ Build Tools and Windows SDK. Quit Silune to release the profile lock before testing. Run these commands from the repository root.
 
 ```powershell
-npm ci --prefix frontend
-node --test (Get-ChildItem frontend -File -Filter *.test.mjs).FullName
-npm run build --prefix frontend
+.\scripts\test_native_desktop.ps1 -Preview
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
@@ -90,12 +88,12 @@ cargo build --locked --release --bin pupue
 .\target\release\pupue.exe --version | Out-String
 ```
 
-Cargo builds `pupue.exe`. Packaging renames it to `Silune.exe`. To preview the site, run `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`.
+Cargo builds `pupue.exe`. Packaging renames it to `Silune.exe`. The separate site requires Node.js and npm. Run `npm ci --prefix site`, `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`.
 
 Read the [contribution guide](CONTRIBUTING.md) before your first change. Include a regression test with a fix and a screenshot with sample data for visual changes. Remove serial numbers, profiles and private paths from examples.
 
-[Architecture](docs/engineering/ARCHITECTURE.md) · [Frontend](https://github.com/kyomi-ml/Silune/blob/master/frontend/README.md) · [Website](https://github.com/kyomi-ml/Silune/blob/master/site/README.md) · [MSI packaging](https://github.com/kyomi-ml/Silune/blob/master/packaging/msi/README.md) · [Release workflow](https://github.com/kyomi-ml/Silune/blob/master/RELEASING.md)
+[Architecture](docs/engineering/ARCHITECTURE.md) · [Rust desktop](https://github.com/kyomi-ml/Silune/blob/master/desktop/README.md) · [Website](https://github.com/kyomi-ml/Silune/blob/master/site/README.md) · [MSI packaging](https://github.com/kyomi-ml/Silune/blob/master/packaging/msi/README.md) · [Release workflow](https://github.com/kyomi-ml/Silune/blob/master/RELEASING.md)
 
 ## Licenses
 
-Silune is distributed under [GPL-3.0-or-later](LICENSE). See the [original MIT license](LICENSE-MIT-PUPUE.txt), [Unibot attribution](NOTICE-UNIBOT.md), [third-party notices](THIRD_PARTY_NOTICES.md) and [frontend licenses](frontend/LICENSES.txt). Use `Silune.exe --licenses` for a local copy.
+Silune is distributed under [GPL-3.0-or-later](LICENSE). See the [original MIT license](LICENSE-MIT-PUPUE.txt), [Unibot attribution](NOTICE-UNIBOT.md), [third-party notices](THIRD_PARTY_NOTICES.md) and [icon license](desktop/assets/LICENSE-lucide.txt). Use `Silune.exe --licenses` for a local copy.

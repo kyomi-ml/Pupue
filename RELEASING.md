@@ -24,17 +24,15 @@ Each of these builds has one public Windows x64 MSI. The workflow retains the si
 
 ## Independent QA without keys
 
-Use **Actions → Clean Windows QA build → Run workflow** on the revision to check. The [manual job](.github/workflows/clean-qa.yml) uses a fresh Windows runner, the selected commit and both package lockfiles. It regenerates and compares the embedded editor, exercises the frontend tests and verifies the unsigned x64 EXE, ZIP and MSI. The summary records the revision and the three SHA-256 digests. Nothing is installed, uploaded or published. A pending distribution review does not block this job or branch CI.
+Use **Actions → Clean Windows QA build → Run workflow** on the revision to check. The [manual job](.github/workflows/clean-qa.yml) uses a fresh Windows runner, the selected revision and Cargo.lock. It checks the Rust desktop dependency graph and verifies the unsigned x64 EXE, ZIP and MSI. The summary records the revision and the three SHA-256 digests. Nothing is installed, uploaded or published. A pending distribution review does not block this job or branch CI.
 
 To keep the unsigned packages locally, run these steps in a fresh checkout of a trusted revision on Windows x64. Install Rust with MSVC, the Windows SDK, Node.js 24 and Windows PowerShell first. The first run downloads the locked dependencies and checksum-pinned WiX toolset.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true  # PowerShell 7.3+
-npm ci --prefix frontend
-npm run build --prefix frontend
-git diff --exit-code -- frontend/silune.html frontend/LICENSES.txt
-node --test (Get-ChildItem frontend -File -Filter '*.test.mjs').FullName
+.\scripts\test_native_desktop.ps1 -Preview
+cargo test --locked -p silune-desktop --all-targets
 cargo build --release --locked --bin pupue --features desktop-only
 node scripts/check_distribution.mjs
 powershell.exe -NoProfile -File scripts/build_silune_qa.ps1 -Exe .\target\release\pupue.exe
@@ -51,16 +49,13 @@ $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).pack
 
 All four package layouts use the same [document and media list](scripts/install_files.ps1). QA contains the EXE, its checksum and the shared documents, images, notices and film. Public packages add the signed payload manifest, SBOM and installer scripts under `scripts/`. The public ZIP repeats those scripts at its root for direct use. The [builder](scripts/package_checks.ps1) checks every file in each ZIP by name and SHA-256 and compares all MSI file paths and sizes with their sources.
 
-The independent browser job in [branch CI](.github/workflows/ci.yml) generates its own Rust fixture. It runs both offline test suites with Chrome and Playwright installed from the isolated `scripts/browser-qa/package-lock.json`. To repeat those checks locally, follow the [fixture steps](frontend/README.md#offline-design-preview) and then run the commands below.
+The website job in [branch CI](.github/workflows/ci.yml) runs a separate Chrome instance with Playwright installed from `scripts/browser-qa/package-lock.json`. The executable and installation packages do not use the website toolchain.
 
 ```powershell
 npm ci --prefix scripts/browser-qa --ignore-scripts --no-audit --no-fund
 $env:SILUNE_PLAYWRIGHT = (Resolve-Path scripts/browser-qa/node_modules/playwright).Path
 $env:SILUNE_CHROME = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
-node frontend/browser-test.mjs $env:SILUNE_TEST_SCHEMA
-node frontend/lab-browser-test.mjs $env:SILUNE_TEST_SCHEMA
-node frontend/vault-browser-test.mjs $env:SILUNE_TEST_SCHEMA
-node frontend/motion-test.mjs (Join-Path $env:TEMP 'Silune-preview.html')
+npm ci --prefix site
 node site/build.mjs
 node site/browser-test.mjs
 ```
@@ -108,7 +103,7 @@ powershell -NoProfile -File scripts/test_package_payload.ps1
 
 ## Published download check
 
-The release job records the tag, source commit, signing decision and SHA-256 of all nine checked files before upload. A separate [verification job](.github/workflows/verify-published.yml) gets only read permissions. It verifies the public MSI digest, build provenance and signing policy before starting Windows Installer on a disposable machine. The installed EXE, its checksum and the SBOM must match the signed records. The verifier checks the installed payload and final manifest, version resources and WebView2 interface. The full portable archive remains covered by the original build checks. No extra executables are published.
+The release job records the tag, source commit, signing decision and SHA-256 of all nine checked files before upload. A separate [verification job](.github/workflows/verify-published.yml) gets only read permissions. It verifies the public MSI digest, build provenance and signing policy before starting Windows Installer on a disposable machine. The installed EXE, its checksum and the SBOM must match the signed records. The verifier checks the installed payload and final manifest, version resources and native desktop interface. The full portable archive remains covered by the original build checks. No extra executables are published.
 
 For a separate audit of an MSI release whose tag still matches the build version, first preserve the three attested files on master. Use independently reviewed 64-character hexadecimal digests for the installed EXE and MSI.
 

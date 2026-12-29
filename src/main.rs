@@ -411,7 +411,11 @@ fn run() -> i32 {
 
     // --- Offline, board-free commands -------------------------------------
     if cli.licenses {
-        println!("Silune\n{}", include_str!("../frontend/LICENSES.txt"));
+        println!(
+            "Silune\n{}\n{}",
+            include_str!("../desktop/assets/LICENSE-lucide.txt"),
+            include_str!("../THIRD_PARTY_NOTICES.md")
+        );
         return firmware_update::show_notices();
     }
     if let Some(compare) = &cli.power_compare {

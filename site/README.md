@@ -7,14 +7,14 @@ The English and Russian editions are static exports. Each locale has a home page
 Run these commands from the repository root with Node.js and npm.
 
 ```powershell
-npm ci --prefix frontend
+npm ci --prefix site
 node site/build.mjs
 node --test site/test.mjs
 ```
 
 Open `site/dist/index.html` or `site/dist/ru/index.html` in a browser. To share a build with a tester, copy the **whole** `site/dist` directory from a clean build. It works at a subpath and over `file:`. For local HTTP testing with Python installed, run `python -m http.server 8080 --bind 127.0.0.1 --directory site/dist` and open [localhost](http://127.0.0.1:8080/).
 
-The build uses React, esbuild, the glass tabs and Inter from the desktop frontend. Generated pages include local styles, scripts, artwork, fonts, video and licenses. No hosting account, controller, tracking service or API key is required. Local builds only write files. The [Pages workflow](../.github/workflows/pages.yml) publishes the tested site from master at [kyomi-ml.github.io/Silune](https://kyomi-ml.github.io/Silune/). Canonical and social links point there. The visible resources also work offline. To rebuild the social card and short film run `node scripts/build_site_media.mjs` with Playwright, Chrome and FFmpeg available. Optional environment variables are `SILUNE_PLAYWRIGHT`, `SILUNE_CHROME` and `FFMPEG`.
+The build uses React, esbuild, the glass tabs and Inter from this directory. Generated pages include local styles, scripts, artwork, fonts, video and licenses. No hosting account, controller, tracking service or API key is required. Local builds only write files. The [Pages workflow](../.github/workflows/pages.yml) publishes the tested site from master at [kyomi-ml.github.io/Silune](https://kyomi-ml.github.io/Silune/). Canonical and social links point there. The visible resources also work offline. To rebuild the social card and short film run `node scripts/build_site_media.mjs` with Playwright, Chrome and FFmpeg available. Optional environment variables are `SILUNE_PLAYWRIGHT`, `SILUNE_CHROME` and `FFMPEG`.
 
 ## What to check
 
@@ -40,7 +40,7 @@ The script uses a new, offline browser context. It checks interaction, keyboard 
 | [render.jsx](render.jsx) | Static page structure, navigation, downloads, preview and results |
 | [showcase.jsx](showcase.jsx) · [trace.jsx](trace.jsx) · [directory.jsx](directory.jsx) | Interactive controls, pointer test, search and report draft |
 | [client.jsx](client.jsx) · [style.css](style.css) | Hydration, dialogs, motion, layout and accessibility |
-| [build.mjs](build.mjs) | Assets, licenses, frontend dependencies and export |
+| [build.mjs](build.mjs) | Assets, licenses, website dependencies and export |
 | [artwork.jsx](artwork.jsx) · [illustrations.mjs](illustrations.mjs) | Responsive, transparent WebP with the original PNG fallback |
 | [release.json](release.json) · [sync-release.mjs](sync-release.mjs) | Publication date in UTC, installer filename, size, SHA-256 and publisher status |
 

@@ -11,14 +11,14 @@
 
 <p align="center"><a href="docs/STUDIO.md#ru"><img src="media/studio-ru.png" width="832" alt="Обзор Silune с источником, таймером, последними клипами и звуком"></a></p>
 
-**Studio Preview** · Предварительные версии для Windows x64. На снимках показана компоновка 0.8.4 с демонстрационными данными. Проверенный установщик ниже может относиться к предыдущей версии. Для локальной записи не нужны сеть и аккаунт.
+**Studio Preview** · Предварительные версии для Windows x64. На снимках показана нативный интерфейс 0.8.4 на Rust с демонстрационными данными. Проверенный установщик ниже может относиться к предыдущей версии. С этой версии приложение открывает одно окно на Rust через Direct2D и DirectWrite. Для более ранних сборок нужен WebView2. Для локальной записи не нужны сеть и аккаунт.
 
 [План Silune 1.0.0](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Архив и версии установщиков](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
 <!-- downloads -->
 ## Скачать MSI 0.8.3
 
-[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.3/Silune-0.8.3-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск». Для редактора нужен Microsoft Edge WebView2 Runtime.
+[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.3/Silune-0.8.3-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск».
 
 **Обновляетесь с Pupue?** Сохраните изменения и завершите сеанс через «STOP и выход» в трее. Сделайте приватную копию `%LOCALAPPDATA%\Pupue` и сохраните старый установщик. [Как обновиться и вернуться к прежней версии](#обновление-и-возврат)
 
@@ -71,18 +71,16 @@ if ($actual -ne $expected) { throw "Сумма не совпала. Не зап�
 
 - **Вместо изображения чёрный кадр**. Проверьте другой источник и тестовый ролик Lab. Защищённые окна могут не предоставлять кадры для записи.
 - **Не удаётся начать запись**. Проверьте свободное место в папке вывода. Проверьте кодировщик в Lab и выберите другой профиль качества.
-- **Главное окно не открывается**. Проверьте Microsoft Edge WebView2 Runtime и запустите `Silune.exe --silune` после полного выхода из приложения.
+- Если **главное окно не открывается**, полностью закройте текущую сессию Silune и запустите `Silune.exe --silune`. Укажите версию Windows и номер сборки в обращении в поддержку.
 
 [Поддержка](SUPPORT.md) · [Команды CLI](docs/CLI.ru.md) · [Конфиденциальность](PRIVACY.md) · [Сообщить об ошибке](https://github.com/kyomi-ml/Silune/issues/new/choose) · [Безопасность](SECURITY.md)
 
 ## Сборка из исходников
 
-Для настольного приложения нужны Windows x64, стабильный Rust MSVC, Visual Studio Build Tools с C++, Windows SDK и Node.js с npm. Закройте Silune перед проверками. Запустите команды из корня репозитория.
+Для настольного приложения нужны Windows x64, стабильный Rust MSVC, Visual Studio Build Tools с C++ и Windows SDK. Закройте Silune перед проверками. Запустите команды из корня репозитория.
 
 ```powershell
-npm ci --prefix frontend
-node --test (Get-ChildItem frontend -File -Filter *.test.mjs).FullName
-npm run build --prefix frontend
+.\scripts\test_native_desktop.ps1 -Preview
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
@@ -90,12 +88,12 @@ cargo build --locked --release --bin pupue
 .\target\release\pupue.exe --version | Out-String
 ```
 
-Cargo собирает `pupue.exe`. При упаковке файл получает имя `Silune.exe`. Для проверки сайта выполните `node site/build.mjs`, затем `node --test site/test.mjs` и откройте `site/dist/ru/index.html`.
+Cargo собирает `pupue.exe`. При упаковке файл получает имя `Silune.exe`. Для проверки отдельного сайта нужны Node.js и npm. Выполните `npm ci --prefix site`, `node site/build.mjs`, затем `node --test site/test.mjs` и откройте `site/dist/ru/index.html`.
 
 Перед первой правкой прочитайте [правила участия](CONTRIBUTING.md). К исправлению приложите тест, к изменению интерфейса — скриншот с демонстрационными данными. Уберите из примеров серийные номера, профили и личные пути.
 
-[Архитектура](docs/engineering/ARCHITECTURE.md) · [Интерфейс](https://github.com/kyomi-ml/Silune/blob/master/frontend/README.md) · [Сайт](https://github.com/kyomi-ml/Silune/blob/master/site/README.md) · [Упаковка MSI](https://github.com/kyomi-ml/Silune/blob/master/packaging/msi/README.md) · [Подготовка выпуска](https://github.com/kyomi-ml/Silune/blob/master/RELEASING.md)
+[Архитектура](docs/engineering/ARCHITECTURE.md) · [Интерфейс](https://github.com/kyomi-ml/Silune/blob/master/desktop/README.md) · [Сайт](https://github.com/kyomi-ml/Silune/blob/master/site/README.md) · [Упаковка MSI](https://github.com/kyomi-ml/Silune/blob/master/packaging/msi/README.md) · [Подготовка выпуска](https://github.com/kyomi-ml/Silune/blob/master/RELEASING.md)
 
 ## Лицензии
 
-Silune распространяется по [GPL-3.0-or-later](LICENSE). Условия исходного кода Pupue и порта Unibot приведены в [MIT](LICENSE-MIT-PUPUE.txt) и [NOTICE-UNIBOT](NOTICE-UNIBOT.md). См. также [сторонние компоненты](THIRD_PARTY_NOTICES.md) и [лицензии интерфейса](frontend/LICENSES.txt). Локальная копия доступна через `Silune.exe --licenses`.
+Silune распространяется по [GPL-3.0-or-later](LICENSE). Условия исходного кода Pupue и порта Unibot приведены в [MIT](LICENSE-MIT-PUPUE.txt) и [NOTICE-UNIBOT](NOTICE-UNIBOT.md). См. также [сторонние компоненты](THIRD_PARTY_NOTICES.md) и [лицензию значков](desktop/assets/LICENSE-lucide.txt). Локальная копия доступна через `Silune.exe --licenses`.

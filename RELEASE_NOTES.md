@@ -2,7 +2,9 @@
 
 [**Скачать Silune 0.8.4 для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.4/Silune-0.8.4-windows-x64.msi) · [Руководство](https://github.com/kyomi-ml/Silune/blob/v0.8.4/docs/STUDIO.md) · [Проверки](https://github.com/kyomi-ml/Silune/blob/v0.8.4/docs/engineering/STUDIO-TESTS.md)
 
-**Сохраните момент и посмотрите его в Silune**
+**Запись, повторы и клипы в одном окне на Rust**
+
+Интерфейс Silune работает через Direct2D и DirectWrite. Устанавливать WebView2 больше не нужно.
 
 На главной нажмите **Выбрать источник**, укажите окно и проверьте границы кнопкой **Показать кадр**. Выберите звук, запишите видео и откройте результат в **Клипах**. Проигрыватель откроется в том же окне с выключенным звуком.
 
@@ -25,7 +27,9 @@ gh attestation verify .\Silune-0.8.4-windows-x64.msi --repo kyomi-ml/Silune --si
 
 ### English
 
-**Save a moment and watch it in Silune**
+**Recording, instant replay and clips in one native Rust window**
+
+Silune draws the interface with Direct2D and DirectWrite. You can run it without installing WebView2.
 
 Choose a source on the overview, preview a frame to check the crop, then choose the sound and start recording. Find the result in **Clips**. The player opens muted in the same window.
 

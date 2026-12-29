@@ -18,7 +18,7 @@ pub(super) const NAMES: [&str; 6] = [
 fn copy(lang: &str) -> &'static Value {
     static ALL: OnceLock<Value> = OnceLock::new();
     let all = ALL.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../frontend/locales/pixel.json"))
+        serde_json::from_str(include_str!("../../../desktop/locales/pixel.json"))
             .unwrap_or_default()
     });
     all.get(lang).unwrap_or(&all["en"])
