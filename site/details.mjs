@@ -35,6 +35,14 @@ export const information = {
          ["Select a window, choose your audio sources and press Record. After stopping, open the output folder to play your MP4.",
           "Выберите окно и источники звука. Начните запись. После остановки откройте папку с готовым MP4."],
           ...(introduced(8, 1) ? [] : [".\\Silune.exe --studio"])],
+        ...(introduced(8, 4) ? [
+          [["Watch a recent clip", "Посмотреть недавний клип"],
+           ["Open Clips, select a video and press Play. The player starts muted. Use Add to index a local folder. Files stay where they are.",
+            "В «Клипах» выберите видео и нажмите «Воспроизвести». Звук вначале выключен. Для импорта локальной папки нажмите «Добавить». Файлы останутся на месте."]],
+          [["Test your GPU", "Проверить видеокарту"],
+           ["Select an adapter in Recording and run the GPU test in Silune Lab. Try automatic selection or choose CPU if the encoder is unavailable.",
+            "Выберите видеокарту в разделе «Запись» и проверьте её в Silune Lab. Если кодировщик недоступен, попробуйте автоматический выбор или CPU."]],
+        ] : []),
         ...(introduced(8, 3) ? [
           [["Record a voice chat separately", "Записать голосовой чат отдельно"],
            ["Select the application sound only. Open Mixer, choose Apps and devices, then add your chat app. Add the microphone if needed. Recording the whole desktop audio at the same time would duplicate the chat.",
@@ -90,6 +98,11 @@ export const information = {
       "Версии до 1.0 предварительные. Для обновления старых установок в Windows используется отдельный номер сборки.",
     ],
     rows: [
+      ...(introduced(8, 4) ? [
+        [["Silune 0.8.4 · Clips and GPU selection", "Silune 0.8.4 · Клипы и выбор GPU"],
+         ["Preview a frame, record and open a recent clip from the overview. Find local videos by date, tag, game or album. Test a specific hardware encoder in Silune Lab.",
+          "Проверьте кадр, запишите видео и откройте результат с главной. Находите ролики по дате, тегу, игре или альбому. Проверяйте выбранный аппаратный кодировщик в Silune Lab."]],
+      ] : []),
       ...(introduced(8, 3) ? [
         [["Silune 0.8.3 · Audio mixer", "Silune 0.8.3 · Микшер"],
          ["Mix up to five sources into six tracks. Choose app audio and microphone controls in the main window. The bottom bar keeps recording controls within reach.",

@@ -26,7 +26,7 @@ try {
       postMessage(req){
         const reply=(data,error)=>queueMicrotask(()=>listen({data:{seq:req.seq,data,error}}));
         switch(req.action){
-          case "init":return reply({...fixture,firstRun:false,desktopOnly:true,prefs:{onboarded:true},state,monitors:[],pictures:{logo:"",mouse:"",monitor:""}});
+          case "init":return reply({...fixture,firstRun:false,desktopOnly:true,prefs:{onboarded:true,showTrigger:true},state,monitors:[],pictures:{logo:"",mouse:"",monitor:""}});
           case "state":return reply({...state,revision:++state.revision});
           case "labLoad":return reply([]);
           case "workspaceLoad":return reply(null);
@@ -52,7 +52,8 @@ try {
     };
   },fixture);
   await page.goto(new URL("./silune.html", import.meta.url).href);
-  await page.locator('nav [data-section="4"]').click();
+  await page.locator('nav [data-section="1"]').click();
+  await page.locator('[data-control="4"]').click();
   await page.locator("#vault-new-backup").click();
   await page.locator(".vaultList summary").click();
   await page.locator(".vaultList .button").click();

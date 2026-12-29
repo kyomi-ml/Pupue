@@ -41,7 +41,7 @@ const fonts = ["latin", "cyrillic"]
   })
   .join("");
 const html =
-  "<!doctype html><html lang=\"ru\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: blob:; media-src data: blob:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'\"><title>Silune</title><style>" +
+  "<!doctype html><html lang=\"ru\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data: blob:; media-src 'self' data: blob:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'\"><title>Silune</title><style>" +
   fonts +
   read("style.css") +
   read("lab.css") +
@@ -49,6 +49,7 @@ const html =
   read("recording.css") +
   read("vault.css") +
   read("desktop.css") +
+  read("clips.css") +
   '</style></head><body><div id="root"></div><script>' +
   js +
   "</script></body></html>\n";
@@ -67,7 +68,7 @@ const notices = [
 ].map(
   (p) => p.replace("node_modules/", "") + "\n" + read(p + "/LICENSE").trim(),
 );
-notices.push("Luma 3.4.0 · kyomi-ml, GPL-3.0-only\nFabric and ribbon shaders, adapted for the shared Silune drawing surface. See frontend/material.js and the GNU GPL v3 in LICENSE.");
+notices.push("Luma 3.4.0 · kyomi-ml, GPL-3.0-only\nBackground shader, adapted for the shared Silune drawing surface. See frontend/material.js and the GNU GPL v3 in LICENSE.");
 const optics = read("glass/glass-surface.tsx").match(
   /\/\/   MIT License[\s\S]+?OTHER DEALINGS IN THE SOFTWARE\./,
 );

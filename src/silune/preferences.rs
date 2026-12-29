@@ -62,6 +62,10 @@ pub(super) struct Preferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) onboarded: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) show_trigger: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) start_trigger: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     compact_size: Option<CompactSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mouse_theme: Option<LegacyMouseTheme>,
@@ -97,7 +101,8 @@ impl Preferences {
     }
 
     pub(super) fn valid(&self) -> bool {
-        matches!(self.scale, 90 | 100 | 110)
+        (self.start_trigger != Some(true) || self.show_trigger == Some(true))
+            && matches!(self.scale, 90 | 100 | 110)
             && self.sound_volume.is_none_or(|v| v <= 100)
             && self.transparency.is_none_or(|v| v <= 100)
             && self.recent_commands.as_ref().is_none_or(|list| {
@@ -121,6 +126,8 @@ impl Preferences {
             scale: default_scale(),
             lang: None,
             onboarded: None,
+            show_trigger: None,
+            start_trigger: None,
             compact_size: None,
             mouse_theme: None,
             ui_sounds: None,
@@ -152,6 +159,29 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn showing_tools_never_arms_a_controller_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let startup = || super::super::controller_on_launch(dir.path());
+        assert!(!startup());
+        let mut prefs = json!({"still":false,"opaque":false,"onboarded":true});
+        Preferences::save(dir.path(), &prefs).unwrap();
+        assert!(!startup());
+        prefs["showTrigger"] = json!(true);
+        Preferences::save(dir.path(), &prefs).unwrap();
+        assert!(!startup());
+        prefs["startTrigger"] = json!(true);
+        Preferences::save(dir.path(), &prefs).unwrap();
+        assert!(startup());
+        prefs["showTrigger"] = json!(false);
+        assert!(Preferences::save(dir.path(), &prefs).is_err());
+        prefs["startTrigger"] = json!(false);
+        Preferences::save(dir.path(), &prefs).unwrap();
+        assert!(!startup());
+        std::fs::write(dir.path().join(FILE), b"{").unwrap();
+        assert!(!startup());
+    }
 
     #[test]
     fn retired_viewer_setting_is_private_to_the_legacy_file() {

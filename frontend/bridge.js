@@ -40,6 +40,10 @@ function acceptSnapshot(state) {
 host?.addEventListener(
   "message",
   ({ data: { seq, data, error, fullscreen, labDisplayClosed } }) => {
+    if (seq === 0 && data?.library) {
+      window.dispatchEvent(new CustomEvent("silune-library", {detail:data.library}));
+      return;
+    }
     if (seq === 0 && data?.recording) {
       window.dispatchEvent(new CustomEvent("silune-recording", { detail: data.recording }));
       return;

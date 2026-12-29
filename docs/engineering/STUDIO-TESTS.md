@@ -1,5 +1,31 @@
 # Studio verification on Windows
 
+## 0.8.4 recording overview, library and adapters
+
+The normal launcher opens the recorder without starting a device session. The controller requires two saved choices, visibility and launch. The gesture tests count ten separate activations, reset on interruption and check both time limits. Ten locale fixtures cover nine presses, unlock, persisted opt-in, restart and removal. The restricted profile test checks the original file bytes, read-only navigation and refusal of device commands. The Windows package test starts the regular entry point on a disposable runner with a malformed controller file, exercises shortcuts, creates a Lab movie, opens the result in Clips and compares the controller file digest. The upgrade fixture separately tests access to a previously saved draft.
+
+The catalog test inserted 10,000 synthetic rows in 6.74 s. The first page, last page and search together took 15.83 ms. A page response was 6,629 bytes. This measures SQLite queries, excluding disk discovery and decoding. The UI requests 24 rows at a time and at most one visible thumbnail at a time. Offline tests cover ten languages at 390, 888 and 1330 CSS pixels. The detailed scenario covers search, filters, import, cancellation, budgets, relocation, editing while switching pages, failed edits, trash, confirmation, inline playback of synthetic WebM and revocation when leaving during a delayed reply.
+
+A real WGC test on a silent, non-activating fixture compared a 156 × 88 PNG with the inline JPEG. FFmpeg checked the colour bars near both edges of the selected region. The source preview was 1,229 bytes. One local MP4 yielded a 256 × 144 JPEG poster. The worker's silent six-second reference decoded to 180 unique frames, four stereo AAC tracks and at most 11.38 ms onset error. A separate RAM, disk and hardware replay test completed twenty pending clips in each configuration.
+
+| Windows 11 hardware | Driver | Local H.264 sample |
+| --- | --- | --- |
+| AMD Radeon(TM) Graphics, 1002:164e | 32.0.21042.62 | 1080p60 and 720p30 passed, including full decode and four AAC tracks |
+| AMD Radeon RX 580 Series, 1002:67df | 31.0.21927.6001 | Encoder timed out at both sizes. An independent FFmpeg AMF attempt could not create the AVC encoder on that adapter. |
+| NVIDIA and Intel | No physical adapter of these brands on this host | Selection is covered with fixtures. Hardware validation is open. |
+
+Run these commands from the workspace root with `FFMPEG` pointing to an FFmpeg executable. Use a fresh directory per run. Change the required vendor to NVIDIA on a machine with NVIDIA hardware.
+
+```powershell
+cargo test --locked -p silune-studio --lib library:: -- --nocapture
+cargo test --locked -p pupue --lib unreadable_controller
+$gpu = Join-Path $env:TEMP ("gpu-silune-" + [guid]::NewGuid().ToString("N"))
+cargo run --locked -p silune-studio --example gpu_matrix -- $gpu 1080
+python -X utf8 scripts/test_studio_gpu.py $gpu --require AMD
+```
+
+The desktop navigation has no player ribbon. A Chromium 159 headless pass measured 16.8 ms p95 frame intervals during navigation at 888 × 575 (100%) and 1100 × 740 (150%). Maximum frame intervals were 133.3 and 33.4 ms respectively. During the second after settling neither exceeded 16.8 ms. Browser timing is load-sensitive. It cannot certify presentation latency on a 120 Hz monitor.
+
 ## 0.8.3 mixer and main window
 
 The mixer fixture sends five synthetic frequencies through four inputs for six seconds, with a different signal on each side of the game channel. It never uses speakers, a microphone, another application or a keyboard. The game receives an automatic stem despite the first bus being reserved for the chat. The chat is excluded from playback. A virtual key opens a mono microphone at 1 s with 250 ms delay and releases at 3 s. A half-volume effects input feeds two buses and is muted at 2 s. The independent FFmpeg check decoded 180 sequential video frames and all six stereo AAC streams. It checked the frequencies in both channels at ten points per track, including the absence of chat in the mix and of delayed microphone audio after release.

@@ -31,7 +31,7 @@ try {
       paused: true, connected: false, sound: true, autostart: false,
       checked: false, connection: 1, revision: 1,
     };
-    const prefs = { recentCommands: ["page-2", "page-3", "field-aim_speed", "field-gate_button"] };
+    const prefs = { showTrigger:true, recentCommands: ["page-2", "page-3", "field-aim_speed", "field-gate_button"] };
     const host = (window.testHost = { state, imports: [], prefs, played: [] });
     // Verify calls to the embedded UI audio clips without producing output.
     HTMLMediaElement.prototype.play = function () {
@@ -138,7 +138,13 @@ try {
       },
     };
   }, fixture);
-  const nav = (i) => page.locator('nav [data-section="' + i + '"]').click();
+  const nav = async (i) => {
+    if([4,5,6].includes(i)){
+      await page.locator('nav [data-section="1"]').click();
+      return page.locator('[data-control="'+i+'"]').click();
+    }
+    return page.locator('nav [data-section="'+i+'"]').click();
+  };
   const button = (name) => page.getByRole("button", { name, exact: true });
   const toggle = (name, checked) => page.getByRole("switch", { name, checked, exact: true });
   await page.goto(new URL("./silune.html", import.meta.url).href);

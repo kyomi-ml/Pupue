@@ -1,6 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef } from "react";
-import { SlidersHorizontal, Mic, AudioLines, Circle, History, Keyboard, Settings2 } from "lucide-react";
-import { useRecording } from "./recording-state";
+import { Mic } from "lucide-react";
 import { renderer } from "./material";
 import { recordText } from "./recording-strings.mjs";
 
@@ -50,20 +49,10 @@ function geometry(canvas){
     if(!b?.width||!b.height)return [0,0,0,0];
     return [b.left-bounds.left+b.width/2,bounds.bottom-b.bottom+b.height/2,b.width/2,b.height/2];
   };
-  const hero=root.querySelector(".record-hero")?.getBoundingClientRect();
-  let banner=null;
-  if(hero?.width){
-    const viewport=root.querySelector("main article").getBoundingClientRect();
-    const top=Math.max(viewport.top,hero.top+2),bottom=Math.min(viewport.bottom,hero.bottom-2);
-    if(bottom>top){
-      const x=hero.left-bounds.left+hero.width*.21;
-      banner={view:[px(x),px(bounds.bottom-hero.bottom),px(hero.width*.805),px(hero.height)],
-        clip:[px(x),px(bounds.bottom-bottom),px(hero.width*.79-2),px(bottom-top)]};
-    }
-  }
-  return {width,height,w:Math.max(1,px(width)),h:Math.max(1,px(height)),origin:bounds,rail:surface("aside"),dock:surface(".capture-dock"),banner};
+  return {width,height,w:Math.max(1,px(width)),h:Math.max(1,px(height)),origin:bounds,
+    tools:surface("nav"),stage:surface(".source-view")};
 }
-export function DesktopScene({ui,drawer}){
+export function DesktopScene({ui}){
   const ref=useRef(null),refresh=useRef(null);
   const {animate,prefs,page}=ui;
   const moving=animate&&!prefs.pauseWave;
@@ -92,7 +81,7 @@ export function DesktopScene({ui,drawer}){
         const dt=last?Math.min(.064,(now-last)/1000):0;
         last=now;clock+=dt;
         const blend=1-Math.exp(-dt*6.8);x+=(tx-x)*blend;y+=(ty-y)*blend;
-        art.draw(x,y,clock,clock*.18+1.35);
+        art.draw(x,y,clock);
         if(!root.hasAttribute("data-fabric"))root.setAttribute("data-fabric","");
         if(moving)wake();
       }catch{failed=true;root.removeAttribute("data-fabric");art?.dispose();art=null;}
@@ -109,7 +98,7 @@ export function DesktopScene({ui,drawer}){
     const intersection=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;change();});
     intersection.observe(canvas);
     const resize=new ResizeObserver(reset);
-    for(const el of [canvas,...root.querySelectorAll("aside,.capture-dock,main article")])resize.observe(el);
+    for(const el of [canvas,...root.querySelectorAll("nav,main article")])resize.observe(el);
     const scroll=()=>{if(root.dataset.section==="0")reset();};
     document.addEventListener("visibilitychange",change);
     window.addEventListener("resize",reset);
@@ -127,38 +116,15 @@ export function DesktopScene({ui,drawer}){
       canvas.removeEventListener("webglcontextlost",fail);canvas.removeEventListener("webglcontextrestored",restore);
     };
   },[moving,solid]);
-  useLayoutEffect(()=>{refresh.current?.();},[page,drawer,prefs.scale]);
+  useLayoutEffect(()=>{refresh.current?.();},[page,prefs.scale]);
   return <canvas aria-hidden="true" ref={ref} className="silk"/>;
 }
 
 export function ScreenTitle({ui,title}){
-  const {page,go}=ui;
-  return <div className="screen-title">
+  return <div className="screen-title" data-home={ui.page===0}>
     <strong id="section-title" role="heading" aria-level="1">{title}</strong>
-    {(page===0||page===9) && <button className="glass" onClick={()=>page===9?ui.openRecording("mixer"):go(7)}>
-      {page===9?<Mic/>:<SlidersHorizontal/>}{page===9?recordText(ui.lang,"mixer"):ui.names[7]}
+    {ui.page===9&&<button className="glass" onClick={()=>ui.openRecording("mixer")}>
+      <Mic/>{recordText(ui.lang,"mixer")}
     </button>}
-  </div>;
-}
-export function RecordingHero({ui}){
-  const t=k=>recordText(ui.lang,k);
-  const data=useRecording();
-  const live=data?.active&&!data.lab;
-  const locked=live||data?.pending||data?.photo||data?.lab;
-  const status=live?t(data.stats.paused?"pause":data.replay&&!data.replay.also_record?"buffering":"recording"):"MP4 · H.264";
-  return <div className="record-hero">
-    <div className="light-orb" aria-hidden="true"/>
-    <div className="banner-text">
-      <small><AudioLines/>{status}</small>
-      <h2>{t("title")}</h2>
-      <div>
-        <button className="record-primary" onClick={()=>live?ui.go(9):ui.openRecording("source")}><Circle fill="currentColor"/>{t(live?"source":"pick")}</button>
-        <button className="glass" disabled={locked} title={t("quality")} aria-label={t("quality")} onClick={()=>ui.openRecording("quality")}><Settings2/></button>
-      </div>
-    </div>
-    <div className="banner-tools">
-      <button className="glass" disabled={locked} onClick={()=>ui.openRecording("keys")}><Keyboard/>{t("keys")}</button>
-      <button className="glass" disabled={locked} onClick={()=>ui.openRecording("replay")}><History/>{t("replay")}</button>
-    </div>
   </div>;
 }

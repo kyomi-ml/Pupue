@@ -4,11 +4,8 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 const {chromium}=createRequire(import.meta.url)(process.env.SILUNE_PLAYWRIGHT||"playwright");
 const browser=await chromium.launch({executablePath:process.env.SILUNE_CHROME||undefined,args:["--mute-audio"]});
-const sizes=[
-  [888,576,[[9,9,78,470],[9,487,870,80],[87,9,792,44],[161,14,490,34],[15,61,66,35],[104,109,771,172]]],
-  [1330,875,[[12,12,230,755],[12,775,1306,88],[242,12,1076,52],[332,21,490,34],[22,72,210,39],[268,129,1040,236]]]
-];
-const selectors=["aside",".capture-dock","header","header .search","nav button",".record-hero"];
+const sizes=[[888,576,20,59.4,548,289],[1330,875,99.4,65.6,737,380]];
+const selectors=[".topline","nav",".source-view",".capture-controls",".recent-clips",".audio-overview"];
 try{
   for(const fallback of [false,true]){
     const page=await browser.newPage({offline:true,viewport:{width:888,height:576},reducedMotion:fallback?"reduce":"no-preference"});
@@ -36,16 +33,27 @@ try{
       dispatchEvent(new Event("resize"));
       await document.fonts.ready;
     });
-    for(const [width,height,expected] of sizes){
+    for(const [width,height,left,top,frameWidth,toolsWidth] of sizes){
       await page.setViewportSize({width,height});
       await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
       const actual=await page.evaluate(selectors=>selectors.map(sel=>{
         const b=document.querySelector(sel).getBoundingClientRect();
         return [b.x,b.y,b.width,b.height];
       }),selectors);
-      actual.forEach((rect,i)=>rect.forEach((value,k)=>{
-        assert.ok(Math.abs(value-expected[i][k])<1.6,width+" "+selectors[i]+" "+JSON.stringify(rect));
-      }));
+      const [header,tabs,frame,tools,clips,audio]=actual;
+      const near=(got,want,label)=>assert(Math.abs(got-want)<1.6,width+" "+label+" got "+got+", expected "+want+" · "+JSON.stringify(actual));
+      assert.equal(await page.locator(".capture-dock,aside,.record-hero,.hub-summary").count(),0);
+      assert.equal(await page.locator("nav [data-section='1']").count(),0);
+      assert.equal(await page.locator("nav button").count(),5);
+      near(header[2],width,"header width");near(header[3],top,"header height");
+      near(tabs[0]+tabs[2]/2,width/2,"navigation center");
+      assert(tabs[1]>=0&&tabs[1]+tabs[3]<=top);
+      near(frame[0],left,"frame left");near(frame[1],top,"frame top");near(frame[2],frameWidth,"frame width");
+      near(tools[1],top,"actions top");near(tools[2],toolsWidth,"actions width");near(tools[3],frame[3],"first row");
+      near(tools[0]+tools[2],width-left,"actions right");
+      near(clips[0],left,"clips left");near(clips[2],frameWidth,"clips width");
+      near(audio[0],tools[0],"audio left");near(audio[1],clips[1],"audio top");near(audio[3],clips[3],"second row");
+      assert(tools[0]>frame[0]+frame[2]&&clips[1]>frame[1]+frame[3]&&clips[1]+clips[3]<height,JSON.stringify(actual));
       const discs=await page.locator(".traffic button").evaluateAll(list=>list.map(el=>{
         const dot=getComputedStyle(el,"::before");
         return {width:parseFloat(dot.width)*parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--scale")),bg:dot.backgroundColor,hit:el.getBoundingClientRect().width};
@@ -82,7 +90,7 @@ try{
         window.recover?.loseContext();return !!window.recover;
       });
       if(lost){
-        await page.locator(".shell:not([data-fabric]) .record-primary").waitFor();
+        await page.locator(".shell:not([data-fabric]) .frame-action").waitFor();
         await page.evaluate(()=>window.recover.restoreContext());
         await page.locator(".shell[data-fabric]").waitFor();
       }

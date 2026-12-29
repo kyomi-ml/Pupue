@@ -135,6 +135,10 @@
 .rec-tracks meter {width:75px}
 .rec-lab {display:flex;align-items:center;justify-content:space-between;gap:22px;margin-top:22px;}
 .rec-lab h2 {margin-top:0}
+.gpu-tests{display:grid;gap:12px;flex-shrink:0}
+.rec-card-select{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px}
+.rec-card-select .select{max-width:70%;min-width:0}
+.rec-card-select select{max-width:100%;text-overflow:ellipsis}
 .rec-lab p {overflow-wrap:anywhere;margin:5px 0 0;max-width:55ch;font-size:19px;line-height:1.37;color:#c9c9cf}
 .rec-lab .button {flex:none;min-height:55px}
 .rec-lab [role=alert]{color:#ffbcb7}

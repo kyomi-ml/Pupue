@@ -166,6 +166,9 @@ impl Boxes {
 
 impl Format {
     pub fn init(&self) -> Result<Vec<u8>> {
+        self.header().map(|(data, _)| data)
+    }
+    pub(crate) fn header(&self) -> Result<(Vec<u8>, Timing)> {
         self.video.validate()?;
         ensure!(
             self.audio.len() <= 6
@@ -181,11 +184,13 @@ impl Format {
             b.u32(512);
             b.push(b"iso6isommp41avc1");
         });
+        let mut timing = Timing::default();
         b.atom(b"moov", |b| {
             b.atom(b"mvhd", |b| {
                 b.u32(0);
                 b.u64(0);
                 b.u32(1000);
+                timing.movie = b.0.len() as u64;
                 b.u32(0);
                 b.u32(65536);
                 b.u16(256);
@@ -199,6 +204,11 @@ impl Format {
                 b.track(i as u32 + 2, name, self);
             }
             b.atom(b"mvex", |b| {
+                b.atom(b"mehd", |b| {
+                    b.u32(1 << 24);
+                    timing.fragmented = b.0.len() as u64;
+                    b.u64(0);
+                });
                 for id in 1..=self.audio.len() as u32 + 1 {
                     b.atom(b"trex", |b| {
                         b.u32(0);
@@ -209,7 +219,71 @@ impl Format {
                 }
             });
         });
-        Ok(b.0)
+        Ok((b.0, timing))
+    }
+}
+
+/// Keep seek offsets for the local VOD player. A partial recording remains
+/// a sequence of self-contained fragments even if finalization is interrupted.
+#[derive(Default)]
+pub(crate) struct Timing {
+    movie: u64,
+    fragmented: u64,
+    duration: u64,
+    skip: u32,
+    entries: Vec<(u64, u64)>,
+}
+impl Timing {
+    pub(crate) fn keyframe(&mut self, sequence: u32, offset: u64, start: u64, end: u64) {
+        self.duration = end.div_ceil((SECOND / 1000) as u64);
+        // Keep the index below 1 MiB even for very long captures.
+        if self.entries.len() >= 65536 {
+            let mut keep = false;
+            self.entries.retain(|_| {
+                keep = !keep;
+                keep
+            });
+            self.skip += 1;
+        }
+        if (sequence - 1) & ((1 << self.skip) - 1) == 0 {
+            self.entries.push((start, offset));
+        }
+    }
+    pub(crate) fn finish(&self, out: &mut (impl Write + std::io::Seek)) -> Result<()> {
+        use std::io::SeekFrom;
+        ensure!(
+            self.movie > 0 && self.fragmented > 0 && !self.entries.is_empty(),
+            "Missing movie header"
+        );
+        let mut b = Boxes::default();
+        b.atom(b"mfra", |b| {
+            b.atom(b"tfra", |b| {
+                b.u32(1 << 24);
+                b.u32(1);
+                b.u32(0);
+                b.u32(self.entries.len() as u32);
+                for &(pts, offset) in &self.entries {
+                    b.u64(pts);
+                    b.u64(offset);
+                    b.push(&[1, 1, 1]);
+                }
+            });
+            let total = b.0.len() + 16;
+            b.atom(b"mfro", |b| {
+                b.u32(0);
+                b.u32(total as u32);
+            });
+        });
+        out.write_all(&b.0)?;
+        out.seek(SeekFrom::Start(self.fragmented))?;
+        out.write_all(&self.duration.to_be_bytes())?;
+        out.seek(SeekFrom::Start(self.movie))?;
+        out.write_all(
+            &u32::try_from(self.duration)
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        )?;
+        Ok(())
     }
 }
 

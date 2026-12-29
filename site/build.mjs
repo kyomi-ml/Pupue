@@ -23,7 +23,7 @@ const inputs = {
   "zowie.png": "../assets/silune/zowie.png",
   "social-preview.jpg": "../media/social-preview.jpg",
   "silune-short.mp4": "../media/silune-short.mp4",
-  "overview.png": "../media/overview-7.png",
+  "overview.png": "../media/studio-en.png",
   "studio-en.webp": "artwork/studio-en.webp",
   "studio-ru.webp": "artwork/studio-ru.webp",
   "studio-en.png": "../media/studio-en.png",
@@ -32,6 +32,11 @@ const inputs = {
   "LICENSES.txt": "../frontend/LICENSES.txt",
   "LICENSE.txt": "../LICENSE",
 };
+for (const name of ["clips", "recording-active"]) for (const lang of ["en","ru"]) {
+  const base = name + "-" + lang;
+  inputs[base + ".png"] = "../media/" + base + ".png";
+  inputs[base + ".webp"] = "artwork/" + base + ".webp";
+}
 for (const subset of ["latin", "cyrillic"]) {
   inputs[subset + ".woff2"] =
     "../frontend/node_modules/@fontsource-variable/inter/files/inter-" + subset + "-wght-normal.woff2";

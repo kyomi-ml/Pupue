@@ -56,8 +56,7 @@ fn preserve_settings(cfg: &config::Config, existing: bool) {
     }
 }
 
-/// Decide before config_path seeds the initial profile. Preserve the existing
-/// tray-first flow for upgraded or recoverable installations and all CLI uses.
+/// Decide before config_path seeds the initial profile. CLI actions never show onboarding.
 fn clean_first_run(dir: &Path, no_arguments: bool) -> bool {
     no_arguments
         && [
@@ -600,12 +599,17 @@ fn run() -> i32 {
         if cli.selftest {
             return selftest(&cfg, &warnings, cli.deep);
         }
-        if cli.control_center || cli.silune || cli.studio || first_run {
-            if !cfg.source_ok {
+        let unavailable = !cfg.source_ok || !cfg.seal_ok || cfg.profile_restricted;
+        let ordinary_window = ordinary_launch
+            && (first_run
+                || unavailable
+                || !pupue::silune::controller_on_launch(&paths::app_data_dir()));
+        if cli.control_center || cli.silune || cli.studio || ordinary_window {
+            if !cfg.source_ok && cli.config.is_some() {
                 eprintln!("No readable primary profile. Start Silune once so it can create the default config, then use --silune.");
                 return 1;
             }
-            if !cfg.seal_ok {
+            if !cfg.seal_ok && cli.config.is_some() {
                 eprintln!(
     "The profile seal is invalid; repair it with '--seal-config' before opening the Control Center."
                 );
@@ -622,7 +626,14 @@ fn run() -> i32 {
                     return 1;
                 }
             };
-            preserve_settings(&cfg, existing);
+            if unavailable {
+                // Never use or overwrite an unreadable controller profile.
+                // Keep recording settings, media and UI preferences available.
+                cfg = config::Config::from_defaults(&profile);
+                cfg.profile_restricted = true;
+            } else {
+                preserve_settings(&cfg, existing);
+            }
             pupue::screen::set_dpi_aware();
             let result = if first_run {
                 pupue::silune::welcome(cfg)
@@ -805,7 +816,7 @@ fn run() -> i32 {
     runner::run_simple(&mut cfg, cli.seconds, &warnings, allow_flash)
 }
 
-/// Release builds are windowless (tray-first). When invoked with CLI
+/// Release builds have no console. When invoked with CLI
 /// arguments from a terminal, attach to the parent console so --help,
 /// --selftest and other commands still print normally. Piped output keeps the
 /// inherited handles and is unaffected.

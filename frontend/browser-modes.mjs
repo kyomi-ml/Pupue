@@ -92,9 +92,14 @@ export async function testModes(browser, fixture) {
       assert.deepEqual(
         await page.locator("nav [data-section]").evaluateAll((buttons) =>
           buttons.map((b) => Number(b.dataset.section))),
-        [0, 9, 8, 1, 4, 5, 7],
+        [0, 9, 10, 8, 7],
       );
-      assert.equal(await page.locator(".management .row").count(), 1);
+      assert.equal(await page.locator(".management,.device,.controller-tabs,#trigger").count(),0);
+      assert.equal(await page.locator(".audio-overview").count(),1);
+      assert.deepEqual(await page.evaluate(()=>window.testHost.requests.filter(a=>["profiles","devices","probe","doctor","workspaceLoad","labLoad"].includes(a))),[]);
+      await nav(8).click();
+      await page.locator(".rec-lab").waitFor();
+      assert.equal(await page.locator(".lab-tabs,.lab-pad").count(),0);
       await nav(9).click();
       await page.locator("main .recording .rec-console").waitFor();
       assert.equal(await nav(9).getAttribute("aria-current"), "page");
@@ -106,19 +111,21 @@ export async function testModes(browser, fixture) {
       await page.locator(".tools [role=switch]").first().click();
       await page.waitForFunction(() => window.testHost.prefs.still === true);
       await page.reload();
-      await page.locator(".record-hero").waitFor();
+      await page.locator(".source-view").waitFor();
       assert.equal(await page.evaluate(() => window.testHost.prefs.still), true, locale + " restored preferences");
       assert.equal(await page.locator(".welcome").count(), 0, locale + " returning session");
       assert.equal(await page.locator("html").getAttribute("lang"), lang);
-      assert.equal(await page.locator(".record-hero > .light-orb").getAttribute("aria-hidden"), "true");
+      assert.equal(await page.locator(".source-view > .frame-grid").getAttribute("aria-hidden"), "true");
       assert.equal(await page.locator(".silk").getAttribute("aria-hidden"), "true");
-      assert.equal(await page.locator(".hub-cover img").getAttribute("alt"), "");
-      assert.equal(await page.locator(".activeProfile button").textContent(), "Studio");
+      assert.equal(await page.locator(".capture-dock,aside,.record-hero,.hub-cover").count(),0);
+      assert.equal(await page.locator(".capture-controls .start-capture").isDisabled(),true);
+      assert.equal(await page.locator(".activeProfile button").count(),0);
+      assert.equal(await nav(1).count(),0);
       if (lang === "ru" && exit === "finish") {
         for (const id of [2, 3]) {
           startPage = id;
           await page.reload();
-          await page.locator(".record-hero").waitFor();
+          await page.locator(".source-view").waitFor();
           assert.equal(await nav(0).getAttribute("aria-current"), "page");
         }
       }
@@ -128,15 +135,56 @@ export async function testModes(browser, fixture) {
         await open();
       }
     }
+    const settings=nav(7);
+    if(lang==="ru"){
+      await settings.click({clickCount:9,delay:25});
+      assert.equal(await page.locator("#developer-controls").count(),0);
+      await nav(0).click();
+      await settings.click();
+      assert.equal(await page.locator("#developer-controls").count(),0);
+      await nav(0).click();
+      await page.keyboard.press("Control+k");
+      await page.locator(".command-bar input").fill("Триггер");
+      assert.equal(await page.locator(".hits [role=option]").count(),0);
+      await page.keyboard.press("Escape");
+    }
+    await settings.click({clickCount:10,delay:28});
+    await page.locator("#developer-controls").waitFor();
+    assert.equal(await nav(1).count(),0);
+    assert.equal(await page.locator("#show-trigger").getAttribute("aria-checked"),"false");
+    await page.locator("#show-trigger").click();
+    await nav(1).waitFor();
+    assert.equal(saved.showTrigger,true);
+    assert.equal(saved.startTrigger,false);
+    await nav(1).click();
+    await page.locator(".editor #start-trigger").waitFor();
+    assert.equal(await page.locator("#start-trigger").getAttribute("aria-checked"),"false");
+    assert.equal(await page.locator(".activeProfile button").textContent(),"Studio");
+    assert.equal(await page.evaluate(()=>window.testHost.requests.some(k=>["probe","trigger","reconnect"].includes(k))),false);
     await page.locator(".device .status button").click();
     await page.locator(".diagnosis .row").nth(3).waitFor();
     await page.locator(".diagnosis summary").click();
     if (lang !== "ru") assert.doesNotMatch(await page.locator(".diagnosis").innerText(), /[а-яё]/i);
     assert.equal(await page.evaluate(() => window.testHost.requests.includes("firmwareInfo")), false);
+    if(lang==="ru"){
+      await page.reload();
+      await nav(1).waitFor();
+      await settings.click();
+      assert.equal(await page.locator("#developer-controls").count(),0);
+      await nav(0).click();
+      await settings.click({clickCount:10,delay:26});
+      await page.locator("#show-trigger").click();
+      await nav(1).waitFor({state:"detached"});
+      assert.equal(saved.startTrigger,false);
+      startPage=1;await page.reload();
+      await page.locator(".source-view").waitFor();
+      assert.equal(await nav(1).count(),0);
+      assert.equal(page.context().pages().length,1);
+    }
     if (lang === "en") {
       saved = { lang: "ru", still: true };
       await page.reload();
-      await page.locator(".record-hero").waitFor();
+      await page.locator(".source-view").waitFor();
       assert.equal(await page.locator("html").getAttribute("lang"), "ru");
     }
     assert.deepEqual(errors, []);

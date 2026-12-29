@@ -25,6 +25,13 @@ pub struct Pipeline {
 
 impl Pipeline {
     pub fn create(config: Video, preferred: Option<u64>) -> Result<Self> {
+        Self::selected(config, preferred, None)
+    }
+    pub fn selected(
+        config: Video,
+        preferred: Option<u64>,
+        selected: Option<gpu::Card>,
+    ) -> Result<Self> {
         let v = config.validate()?;
         if v.encoder == Acceleration::Software {
             return Ok(Self {
@@ -34,10 +41,9 @@ impl Pipeline {
             });
         }
         let mut errors = vec![];
-        let mut adapters = gpu::adapters()?;
-        // Prefer a previously successful adapter, then an idle adapter
-        // without displays. All candidates must actually encode an IDR.
-        adapters.sort_by_key(|a| (Some(a.luid) != preferred, a.outputs != 0));
+        let adapters = candidates(gpu::adapters()?, preferred, selected, |a| {
+            (a.card, a.luid, a.outputs)
+        })?;
         for adapter in adapters {
             let name = adapter.name.clone();
             let init = || -> Result<Self> {
@@ -100,6 +106,29 @@ impl Pipeline {
             None => mf::sample_bytes(nv12),
         }
     }
+}
+
+// All vendors follow the same capability test. Prefer a previous success,
+// then a card without attached displays. Manual choice forbids fallback.
+fn candidates<T>(
+    mut list: Vec<T>,
+    preferred: Option<u64>,
+    selected: Option<gpu::Card>,
+    identify: impl Fn(&T) -> (gpu::Card, u64, u32),
+) -> Result<Vec<T>> {
+    if let Some(key) = selected {
+        list.retain(|a| identify(a).0 == key);
+        ensure!(
+            list.len() == 1,
+            "Selected graphics card unavailable. Choose Auto or another GPU."
+        );
+    } else {
+        list.sort_by_key(|a| {
+            let (_, luid, outputs) = identify(a);
+            (Some(luid) != preferred, outputs != 0)
+        });
+    }
+    Ok(list)
 }
 
 pub struct Session<S> {
@@ -208,4 +237,55 @@ pub fn reference_with<S: Sink>(
         after(session.sink_mut(), i + 1)?;
     }
     session.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn vendor_neutral_priority_and_explicit_choice_after_reboot() {
+        let nvidia = gpu::Card {
+            vendor: 0x10de,
+            device: 1,
+            subsystem: 22,
+            revision: 0,
+            instance: 0,
+        };
+        let amd = gpu::Card {
+            vendor: 0x1002,
+            ..nvidia
+        };
+        let intel = gpu::Card {
+            vendor: 0x8086,
+            ..nvidia
+        };
+        assert_eq!(
+            [nvidia.brand(), amd.brand(), intel.brand()],
+            ["NVIDIA", "AMD", "Intel"]
+        );
+        let list = vec![(nvidia, 111, 1), (amd, 112, 0), (intel, 113, 0)];
+        for &card in &[amd, nvidia, intel] {
+            let selected = candidates(list.clone(), Some(111), Some(card), |a| *a).unwrap();
+            assert_eq!(selected.len(), 1);
+            assert_eq!(selected[0].0, card);
+            assert!(candidates(
+                list.clone(),
+                None,
+                Some(gpu::Card {
+                    instance: 1,
+                    ..card
+                }),
+                |a| *a
+            )
+            .is_err());
+        }
+        let auto = candidates(list.clone(), None, None, |a| *a).unwrap();
+        assert_eq!([auto[0].0, auto[1].0, auto[2].0], [amd, intel, nvidia]);
+        let auto = candidates(list, Some(111), None, |a| *a).unwrap();
+        assert_eq!(auto[0].0, nvidia);
+        assert_eq!(
+            auto.into_iter().skip(1).find(|a| a.0 == amd).unwrap().0,
+            amd
+        );
+    }
 }

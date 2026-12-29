@@ -13,6 +13,8 @@ if ($Recording -and ($UpgradeProfile -or $appVersion -lt [version]'8.0.1' -or
     throw 'Test recording only in the unified menu on a disposable runner.'
 }
 $triggerOnly = $appVersion -ge [version]'7.1.0'
+$optionalInput = $appVersion -ge [version]'8.0.4'
+$originalUi = $null
 $previousData = $env:PUPUE_DATA_DIR
 $previousBrowserArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 try {
@@ -32,7 +34,19 @@ try {
         $env:PUPUE_DATA_DIR=Join-Path ([System.IO.Path]::GetTempPath()) ('silune-ui-'+[guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $env:PUPUE_DATA_DIR|Out-Null
     }
+    if ($optionalInput -and $UpgradeProfile) {
+        $uiPath = Join-Path $env:PUPUE_DATA_DIR 'silune-ui.json'
+        $originalUi = [IO.File]::ReadAllBytes($uiPath)
+    }
     if ($Recording) {
+        if ($optionalInput) {
+            # This fixture is created only on a disposable hosted runner.
+            # Normal startup and the entire recording path must survive an
+            # unreadable legacy controller file without replacing its bytes.
+            $invalidProfile = Join-Path $env:PUPUE_DATA_DIR 'config.json'
+            [IO.File]::WriteAllText($invalidProfile, '{broken')
+            $originalDigest = (Get-FileHash -LiteralPath $invalidProfile).Hash
+        }
         @{ directory=$env:PUPUE_DATA_DIR } | ConvertTo-Json -Compress |
           Set-Content -LiteralPath (Join-Path $env:PUPUE_DATA_DIR 'capture-v1.json') -Encoding utf8NoBOM
     }
@@ -98,7 +112,11 @@ try {
      }while($h -ne [IntPtr]::Zero)
      return [IntPtr]::Zero
     }
-    $proc=Start-Process -FilePath $exe -ArgumentList '--silune' -WorkingDirectory $env:PUPUE_DATA_DIR -RedirectStandardError $err -RedirectStandardOutput $out -PassThru -WindowStyle Hidden
+    $launchOptions = @{}
+    if (!$optionalInput -or !($Recording -or $UpgradeProfile)) {
+        $launchOptions.ArgumentList = '--silune'
+    }
+    $proc=Start-Process -FilePath $exe @launchOptions -WorkingDirectory $env:PUPUE_DATA_DIR -RedirectStandardError $err -RedirectStandardOutput $out -PassThru -WindowStyle Hidden
     $h=[IntPtr]::Zero
     try{
      function Wait-SiluneWindow {
@@ -117,13 +135,13 @@ try {
      function Find-SiluneControl([string]$name) {
         $q=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)
         $clock=[Diagnostics.Stopwatch]::StartNew()
-        $limit=if ($name -eq 'Триггер' -or $UpgradeProfile) {30000} else {8000}
+        $limit=if ($name -in @('Триггер','Запись','Воспроизвести') -or $UpgradeProfile) {30000} else {8000}
         while ($clock.ElapsedMilliseconds -lt $limit) {
           if ($proc.HasExited) {throw "Window exited while waiting for $name"}
           try {
             $current=[System.Windows.Automation.AutomationElement]::FromHandle($h)
             $item=$current.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$q)
-            if ($null -ne $item -and ($name -ne 'Проверить запись' -or $item.Current.IsEnabled)) {
+            if ($null -ne $item -and ($name -notin @('Проверить запись','Воспроизвести') -or $item.Current.IsEnabled)) {
               if ($name -eq 'Триггер') {Write-Host "WebView2 controls ready after $($clock.ElapsedMilliseconds) ms"}
               return $item
             }
@@ -196,6 +214,41 @@ try {
           }
         }
      }
+     if ($optionalInput) {
+       [void](Find-SiluneControl 'Запись')
+       [void](Find-SiluneControl 'Клипы')
+       foreach ($absent in 'Триггер','Цветовой триггер','Диагностика','Профили','Настройки разработчика') {
+         $condition = [System.Windows.Automation.PropertyCondition]::new(
+             [System.Windows.Automation.AutomationElement]::NameProperty,$absent)
+         if ($root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)) { throw "Unexpected control at startup: $absent" }
+       }
+       if ($UpgradeProfile -and ![Linq.Enumerable]::SequenceEqual[byte]($originalUi, [IO.File]::ReadAllBytes($uiPath))) {
+         throw 'Startup changed preferences before the user opted in.'
+       }
+       if (!$Recording) {
+         $settings = Find-SiluneControl 'Настройки'
+         $invoke = $settings.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+         for ($press=0;$press -lt 10;$press++) { $invoke.Invoke(); Start-Sleep -Milliseconds 80 }
+         $label='Показывать раздел «Триггер»'
+         [void](Find-SiluneControl $label)
+         $matching = [System.Windows.Automation.PropertyCondition]::new(
+             [System.Windows.Automation.AutomationElement]::NameProperty,$label)
+         $revealed=$false
+         foreach ($opt in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$matching)) {
+           $toggle=$null
+           if ($opt.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$toggle)) {
+             $toggle.Toggle(); $revealed=$true; break
+           }
+           if ($opt.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$toggle)) {
+             $toggle.Invoke(); $revealed=$true; break
+           }
+         }
+         if (!$revealed) {throw 'Input tools switch unavailable.'}
+         $ui = Wait-SiluneSetting 'silune-ui.json' 'showTrigger' $true
+         if ($ui.startTrigger -ne $false) {throw 'Visibility enabled a device session.'}
+         Write-Host 'PASS ten Settings activations reveal the optional input tools without starting a device session.'
+       }
+     }
      if ($UpgradeProfile) {
        # Recovery is modal. Check both choices without dismissing it or
        # assuming the navigation behind it is accessible on old versions.
@@ -204,7 +257,7 @@ try {
        Write-Host "The installed $appVersion editor offered recovery of a usable draft."
        return
      }
-     [void](Find-SiluneControl 'Триггер')
+     if (!$optionalInput -or !$Recording) { [void](Find-SiluneControl 'Триггер') }
      if ($Recording) {
        $work=$env:PUPUE_DATA_DIR
        function Get-ControllerDigest {
@@ -213,6 +266,9 @@ try {
          return 'absent'
        }
        $before=Get-ControllerDigest
+       if ($optionalInput -and $before -cne $originalDigest) {
+         throw 'Startup replaced an unreadable controller profile.'
+       }
        Invoke-SiluneClick 'Запись'
        [void](Find-SiluneControl 'Показывать курсор')
        if ($appVersion -ge [version]'8.0.2') {
@@ -243,8 +299,18 @@ try {
        } while (!$outputs.Count -and !$proc.HasExited -and $watch.Elapsed.TotalSeconds -lt 45)
        if ($outputs.Count -ne 1 -or $outputs[0].Length -lt 4096) { throw 'Lab produced no recording.' }
        [void](Find-SiluneControl 'Проверить запись')
+       if ($optionalInput) {
+         Invoke-SiluneClick 'Клипы'
+         Invoke-SiluneClick ('Воспроизвести · ' + $outputs[0].BaseName)
+         Invoke-SiluneClick 'Воспроизвести'
+         [void](Find-SiluneControl 'Пауза')
+         [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+         Invoke-SiluneClick 'Назад'
+         Write-Host 'PASS installed library opened the actual silent Lab file with playback in the same window.'
+       }
        Invoke-SiluneClick 'Обзор'
-       [void](Find-SiluneControl 'Цветовой триггер')
+       if ($optionalInput) { [void](Find-SiluneControl 'Начать запись') }
+       else { [void](Find-SiluneControl 'Цветовой триггер') }
        [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
        if ((Get-ControllerDigest) -cne $before -or @(Get-ChildItem -LiteralPath $work -Filter '*.partial').Count) {
          throw 'Lab changed controller settings or left an incomplete recording.'
@@ -271,7 +337,8 @@ try {
      }
      Write-Host "Lab ready without device access"
      Invoke-SiluneClick 'Обзор'
-     Assert-No3DButtons 'Обзор' 'Цветовой триггер'
+     $homeReady=if($optionalInput){'Начать запись'}else{'Цветовой триггер'}
+     Assert-No3DButtons 'Обзор' $homeReady
      Invoke-SiluneClick 'Триггер'
      Assert-No3DButtons 'Триггер / Захват' 'Выбрать центр зоны на мониторе'
      $i=Find-SiluneControl 'Применить'
@@ -375,6 +442,16 @@ try {
      if(!$proc.WaitForExit(6000)){$proc.Kill(); throw 'Window did not close'}
      Get-Content -LiteralPath $err -Encoding utf8 -TotalCount 6
      if ($proc.ExitCode -ne 0) {throw "Process exited with $($proc.ExitCode)"}
+     if ($null -ne $originalUi) {
+       # Undo only the intentional developer opt-in in the isolated upgrade
+       # fixture. Startup bytes were checked before exercising this switch.
+       $was=[Text.Encoding]::UTF8.GetString($originalUi) | ConvertFrom-Json
+       $saved=[IO.File]::ReadAllText($uiPath) | ConvertFrom-Json
+       foreach($item in $was.PSObject.Properties) {
+         if ($item.Value -cne $saved.($item.Name)) {throw "Opt-in lost the existing $($item.Name) preference."}
+       }
+       [IO.File]::WriteAllBytes($uiPath,$originalUi)
+     }
     }
 } finally {
     $env:PUPUE_DATA_DIR = $previousData

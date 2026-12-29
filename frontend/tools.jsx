@@ -6,6 +6,7 @@ import { Performance } from "./performance";
 import { Distribution } from "./distribution";
 import { StudioPreferences } from "./studio";
 import { tr } from "./locale.mjs";
+import { clipText } from "./clip-strings.mjs";
 import React, { useEffect, useState } from "react";
 import { Action, Card, Row, Switch, Select, DeviceStatus } from "./controls";
 import { call, text } from "./bridge";
@@ -598,9 +599,26 @@ function Firmware({ ui }) {
     </>
   );
 }
+function DeveloperControls({ui}){
+  const t=key=>clipText(ui.lang,key);
+  const visible=!!ui.prefs.showTrigger;
+  const live=!ui.s.standalone&&!window.preview;
+  return <section id="developer-controls" className="developer card glass" aria-label={t("developers")} tabIndex={-1}>
+    <div className="clip-row"><h2>{t("developers")}</h2>
+      <button className="clip-chip" onClick={ui.closeDeveloper}>{tr("Закрыть")}</button>
+    </div>
+    <Row title={t("reveal")}>
+      <Switch name={t("reveal")} id="show-trigger" value={visible} disabled={live||ui.busy||ui.data.controllerUnavailable||ui.dirty}
+        onChange={v=>ui.setController(v,false)}/>
+    </Row>
+    {ui.data.controllerUnavailable?<p>{t("inspectProfile")}</p>:
+      live?<p>{t("activeDevice")}</p>:ui.dirty?<p>{tr("Проверка изменений")}</p>:null}
+  </section>;
+}
 function Settings({ ui }) {
   return (
     <>
+      {ui.developer&&<DeveloperControls ui={ui}/>}
       <Card title={tr("Окно")}>
         {Object.entries({
           still: tr("Уменьшить движение"),
@@ -684,8 +702,8 @@ function Settings({ ui }) {
       </Card>
       <Card title={tr("Клавиатура")}>
         <Row title={tr("Поиск")}>Ctrl + K</Row>
-        <Row title={tr("Применить изменения")}>Ctrl + S</Row>
-        <Row title={tr("Отменить / повторить")}>Ctrl + Z / Ctrl + Y</Row>
+        {ui.controller&&<Row title={tr("Применить изменения")}>Ctrl + S</Row>}
+        {ui.controller&&<Row title={tr("Отменить / повторить")}>Ctrl + Z / Ctrl + Y</Row>}
         <Row title={tr("Выйти из полноэкранного режима")}>Esc</Row>
       </Card>
     </>

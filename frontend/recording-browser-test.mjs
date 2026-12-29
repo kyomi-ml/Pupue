@@ -51,7 +51,8 @@ try{
           switch(op){
             case "inspect":break;
             case "sources":return send({items:[{token:1,kind:"monitor",label:"1 · 1920 × 1080"},{token:2,kind:"window",label:"Silune Lab · Motion test"}]});
-            case "select":settings.source={label:"Silune Lab · Motion test",window:true,size:[1280,720],crop:null};settings.canSnapshot=true;break;
+            case "preview":if(request.key!==settings.source?.key)throw Error("Stale capture source");return send({image:fixture.pictures.logo});
+            case "select":settings.source={key:1,label:"Silune Lab · Motion test",window:true,size:[1280,720],crop:null};settings.canSnapshot=true;break;
             case "microphone":settings.mic=request.enabled;break;
             case "sound":settings.sound=request.sound;break;
             case "audio_list":return send({items:[{token:1,kind:"application",label:"Team Voice"},{token:2,kind:"input",label:"Line"},{token:3,kind:"output",label:"Headphones"}]});
@@ -60,7 +61,9 @@ try{
             case "remove_audio":extras=[];break;
             case "channel":mix[request.settings.name]=request.settings;break;
             case "crop":settings.source.crop=request.region;break;
-            case "video":settings.video=request.video;break;
+            case "gpus":return send({items:[{key:{vendor:4318,device:3,subsystem:1,revision:0,instance:0},name:"NVIDIA · Fixture"},{key:{vendor:4098,device:4,subsystem:2,revision:1,instance:0},name:"AMD · Fixture"}]});
+            case "video":settings.video=request.video;settings.gpu=request.gpu;break;
+            case "gpu_test":settings.detail="Lab GPU.mp4";break;
             case "cursor":settings.cursor=request.enabled;break;
             case "bindings":settings.bindings=request.bindings;break;
             case "learn":settings.learning=request.enabled;break;
@@ -109,7 +112,7 @@ try{
       await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
       await snap("overview-"+width);
     }
-    await page.locator(".record-hero .record-primary").click();
+    await page.locator(".source-view .frame-action").click();
     await menu.getByRole("searchbox").fill("Motion");
     await menu.getByText("Silune Lab · Motion test",{exact:true}).click();
     await menu.locator("#record-audio").selectOption("split");
@@ -147,6 +150,8 @@ try{
     await menu.getByLabel(t("width"),{exact:true}).fill("1000");
     await button("apply").click();
     await picker("quality").click();
+    await menu.locator("#rec-gpu").selectOption("2");
+    await menu.locator("#rec-gpu").selectOption("1");
     await menu.getByLabel("FPS",{exact:true}).fill("241");
     assert(await button("apply").isDisabled());
     await menu.getByLabel("FPS",{exact:true}).fill("144");
@@ -229,6 +234,10 @@ try{
     await nav(0).click();
     await page.locator("main .overview").waitFor();
     await nav(9).locator(".record-signal").waitFor();
+    assert.equal(await page.locator(".capture-dock,aside,.record-hero,.hub-cover").count(),0);
+    await page.locator(".source-view .frame-action").click();
+    await page.locator(".source-view[data-image=true] img").waitFor();
+    assert.equal(await page.locator(".capture-controls .start-capture").textContent(),t("stop"));
     await nav(9).click();
     await button("pause").click();
     await button("resume").waitFor();
@@ -241,6 +250,8 @@ try{
     await button("apply").click();
     await button("buffer").waitFor();
     await nav(8).click();
+    await button("testGpu").click();
+    await page.locator(".rec-lab").getByText("Lab GPU.mp4").waitFor();
     await button("test").click();
     await page.locator(".rec-lab").getByText("Lab 001.mp4").waitFor();
     const result=await page.evaluate(()=>window.recorderFixture);
@@ -248,6 +259,7 @@ try{
     assert.equal(result.ops.filter(s=>s==="stop").length,1);
     assert.equal(result.settings.source.crop.width,1000);
     assert.equal(result.settings.video.fps,144);
+    assert.equal(result.settings.gpu.vendor,4318);
     assert.equal(result.settings.folder,"D:\\Clips");
     assert.equal(result.settings.bindings.length,6);
     assert.deepEqual(result.settings.bindings[1],{key:116,modifiers:3,gesture:"hold",hold_ms:600,seconds:30,command:"clip"});

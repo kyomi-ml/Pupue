@@ -41,7 +41,7 @@ try {
         };
         switch (req.action) {
           case "init": return reply({
-            ...fixture, firstRun: false, prefs: { lang: "ru", onboarded: true },
+            ...fixture, firstRun: false, prefs: { lang: "ru", onboarded: true, showTrigger:true },
             state, monitors, pictures: { logo: "", mouse: "", monitor: "" },
           });
           case "state": return reply({ ...state, revision: ++state.revision });
@@ -80,6 +80,7 @@ try {
     await page.mouse.wheel(0, 100);
     await page.mouse.move(x + width * 0.8, y + height * 0.6, { steps: 10 });
   }
+  await page.locator('nav [data-section="1"]').click();
   await button("Проверить мышь за 15 с").click();
   await exercise();
   await pad.waitFor({ state: "detached", timeout: 18000 });

@@ -109,6 +109,13 @@ impl Desktop {
     }
 }
 
+/// Visibility and automatic startup are separate opt-ins. Existing settings
+/// and malformed preference files leave the recording window independent.
+pub fn controller_on_launch(dir: &std::path::Path) -> bool {
+    let prefs = Preferences::load(dir);
+    prefs.show_trigger == Some(true) && prefs.start_trigger == Some(true)
+}
+
 /// Standalone mode opens a diagnostic link only on explicit request.
 pub fn offline(cfg: Config) -> Result<(), String> {
     native::show(cfg, None, Arc::new(AtomicIsize::new(0)), false)
@@ -213,13 +220,29 @@ impl Backend {
         let id = || data["seq"].as_u64().ok_or("Отсутствует номер команды.");
         let enabled = || data["enabled"].as_bool().ok_or("Не задано состояние.");
         let action = data["action"].as_str().ok_or("Нет команды.")?;
+        let unavailable = self.live.is_none()
+            && (!self.base.source_ok || !self.base.seal_ok || self.base.profile_restricted);
+        if unavailable
+            && !matches!(
+                action,
+                "init"
+                    | "state"
+                    | "preferences"
+                    | "checkLocal"
+                    | "autostart"
+                    | "performanceSample"
+                    | "monitors"
+            )
+        {
+            return Err("Профиль устройства недоступен. Запись работает независимо.".into());
+        }
         match action {
             "init" => {
                 let monitors = monitors();
                 let prefs = Preferences::load(&crate::paths::app_data_dir());
                 let first_run = self.first_run && prefs.onboarded != Some(true);
                 Ok(
-                    json!({"version":crate::VERSION,"desktopOnly":cfg!(feature="desktop-only"),"profileName":crate::profiles::matching_name(&self.base),"schema":editor::editor_schema(), "values":editor::editor_values(&self.base),
+                    json!({"version":crate::VERSION,"desktopOnly":cfg!(feature="desktop-only"),"controllerUnavailable":unavailable,"profileName":if unavailable||self.live.is_none()&&prefs.show_trigger!=Some(true){None}else{crate::profiles::matching_name(&self.base)},"schema":editor::editor_schema(), "values":editor::editor_values(&self.base),
                     "state":self.state()?, "monitors":monitors,"sound":self.base.get_bool("sound_enabled").unwrap_or(true),
                     "prefs":prefs.initial(), "firstRun":first_run,
                     "autostart":crate::autostart::is_enabled(),"pictures":pictures()}),
@@ -511,6 +534,31 @@ mod tests {
         let mut resolved = save;
         resolved["resolutions"] = json!([{"key":"monitor","disk":2,"use_draft":true}]);
         assert_eq!(backend.execute(&resolved).unwrap()["values"]["monitor"], 3);
+    }
+
+    #[test]
+    fn unreadable_controller_keeps_capture_navigation_and_profile_bytes_intact() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.json");
+        let corrupt = b"{broken";
+        std::fs::write(&path, corrupt).unwrap();
+        let mut base = Config::from_defaults(&path);
+        base.profile_restricted = true;
+        let mut backend = Backend {
+            base,
+            live: None,
+            probes: Default::default(),
+            first_run: false,
+        };
+        let init = backend.execute(&json!({"action":"init"})).unwrap();
+        assert_eq!(init["controllerUnavailable"], true);
+        assert!(init["profileName"].is_null());
+        assert_eq!(init["state"]["standalone"], true);
+        for action in ["probe", "devices", "reload", "save", "vault", "reconnect"] {
+            let error = backend.execute(&json!({"action":action})).unwrap_err();
+            assert!(error.contains("Запись работает независимо"));
+        }
+        assert_eq!(std::fs::read(path).unwrap(), corrupt);
     }
 
     #[test]

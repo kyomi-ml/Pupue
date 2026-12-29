@@ -9,11 +9,9 @@ import {
   Activity,
   Cpu,
   Video,
+  Film,
   Settings,
   Search,
-  ChevronLeft,
-  ChevronRight,
-  Menu,
   Minus,
   X,
 } from "lucide-react";
@@ -21,14 +19,17 @@ import { describeDevice } from "./device-state.mjs";
 import { reconcileDraft, draftRecord, recover, rebaseHistory } from "./draft.mjs";
 import { GlassLens } from "./glass/glass-lens";
 import { Overview, Editor, PauseButton, Action, DraftActions, SessionNotice } from "./controls";
+import { settingsGesture } from "./developer.mjs";
+import { RecordingLab } from "./recording";
 import { useMeasurement } from "./performance";
 import { Lab } from "./lab";
 import { Welcome } from "./studio";
 import { DesktopScene, ScreenTitle } from "./desktop";
-import { Recording, RecordingDock, RecordingIcon, recordingBusy, recordText } from "./recording";
+import { Recording, LiveSession, RecordingIcon, recordingBusy, recordText } from "./recording";
 import { play } from "./feedback";
 import { Tools } from "./tools";
 import { Changes } from "./library";
+import { Clips } from "./clips";
 import { ConflictDialog } from "./diff";
 import { recentCommands, searchCommands } from "./palette.mjs";
 import { call, frame, equal, triggerGroups } from "./bridge";
@@ -37,6 +38,7 @@ import { call, frame, equal, triggerGroups } from "./bridge";
 const pages = [
   [0, "Обзор", Home],
   [9, "Запись", Video],
+  [10, "Клипы", Film],
   [8, "Silune Lab", FlaskConical],
   [1, "Триггер", MousePointer2],
   [4, "Профили", Layers],
@@ -47,6 +49,7 @@ const pages = [
 const triggerTab = (key) => triggerGroups.findIndex((group) => group.includes(key));
 const navigationIds = new Set([
   ...pages.map(([id]) => "page-" + id),
+  ...["source","quality","mixer","replay","folder","keys"].map(key=>"record-"+key),
   ...triggerGroups.flat().map((key) => "field-" + key),
 ]);
 const prefsStart = () => {
@@ -93,10 +96,56 @@ document.addEventListener("fullscreenchange", resize);
 resize();
 function App({ data }) {
   const measurement = useMeasurement(call);
-  const sections = pages.filter(([i]) => i !== 6 || !data.desktopOnly);
+  const [prefs, setPrefs] = useState(() => {
+    const restored = { still: false, opaque: false, ...(data.prefs ?? prefsStart()) };
+    if (Array.isArray(restored.recentCommands)) {
+      restored.recentCommands = restored.recentCommands.filter(
+        (id) => !/^(page|field)-/.test(id) || navigationIds.has(id),
+      );
+    }
+    return restored;
+  });
+  const [developer,revealDeveloper]=useState(false);
+  const gesture=useRef(null);
+  gesture.current??=settingsGesture();
+  const controller=(!data.controllerUnavailable&&(prefs.showTrigger===true||(!window.preview&&data.state.standalone===false)));
+  const extensionPage=id=>[1,4,5,6].includes(id);
+  const sections=pages.filter(([i])=>(controller||!extensionPage(i))&&(i!==6||!data.desktopOnly));
+  const primary=sections.filter(([i])=>!extensionPage(i)||i===1);
+  useEffect(()=>{
+    const reset=()=>gesture.current.reset();
+    const outside=e=>{if(!e.target.closest?.('nav [data-section="7"]'))reset();};
+    const preventRepeatedKey=e=>{
+      if(!e.target.closest?.('nav [data-section="7"]')||!["Enter"," "].includes(e.key))reset();
+      else if(e.repeat)e.preventDefault();
+    };
+    document.addEventListener("pointerdown",outside,true);
+    document.addEventListener("keydown",preventRepeatedKey,true);
+    document.addEventListener("visibilitychange",reset);
+    window.addEventListener("blur",reset);
+    return ()=>{
+      document.removeEventListener("pointerdown",outside,true);
+      document.removeEventListener("keydown",preventRepeatedKey,true);
+      document.removeEventListener("visibilitychange",reset);
+      window.removeEventListener("blur",reset);
+    };
+  },[]);
+  const sectionClick=id=>{
+    if(id!==7)gesture.current.reset();
+    const unlock=id===7&&gesture.current.press(performance.now());
+    go(id);
+    if(unlock){
+      revealDeveloper(true);
+      requestAnimationFrame(()=>{
+        scroller.current?.scrollTo(0,0);
+        document.getElementById("developer-controls")?.focus({preventScroll:true});
+      });
+    }
+  };
   const available = (id) => sections.some(([i]) => i === id);
   const lastTriggerTab = useRef(0);
   const [recJump,setRecordingJump]=useState(null);
+  const clips=useRef({});
   const [page, setPage] = useState(available(data.state.page) ? data.state.page : 0),
     [tab, assignTab] = useState(0),
     [idx, setIdx] = useState(0);
@@ -107,14 +156,13 @@ function App({ data }) {
     [startLabQuick, labQuick] = useState(false),
     [labReport, setLabReport] = useState(),
     [createBackup, requestBackup] = useState(false),
-    [preset, setPreset] = useState(),
-    [menu, openMenu] = useState(false);
+    [preset, setPreset] = useState();
   const [welcome, showWelcome] = useState(
     !!data.firstRun && !data.prefs?.onboarded,
   );
   const [devices, setDevices] = useState({ mice: [], monitors: data.monitors });
   useEffect(() => {
-    if (!palette) return;
+    if (!palette || !controller) return;
     let active = true;
     Promise.allSettled([
       call("profiles"), call("workspaceLoad", { key: "library" }), call("labLoad"),
@@ -126,20 +174,20 @@ function App({ data }) {
       });
     });
     return () => { active = false; };
-  }, [palette]);
+  }, [palette,controller]);
   useEffect(() => {
     let active = true;
-    if (welcome || !window.preview) {
+    if (controller && (page===1||page===5||page===8)) {
       call("devices")
         .then((d) => {
-          if (active) setDevices(d);
+          if (active&&Array.isArray(d?.mice)&&Array.isArray(d.monitors)) setDevices(d);
         })
         .catch(() => {});
     }
     return () => {
       active = false;
     };
-  }, [welcome]);
+  }, [controller,page]);
   const [monitors, displays] = useState(data.monitors);
   const [profileName, setProfileName] = useState(data.profileName);
   const [base, setBase] = useState(data.values),
@@ -177,15 +225,6 @@ function App({ data }) {
     [reviewing, review] = useState(false),
     [notice, show] = useState(""),
     [busy, lock] = useState(false);
-  const [prefs, setPrefs] = useState(() => {
-    const restored = { still: false, opaque: false, ...(data.prefs ?? prefsStart()) };
-    if (Array.isArray(restored.recentCommands)) {
-      restored.recentCommands = restored.recentCommands.filter(
-        (id) => !/^(page|field)-/.test(id) || navigationIds.has(id),
-      );
-    }
-    return restored;
-  });
   useLayoutEffect(() => {
     userScale = [90, 110].includes(prefs.scale) ? prefs.scale / 100 : 1;
     resize();
@@ -206,7 +245,7 @@ function App({ data }) {
   useLayoutEffect(() => {
     surface.lang = lang;
   }, [lang]);
-  const names = Object.fromEntries(sections.map(([id, label]) => [id, id === 9 ? recordText(lang, "title") : tr(label)]));
+  const names = Object.fromEntries(sections.map(([id, label]) => [id, id === 9 ? recordText(lang, "title") : id === 10 ? recordText(lang,"clips") : tr(label)]));
   const fields = React.useMemo(
     () => localFields(data.schema, lang),
     [data.schema, lang],
@@ -216,15 +255,16 @@ function App({ data }) {
     if (s.page != null && page !== s.page) go(s.page);
   }, [s.page]);
   useEffect(() => {
-    if (window.preview) return;
+    if (window.preview||!controller) return;
+    let current=true;
     const refresh = () =>
       call("monitors")
-        .then((r) => displays(r.monitors))
-        .catch(error);
+        .then((r) => {if(current&&Array.isArray(r?.monitors))displays(r.monitors);})
+        .catch(e=>{if(current)error(e);});
     window.addEventListener("focus", refresh);
     if (page === 1) refresh();
-    return () => window.removeEventListener("focus", refresh);
-  }, [page]);
+    return () => {current=false;window.removeEventListener("focus", refresh);};
+  }, [page,controller]);
   const notify = (msg) => {
     show(tr(msg));
     clearTimeout(timer.current);
@@ -239,6 +279,7 @@ function App({ data }) {
   const draftTimer = useRef(),
     draftSaved = useRef(false);
   useEffect(() => {
+    if(!controller)return;
     let active = true;
     call("workspaceLoad", { key: "draft" })
       .then((record) => {
@@ -251,14 +292,14 @@ function App({ data }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [controller]);
   const dropDraft = async () => {
     clearTimeout(draftTimer.current);
     await call("workspaceSave", { key: "draft", record: null });
     draftSaved.current = false;
   };
   useEffect(() => {
-    if (recovery === undefined || welcome || s.wizard || dialog) return;
+    if (!controller || recovery === undefined || welcome || s.wizard || dialog) return;
     if (recovery) {
       const { edits, conflicts } = recover(recovery, f);
       const count = Object.keys(edits).length;
@@ -289,9 +330,9 @@ function App({ data }) {
         setRecovery(null);
       });
     }
-  }, [recovery, welcome, s.wizard, dialog]);
+  }, [controller,recovery,welcome,s.wizard,dialog]);
   useEffect(() => {
-    if (recovery !== null) return;
+    if (!controller || recovery !== null) return;
     if (!dirty) {
       if (draftSaved.current) dropDraft().catch(error);
       return;
@@ -304,7 +345,7 @@ function App({ data }) {
       }).catch(error);
     }, 320);
     return () => clearTimeout(draftTimer.current);
-  }, [f, base, dirty, recovery]);
+  }, [controller,f,base,dirty,recovery]);
   const choose = (result) => {
     dialog.resolve(result);
     modal(null);
@@ -495,6 +536,7 @@ function App({ data }) {
   }
   function go(next, t, where) {
     if (!available(next)) return;
+    if(next!==7)revealDeveloper(false);
     if (next === 1 && !s.standalone && !s.paused && !window.preview)
       command("pause", true);
     position();
@@ -507,7 +549,6 @@ function App({ data }) {
     if (where != null) setIdx(where);
     if (next === 1 && t != null) lastTriggerTab.current = t;
     closePalette();
-    openMenu(false);
     if (next !== 4) {
       setPreset(undefined);
       requestBackup(false);
@@ -700,6 +741,7 @@ function App({ data }) {
     go(8);
   }
   const hits = palette ? searchCommands([
+    ...(controller?[
     { id: "quick", label: tr("Проверить мышь за 15 с"), group: "Silune Lab", run: quickTest },
     ...(!busy && !window.preview ? [{
       id: "backup", label: tr("Создать резервную копию"), group: names[4],
@@ -713,7 +755,6 @@ function App({ data }) {
     ] : []),
     ...(undo.current.length ? [{ id: "undo", label: tr("Отменить"), group: "Ctrl Z", run: () => history(true) }] : []),
     ...(redo.current.length ? [{ id: "redo", label: tr("Повторить"), group: "Ctrl Y", run: () => history(false) }] : []),
-    ...sections.map(([i]) => ({ id: "page-" + i, label: names[i], run: () => go(i) })),
     ...resources.presets.map((label) => {
       const info = resources.labels.find((item) => item.name === label);
       return {
@@ -728,12 +769,16 @@ function App({ data }) {
     ...Object.values(fields).map((o) => ({
       ...o, id: "field-" + o.key, group: names[1], run: () => jump(o.key),
     })),
-  ], query, prefs.recentCommands) : [];
+    ]:[]),
+    ...sections.map(([i]) => ({ id: "page-" + i, label: names[i], run: () => go(i) })),
+    ...["source","quality","mixer","replay","folder","keys"].map(key=>({
+      id:"record-"+key,label:recordText(lang,key),group:names[9],run:()=>ui.openRecording(key),
+    })),
+  ],query,prefs.recentCommands) : [];
   function execute(item) {
     if (!item) return;
     if (item.id) preference("recentCommands", recentCommands(prefs.recentCommands, item.id));
     closePalette();
-    openMenu(false);
     input.current?.blur();
     item.run();
   }
@@ -751,24 +796,27 @@ function App({ data }) {
           closePalette();
           input.current?.blur();
         }
-        else if (menu) openMenu(false);
+        else if(developer)revealDeveloper(false);
         else frame("escape");
+      }
+      if(e.altKey && ["ArrowLeft","ArrowRight"].includes(e.code)){
+        const at=idx+(e.code==="ArrowLeft"?-1:1);
+        if(nav[at]!=null){e.preventDefault();go(nav[at],null,at);}
       }
       if (e.ctrlKey && e.code === "KeyK") {
         e.preventDefault();
-        openMenu(true);
         showPalette(true);
         requestAnimationFrame(() => { input.current?.focus(); input.current?.select(); });
       }
       if (
-        e.ctrlKey &&
+        controller && e.ctrlKey &&
         ["KeyZ", "KeyY"].includes(e.code) &&
         !["INPUT", "TEXTAREA"].includes(e.target.tagName)
       ) {
         e.preventDefault();
         history(e.code === "KeyZ" && !e.shiftKey);
       }
-      if (e.ctrlKey && e.code === "KeyS") {
+      if (controller && e.ctrlKey && e.code === "KeyS") {
         e.preventDefault();
         save();
       }
@@ -795,7 +843,23 @@ function App({ data }) {
     return result;
   }
   const ui = {
-    lang,names,recJump,
+    lang,names,recJump,clips,controller,developer,
+    closeDeveloper:()=>revealDeveloper(false),
+    setController:(visible,start)=>perform(async()=>{
+      if(!visible&&dirty){notify(tr("Проверка изменений"));return;}
+      const next={...latestPrefs.current,showTrigger:visible,startTrigger:visible&&start};
+      if(window.preview)localStorage.setItem("silune.prefs",JSON.stringify(next));
+      else await call("preferences",{prefs:next});
+      latestPrefs.current=next;setPrefs(next);
+      if(!visible){
+        setResources(noResults);setDevices({mice:[],monitors:data.monitors});
+        setRecovery(undefined);
+        undo.current=[];redo.current=[];
+        const kept=nav.slice(0,idx+1).filter(id=>!extensionPage(id));
+        nav.splice(0,nav.length,...kept);setIdx(kept.length-1);
+      }
+    }),
+    openClip:item=>{clips.current.preview={mode:"play",item};go(10);},
     openRecording:target=>{go(9);setRecordingJump({target});},
     consumeRecording:()=>setRecordingJump(null),
     measurement,
@@ -877,14 +941,14 @@ function App({ data }) {
         "shell " +
         (solid ? "opaque " : "") +
         (prefs.highContrast ? "contrast " : "") +
-        (!animate ? "still " : "") +
-        (menu ? "drawer" : "")
+        (!animate ? "still " : "")
       }
       style={{ "--transparency": (solid ? 0 : (prefs.transparency ?? 100)) / 100 }}
       data-section={page}
     >
-      <DesktopScene ui={ui} drawer={menu}/>
-      <aside inert={!!s.wizard}>
+      <DesktopScene ui={ui}/>
+      <main inert={!!s.wizard}>
+        <header className="topline">
         <div className="mac-caption">
           <div className="traffic" aria-label={tr("Управление окном")}>
             <button
@@ -916,23 +980,23 @@ function App({ data }) {
           <nav data-glass-host="">
             <GlassLens
               compact
-              value={page}
-              orientation="vertical"
+              value={extensionPage(page)?1:page}
+              orientation="horizontal"
               disabled={!animate}
               surface="liquid"
             />
-            {sections.map(([i, , Icon]) => {
+            {primary.map(([i, , Icon]) => {
               const name = names[i];
+              const current=i===page||(i===1&&extensionPage(page));
               return (
                 <React.Fragment key={name}>
-                  {i === 5 && <hr />}
                   <button
                     aria-label={name} title={name}
                     data-section={i}
-                    aria-current={page === i ? "page" : undefined}
-                    onClick={() => go(i)}
+                    aria-current={current ? "page" : undefined}
+                    onClick={()=>sectionClick(i)}
                   >
-                    {page === i && (
+                    {current && (
                       <span className="lens" data-glass-highlight="" />
                     )}
                     <Icon size={29} strokeWidth={1.73} />
@@ -943,37 +1007,8 @@ function App({ data }) {
               );
             })}
           </nav>
-          <button className="account" title={profileName||tr("Активный профиль")} aria-label={tr("Активный профиль")} onClick={()=>go(4)}>
-            <img src={data.pictures.logo} alt=""/>
-            <span><strong>{profileName || "Silune"}</strong><small>{tr("Активный профиль")}</small></span>
-            <ChevronRight size={20}/>
-          </button>
-      </aside>
-      <main inert={!!s.wizard}>
-            <header>
-              <button
-                className="hamburger"
-                aria-label={tr("Меню")}
-                onClick={() => openMenu(!menu)}
-              >
-                <Menu />
-              </button>
-              <button
-                aria-label={tr("Назад")}
-                className="arrow glass"
-                disabled={!idx}
-                onClick={() => go(nav[idx - 1], null, idx - 1)}
-              >
-                <ChevronLeft />
-              </button>
-              <button
-                aria-label={tr("Вперёд")}
-                className="arrow glass"
-                disabled={idx === nav.length - 1}
-                onClick={() => go(nav[idx + 1], null, idx + 1)}
-              >
-                <ChevronRight />
-              </button>
+          <div className="session-actions">
+            <LiveSession ui={ui}/>
               <div className="command-bar">
                 <label className="search glass">
                   <Search size={25} />
@@ -1033,36 +1068,30 @@ function App({ data }) {
                   </div>
                 )}
               </div>
-              {s.standalone ? (
-                <button
-                  className="pause glass"
-                  disabled={busy}
-                  onClick={ui.diagnostics}
-                  title={tr("Проверить подключение")}
-                >
-                  <Cpu size={21} />
-                  {tr("Подключение")}
-                </button>
-              ) : (
-                <PauseButton {...ui} />
-              )}
+            {controller&&!s.standalone && <PauseButton {...ui} />}
+          </div>
             </header>
-            <SessionNotice ui={ui} />
+            {controller&&<SessionNotice ui={ui} />}
             <article
               aria-labelledby="section-title"
               ref={scroller}
-              onClick={() => {
-                closePalette();
-                openMenu(false);
-              }}
+              onClick={closePalette}
             >
               <ScreenTitle ui={ui} title={names[page]}/>
+              {controller&&extensionPage(page)&&<div className="controller-tabs" role="group" aria-label={names[1]}>
+                {sections.filter(([id])=>extensionPage(id)).map(([id,,Icon])=>
+                  <button className="clip-chip" key={id} data-control={id} aria-pressed={page===id} onClick={()=>go(id)}>
+                    <Icon/>{id===1?tr("Управление"):names[id]}
+                  </button>)}
+              </div>}
               {page === 0 ? (
                 <Overview ui={ui} />
               ) : page === 9 ? (
                 <Recording ui={ui} />
+              ) : page === 10 ? (
+                <Clips ui={ui}/>
               ) : page === 8 ? (
-                <Lab ui={ui} />
+                controller?<Lab ui={ui}/>:<div className="tools recording-lab"><RecordingLab ui={ui}/></div>
               ) : page === 1 ? (
                 <Editor ui={ui} />
               ) : (
@@ -1071,7 +1100,6 @@ function App({ data }) {
             </article>
             {dirty && <DraftActions ui={ui} />}
       </main>
-      <RecordingDock ui={ui}/>
       {welcome && !s.wizard && (
         <Welcome
           ui={ui}

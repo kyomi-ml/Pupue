@@ -79,6 +79,7 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
     let cmd = if mode == "reference" {
         Action::Reference {
             video,
+            gpu: None,
             path: path.clone(),
             seconds: 6,
         }
@@ -105,6 +106,20 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
             })
         };
         if mode == "snapshot" {
+            use base64::{engine::general_purpose::STANDARD, Engine};
+            let image =
+                thread::spawn(move || silune_studio::snapshot::preview(target, crop, false))
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("preview thread exited"))??;
+            let bytes = STANDARD.decode(
+                image
+                    .strip_prefix("data:image/jpeg;base64,")
+                    .context("preview MIME")?,
+            )?;
+            ensure!(bytes.starts_with(&[0xff, 0xd8]) && bytes.ends_with(&[0xff, 0xd9]));
+            let mut jpeg = std::fs::File::create_new(path.with_extension("jpg"))?;
+            std::io::Write::write_all(&mut jpeg, &bytes)?;
+            println!("WGC preview {} bytes", bytes.len());
             let mut client = Client::spawn(
                 exe,
                 Action::Snapshot {
@@ -135,6 +150,7 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
             sources,
             video,
             adapter: None,
+            gpu: None,
             mix_only: false,
             headphones: None,
             crop,

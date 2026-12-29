@@ -46,6 +46,8 @@ pub struct Preferences {
     pub directory: Option<PathBuf>,
     pub cursor: bool,
     pub adapter: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<crate::gpu::Card>,
 }
 
 impl Preferences {
@@ -118,7 +120,14 @@ fn videos() -> Result<PathBuf> {
     }
 }
 
+pub(super) fn recording_dir(dir: &Path) -> Result<PathBuf> {
+    match Preferences::load(&dir.join("capture-v1.json"))?.directory {
+        Some(path) => Ok(path),
+        None => videos(),
+    }
+}
 pub struct Model {
+    pub(super) library: Option<crate::library::Sender>,
     pub ru: bool,
     pub source: Option<Source>,
     pub crop: Option<Crop>,
@@ -152,6 +161,7 @@ impl Model {
         let options = Preferences::load(&settings_file);
         let valid_settings = options.is_ok();
         let mut model = Self {
+            library: None,
             ru,
             source: None,
             crop: None,
@@ -296,6 +306,12 @@ impl Model {
         self.resolved_sources(inputs)
     }
     pub fn start(&mut self, lab: bool) -> Result<()> {
+        self.start_capture(lab, false)
+    }
+    pub(super) fn gpu_test(&mut self) -> Result<()> {
+        self.start_capture(true, true)
+    }
+    fn start_capture(&mut self, lab: bool, gpu: bool) -> Result<()> {
         ensure!(self.client.is_none(), "Already recording");
         let prefix = if lab { "Lab" } else { "Silune" };
         let filename = format!(
@@ -305,15 +321,23 @@ impl Model {
         let path = self.folder().join(&filename);
         let action = if lab {
             Action::Reference {
-                video: Video {
-                    width: 640,
-                    height: 360,
-                    kbps: 3000,
-                    fps: 30,
-                    encoder: Acceleration::Software,
+                gpu: gpu.then_some(self.prefs.gpu).flatten(),
+                video: if gpu {
+                    Video {
+                        encoder: Acceleration::Hardware,
+                        ..self.prefs.video
+                    }
+                } else {
+                    Video {
+                        width: 640,
+                        height: 360,
+                        kbps: 3000,
+                        fps: 30,
+                        encoder: Acceleration::Software,
+                    }
                 },
                 path,
-                seconds: 6,
+                seconds: if gpu { 2 } else { 6 },
             }
         } else {
             let target = self
@@ -333,6 +357,7 @@ impl Model {
                 sources,
                 mix_only: false,
                 adapter: self.prefs.adapter,
+                gpu: self.prefs.gpu,
             };
             if let Some(options) = self.prefs.replay {
                 options.validate(settings.video, settings.tracks()?.len())?;
@@ -528,7 +553,9 @@ impl Model {
                 tracks,
             } => {
                 self.started = true;
-                if !self.lab {
+                if self.lab {
+                    self.note = encoder;
+                } else {
                     self.pending = self.ack.is_some();
                     self.status.clear();
                     self.note = if tracks.is_empty() {
@@ -554,6 +581,11 @@ impl Model {
                 self.stats = stats;
             }
             Event::ClipSaved { clip } => {
+                self.index(
+                    &clip.path,
+                    crate::library::Kind::Replay,
+                    clip.end_ms.saturating_sub(clip.start_ms),
+                );
                 self.saved_clips += 1;
                 self.error = clip.warning.is_some();
                 self.detail = clip.warning.unwrap_or_else(|| {
@@ -587,6 +619,16 @@ impl Model {
                 stats,
                 warning,
             } => {
+                let lab = self.lab;
+                self.index(
+                    &path,
+                    if lab {
+                        crate::library::Kind::Lab
+                    } else {
+                        crate::library::Kind::Recording
+                    },
+                    stats.elapsed_ms,
+                );
                 self.stats = stats;
                 self.reset();
                 self.status = if warning.is_some() {
@@ -603,7 +645,9 @@ impl Model {
                     .unwrap_or_default()
                     .to_string_lossy()
                     .to_string();
-                self.note = warning.unwrap_or_default();
+                if warning.is_some() || !lab {
+                    self.note = warning.unwrap_or_default();
+                }
             }
             Event::Failed { reason } => {
                 self.reset();
@@ -612,6 +656,15 @@ impl Model {
             Event::Rejected { reason } => bail!("{reason}"),
         }
         Ok(true)
+    }
+    fn index(&self, path: &Path, kind: crate::library::Kind, duration: u64) {
+        if let Some(tx) = &self.library {
+            let _ = tx.try_send(crate::library::Job::Saved {
+                path: path.to_owned(),
+                kind,
+                duration,
+            });
+        }
     }
     fn reset(&mut self) {
         self.selection = None;

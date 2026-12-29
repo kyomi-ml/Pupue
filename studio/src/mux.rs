@@ -178,6 +178,7 @@ pub struct Movie {
     frames: u64,
     fragments: u32,
     origin: Option<(u64, u64)>,
+    timing: crate::mp4::Timing,
 }
 
 impl Movie {
@@ -200,6 +201,7 @@ impl Movie {
             frames: 0,
             fragments: 0,
             origin: None,
+            timing: Default::default(),
         })
     }
     pub fn frames(&self) -> u64 {
@@ -223,7 +225,9 @@ impl Movie {
 
 impl Sink for Movie {
     fn init(&mut self, format: &Format) -> Result<()> {
-        self.writer()?.write_all(&format.init()?)?;
+        let (header, timing) = format.header()?;
+        self.writer()?.write_all(&header)?;
+        self.timing = timing;
         Ok(())
     }
     fn fragment(&mut self, part: Fragment) -> Result<()> {
@@ -244,8 +248,15 @@ impl Movie {
             .checked_add(1)
             .context("Fragment count limit")?;
         let dst = self.writer()?;
+        let offset = dst.stream_position()?;
         part.write(&mut *dst, seq, video, audio)?;
         dst.flush()?;
+        self.timing.keyframe(
+            seq,
+            offset,
+            part.video.base.saturating_sub(video),
+            part.video.end().saturating_sub(video),
+        );
         self.fragments = seq;
         self.frames += part.video.sizes.len() as u64;
         Ok(())
@@ -253,6 +264,7 @@ impl Movie {
     fn finalize(&mut self) -> Result<()> {
         ensure!(self.fragments > 0, "No complete video fragments");
         let mut file = self.file.take().context("Movie already closed")?;
+        self.timing.finish(&mut file)?;
         file.flush()?;
         file.get_ref().sync_all()?;
         drop(file);

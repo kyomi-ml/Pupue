@@ -1,4 +1,4 @@
-//! Single-frame PNG capture. No encoder, microphone or system mix is opened.
+//! Single-frame PNG capture and preview. No video encoder, microphone or system mix is opened.
 //! The CPU touches only the selected rectangle and never writes an uncropped file.
 use crate::{
     capture::Target,
@@ -24,6 +24,37 @@ pub fn save(path: &Path, target: Target, crop: Option<Crop>, cursor: bool) -> Re
         "Expected a PNG path"
     );
     ensure!(!path.try_exists()?, "Screenshot already exists");
+    let (gpu, output, r) = acquire(target, crop, cursor)?;
+    let tmp = tempfile::Builder::new()
+        .prefix("Silune-")
+        .suffix(".png.partial")
+        .tempfile_in(path.parent().context("Missing screenshot directory")?)?
+        .into_temp_path();
+    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+    // SAFETY: successful Map gives us read access to rows of the staging texture.
+    // All reads complete before Unmap, including on an encoder error.
+    unsafe {
+        gpu.context
+            .Map(&output, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+        let result = encode(&tmp, r.width, r.height, mapped);
+        gpu.context.Unmap(&output, 0);
+        result?;
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&tmp)?
+        .sync_all()?;
+    tmp.persist_noclobber(path)
+        .context("Cannot save screenshot")?;
+    Ok((r.width, r.height))
+}
+
+fn acquire(
+    target: Target,
+    crop: Option<Crop>,
+    cursor: bool,
+) -> Result<(Device, ID3D11Texture2D, Crop)> {
+    target.check()?;
     let adapter = adapters()?
         .into_iter()
         .next()
@@ -56,28 +87,63 @@ pub fn save(path: &Path, target: Target, crop: Option<Crop>, cursor: bool) -> Re
             .CopySubresourceRegion(&output, 0, 0, 0, 0, &texture, 0, Some(&region));
     }
     drop(texture);
-    let tmp = tempfile::Builder::new()
-        .prefix("Silune-")
-        .suffix(".png.partial")
-        .tempfile_in(path.parent().context("Missing screenshot directory")?)?
-        .into_temp_path();
-    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-    // SAFETY: successful Map gives us read access to rows of the staging texture.
-    // All reads complete before Unmap, including on an encoder error.
+    Ok((gpu, output, r))
+}
+
+/// A single, explicitly requested frame. Do not retain capture resources
+/// across actions or communicate native window handles to the interface.
+pub fn preview(target: Target, crop: Option<Crop>, cursor: bool) -> Result<String> {
+    let _runtime = crate::mf::MediaRuntime::start()?;
+    // SAFETY: this call runs on a private short-lived preview thread.
     unsafe {
+        use windows::Win32::UI::HiDpi::*;
+        let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    let (gpu, output, r) = acquire(target, crop, cursor)?;
+    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+    // SAFETY: the checked crop has exactly the dimensions of the mapped
+    // staging texture. Copy each selected BGR triple before unmapping.
+    let (w, h, bytes) = unsafe {
         gpu.context
             .Map(&output, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
-        let result = encode(&tmp, r.width, r.height, mapped);
+        let data = shrink(mapped, r.width, r.height);
         gpu.context.Unmap(&output, 0);
-        result?;
+        data?
+    };
+    crate::preview::jpeg(w, h, &bytes)
+}
+
+/// The caller must keep a BGRA staging resource of width by height mapped.
+unsafe fn shrink(
+    mapped: D3D11_MAPPED_SUBRESOURCE,
+    width: u32,
+    height: u32,
+) -> Result<(u32, u32, Vec<u8>)> {
+    ensure!(
+        (1..=16384).contains(&width)
+            && (1..=16384).contains(&height)
+            && !mapped.pData.is_null()
+            && mapped.RowPitch >= width * 4,
+        "Invalid preview source"
+    );
+    let scale = (768.0 / width as f64).min(432.0 / height as f64).min(1.0);
+    let w = ((width as f64 * scale).round() as u32).max(1);
+    let h = ((height as f64 * scale).round() as u32).max(1);
+    let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+    let sample = |i: u32, dim: u32, n: u32| ((2 * i + 1) * dim / (2 * n)) as usize;
+    for y in 0..h {
+        let at = sample(y, height, h) * mapped.RowPitch as usize;
+        // SAFETY: sample maps pixel centers strictly inside the texture. A
+        // row reference includes the image only, never the trailing padding.
+        let row = unsafe {
+            std::slice::from_raw_parts(mapped.pData.cast::<u8>().add(at), width as usize * 4)
+        };
+        for x in 0..w {
+            let col = sample(x, width, w) * 4;
+            rgb.extend_from_slice(&row[col..col + 3]);
+        }
     }
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(&tmp)?
-        .sync_all()?;
-    tmp.persist_noclobber(path)
-        .context("Cannot save screenshot")?;
-    Ok((r.width, r.height))
+    Ok((w, h, rgb))
 }
 
 /// The caller must keep a BGRA staging resource mapped for the entire call.
@@ -135,6 +201,21 @@ unsafe fn encode(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inline_preview_bounds_and_padding() -> Result<()> {
+        let mut pixels = vec![99u8; 4 * 1922 * 1080];
+        let data = D3D11_MAPPED_SUBRESOURCE {
+            pData: pixels.as_mut_ptr().cast(),
+            RowPitch: 4 * 1922,
+            DepthPitch: 0,
+        };
+        // SAFETY: the backing vector covers 1080 padded BGRA rows until return.
+        let (w, h, rgb) = unsafe { shrink(data, 1920, 1080)? };
+        assert_eq!((w, h), (768, 432));
+        assert_eq!(rgb.len(), w as usize * h as usize * 3);
+        assert!(rgb.iter().all(|n| *n == 99));
+        Ok(())
+    }
     #[test]
     fn png_encoding_ignores_padding_and_preserves_no_clobber() -> Result<()> {
         let _runtime = crate::mf::MediaRuntime::start()?;

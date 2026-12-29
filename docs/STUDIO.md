@@ -5,7 +5,7 @@
 <a id="ru"></a>
 ## Запись экрана и звука
 
-Откройте **Silune** в меню «Пуск» и выберите **Запись** в боковом меню. Начиная с 0.8.1 все настройки, запись и проверки находятся в одном окне. Для записи не нужны плата, учётная запись или сеть.
+Откройте **Silune** в меню «Пуск» и выберите **Запись** в главном меню. Начиная с 0.8.1 все настройки, запись и проверки находятся в одном окне. Для записи не нужны плата, учётная запись или сеть.
 
 <p align="center"><img src="../media/studio-ru.png" width="832" alt="Главное окно с выбором источника и кнопками записи"></p>
 
@@ -84,11 +84,28 @@
 
 Для прослушивания подключите наушники, выберите их в **Программы и устройства → Наушники**, затем разрешите прослушивание на канале микрофона. Для защиты от повторной записи доступен только набор из микрофонов и отдельных приложений. Начинайте с низкой громкости. При потере наушников Silune не переключается на динамики.
 
-Нижняя панель остаётся доступной в других разделах. Круг начинает запись или открывает выбор источника. Во время записи квадрат останавливает её. Значки рядом отвечают за метку, паузу, клип и снимок. В строке под ними видно время. Волна декоративная. Уровни звука показаны в микшере.
+Во время активной записи в других разделах доступны таймер и быстрые действия. Откройте **Запись**, чтобы поставить метку или сохранить клип. Уровни звука показаны в микшере.
 
 ![Запись с меткой и буфером повтора](../media/recording-active-ru.png)
 
 После выхода сохраняются громкость, моно, задержка и выключение звука стандартных каналов. Разрешения, привязки процессов и устройств, раскладка дорожек и прослушивание действуют в текущем сеансе. Скрытие чата из микса не удаляет его из файла. Перед отправкой удалите лишние дорожки при экспорте.
+
+### Источник и видеокарта в 0.8.4
+
+Выберите окно или дисплей. В обзоре нажмите **Показать кадр**, чтобы проверить границы. Один кадр берётся только по запросу. После смены источника или области обновите его. Показ кадра не начинает запись и не сохраняет снимок на диск.
+
+В **Запись → Качество** доступен автоматический выбор GPU или выбор конкретной карты. Проверьте её в **Silune Lab → Проверить GPU**. Тест создаёт двухсекундный ролик с синтетическим изображением. В автоматическом режиме Silune может использовать другой совместимый адаптер. При ручном выборе ошибка карты не переключит запись на другой GPU или CPU. Если кодировщик недоступен, проверьте автоматический режим или профиль 720p30 на CPU.
+
+### Библиотека клипов в 0.8.4
+
+<p align="center"><img src="../media/clips-ru.png" width="832" alt="Клипы, поиск и избранное на демонстрационных данных"></p>
+
+- Откройте результат с главной или в **Клипах**. Проигрыватель открывается в этом окне, звук изначально выключен. Для выхода нажмите **Назад** или Escape. Воспроизведение импортированных файлов зависит от формата и доступных в Windows кодеков.
+- В **Добавить** вставьте абсолютный путь к локальному файлу или папке. Обрабатывается один уровень папки. Поддерживаются MP4, MOV и M4V. Сетевые папки и ссылки на другое расположение пропускаются. **Найти записи** проверяет папку вывода. Незавершённый поиск можно остановить и повторить.
+- В **Сведениях** укажите название, игру, теги и альбомы. Разделяйте теги и альбомы запятыми. Поиск и фильтры работают вместе. Дата использует местное время изменения файла. Избранное отмечается сердцем.
+- Лимит в МиБ применяется к выбранной папке. Ноль оставляет его выключенным. При сохранении или применении лимита в корзину Silune могут попасть старые повторы без защиты и отметки «Избранное». **Корзина** скрывает их из обычного списка и позволяет восстановить. Фактический размер папки не уменьшается, пока файл не удалён.
+- Удаление файла доступно после отдельного подтверждения для собственного незащищённого повтора Silune в корзине. Внешние файлы защищены. Соседний файл меток может остаться на диске. При нехватке места проверьте свободный объём перед новой записью.
+- Если папка перенесена, выберите старый путь в **Добавить → Папки и место** и нажмите **Найти перенесённую папку**. Укажите новую папку с исходными видео. Silune проверяет совпадение файлов и защищает их как внешние. Резервную копию делайте после выхода, включая файлы `clips-v1.sqlite3*` в `%LOCALAPPDATA%\Pupue` и сами видеоролики.
 
 ### Совместимость и восстановление
 
@@ -99,17 +116,30 @@
 <a id="en"></a>
 ## Recording on Windows
 
-Open **Silune** from Start and select **Recording** in the sidebar. Starting with 0.8.1, recording, preferences and Lab share one window. The recorder works offline with no device or account.
+Open **Silune** from Start and select **Recording** on the main menu. Starting with 0.8.1, recording, preferences and Lab share one window. The recorder works offline with no device or account.
 
 <p align="center"><img src="../media/studio-en.png" width="832" alt="Home screen with source selection and recording controls"></p>
 
 1. Choose a display or window. A display includes visible notifications. Window capture stops when the selected window closes.
 2. Choose a GPU profile and whether to include the pointer. The 720p30 CPU profile is an explicit fallback when hardware encoding fails.
 3. Enable audio and microphone only when needed. **Application only** includes child processes. **App and other audio** records other applications separately and excludes the selected process tree from that background track. A single process may own multiple windows. **System audio** includes all sounds on the default output. Application audio requires Windows build 20348 or later.
-4. Choose a local folder, then **Start recording**. Minimize to keep recording. Pause and resume exclude the paused interval. Stop and wait for confirmation. A dot in the sidebar shows when recording is active. Switching pages keeps it running.
+4. Choose a local folder, then **Start recording**. Minimize to keep recording. Pause and resume exclude the paused interval. Stop and wait for confirmation. The recording status stays visible while capture is active. Switching pages keeps it running.
 5. **Silune Lab → Test recording** writes six seconds of synthetic video and audio without accessing the screen, microphone or speakers. The file itself contains audible reference signals.
 
 <a id="mixer-en"></a>
+
+### Source frame, GPU and Clips in 0.8.4
+
+Choose a source and request one preview frame on the overview. Check the crop and request a new frame if the selection changes. The preview does not save a screenshot or start a recording. Choose a GPU under **Recording → Quality**. **Silune Lab** can run a two-second synthetic video test on the selected adapter. Automatic selection can try another GPU. A specific selection never silently switches adapters or enables software encoding.
+
+<p align="center"><img src="../media/clips-en.png" width="832" alt="Clip search and favourites with sample data"></p>
+
+- Open a recent file on the overview or select it in **Clips**. The player opens muted. Return with **Back** or Escape. Playback depends on the container and available Windows codecs.
+- In **Add**, paste a full local file or folder path. Import reads one level of MP4, MOV and M4V video. Network paths and reparse points are excluded. Scan the recording folder, cancel a scan or refresh it later.
+- Edit the title, game and comma-separated tags and albums. Combine search with filters. The date uses local file modification time. Use the heart to mark a favourite.
+- A folder budget in MiB defaults to zero, which disables it. Applying it or saving a new file can move older unprotected replays to Silune's trash. Favourites are excluded. Trash entries can be restored. They still occupy disk space.
+- Deletion from disk needs a separate confirmation for an eligible replay created by Silune. Imported files are protected. A marker sidecar may remain. Check free disk space before starting a new session.
+- If the original folder has moved, select the old location in **Add**, locate its replacement and rescan. The app checks for matching clips and protects the relocated files. Before a backup, close Silune. Copy `clips-v1.sqlite3*` from `%LOCALAPPDATA%\Pupue` and the video files.
 
 ### Set up the mixer
 
@@ -123,7 +153,7 @@ Open **Silune** from Start and select **Recording** in the sidebar. Starting wit
 
 Set **Push to talk** on a microphone before recording. Use a key that no recording action needs. Release clears queued audio. For monitoring, choose **Apps and devices → Headphones** and enable listening on the microphone. Use low volume and individual applications so the monitor cannot feed back into a system audio track. Losing the device leaves monitoring off.
 
-The bottom bar follows you across sections. The center button picks a source, starts or stops recording. Use its neighbours to set a marker, pause, save a clip or take a screenshot. The wave under the buttons is decorative. Check input levels in the mixer.
+During capture the timer and session controls stay within reach on other pages. Choose **Recording** to mark a moment or save a clip. Check input levels in the mixer.
 
 ![Recording and instant replay](../media/recording-active-en.png)
 

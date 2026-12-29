@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Shader sources from kyomi-ml/Luma 3.4.0, src/fabric-renderer.js and src/ribbon.js
-// (89466e0d2330355bc77883da9105a1f0192954bf). Silune binds both to one GPU
-// surface and clips the ribbon to the scrolling recording banner.
+// Background optics adapted from kyomi-ml/Luma 3.4.0, src/fabric-renderer.js.
+// One pass bends the field along the navigation and capture frame.
 const sceneVertex = `#version 300 es
 void main() {
   vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
@@ -13,7 +12,7 @@ precision highp float;
 uniform vec2 resolution;
 uniform vec2 cursor;
 uniform vec2 viewport;
-uniform vec4 rail, dock;
+uniform vec4 tools, stage;
 uniform float haze;
 
 // The signed distance in CSS pixels drives both refraction and frosting.
@@ -47,23 +46,23 @@ out vec4 color;
 void main() {
   vec2 uv = gl_FragCoord.xy / resolution;
   vec2 pixel = uv*viewport;
-  vec4 side = lens(pixel,rail,22.);
-  vec3 bend = side.xyz + lens(pixel,dock,20.).xyz;
+  vec4 side = lens(pixel,tools,min(tools.w,30.));
+  vec3 bend = side.xyz + lens(pixel,stage,18.).xyz;
   float pane = side.w;
   uv -= bend.xy/viewport;
   vec2 aspect = vec2(resolution.x / resolution.y, 1.0);
   vec2 p = (uv - .5) * aspect;
   vec2 delta = (uv - cursor) * aspect;
   float proximity = presence * exp(-4.5 * dot(delta, delta));
-  // Keep the silver folds from sweeping across the profile on a fast pointer
+  // Keep the silver folds from sweeping across the navigation on a fast pointer
   // move. Fade the dampening outside the pane so the blur samples a smooth field.
-  if (rail.z > 0.) {
-    vec2 gap = abs(pixel - rail.xy) - rail.zw;
+  if (tools.z > 0.) {
+    vec2 gap = abs(pixel - tools.xy) - tools.zw;
     proximity *= mix(.18, 1., smoothstep(0., 80., max(gap.x, gap.y)));
   }
   p -= proximity * (.19 * delta + vec2(.09, -.058));
 
-  // Use the measured rail and dock bounds in the same pass as the light field.
+  // Use the measured tools and stage bounds in the same pass as the light field.
   // Two soft pools of light. Compact falloffs leave the unlit fabric truly black.
   float t = time * .24;
   vec2 q = p / vec2(aspect.x, 1.);
@@ -93,42 +92,6 @@ void main() {
   float noise = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711, .005837)))) - .5;
   color = vec4(vec3(.69*silver + .012 + noise/255. * smoothstep(0., .012, silver)), 1.);
 }`;
-// One triangle strip. Degenerate triangles separate the strands without a draw call per strand.
-const vertex = `#version 300 es
-uniform float phase, bass, thickness;
-out vec4 dye;
-out float distanceToLine;
-void main(){
-  int n=gl_VertexID%262;
-  int i=clamp(n-2,0,257);
-  float s=float(gl_VertexID/262)/111.;
-  float u=float(i/2)/128.;
-  float edge=float(i%2)-.5;
-  float x=u+.045*cos(s*4.+u*7.+phase)*sin(u*3.141593);
-  float env=pow(sin(u*2.89),1.25);
-  float line=.285*sin(10.3*u-3.1*s+phase+.3)+.135*cos(16.*u+1.6*s+phase)+.29*(s-.5);
-  float offset=env*line*(.92+.19*bass)+.072*sin(7.*u+4.*s);
-  float y=.50+offset/(1.+.82*offset*offset);
-  float glint=pow(.5+.5*cos(u*30.-2.8*s-.48*phase+2.),3.);
-  float light=.49+.47*glint+.12*sin(17.*u+phase);
-  float alpha=(.27+.54*pow(abs(sin(9.3*s+.6)),4.))*smoothstep(.0,.24,u);
-  dye=vec4(vec3(light)*alpha,alpha);
-  // Expand only this strip for analytic coverage. No MSAA attachments for
-  // the full-window shader. One distance unit is a single strand width.
-  distanceToLine=edge*4.;
-  gl_Position=vec4(2.*x-1.,1.-2.*y+distanceToLine*thickness,0.,1.);
-}`
-const fragment = `#version 300 es
-precision mediump float;
-in vec4 dye;
-in float distanceToLine;
-out vec4 color;
-void main(){
-  float reach=max(.001,length(vec2(dFdx(distanceToLine),dFdy(distanceToLine))));
-  float coverage=clamp(.5+(.5-abs(distanceToLine))/reach,0.,min(1.,1./reach));
-  color=dye*coverage;
-}`
-
 function program(gl,v,f){
   const p=gl.createProgram();
   if(!p)throw Error("Program");
@@ -149,39 +112,29 @@ export function renderer(canvas){
   if(!gl)return;
   const parallel=gl.getExtension("KHR_parallel_shader_compile");
   const base=program(gl,sceneVertex,sceneFragment);
-  let silk;
-  try{silk=program(gl,vertex,fragment);}catch(e){gl.deleteProgram(base);throw e;}
   let uniforms,layout;
   return {
     ready(){
       if(uniforms)return true;
-      if(parallel && [base,silk].some(p=>!gl.getProgramParameter(p,parallel.COMPLETION_STATUS_KHR)))return false;
-      if([base,silk].some(p=>!gl.getProgramParameter(p,gl.LINK_STATUS)))throw Error("Link");
+      if(parallel && !gl.getProgramParameter(base,parallel.COMPLETION_STATUS_KHR))return false;
+      if(!gl.getProgramParameter(base,gl.LINK_STATUS))throw Error("Link");
       const find=(p,names)=>Object.fromEntries(names.split(" ").map(key=>[key,gl.getUniformLocation(p,key)]));
-      uniforms={...find(base,"resolution cursor time viewport rail dock presence haze"),...find(silk,"phase bass thickness")};
+      uniforms={...find(base,"resolution cursor time viewport tools stage presence haze")};
       return true;
     },
     resize(next){
-      const {w,h,width,height,rail,dock}=layout=next;
+      const {w,h,width,height,tools,stage}=layout=next;
       if(canvas.width!==w)canvas.width=w;
       if(canvas.height!==h)canvas.height=h;
       const u=uniforms;gl.useProgram(base);gl.uniform2f(u.resolution,w,h);
-      gl.uniform2f(u.viewport,width,height);gl.uniform4fv(u.rail,rail);gl.uniform4fv(u.dock,dock);gl.uniform1f(u.haze,32);
+      gl.uniform2f(u.viewport,width,height);gl.uniform4fv(u.tools,tools);gl.uniform4fv(u.stage,stage);gl.uniform1f(u.haze,32);
     },
-    draw(x,y,time,phase){
-      const u=uniforms,{w,h,banner}=layout;
+    draw(x,y,time){
+      const u=uniforms,{w,h}=layout;
       gl.viewport(0,0,w,h);gl.useProgram(base);
       gl.uniform2f(u.cursor,x,y);gl.uniform1f(u.time,time);gl.uniform1f(u.presence,.75);
       gl.drawArrays(gl.TRIANGLES,0,3);
-      if(!banner)return;
-      gl.enable(gl.SCISSOR_TEST);gl.scissor(...banner.clip);
-      gl.viewport(...banner.view);gl.useProgram(silk);
-      gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-      gl.uniform1f(u.thickness,Math.max(2.4/banner.view[3],.006));
-      gl.uniform1f(u.phase,phase);gl.uniform1f(u.bass,0);
-      gl.drawArrays(gl.TRIANGLE_STRIP,0,112*262);
-      gl.disable(gl.BLEND);gl.disable(gl.SCISSOR_TEST);
     },
-    dispose(){gl.deleteProgram(base);gl.deleteProgram(silk);}
+    dispose(){gl.deleteProgram(base);}
   };
 }

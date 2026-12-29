@@ -1,6 +1,8 @@
 import { displayLabel, tr } from "./locale.mjs";
+import { clipText } from "./clip-strings.mjs";
 import { selectedChanges } from "./draft.mjs";
-import { RecordingHero } from "./desktop";
+import { CaptureHome, HomeAudio } from "./recording";
+import { RecentClips } from "./clip-preview";
 import React, { useRef, useState } from "react";
 import {
   ChevronsUpDown,
@@ -135,7 +137,15 @@ function deviceTitle(ui) {
   return single || tr("Устройства ввода");
 }
 
-export function Overview({ ui }) {
+export function Overview({ui}){
+  return <div className="overview">
+    <CaptureHome ui={ui}/>
+    <RecentClips ui={ui}/>
+    <HomeAudio ui={ui}/>
+  </div>;
+}
+
+function ControllerSummary({ ui }) {
   const { s, base, go } = ui;
   const state = ui.device;
   const title = deviceTitle(ui);
@@ -145,40 +155,32 @@ export function Overview({ ui }) {
   const profile = ui.data.profileName || tr("Активный профиль");
   const time = (ms) => new Date(ms).toLocaleTimeString(ui.lang);
   return (
-    <div className="overview">
-      <RecordingHero ui={ui}/>
-      <div className="legacy-device card glass">
+    <div className="device-summary card glass">
         <div className="device">
-          <h1 title={title}>{title}</h1>
-          <p className="activeProfile">
-            <button title={profile} onClick={() => go(4)}>{profile}</button>
-            <span>{tr("Изменения")} · {pending}</span>
-          </p>
+          <h2 title={title}>{title}</h2>
           <div className="status">
             <button title={tr("Диагностика")} onClick={ui.diagnostics}>
               <DeviceStatus state={state} />
               <ChevronRight size={20} />
             </button>
           </div>
-          <small className="lastRead">
-            {tr("Последнее чтение")} · {ui.lastRead ? time(ui.lastRead) : "—"}
+          <p className="activeProfile">
+            <button title={profile} onClick={() => go(4)}>{profile}</button>
+            {pending>0&&<span>{tr("Изменения")} · {pending}</span>}
+          </p>
+          {ui.lastRead&&<small className="lastRead">
+            {tr("Последнее чтение")} · {time(ui.lastRead)}
             {s.lastProbe && !s.lastProbe.ok && " · " + tr("Проверка") + " " + time(s.lastProbe.atMs)}
-          </small>
+          </small>}
           {offline && (
-            <Action primary onClick={ui.quickTest}>
+            <Action onClick={ui.quickTest}>
               <FlaskConical size={22} /> {tr("Проверить мышь за 15 с")}
             </Action>
           )}
         </div>
-      </div>
-      <Card title={tr("Управление")} className="management">
-        <Row title={tr("Цветовой триггер")} icon={Zap} onOpen={() => go(1)}>
-          {offline || state.kind === "observing"
-            ? <ChevronRight aria-hidden />
-            : <TriggerSwitch ui={ui} />}
-        </Row>
-      </Card>
-      <Card title={tr("Устройство")} className="hardware">
+      <details className="device-details">
+        <summary><ChevronRight size={20}/><strong>{tr("Устройство")} · {display?display.width+" × "+display.height:tr("Монитор")+" "+base.monitor}</strong></summary>
+        <div className="hardware">
         {offline && !state.firmware ? (
           <>
             <Row title={tr("Монитор")}>
@@ -197,7 +199,8 @@ export function Overview({ ui }) {
         <Row title={tr("Зона захвата")}>
           {base.zone_width} × {base.zone_height} px
         </Row>
-      </Card>
+        </div>
+      </details>
     </div>
   );
 }
@@ -495,6 +498,11 @@ export function Editor({ ui }) {
   return (
     <div className="editor">
       <Card className="master">
+        <Row title={clipText(ui.lang,"optIn")}>
+          <Switch name={clipText(ui.lang,"optIn")} id="start-trigger" disabled={ui.busy}
+            value={!!ui.prefs.startTrigger} onChange={v=>ui.setController(true,v)}/>
+        </Row>
+        <p className="hint">{clipText(ui.lang,"nextLaunch")}</p>
         <Row title={tr("Цветовой триггер")} icon={Zap}>
           <TriggerSwitch ui={ui} />
         </Row>
@@ -528,6 +536,7 @@ export function Editor({ ui }) {
           ))}
         </Card>
       )}
+      <ControllerSummary ui={ui}/>
       {!ui.dirty && <DraftActions ui={ui} />}
     </div>
   );

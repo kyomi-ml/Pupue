@@ -100,23 +100,26 @@ test("the 5.0.0 attestation keeps the original workflow identity and build revis
   }
 });
 
-test("the 7.1 overview and short film match the checked-in assets and older tours stay in the archive", async () => {
+test("the recording overview and short film match the checked-in assets and older tours stay in the archive", async () => {
   for (const lang of languages) {
     const home = await readFile(new URL(route(lang,"home"),output),"utf8");
-    for (const d of devices) assert.ok(home.includes(d.name) && home.includes(localLabel(d,lang)));
+    const lab = await readFile(new URL(route(lang,"lab"),output),"utf8");
+    for (const d of devices) assert.ok(lab.includes(d.name) && lab.includes(localLabel(d,lang)));
+    assert.doesNotMatch(home,/colour trigger|триггер|data-widget="Showcase"|ulx-480/i);
+    for(const image of ["studio","recording-active","clips"]) assert.ok(home.includes(image+"-"+lang+".webp"));
   }
   function localLabel(d,lang){return categories[d.status][lang==="ru"?1:0]}
   for (const asset of ["social-preview.jpg", "silune-short.mp4"]) {
     assert.ok((await readFile(new URL("assets/"+asset,output))).equals(await readFile(new URL("../media/"+asset,import.meta.url))));
   }
   const cover = await readFile(new URL("assets/overview.png", output));
-  assert.ok(cover.equals(await readFile(new URL("../media/overview-7.png", import.meta.url))));
+  assert.ok(cover.equals(await readFile(new URL("../media/studio-en.png", import.meta.url))));
   for (const lang of languages) {
     for (const page of ["home", "features"]) {
       const html = await readFile(new URL(route(lang, page), output), "utf8");
       assert.equal(html.match(/<video /g)?.length, 1);
       assert.match(html, /<video [^>]*src="[^"]*silune-short\.mp4"/);
-      assert.ok(html.includes("Silune 0.7.3 ·"));
+      assert.ok(html.includes("Silune 0.8.4 ·"));
       assert.doesNotMatch(html, /silune-[56]\.mp4|candidate|кандидат/i);
     }
     const history = await readFile(new URL(route(lang, "changelog"), output), "utf8");
@@ -173,7 +176,7 @@ test("the archive keeps its original signed MSI and separates the 1.0.0 roadmap"
     const history = await readFile(new URL(route(lang, "changelog"), output), "utf8");
     if (!release.archiveTag) {
       const current = release.version.split(".").map(Number);
-      for (let patch=0;patch<=3;patch++) {
+      for (let patch=0;patch<=4;patch++) {
         const published=current[0]!==0||current[1]>8||current[1]===8&&current[2]>=patch;
         assert.equal(history.includes("Silune 0.8."+patch+" · "),published,lang+" history "+patch);
       }
@@ -231,9 +234,10 @@ test("responsive illustrations have local WebP variants and load only the select
   }
   for (const lang of languages) {
     const home = await readFile(new URL(route(lang, "home"), output), "utf8");
-    assert.ok(home.includes("ulx-480.webp 480w") && home.includes("ulx.png"));
-    assert.doesNotMatch(home, /zowie(?:-\d+)?\.(?:png|webp)/);
     const lab = await readFile(new URL(route(lang, "lab"), output), "utf8");
+    assert.ok(lab.includes("ulx-480.webp 480w") && lab.includes("ulx.png"));
+    assert.doesNotMatch(lab, /zowie(?:-\d+)?\.(?:png|webp)/);
+    assert.ok(home.includes("studio-"+lang+".webp"));
     assert.ok(lab.includes("/blob/master/docs/LAB.md"));
     const performance = await readFile(new URL(route(lang, "benchmarks"), output), "utf8");
     assert.ok(performance.includes("/blob/master/docs/PERFORMANCE-7.md"));

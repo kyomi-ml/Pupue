@@ -8,6 +8,7 @@ from pathlib import Path
 
 def check(path, switch=False):
     png = path.suffix.lower() == ".png"
+    still = png or path.suffix.lower() == ".jpg"
     if png:
         with path.open("rb") as file:
             header = file.read(24)
@@ -22,7 +23,7 @@ def check(path, switch=False):
     stride = 32 * 18 * 3
     count, remainder = divmod(len(pixels), stride)
     assert remainder == 0
-    assert (count == 1 if png else 115 <= count < 165), count
+    assert (count == 1 if still else 115 <= count < 165), count
     states = []
     for frame in range(count):
         if switch:

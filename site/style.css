@@ -155,7 +155,13 @@ a,button { display: inline-flex; align-items: center; justify-content: center; g
   background: radial-gradient(ellipse at 29% 56%, #acbdcc21, transparent 60%);
 }
 .recorder img { display: block; width: 100%; max-width: 680px; height: auto; margin: auto; border-radius: 16px; box-shadow: 0 25px 56px #0006 }
-.lab-heading { margin-top: 40px }
+@media (min-width: 761px) {
+  .highlights .recorder:first-child {
+    grid-template-columns: minmax(0,405px) minmax(0,680px);
+    background: radial-gradient(ellipse at 71% 56%, #acbdcc21, transparent 60%);
+  }
+  .highlights .recorder:first-child .reading { order: -1 }
+}
 @media (max-width: 760px) {
   .recorder { display: block; padding-block-end: 0 }
   .recorder .reading { padding-bottom: 4px }

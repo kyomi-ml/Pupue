@@ -90,7 +90,7 @@ export function Showcase({ lang, id }) {
   }
   const mouse = tab !== "display";
   const model = mouse ? "Finalmouse ULX" : "ZOWIE XL2586X";
-  const editorLink = id === "features" ? "#editor" : link("features");
+  const editorLink = id === "features" || id === "lab" ? "#editor" : link("features");
   const controls = [
     { value: "mouse", label: t("Mouse", "Мышь"), icon: <Mouse /> },
     { value: "display", label: t("Display", "Экран"), icon: <Monitor /> },

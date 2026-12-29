@@ -518,6 +518,8 @@ unsafe fn run(
         .ok_or_else(|| anyhow::anyhow!("WebView2 Runtime отсутствует"))?;
     let (tx, rx) = mpsc::channel();
     let resources = env.clone();
+    let media_gate = silune_studio::library::stream::MediaGate::default();
+    let playback = media_gate.clone();
     CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
         Box::new(move |handler| {
             env.CreateCoreWebView2Controller(h, &handler)
@@ -563,13 +565,35 @@ unsafe fn run(
         &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else {return Ok(())};
             let mut uri = PWSTR::null();
-            args.Request()?.Uri(&mut uri)?;
-            let local = CoTaskMemPWSTR::from(uri).to_string() == EDITOR_URL;
-            let response = if local {
+            let request = args.Request()?;
+            request.Uri(&mut uri)?;
+            let url = CoTaskMemPWSTR::from(uri).to_string();
+            let clip = if url.starts_with(silune_studio::library::stream::ORIGIN) {
+                let mut method = PWSTR::null();
+                request.Method(&mut method)?;
+                let method = CoTaskMemPWSTR::from(method).to_string();
+                let headers = request.Headers()?;
+                let mut has_range = windows::core::BOOL::default();
+                headers.Contains(w!("Range"), &mut has_range)?;
+                let range = if has_range.as_bool() {
+                    let mut value = PWSTR::null();
+                    headers.GetHeader(w!("Range"), &mut value)?;
+                    Some(CoTaskMemPWSTR::from(value).to_string())
+                } else {None};
+                playback.respond(&url,&method,range.as_deref())
+            } else {None};
+            let response = if url == EDITOR_URL {
                 // SHCreateMemStream copies the immutable resource and owns its cursor.
                 let input = windows::Win32::UI::Shell::SHCreateMemStream(Some(EDITOR))
                     .ok_or_else(|| windows::core::Error::from_hresult(E_OUTOFMEMORY))?;
                 resources.CreateWebResourceResponse(&input,200,w!("OK"),w!("Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff"))?
+            } else if let Some(clip)=clip{
+                let reason=match clip.status {
+                    206=>w!("Partial Content"),
+                    416=>w!("Range Not Satisfiable"),
+                    _=>w!("OK")
+                };
+                resources.CreateWebResourceResponse(clip.stream.as_ref(),clip.status,reason,&HSTRING::from(clip.headers))?
             } else {
                 resources.CreateWebResourceResponse(None,403,w!("Forbidden"),w!("Cache-Control: no-store"))?
             };
@@ -630,12 +654,33 @@ unsafe fn run(
     let replies = respond.clone();
     let (media, media_rx) = mpsc::sync_channel::<(u64, Value)>(24);
     let media_replies = respond.clone();
+    let (clips, clip_rx) = mpsc::sync_channel::<silune_studio::library::Job>(64);
+    let index = clips.clone();
+    let stop_index = clips.clone();
+    let library_replies = respond.clone();
+    let library = std::thread::Builder::new()
+        .name("silune-clips".into())
+        .spawn(move || {
+            silune_studio::library::serve(
+                &crate::paths::app_data_dir(),
+                media_gate,
+                clip_rx,
+                move |seq, result| {
+                    answer(&library_replies, id, seq, result);
+                },
+            );
+        })?;
     let recorder = std::thread::Builder::new()
         .name("silune-media-control".into())
         .spawn(move || {
-            silune_studio::ui::serve(&crate::paths::app_data_dir(), media_rx, |seq, result| {
-                answer(&media_replies, id, seq, result);
-            });
+            silune_studio::ui::serve(
+                &crate::paths::app_data_dir(),
+                media_rx,
+                index,
+                move |seq, result| {
+                    answer(&media_replies, id, seq, result);
+                },
+            );
         })?;
     let (updates, checks) = mpsc::sync_channel::<(u64, Value)>(1);
     let pending = Arc::new(AtomicBool::new(false));
@@ -719,7 +764,14 @@ unsafe fn run(
                 answer(&respond, id, seq, lab_window(h, request));
                 return Ok(());
             }
-            let queued = if data["action"] == "recording" {
+            let queued = if data["action"] == "clips" {
+                clips
+                    .try_send(silune_studio::library::Job::Request(
+                        seq,
+                        data["request"].clone(),
+                    ))
+                    .is_ok()
+            } else if data["action"] == "recording" {
                 media.try_send((seq, data["request"].clone())).is_ok()
             } else if data["action"] == "pause" && data["enabled"] == true && tray {
                 pause_tx
@@ -783,6 +835,8 @@ unsafe fn run(
         }
     });
     let _ = recorder.join();
+    let _ = stop_index.send(silune_studio::library::Job::Shutdown);
+    let _ = library.join();
     let _ = worker.join();
     if let Some(emergency) = emergency {
         let _ = emergency.join();

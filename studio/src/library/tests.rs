@@ -1,0 +1,364 @@
+use super::*;
+use std::fs;
+
+fn sample(root: &Path, name: &str, id: u64) -> PathBuf {
+    let file = root.join(name);
+    let mut bytes = vec![0u8; 72];
+    bytes[..16].copy_from_slice(b"\0\0\0\x18ftypisom\0\0\0\x02");
+    bytes[50..58].copy_from_slice(&id.to_le_bytes());
+    fs::write(&file, bytes).unwrap();
+    file
+}
+fn scan(lib: &mut Library, path: &Path) {
+    lib.request(Request::Import {
+        path: path.to_owned(),
+    })
+    .unwrap();
+    while lib.scan.is_some() {
+        lib.step();
+    }
+    assert!(!lib.progress.failed);
+}
+fn edit() -> Changes {
+    Changes {
+        title: "Последняя атака".into(),
+        game: "Тест".into(),
+        favorite: true,
+        protected: false,
+        tags: vec!["Финал".into(), "финал".into()],
+        albums: vec!["Лучшие".into(), "2026".into()],
+    }
+}
+#[test]
+fn import_edit_find_restore_and_relocate_without_losing_metadata() {
+    let home = tempfile::tempdir().unwrap();
+    let old = home.path().join("Видео");
+    let new = home.path().join("Новый диск");
+    fs::create_dir(&old).unwrap();
+    let a = sample(&old, "Игра.mp4", 1);
+    sample(&old, "Skip.mp4.partial", 2);
+    fs::write(old.join("invalid.mp4"), "broken").unwrap();
+    let mut lib = Library::open(home.path(), MediaGate::default()).unwrap();
+    scan(&mut lib, &old);
+    assert_eq!(lib.progress.indexed, 1);
+    assert_eq!(lib.progress.skipped, 1);
+    let entry = lib.catalog.query(Query::default()).unwrap();
+    let clip = &entry["items"][0];
+    let id = clip["id"].as_i64().unwrap();
+    let folder = clip["folder"].as_i64().unwrap();
+    lib.catalog.edit(id, 1, &edit()).unwrap();
+    assert!(lib.catalog.edit(id, 1, &edit()).is_err());
+    let saved = lib
+        .catalog
+        .query(Query {
+            text: "атаКА".into(),
+            game: "Тест".into(),
+            tag: "ФИНАЛ".into(),
+            album: "лучшие".into(),
+            favorites: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(saved["total"], 1);
+    assert_eq!(saved["items"][0]["tags"], json!(["Финал"]));
+    assert_eq!(saved["items"][0]["protected"], true);
+    let stamp = chrono::DateTime::from_timestamp_millis(clip["changed"].as_i64().unwrap()).unwrap();
+    let day = stamp
+        .with_timezone(&chrono::Local)
+        .format("%Y-%m-%d")
+        .to_string();
+    assert_eq!(
+        lib.catalog
+            .query(Query {
+                day,
+                ..Default::default()
+            })
+            .unwrap()["total"],
+        1
+    );
+    assert!(lib
+        .catalog
+        .query(Query {
+            day: "2026-02-31".into(),
+            ..Default::default()
+        })
+        .is_err());
+    lib.catalog.trash(id, 2, true).unwrap();
+    assert!(lib.catalog.read(id).is_err());
+    assert!(lib.catalog.prepare(id, 3).is_err());
+    assert!(a.exists());
+    lib.catalog.trash(id, 3, false).unwrap();
+    drop(lib);
+    let mut lib = Library::open(home.path(), MediaGate::default()).unwrap();
+    assert_eq!(
+        lib.catalog.query(Query::default()).unwrap()["items"][0]["title"],
+        "Последняя атака"
+    );
+    fs::rename(&old, &new).unwrap();
+    assert!(lib.catalog.read(id).is_err());
+    assert!(lib.catalog.relocate(folder, home.path()).is_err());
+    lib.request(Request::Relocate {
+        folder,
+        path: new.clone(),
+    })
+    .unwrap();
+    while lib.scan.is_some() {
+        lib.step();
+    }
+    assert!(lib.catalog.read(id).is_ok());
+    let changed = lib.catalog.query(Query::default()).unwrap();
+    assert_eq!(changed["items"][0]["favorite"], true);
+    assert_eq!(changed["items"][0]["id"], id);
+    sample(&new, "Игра.mp4", 42);
+    assert!(lib.catalog.read(id).is_err());
+    scan(&mut lib, &new);
+    let all = lib.catalog.query(Query::default()).unwrap();
+    assert_eq!(all["total"], 2);
+    assert_eq!(
+        all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v["available"] == true)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn ten_thousand_rows_are_indexed_and_paged_without_reading_media() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Catalog::open(dir.path()).unwrap();
+    let root = db.folder(dir.path()).unwrap();
+    let start = std::time::Instant::now();
+    for batch in 0..100 {
+        let tx = db.db.transaction().unwrap();
+        for n in batch * 100..(batch + 1) * 100 {
+            let entry = files::Entry {
+                root: dir.path().to_owned(),
+                file: format!("Replay {n:05}.mp4"),
+                signature: [7; 32],
+                identity: vec![],
+                bytes: 12345,
+                changed: 1_740_000_000_000 + n,
+                duration: 15_000,
+                markers: n % 5,
+            };
+            store::put(&tx, root, 1, &entry, "import").unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    let written = start.elapsed();
+    let first = db.query(Query::default()).unwrap();
+    let last = db
+        .query(Query {
+            offset: 9999,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(first["total"], 10_000);
+    assert_eq!(first["items"].as_array().unwrap().len(), 24);
+    assert_eq!(first["items"][0]["file"], "Replay 09999.mp4");
+    assert_eq!(last["offset"], 9984);
+    assert_eq!(last["items"].as_array().unwrap().len(), 16);
+    assert_eq!(last["items"][15]["file"], "Replay 00000.mp4");
+    let filter = db
+        .query(Query {
+            text: "replay 06000".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(filter["total"], 1);
+    assert_eq!(filter["items"][0]["file"], "Replay 06000.mp4");
+    assert!(db
+        .query(Query {
+            offset: i64::MAX,
+            ..Default::default()
+        })
+        .is_err());
+    let bytes = serde_json::to_vec(&first).unwrap().len();
+    assert!(bytes < 20 * 1024);
+    eprintln!(
+        "10000 records inserted in {written:?}, first/last/search in {:?}, {bytes} reply bytes",
+        start.elapsed() - written
+    );
+}
+
+#[test]
+fn replay_budget_and_deletion_cannot_remove_imports_or_replaced_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Catalog::open(dir.path()).unwrap();
+    let mut ids = Vec::new();
+    for n in 0..5 {
+        let path = sample(dir.path(), &format!("Part {n}.mp4"), n);
+        let f = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        f.set_len(700_000).unwrap();
+        drop(f);
+        let e = files::single(&path).unwrap();
+        ids.push(
+            db.ingest(
+                e,
+                match n {
+                    0 => "import",
+                    1 => "recording",
+                    _ => "replay",
+                },
+            )
+            .unwrap(),
+        );
+    }
+    db.edit(ids[2], 1, &edit()).unwrap();
+    let folder = db.query(Query::default()).unwrap()["folders"][0]["id"]
+        .as_i64()
+        .unwrap();
+    assert!(db.set_budget(folder, -1).is_err());
+    assert_eq!(db.set_budget(folder, 1).unwrap(), 2);
+    let list = db
+        .query(Query {
+            trash: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(list["total"], 2);
+    for id in ids.iter().take(3) {
+        assert!(db.prepare(*id, 2).is_err());
+    }
+    let (a, _) = db.prepare(ids[3], 2).unwrap();
+    assert!(a.confirm(&mut db, "bad ticket").is_err());
+    let path = dir.path().join("Part 3.mp4");
+    assert!(path.exists());
+    fs::write(&path, "a user replacement").unwrap();
+    let (changed, proof) = db.prepare(ids[3], 2).unwrap();
+    assert!(changed
+        .confirm(&mut db, proof["ticket"].as_str().unwrap())
+        .is_err());
+    assert_eq!(fs::read(path).unwrap(), b"a user replacement");
+    let (ok, t) = db.prepare(ids[4], 2).unwrap();
+    ok.confirm(&mut db, t["ticket"].as_str().unwrap()).unwrap();
+    assert!(!dir.path().join("Part 4.mp4").exists());
+    for i in 0..3 {
+        assert!(dir.path().join(format!("Part {i}.mp4")).exists());
+    }
+}
+#[test]
+fn cancellation_and_folder_errors_never_mark_incomplete_scans_as_missing() {
+    let home = tempfile::tempdir().unwrap();
+    let mut lib = Library::open(home.path(), MediaGate::default()).unwrap();
+    let path = sample(home.path(), "Keep.mp4", 9);
+    scan(&mut lib, home.path());
+    fs::rename(&path, path.with_extension("tmp")).unwrap();
+    lib.request(Request::Import {
+        path: home.path().to_owned(),
+    })
+    .unwrap();
+    lib.request(Request::Cancel).unwrap();
+    assert!(lib.progress.stopped);
+    assert_eq!(
+        lib.catalog.query(Query::default()).unwrap()["items"][0]["available"],
+        true
+    );
+    scan(&mut lib, home.path());
+    assert_eq!(
+        lib.catalog.query(Query::default()).unwrap()["items"][0]["available"],
+        false
+    );
+    fs::rename(path.with_extension("tmp"), path).unwrap();
+    scan(&mut lib, home.path());
+    assert_eq!(
+        lib.catalog.query(Query::default()).unwrap()["items"][0]["available"],
+        true
+    );
+    assert!(!files::accepted("../escape.mp4"));
+    assert!(!files::accepted("file.mp4:stream.mp4"));
+    assert!(files::directory(Path::new(r"\\server\share\clips")).is_err());
+}
+
+#[test]
+fn silent_clip_yields_one_small_frame_and_a_revocable_url() -> Result<()> {
+    use crate::{
+        mf::MediaRuntime,
+        mux::Movie,
+        session::{reference, Pipeline},
+        video::{Acceleration, Video},
+    };
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use std::{sync::mpsc, time::Duration};
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("Клип 01.mp4");
+    {
+        let _mf = MediaRuntime::start()?;
+        let settings = Video {
+            width: 640,
+            height: 360,
+            kbps: 2000,
+            fps: 30,
+            encoder: Acceleration::Software,
+        };
+        reference(
+            Pipeline::create(settings, None)?,
+            2,
+            1,
+            Movie::create(&path)?,
+        )?;
+    }
+    let dir = temp.path().to_owned();
+    let media = MediaGate::default();
+    let gate = media.clone();
+    let (writer, rx) = mpsc::sync_channel(4);
+    let (tx, reader) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        serve(&dir, gate, rx, move |seq, reply| {
+            let _ = tx.send((seq, reply));
+        })
+    });
+    let run = |seq, body| -> Result<Value> {
+        writer
+            .send(Job::Request(seq, body))
+            .map_err(|_| anyhow::anyhow!("No library"))?;
+        let (actual, r) = reader.recv_timeout(Duration::from_secs(12))?;
+        assert_eq!(seq, actual);
+        r.map_err(anyhow::Error::msg)
+    };
+    let id = run(1, json!({"op":"import","path":path}))?["id"]
+        .as_i64()
+        .unwrap();
+    let url = run(2, json!({"op":"play","id":id}))?["url"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let index = run(20, json!({"op":"list","query":{}}))?;
+    assert_eq!(index["items"][0]["duration"], 2000);
+    let preview = run(3, json!({"op":"thumbnail","id":id}))?;
+    assert_eq!(
+        media
+            .respond(&url, "GET", Some("bytes=-32"))
+            .unwrap()
+            .status,
+        206
+    );
+    let b = STANDARD.decode(
+        preview["image"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("data:image/jpeg;base64,")
+            .unwrap(),
+    )?;
+    println!(
+        "video duration {} ms, thumbnail {} bytes",
+        preview["duration"],
+        b.len()
+    );
+    assert_eq!(preview["duration"], 2000);
+    assert_eq!(&b[..2], &[0xff, 0xd8]);
+    assert_eq!(&b[b.len() - 2..], &[0xff, 0xd9]);
+    assert!((512..256 * 144 * 3).contains(&b.len()));
+    // JPEG Start of Frame carries the big endian height and width.
+    assert!(b
+        .windows(9)
+        .any(|p| p[..2] == [0xff, 0xc0] && p[5..9] == [0, 144, 1, 0]));
+    run(4, json!({"op":"close","url":url}))?;
+    assert!(media.respond(&url, "GET", None).is_none());
+    writer.send(Job::Shutdown).unwrap();
+    worker.join().unwrap();
+    Ok(())
+}

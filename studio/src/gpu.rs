@@ -2,6 +2,7 @@
 //! asynchronously, so the MF allocator is the sole owner of its surface pool.
 use crate::{encode, video::Video};
 use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
 use windows::core::Interface;
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
@@ -9,7 +10,30 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Media::MediaFoundation::*;
 
+/// DXGI's LUID is scoped to the current boot. An explicit selection must
+/// survive a restart and must never accidentally target a different model.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Card {
+    pub vendor: u32,
+    pub device: u32,
+    pub subsystem: u32,
+    pub revision: u32,
+    pub instance: u32,
+}
+impl Card {
+    pub fn brand(&self) -> &'static str {
+        match self.vendor {
+            0x10de => "NVIDIA",
+            0x1002 => "AMD",
+            0x8086 => "Intel",
+            _ => "GPU",
+        }
+    }
+}
+
 pub struct Adapter {
+    pub card: Card,
     pub name: String,
     pub luid: u64,
     pub outputs: u32,
@@ -18,6 +42,7 @@ pub struct Adapter {
 
 pub fn adapters() -> Result<Vec<Adapter>> {
     let mut list = vec![];
+    let mut ordinals = std::collections::BTreeMap::new();
     // SAFETY: interfaces are owned by the returned wrappers. Enumeration
     // returns DXGI_ERROR_NOT_FOUND after the last adapter or output.
     unsafe {
@@ -40,7 +65,18 @@ pub fn adapters() -> Result<Vec<Adapter>> {
             let name = String::from_utf16_lossy(&info.Description[..end]);
             let luid = ((info.AdapterLuid.HighPart as u64) << 32) | info.AdapterLuid.LowPart as u64;
             let outputs = (0..32).take_while(|i| raw.EnumOutputs(*i).is_ok()).count() as u32;
+            let key = (info.VendorId, info.DeviceId, info.SubSysId, info.Revision);
+            let ordinal = ordinals.entry(key).or_insert(0);
+            let card = Card {
+                vendor: key.0,
+                device: key.1,
+                subsystem: key.2,
+                revision: key.3,
+                instance: *ordinal,
+            };
+            *ordinal += 1;
             list.push(Adapter {
+                card,
                 name,
                 luid,
                 outputs,

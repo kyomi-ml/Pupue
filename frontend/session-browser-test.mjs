@@ -46,7 +46,7 @@ async function setup(lang) {
         switch (req.action) {
           case "init": return reply({
             ...fixture, firstRun: false, desktopOnly: true,
-            prefs: { lang, onboarded: true, uiSounds: false, still: true },
+            prefs: { lang, onboarded: true, showTrigger:true, startTrigger:true, uiSounds: false, still: true },
             state, monitors, pictures: { logo, mouse: "", monitor: "" },
           });
           case "workspaceLoad": return reply(null);

@@ -59,6 +59,8 @@ pub enum Action {
     Mark,
     Reference {
         video: Video,
+        #[serde(default)]
+        gpu: Option<crate::gpu::Card>,
         path: PathBuf,
         seconds: u32,
     },
@@ -244,12 +246,13 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
         }
         Action::Reference {
             video,
+            gpu,
             path,
             seconds,
         } => {
             ensure!((1..=30).contains(&seconds), "Invalid Lab duration");
             check_path(&path)?;
-            let p = Pipeline::create(video, None)?;
+            let p = Pipeline::selected(video, None, gpu)?;
             send(
                 w,
                 last,

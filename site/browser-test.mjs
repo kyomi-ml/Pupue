@@ -21,7 +21,7 @@ try {
     cold.on("request", (req) => requests.push(req.url()));
     await go(cold, "ru", "home");
     await cold.evaluate(async () => {
-      await Promise.all([document.fonts.ready, document.querySelector(".silhouette").decode()]);
+      await Promise.all([document.fonts.ready, document.querySelector(".hero .recorder img").decode()]);
     });
     await cold.waitForLoadState("networkidle");
     let bytes = 0;
@@ -40,7 +40,7 @@ try {
   page.on("request", (r) => {if (/^https?:/.test(r.url())) errors.push("external request " + r.url());});
   page.setDefaultTimeout(12000);
   page.setDefaultNavigationTimeout(30000);
-  await go(page, "en", "home");
+  await go(page, "en", "lab");
   await page.locator(".silhouette").evaluate((el) => el.decode());
   assert.match(await page.locator(".silhouette").evaluate((el) => el.currentSrc), /ulx-960\.webp$/);
   assert.equal(await page.locator(".silhouette.monitor").count(), 0);
@@ -84,11 +84,13 @@ try {
   await display.press("ArrowRight");
   await page.getByRole("switch", {name: "Silver wave"}).click();
   assert.equal(await page.locator(".strands").count(), 0);
+  await go(page, "en", "home");
   await page.getByRole("button", {name: "Watch demo"}).click();
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > .1);
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector("video").paused);
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("data-open")), "film");
+  await go(page, "en", "lab");
   await page.getByRole("button", {name: "Start test"}).click();
   const pad = page.locator("#pad");
   await pad.scrollIntoViewIfNeeded();
@@ -110,7 +112,7 @@ try {
   assert.deepEqual(await counts.allTextContents(), ["0","0","0"]);
   console.log("Desktop interactions, keyboard, video, pointer test, pause and clear OK");
 
-  await go(page, "en", "features");
+  await go(page, "en", "lab");
   await page.getByRole("radio", {name: "Profile"}).click();
   const wave = page.getByRole("switch", {name: "Silver wave"});
   await wave.click();
@@ -118,6 +120,7 @@ try {
   assert.equal(new URL(page.url()).hash, "#editor");
   await page.locator("#editor:focus").waitFor();
   assert.equal(await wave.getAttribute("aria-checked"), "false");
+  await go(page, "en", "features");
   await page.getByRole("button", {name: "Watch demo"}).click();
   await page.waitForFunction(() => document.querySelector("#film video")?.currentTime > .2);
   const film = page.locator("#film video");
@@ -142,13 +145,14 @@ try {
       } },
     });
   });
-  await go(touchPage, "ru", "home");
+  await go(touchPage, "ru", "lab");
   await touchPage.locator(".silhouette").evaluate((el) => el.decode());
   assert.match(await touchPage.locator(".silhouette").evaluate((el) => el.currentSrc), /ulx-480\.webp$/);
+  await go(touchPage, "ru", "home");
   await touchPage.locator(".mobile-copy button").click();
   assert.ok((await touchPage.evaluate(() => window.copied)).endsWith("/" + release.files.msi.name));
-  await touchPage.getByRole("link", { name: "Проверить мышь в браузере" }).click();
-  await touchPage.waitForURL(/ru\/lab\/index.html$/);
+  await touchPage.getByRole("link", { name: "Быстрый старт" }).click();
+  await touchPage.waitForURL(/ru\/docs\/index.html$/);
   await go(touchPage, "ru", "download");
   const card = touchPage.locator(".installer");
   assert.equal(await card.getByRole("link").count(), 1);

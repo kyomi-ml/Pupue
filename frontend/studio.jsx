@@ -3,17 +3,17 @@ import {
   Check,
   ChevronRight,
   Monitor,
-  Mouse,
+  Video,
   ArrowLeft,
   Volume2,
   FlaskConical,
   ShieldCheck,
   X,
-  SlidersHorizontal,
-  Laptop,
+  Film,
 } from "lucide-react";
 import { Action, Row, Card, Select, Switch } from "./controls";
 import { tr } from "./locale.mjs";
+import { recordText } from "./recording-strings.mjs";
 import { studioText } from "./studio-i18n.mjs";
 import { play } from "./feedback";
 export const languages = [
@@ -49,14 +49,14 @@ export function StudioPreferences({ ui }) {
       <Row title={t("language")}>
         <LanguagePicker ui={ui} />
       </Row>
-      <Row title={tr("Звуки")}>
+      {ui.controller&&<Row title={tr("Звуки")}>
         <Switch
           disabled={ui.busy}
           name={tr("Звуки")}
           value={ui.sound}
           onChange={(v) => ui.toggleSetting("sound", v)}
         />
-      </Row>
+      </Row>}
       <Row title={fx}>
         <Action
           disabled={!ui.sound || !ui.prefs.uiSounds || !vol}
@@ -132,7 +132,6 @@ export function StudioDialog({ children, onClose, title, className = "" }) {
 export function Welcome({ ui, done }) {
   const [step, stage] = useState(0);
   const t = (key) => studioText(ui.lang, key);
-  const devices = ui.devices;
   const captions = [
     t("welcome"),
     t("devices"),
@@ -140,7 +139,6 @@ export function Welcome({ ui, done }) {
     t("setup"),
     t("ready"),
   ];
-  const probe = ui.s.lastProbe;
   const next = () => stage((v) => Math.min(4, v + 1));
   return (
     <StudioDialog onClose={() => done(false)} title="Silune" className="welcome">
@@ -169,29 +167,13 @@ export function Welcome({ ui, done }) {
             <>
               <p>{t("discovery")}</p>
               <div className="devicesList">
-                {devices.mice?.map((m) => (
-                  <div key={m.index}>
-                    <Mouse />
-                    {m.name}
-                  </div>
-                ))}
-                {devices.monitors?.map((m) => (
+                {ui.data.monitors?.map((m) => (
                   <div key={m.index}>
                     <Monitor />
                     {m.width} × {m.height} {m.hz ? " · " + m.hz + tr(" Гц") : ""}
                   </div>
                 ))}
-                <div>
-                  <Laptop />
-                  {tr(ui.device.text)}{" "}
-                  {probe?.ok ? " · v" + probe.firmware : ""}
-                </div>
               </div>
-              {ui.s.standalone && (
-                <Action disabled={ui.busy} onClick={() => ui.perform(ui.probe)}>
-                  {tr("Проверить подключение")}
-                </Action>
-              )}
             </>
           )}
           {step === 2 && (
@@ -241,7 +223,8 @@ export function Welcome({ ui, done }) {
               <div className="tourLinks">
                 {[
                   [8, FlaskConical, "Silune Lab"],
-                  [4, SlidersHorizontal, tr("Профили")],
+                  [9, Video, recordText(ui.lang,"title")],
+                  [10, Film, recordText(ui.lang,"clips")],
                 ].map(([p, I, title]) => (
                   <Action key={p} onClick={() => done(true, p)}>
                     <I />

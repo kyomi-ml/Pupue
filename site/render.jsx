@@ -8,7 +8,7 @@ import { categories, devices, links, localize, pages, repo, route, source, types
 import { edition, information, introduced, resources } from "./details.mjs";
 
 const downloadText = ["Download " + edition, "Скачать " + edition];
-const nav = ["features", "lab", "devices", "docs"];
+const nav = ["features", "docs", "changelog", "roadmap"];
 const at = (choice, lang) => typeof choice === "string" ? choice : localize(lang, choice);
 
 export function render({ lang, id }) {
@@ -68,7 +68,7 @@ export function render({ lang, id }) {
         <div className="dialog-head"><Logo /><button type="button" className="icon-btn" data-close=""
           aria-label={t("Close menu", "Закрыть меню")}><X /></button></div>
         <nav aria-label={t("Mobile menu", "Мобильное меню")}>
-          {["download", ...nav, "benchmarks", "community"].map((page) => <PageLink key={page} page={page} />)}
+          {["download", ...nav, "lab", "devices", "benchmarks", "community"].map((page) => <PageLink key={page} page={page} />)}
           <a href={repo}>GitHub <ArrowUpRight /></a>
         </nav>
       </dialog>
@@ -95,7 +95,7 @@ export function render({ lang, id }) {
   function Film() {
     const key = "film";
     const video = asset("silune-short.mp4");
-    const title = "Silune 0.7.3 · " + t("Demo data", "Тестовые данные");
+    const title = "Silune 0.8.4 · " + t("Demo data", "Тестовые данные");
     return <dialog id={key} aria-labelledby={key + "-name"}>
       <div className="dialog-head"><strong id={key + "-name"}>{title}</strong>
         <button type="button" className="icon-btn" data-close="" aria-label={t("Close video", "Закрыть видео")}><X /></button></div>
@@ -104,8 +104,8 @@ export function render({ lang, id }) {
       <details>
         <summary>{t("Video description", "Описание видео")}</summary>
         <p>{t(
-          "This 15-second preview with sound shows the colour trigger, profiles and two Silune Lab checks using demo data.",
-          "За 15 секунд вы увидите настройки цветового триггера, профили и две проверки в Silune Lab. Видео со звуком записано на тестовых данных.",
+          "This 15-second preview with sound shows the 0.8.4 overview, replay controls, mixer and Clips using demo data.",
+          "За 15 секунд вы увидите обзор, панель повтора, микшер и клипы в 0.8.4. Видео со звуком использует демонстрационные данные.",
         )}</p>
         <div className="actions">
           <a className="text-link" href={video}>{t("Watch MP4 · 15 s", "Открыть MP4 · 15 с")}</a>
@@ -117,10 +117,10 @@ export function render({ lang, id }) {
     return <><div className="actions">
       <a className="button primary" href={link("download")}><ArrowDownToLine /> {l(downloadText)}</a>
       <button className="button secondary" type="button" data-open="film" aria-haspopup="dialog" aria-controls="film">
-        <CirclePlay /> {studio ? t("Watch demo · Silune Lab", "Смотреть демо Lab") : t("Watch demo", "Смотреть демо")}</button>
+        <CirclePlay /> {t("Watch demo · 15 s", "Смотреть демо · 15 с")}</button>
     </div>
     <div className="try-lab">
-      <a className="text-link" href={link("lab")}>{t("Test your mouse in the browser", "Проверить мышь в браузере")} <ChevronRight /></a>
+      <a className="text-link" href={link("docs")}>{t("Quick start", "Быстрый старт")} <ChevronRight /></a>
       <div className="mobile-copy"><CopyAction value={resources.msi}>
         {t("Copy Windows link", "Скопировать ссылку для Windows")} · {msiSize}
       </CopyAction></div>
@@ -150,7 +150,7 @@ export function render({ lang, id }) {
           <picture><source type="image/webp" srcSet={asset("studio-" + lang + ".webp")} />
           <img src={asset("studio-" + lang + ".png")} width="1332" height="864" alt={t("Recording in the main Silune window", "Запись в главном окне Silune")} /></picture>
           <div className="reading">
-            {!introduced(8,3) && <small>{t("Preview of the 0.8.3 menu", "Меню будущей версии 0.8.3")}</small>}
+            {!introduced(8,4) && <small>{t("Preview of the 0.8.4 menu", "Меню будущей версии 0.8.4")}</small>}
             <h2>{t("Hear each source on its own", "Каждый источник отдельно")}</h2>
             <p>{t(
               "Choose a window and split its sound from the rest of the system. Include the microphone only when you need it. Keep the mix for playback and use the individual tracks in your editor.",
@@ -159,8 +159,7 @@ export function render({ lang, id }) {
             <a className="text-link" href={source("docs/STUDIO.md") + "#" + lang}>{t("Recording guide", "Как записать видео")} <ArrowUpRight /></a>
           </div>
         </div>}
-        {studio && <h2 className="lab-heading">{t("Trigger and Silune Lab", "Триггер и Silune Lab")}</h2>}
-        <Widget name="Showcase" />
+        {!studio && <Widget name="Showcase" />}
       </div>
     </section>;
   }
@@ -204,8 +203,8 @@ export function render({ lang, id }) {
         "Для обновления старых установок Windows Installer использует номер сборки " + release.windowsVersion + ". ",
       )}<a href={source("docs/STUDIO.md") + "#" + lang}>{t("Recording guide", "Руководство по записи")}</a></p>}
       <p className="intro">{introduced(8,1) ? t(
-        "Open Silune from Start and select Recording in the main menu. You need Windows x64 and Microsoft Edge WebView2. Only the colour trigger requires a compatible controller.",
-        "Откройте Silune через «Пуск» и выберите «Запись» в главном меню. Для работы нужны Windows x64 и Microsoft Edge WebView2. Плата нужна только для цветового триггера.",
+        "Open Silune from Start and select Recording in the main menu. You need Windows x64 and Microsoft Edge WebView2.",
+        "Откройте Silune через «Пуск» и выберите «Запись» в главном меню. Для работы нужны Windows x64 и Microsoft Edge WebView2.",
       ) : studio ? t(
         "On Windows x64, open Silune Studio from Start to record without a controller. The profile editor uses Microsoft Edge WebView2. The colour trigger requires a compatible controller.",
         "В Windows x64 откройте Silune Studio через меню «Пуск». Для записи плата не нужна. Редактор профилей использует Microsoft Edge WebView2. Для цветового триггера нужна совместимая плата.",
@@ -241,7 +240,7 @@ export function render({ lang, id }) {
       <p className="fine">{t("Before upgrading, close Silune and back up %LOCALAPPDATA%\\Pupue. After installation, open Silune from Start.", "Перед обновлением закройте Silune и сохраните копию папки %LOCALAPPDATA%\\Pupue. После установки откройте Silune из меню «Пуск».")}</p>
       <div className="actions">
         <a className="button secondary" href={resources.release}>{t("Release on GitHub", "Выпуск на GitHub")} <ArrowUpRight /></a>
-        <a className="button secondary" href={link("lab")}>{t("Test your mouse in the browser", "Проверить мышь в браузере")}</a>
+        <a className="button secondary" href={link("docs")}>{t("Quick start", "Быстрый старт")}</a>
       </div>
     </div>;
   }
@@ -267,25 +266,42 @@ export function render({ lang, id }) {
       <a className="text-link" href={link("download")}>{t("Silune for Windows", "Silune для Windows")} <ChevronRight /></a>
     </div>;
   }
+  function Highlights() {
+    const rows = [
+      ["recording-active", t("Keep the last 30 seconds", "Сохраните последние 30 секунд"),
+        t("Start instant replay before the match. Tap a key for a short clip or hold it for a longer one. Keep from 15 seconds to 20 minutes in the buffer.",
+          "Включите мгновенный повтор до матча. Нажмите клавишу для короткого клипа или удерживайте её для длинного. Выберите от 15 секунд до 20 минут истории.")],
+      ["clips", t("Find a moment again", "Вернитесь к нужному моменту"),
+        t("Open a recent clip or search a local folder by game, date or tag. Add favourites to an album. Your files stay on your PC.",
+          "Откройте свежий клип или найдите запись по игре, дате и тегу. Соберите избранные моменты в альбом. Видео остаются на компьютере.")],
+    ];
+    return <section className="wrap highlights">{rows.map(([image,title,text])=>
+      <div key={image} className="recorder">
+        <picture><source type="image/webp" srcSet={asset(image+"-"+lang+".webp")}/>
+          <img loading="lazy" src={asset(image+"-"+lang+".png")} alt={title} width="1332" height="864" /></picture>
+        <div className="reading">
+          {image==="clips"&&!introduced(8,4)&&<small>{t("Available in 0.8.4", "Доступно с 0.8.4")}</small>}
+          <h2>{title}</h2><p>{text}</p>
+          <a className="text-link" href={source("docs/STUDIO.md")+"#"+lang}>{t("Read the guide","Открыть руководство")} <ArrowUpRight/></a>
+        </div>
+      </div>)}</section>;
+  }
   function Features() {
-    return <div className="wrap page">
-      <h1>{t("The Silune editor", "Редактор Silune")}</h1>
-      <p className="intro">{t("Drag left or right to resize the illustration, adjust the lighting or open Profile. These controls affect only this page.",
-        "Потяните иллюстрацию влево или вправо, чтобы изменить её масштаб. Настройте освещение или откройте профиль. Изменения видны только на странице.")}</p>
-      <Widget name="Showcase" />
-      <div className="reading">
-        <h2 id="editor" tabIndex={-1}>{t("The Windows app", "Возможности Windows-версии")}</h2>
-        <p>{t(
-          "Press Ctrl+K to find a setting. Compare profile revisions and keep a draft when you switch tabs. Open Silune Lab to test the mouse and display without a controller.",
-          "Нажмите Ctrl+K для поиска настроек. Сравнивайте ревизии профиля и сохраняйте черновик при смене вкладок. Для проверки мыши и экрана без платы откройте Silune Lab.",
-        )}</p>
-        <p>{t(
-          "In a live session, Silune tells the board when the chosen colour appears or disappears. Open Silune Lab → Pixel to check the trigger across six phases.",
-          "В рабочем сеансе Silune сообщает плате о появлении и исчезновении выбранного цвета. Откройте «Silune Lab → Пиксель», чтобы проверить срабатывание триггера на шести этапах.",
-        )}</p>
+    return <>
+      <div className="wrap page">
+        <h1>{t("Recording in Silune","Запись в Silune")}</h1>
+        <p className="intro">{tagline}</p>
         <MainActions />
       </div>
-    </div>;
+      <Highlights />
+      <div className="wrap reading">
+        <h2 id="editor" tabIndex={-1}>{t("Check your setup", "Проверьте настройки")}</h2>
+        <p>{t(
+          "In Silune Lab, make a short test video without capturing your desktop. In Recording, choose a window and set the sound, quality and shortcuts. Press Ctrl+K to find a control.",
+          "В Silune Lab создайте короткий тестовый ролик без захвата рабочего стола. В разделе «Запись» укажите окно, звук, качество и горячие клавиши. Для поиска нажмите Ctrl+K.",
+        )}</p>
+      </div>
+    </>;
   }
   function Benchmarks() {
     const rows = [
@@ -389,9 +405,9 @@ export function render({ lang, id }) {
   }
   function Content() {
     switch (id) {
-      case "home": return <><Hero /><Instrument /><Compatibility /><Bottom /><Film /></>;
+      case "home": return <><Hero />{studio ? <Highlights /> : <><Instrument /><Compatibility /></>}<Bottom /><Film /></>;
       case "features": return <><Features /><Film /></>;
-      case "lab": return <><Instrument /><LabInfo /></>;
+      case "lab": return <><Instrument /><LabInfo /><div className="wrap"><Widget name="Showcase" /><div className="reading"><h2 id="editor" tabIndex={-1}>{t("Desktop controls","Настройки приложения")}</h2><p>{t("These device controls are optional. See the desktop guide for setup.", "Работа с устройствами включается по желанию. Порядок настройки описан в руководстве.")}</p><a className="text-link" href={source("docs/DESKTOP.md")}>{t("Desktop guide","Руководство")} <ArrowUpRight /></a></div></div><Compatibility /></>;
       case "benchmarks": return <Benchmarks />;
       case "download": return <Download />;
       case "devices": return <Hardware />;

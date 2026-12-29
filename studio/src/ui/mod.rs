@@ -14,6 +14,9 @@ use keys::{Binding, Command, Event as KeyEvent, Gesture, Keys};
 use model::{Control, Model, Sound};
 use serde::Deserialize;
 use serde_json::{json, Value};
+pub(crate) fn recording_dir(dir: &Path) -> Result<PathBuf> {
+    model::recording_dir(dir)
+}
 use std::{
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, RecvTimeoutError},
@@ -35,7 +38,10 @@ enum Request {
     },
     Video {
         video: Video,
+        gpu: Option<crate::gpu::Card>,
     },
+    Gpus,
+    GpuTest,
     Cursor {
         enabled: bool,
     },
@@ -83,6 +89,12 @@ enum Request {
     Lab,
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum FrameRequest {
+    Preview { key: u64 },
+}
+
 struct Menu {
     model: Model,
     keys: Keys,
@@ -93,6 +105,8 @@ struct Menu {
     audio_list: Vec<(u64, crate::wasapi::catalog::Choice)>,
     counter: u64,
     revision: u64,
+    preview_key: u64,
+    preview_target: Option<(Target, Option<Crop>, bool)>,
     size: Option<(u32, u32)>,
 }
 impl Menu {
@@ -113,28 +127,49 @@ impl Menu {
             audio_list: Vec::new(),
             counter: 0,
             revision: 0,
+            preview_key: 0,
+            preview_target: None,
             size: None,
         })
     }
     fn view(&mut self) -> Value {
         self.revision += 1;
         let m = &self.model;
+        let selected = m
+            .source
+            .as_ref()
+            .map(|s| (s.target, m.crop, m.prefs.cursor));
+        if self.preview_target != selected {
+            self.preview_target = selected;
+            self.preview_key += 1;
+        }
         let source = m.source.as_ref().map(|s| {
             json!({
                 "label":s.label,"window":matches!(s.target,Target::Window{..}),
                 "duplicate":matches!(s.target,Target::Duplicate{..}),
-                "size":self.size,"crop":m.crop
+                "size":self.size,"crop":m.crop,"key":self.preview_key
             })
         });
         let audio = m.sources().unwrap_or_default();
         json!({"mixer":m.mixer_view(&audio),"revision":self.revision,"source":source,
             "folder":m.folder(),"defaultFolder":m.prefs.directory.is_none(),
-            "sound":m.sound,"mic":m.mic,"video":m.prefs.video,"cursor":m.prefs.cursor,
+            "sound":m.sound,"mic":m.mic,"video":m.prefs.video,"gpu":m.prefs.gpu,"cursor":m.prefs.cursor,
             "replay":m.prefs.replay, "bindingConflict":self.conflict, "learning":self.learning.is_some(), "savedClips":m.saved_clips,
             "bindings":m.prefs.bindings(),"tracks":audio.into_iter().map(|s|s.strip.name).collect::<Vec<_>>(),
             "status":m.status,"detail":m.detail,"note":m.note,"stats":m.stats,"error":m.error,
             "active":m.active(),"lab":m.lab,"started":m.started,"pending":m.pending,
             "photo":m.photo.is_some(),"canSnapshot":m.available(Control::Snapshot)})
+    }
+    fn preview(&self, key: u64) -> Result<(Target, Option<Crop>, bool)> {
+        ensure!(
+            self.learning.is_none()
+                && self.model.available(Control::Snapshot)
+                && self.preview_key == key,
+            "Preview unavailable"
+        );
+        let target = self.preview_target.context("Select a capture source")?;
+        target.0.check()?;
+        Ok(target)
     }
     fn sources(&mut self) -> Result<Value> {
         let mut sources = capture::monitors()?;
@@ -244,8 +279,24 @@ impl Menu {
                 m.bind(source, region)?;
                 self.size = Some(size);
             }
-            Request::Video { video } => {
+            Request::Gpus => {
+                let items=crate::gpu::adapters()?.into_iter().map(|a|
+                    json!({"key":a.card,"name":a.name,"brand":a.card.brand(),"displays":a.outputs})
+                ).collect::<Vec<_>>();
+                return Ok(json!({"items":items}));
+            }
+            Request::GpuTest => m.gpu_test()?,
+            Request::Video { video, gpu } => {
+                if let Some(selected) = gpu {
+                    if video.encoder == crate::video::Acceleration::Hardware {
+                        ensure!(
+                            crate::gpu::adapters()?.iter().any(|a| a.card == selected),
+                            "Selected graphics card unavailable. Choose Auto or another GPU."
+                        );
+                    }
+                }
                 m.prefs.video = video.validate()?;
+                m.prefs.gpu = gpu;
                 save = true;
             }
             Request::Cursor { enabled } => {
@@ -486,9 +537,14 @@ impl Menu {
 pub fn serve(
     dir: &Path,
     rx: Receiver<(u64, Value)>,
-    mut answer: impl FnMut(u64, Result<Value, String>),
+    library: crate::library::Sender,
+    mut answer: impl FnMut(u64, Result<Value, String>) + Send + Clone + 'static,
 ) {
+    let mut preview: Option<std::thread::JoinHandle<()>> = None;
     let mut menu = Menu::new(dir).map_err(|e| format!("{e:#}"));
+    if let Ok(menu) = &mut menu {
+        menu.model.library = Some(library);
+    }
     loop {
         let command = match menu.as_ref().ok().and_then(Menu::delay) {
             Some(delay) => rx.recv_timeout(delay),
@@ -497,6 +553,32 @@ pub fn serve(
         match command {
             Err(RecvTimeoutError::Disconnected) => break,
             Ok((seq, request)) => {
+                if let (Ok(m), Ok(FrameRequest::Preview { key })) =
+                    (&menu, FrameRequest::deserialize(&request))
+                {
+                    let mut done = answer.clone();
+                    let work = m.preview(key).and_then(|(target, crop, cursor)| {
+                        ensure!(
+                            preview.as_ref().is_none_or(|job| job.is_finished()),
+                            "Preview busy"
+                        );
+                        preview = Some(
+                            std::thread::Builder::new()
+                                .name("silune-frame".into())
+                                .spawn(move || {
+                                    let image = crate::snapshot::preview(target, crop, cursor)
+                                        .map(|image| json!({"key":key,"image":image}))
+                                        .map_err(|e| e.to_string());
+                                    done(seq, image);
+                                })?,
+                        );
+                        Ok(())
+                    });
+                    if let Err(e) = work {
+                        answer(seq, Err(e.to_string()));
+                    }
+                    continue;
+                }
                 let result = match &mut menu {
                     Ok(menu) => serde_json::from_value(request)
                         .context("Invalid recording request")
@@ -521,6 +603,9 @@ pub fn serve(
     if let Ok(m) = &mut menu {
         m.shutdown();
     }
+    if let Some(job) = preview {
+        let _ = job.join();
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -537,6 +622,7 @@ mod tests {
         assert!(m.request(Request::Sound { sound: Sound::App }).is_err());
         assert!(m.request(Request::Start).is_err());
         assert!(m.request(Request::Snapshot).is_err());
+        assert!(m.preview(0).is_err());
         assert!(m.request(Request::Stop).is_err());
         assert!(m.request(Request::Pause).is_err());
         assert!(m
@@ -617,6 +703,7 @@ mod tests {
         let mut m = Menu::new(dir.path()).unwrap();
         m.request(Request::Video {
             video: model::preset(4),
+            gpu: None,
         })
         .unwrap();
         m.request(Request::Microphone { enabled: true }).unwrap();

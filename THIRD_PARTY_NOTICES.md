@@ -17,8 +17,8 @@ The desktop distribution includes the following components and notices.
 The editor bundles React, React DOM, Scheduler, Lucide, Inter, UI SDK and the
 [Liquid Glass components](https://github.com/bilalgursen/liquid-glass/tree/2107a389cc0afecacc98e94c3ebb935123eea4d9).
 The compact renderer adapts GlassTabs and GlassLens to the zoomed WebView2 window.
-The refraction and ribbon shaders in `frontend/material.js` adapt kyomi-ml's Luma
-3.4.0 sources (`fabric-renderer.js` and `ribbon.js`, GPL-3.0-only).
+The background shader in `frontend/material.js` adapts kyomi-ml's Luma
+3.4.0 source (`fabric-renderer.js`, GPL-3.0-only).
 The [GPL v3 text](LICENSE) and [component notices](frontend/LICENSES.txt) accompany the installer.
 The lockfile is in `frontend/package-lock.json`. The build collects the upstream
 license texts, including the glass materials notice, in `frontend/LICENSES.txt`.
@@ -55,7 +55,7 @@ The separate Caterina bootloader already on the board is not distributed with Si
 
 ## 2. Rust dependencies
 
-The host executable links the crates pinned in `Cargo.lock`. `dist/pupue.sbom.json` lists the same 151 third-party packages. The lock file also pins packages for other targets (WASM, Android, Redox, UEFI and non-MSVC Windows targets); those are listed for completeness but are not compiled into the Windows x64 `Silune.exe`.
+The host executable links the crates pinned in `Cargo.lock`. `dist/pupue.sbom.json` lists the same 168 third-party packages. The lock file also pins packages for other targets (WASM, Android, Redox, UEFI and non-MSVC Windows targets); those are listed for completeness but are not compiled into the Windows x64 `Silune.exe`.
 
 The **Declared license** column copies the SPDX expression from each crate's `Cargo.toml`. Where a crate offers a choice, Silune relies on the MIT license, except `ryu`, which is used under the Boost Software License 1.0. The three BSD-3-Clause-only crates are used under BSD-3-Clause, `foldhash` under the Zlib License, and `unicode-ident` under MIT **and** the Unicode License v3. The **Used under** column records that choice; each license text is reproduced in section 3.
 
@@ -103,6 +103,8 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 | `ed25519-dalek` | 2.2.0 | `BSD-3-Clause` | `BSD-3-Clause` | [source](<https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek>) |
 | `equivalent` | 1.0.3 | `Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/indexmap-rs/equivalent>) |
 | `errno` | 0.3.15 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/lambda-fairy/rust-errno>) |
+| `fallible-iterator` | 0.3.0 | `MIT/Apache-2.0` | `MIT` | [source](<https://github.com/sfackler/rust-fallible-iterator>) |
+| `fallible-streaming-iterator` | 0.1.9 | `MIT/Apache-2.0` | `MIT` | [source](<https://github.com/sfackler/fallible-streaming-iterator>) |
 | `fastrand` | 2.5.0 | `Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/smol-rs/fastrand>) |
 | `fiat-crypto` | 0.2.9 | `MIT OR Apache-2.0 OR BSD-1-Clause` | `MIT` | [source](<https://github.com/mit-plv/fiat-crypto>) |
 | `find-msvc-tools` | 0.1.18 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/rust-lang/cc-rs>) |
@@ -113,6 +115,7 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 | `generic-array` | 0.14.7 | `MIT` | `MIT` | [source](<https://github.com/fizyk20/generic-array.git>) |
 | `getrandom` | 0.2.17 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/rust-random/getrandom>) |
 | `getrandom` | 0.4.4 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/rust-random/getrandom>) |
+| `hashbrown` | 0.16.1 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/rust-lang/hashbrown>) |
 | `hashbrown` | 0.17.2 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/rust-lang/hashbrown>) |
 | `heck` | 0.5.0 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/withoutboats/heck>) |
 | `hex` | 0.4.3 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/KokaKiwi/rust-hex>) |
@@ -123,6 +126,7 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 | `itoa` | 1.0.19 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/dtolnay/itoa>) |
 | `js-sys` | 0.3.107 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys>) |
 | `libc` | 0.2.192 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/rust-lang/libc>) |
+| `libsqlite3-sys` | 0.37.0 | `MIT` | `MIT` | [source](<https://github.com/rusqlite/rusqlite>) |
 | `linux-raw-sys` | 0.12.1 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/sunfishcode/linux-raw-sys>) |
 | `litrs` | 1.1.0 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/LukasKalbertodt/litrs>) |
 | `lock_api` | 0.4.14 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/Amanieu/parking_lot>) |
@@ -136,6 +140,7 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 | `parking_lot_core` | 0.9.12 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/Amanieu/parking_lot>) |
 | `pin-project-lite` | 0.2.19 | `Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/taiki-e/pin-project-lite>) |
 | `pkcs8` | 0.10.2 | `Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/RustCrypto/formats/tree/master/pkcs8>) |
+| `pkg-config` | 0.3.34 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/rust-lang/pkg-config-rs>) |
 | `ppv-lite86` | 0.2.21 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/cryptocorrosion/cryptocorrosion>) |
 | `proc-macro2` | 1.0.107 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/dtolnay/proc-macro2>) |
 | `quote` | 1.0.47 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/dtolnay/quote>) |
@@ -147,6 +152,8 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 | `regex` | 1.13.2 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/rust-lang/regex>) |
 | `regex-automata` | 0.4.19 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/rust-lang/regex>) |
 | `regex-syntax` | 0.8.12 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/rust-lang/regex>) |
+| `rsqlite-vfs` | 0.1.1 | `MIT` | `MIT` | [source](<https://crates.io/crates/rsqlite-vfs/0.1.1>) |
+| `rusqlite` | 0.39.0 | `MIT` | `MIT` | [source](<https://github.com/rusqlite/rusqlite>) |
 | `rustc_version` | 0.4.1 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/djc/rustc-version-rs>) |
 | `rustix` | 1.1.6 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/bytecodealliance/rustix>) |
 | `rustversion` | 1.0.23 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/dtolnay/rustversion>) |
@@ -166,6 +173,7 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 | `slab` | 0.4.12 | `MIT` | `MIT` | [source](<https://github.com/tokio-rs/slab>) |
 | `smallvec` | 1.16.7 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/smallvec/smallvec>) |
 | `spki` | 0.7.3 | `Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/RustCrypto/formats/tree/master/spki>) |
+| `sqlite-wasm-rs` | 0.5.5 | `MIT` | `MIT` | [source](<https://github.com/Spxg/sqlite-wasm-rs>) |
 | `strsim` | 0.11.1 | `MIT` | `MIT` | [source](<https://github.com/rapidfuzz/strsim-rs>) |
 | `subtle` | 2.6.1 | `BSD-3-Clause` | `BSD-3-Clause` | [source](<https://github.com/dalek-cryptography/subtle>) |
 | `syn` | 2.0.119 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/dtolnay/syn>) |
@@ -179,15 +187,24 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 | `unicode-segmentation` | 1.14.0 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/unicode-rs/unicode-segmentation>) |
 | `unicode-width` | 0.2.3 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/unicode-rs/unicode-width>) |
 | `utf8parse` | 0.2.2 | `Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/alacritty/vte>) |
+| `vcpkg` | 0.2.15 | `MIT/Apache-2.0` | `MIT` | [source](<https://github.com/mcgoo/vcpkg-rs>) |
 | `version_check` | 0.9.5 | `MIT/Apache-2.0` | `MIT` | [source](<https://github.com/SergioBenitez/version_check>) |
 | `wasi` | 0.11.1+wasi-snapshot-preview1 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/bytecodealliance/wasi>) |
 | `wasm-bindgen` | 0.2.130 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/wasm-bindgen/wasm-bindgen>) |
 | `wasm-bindgen-macro` | 0.2.130 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro>) |
 | `wasm-bindgen-macro-support` | 0.2.130 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/macro-support>) |
 | `wasm-bindgen-shared` | 0.2.130 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/shared>) |
+| `webview2-com` | 0.39.1 | `MIT` | `MIT` | [source](<https://github.com/wravery/webview2-rs>) |
+| `webview2-com-macros` | 0.8.1 | `MIT` | `MIT` | [source](<https://github.com/wravery/webview2-rs>) |
+| `webview2-com-sys` | 0.39.1 | `MIT` | `MIT` | [source](<https://github.com/wravery/webview2-rs>) |
 | `winapi` | 0.3.9 | `MIT/Apache-2.0` | `MIT` | [source](<https://github.com/retep998/winapi-rs>) |
 | `winapi-i686-pc-windows-gnu` | 0.4.0 | `MIT/Apache-2.0` | `MIT` | [source](<https://github.com/retep998/winapi-rs>) |
 | `winapi-x86_64-pc-windows-gnu` | 0.4.0 | `MIT/Apache-2.0` | `MIT` | [source](<https://github.com/retep998/winapi-rs>) |
+| `windows` | 0.62.2 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/microsoft/windows-rs>) |
+| `windows-collections` | 0.3.2 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/microsoft/windows-rs>) |
+| `windows-future` | 0.3.2 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/microsoft/windows-rs>) |
+| `windows-numerics` | 0.3.1 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/microsoft/windows-rs>) |
+| `windows-threading` | 0.2.1 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/microsoft/windows-rs>) |
 | `windows_aarch64_gnullvm` | 0.53.1 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/microsoft/windows-rs>) |
 | `windows_aarch64_msvc` | 0.53.1 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/microsoft/windows-rs>) |
 | `windows_i686_gnu` | 0.53.1 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/microsoft/windows-rs>) |
@@ -214,6 +231,9 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 | `zmij` | 1.0.23 | `MIT` | `MIT` | [source](<https://github.com/dtolnay/zmij>) |
 
 Notes on individual rows:
+
+- The bundled SQLite amalgamation in `libsqlite3-sys` carries the upstream public domain dedication in `sqlite3.c`. The Rust bindings use the MIT text included below.
+- WebView2 bindings and `rsqlite-vfs` use the MIT text from the root of their respective upstream repositories at the commit pinned by the crate.
 
 - `r-efi` 7.2.0 ships its MIT text in its `AUTHORS` file (`AUTHORS-MIT` section); that text is reproduced in section 3.
 - `winapi-i686-pc-windows-gnu` 0.4.0 and `winapi-x86_64-pc-windows-gnu` 0.4.0 ship no license file of their own. They are placeholder crates from the same project as `winapi` 0.3.9, whose MIT text is reproduced for all three in section 3.
@@ -2318,6 +2338,249 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
+#### Additional MIT notices for desktop and media crates
+
+Applies to: `fallible-iterator 0.3.0`
+
+````text
+Copyright (c) 2015 The rust-openssl-verify Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+````
+
+Applies to: `fallible-streaming-iterator 0.1.9`
+
+````text
+Copyright (c) 2016 The fallible-streaming-iterator Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+````
+
+Applies to: `hashbrown 0.16.1`
+
+````text
+Copyright (c) 2016 Amanieu d'Antras
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+Applies to: `libsqlite3-sys 0.37.0`, `rusqlite 0.39.0`
+
+````text
+Copyright (c) 2014 The rusqlite developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+````
+
+Applies to: `pkg-config 0.3.34`
+
+````text
+Copyright (c) 2014 Alex Crichton
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+Applies to: `rsqlite-vfs 0.1.1`, `sqlite-wasm-rs 0.5.5`
+
+````text
+MIT License
+
+Copyright (c) 2024 Spxg
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+````
+
+Applies to: `vcpkg 0.2.15`
+
+````text
+Copyright (c) 2017 Jim McGrath
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+Applies to: `webview2-com 0.39.1`, `webview2-com-macros 0.8.1`, `webview2-com-sys 0.39.1`
+
+````text
+MIT License
+
+Copyright (c) 2021 Bill Avery
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+````
+
+Applies to: `windows 0.62.2`, `windows-collections 0.3.2`, `windows-future 0.3.2`, `windows-numerics 0.3.1`, `windows-threading 0.2.1`
+
+````text
+MIT License
+
+    Copyright (c) Microsoft Corporation.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE
+````
+
+
 ### BSD-3-Clause
 
 #### BSD-3-Clause license text 1 (1 work)
@@ -3018,7 +3281,8 @@ modified by someone else and passed on, the recipients should know
 that what they have is not the original version, so that the original
 author's reputation will not be affected by problems that might be
 introduced by others.
-
+
+
   Finally, software patents pose a constant threat to the existence of
 any free program.  We wish to make sure that a company cannot
 effectively restrict the users of a free program by obtaining a
@@ -3074,7 +3338,8 @@ modification follow.  Pay close attention to the difference between a
 "work based on the library" and a "work that uses the library".  The
 former contains code derived from the library, whereas the latter must
 be combined with the library in order to run.
-
+
+
                   GNU LESSER GENERAL PUBLIC LICENSE
    TERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION
 
@@ -3121,7 +3386,8 @@ Library.
   You may charge a fee for the physical act of transferring a copy,
 and you may at your option offer warranty protection in exchange for a
 fee.
-
+
+
   2. You may modify your copy or copies of the Library or any portion
 of it, thus forming a work based on the Library, and copy and
 distribute such modifications or work under the terms of Section 1
@@ -3179,7 +3445,8 @@ instead of to this License.  (If a newer version than version 2 of the
 ordinary GNU General Public License has appeared, then you can specify
 that version instead if you wish.)  Do not make any other change in
 these notices.
-
+
+
   Once this change is made in a given copy, it is irreversible for
 that copy, so the ordinary GNU General Public License applies to all
 subsequent copies and derivative works made from that copy.
@@ -3230,7 +3497,8 @@ Library will still fall under Section 6.)
 distribute the object code for the work under the terms of Section 6.
 Any executables containing that work also fall under Section 6,
 whether or not they are linked directly with the Library itself.
-
+
+
   6. As an exception to the Sections above, you may also combine or
 link a "work that uses the Library" with the Library to produce a
 work containing portions of the Library, and distribute that work
@@ -3292,7 +3560,8 @@ restrictions of other proprietary libraries that do not normally
 accompany the operating system.  Such a contradiction means you cannot
 use both them and the Library together in an executable that you
 distribute.
-
+
+
   7. You may place library facilities that are a work based on the
 Library side-by-side in a single library together with other library
 facilities not covered by this License, and distribute such a combined
@@ -3333,7 +3602,8 @@ subject to these terms and conditions.  You may not impose any further
 restrictions on the recipients' exercise of the rights granted herein.
 You are not responsible for enforcing compliance by third parties with
 this License.
-
+
+
   11. If, as a consequence of a court judgment or allegation of patent
 infringement or for any other reason (not limited to patent issues),
 conditions are imposed on you (whether by court order, agreement or
@@ -3385,7 +3655,8 @@ conditions either of that version or of any later version published by
 the Free Software Foundation.  If the Library does not specify a
 license version number, you may choose any version ever published by
 the Free Software Foundation.
-
+
+
   14. If you wish to incorporate parts of the Library into other free
 programs whose distribution conditions are incompatible with these,
 write to the author to ask for permission.  For software which is
@@ -3419,7 +3690,8 @@ SUCH HOLDER OR OTHER PARTY HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH
 DAMAGES.
 
                      END OF TERMS AND CONDITIONS
-
+
+
            How to Apply These Terms to Your New Libraries
 
   If you develop a new library, and you want it to be of the greatest

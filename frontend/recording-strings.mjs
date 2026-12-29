@@ -1,6 +1,10 @@
 // Same language order as the main settings menu. Keep codec and file names intact.
 export const languages = ["ru","en","de","fr","es","pt","tr","zh","ko","ja"];
 const messages = {
+  testGpu:"Проверить GPU|Test GPU|GPU testen|Tester le GPU|Probar GPU|Testar GPU|GPU'yu test et|测试 GPU|GPU 테스트|GPU をテスト",
+  card:"Видеокарта|Graphics card|Grafikkarte|Carte graphique|Tarjeta gráfica|Placa de vídeo|Ekran kartı|显卡|그래픽 카드|グラフィックカード",
+  autoCard:"Автоматически|Automatic|Automatisch|Automatique|Automático|Automático|Otomatik|自动|자동|自動",
+  gpuHint:"GPU · 2 секунды с настройками качества записи.|GPU · 2 seconds at your capture quality.|GPU · 2 Sekunden in Aufnahmequalität.|GPU · 2 secondes avec la qualité choisie.|GPU · 2 segundos con la calidad elegida.|GPU · 2 segundos na qualidade escolhida.|GPU · kayıt kalitesinde 2 saniye.|GPU · 按录制画质测试 2 秒。|GPU · 녹화 품질로 2초 테스트.|GPU · 録画設定で 2 秒間テスト。",
   mixer:"Микшер|Mixer|Mixer|Mixeur|Mezclador|Mixer|Mikser|混音器|믹서|ミキサー",
   gain:"Громкость|Volume|Lautstärke|Volume|Volumen|Volume|Ses düzeyi|音量|음량|音量",
   delay:"Задержка, мс|Delay, ms|Verzögerung, ms|Délai, ms|Retardo, ms|Atraso, ms|Gecikme, ms|延迟，毫秒|지연, ms|遅延、ミリ秒",

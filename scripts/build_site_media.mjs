@@ -21,18 +21,26 @@ try {
     small{display:block;color:#a6a8ad;font-size:17px;margin-top:41px;letter-spacing:.08em;text-transform:uppercase}
     .product{position:absolute;left:458px;width:762px;top:73px;filter:drop-shadow(0 26px 26px #000c)}
   </style><main><img class="icon" src="${await asset("assets/silune/mark.svg","image/svg+xml")}">
-  <h1>Silune</h1><p>Colour trigger<br>and Silune Lab</p><small>Windows x64</small></main>
-  <img class="product" src="${await asset("media/overview-7.png","image/png")}">`);
+  <h1>Silune</h1><p>Screen recording<br>and instant replay</p><small>Windows x64</small></main>
+  <img class="product" src="${await asset("media/studio-en.png","image/png")}">`);
   await page.evaluate(async () => { await document.fonts.ready; await Promise.all([...document.images].map(img => img.decode())); });
   await page.screenshot({path:local("media/social-preview.jpg"),type:"jpeg",quality:95});
   await page.close();
   await renderFilm(browser);
+  for (const lang of ["en","ru"]) for(const name of ["studio","recording-active","clips"]){
+    const base=name+"-"+lang;
+    const args=name==="studio"?["-lossless","1"]:["-quality","96","-compression_level","6"];
+    const proc=spawn(process.env.FFMPEG||"ffmpeg",["-v","error","-y","-i",local("media/"+base+".png"),
+      "-c:v","libwebp",...args,"-frames:v","1",local("site/artwork/"+base+".webp")],{windowsHide:true,stdio:"inherit"});
+    if((await once(proc,"close"))[0]!==0)throw Error("Could not encode "+base);
+  }
 } finally { await browser.close(); }
 
 async function renderFilm(browser) {
-  // The screenshots are exported by capture_silune_7.mjs. Animate the actual
-  // desktop UI offline, with a deterministic clock and the original demo audio.
-  const names = ["overview", "trigger", "profiles", "lab", "pixel"];
+  // Export the UI with recording-browser-test and clips-browser-test.
+  // Keep the original local audio edits in sync with the camera movements.
+  const names = ["studio-ru", "recording-active-ru", "recording-mixer-ru", "clips-ru", "studio-en"];
+  const labels = ["Overview", "Instant replay", "Audio mixer", "Clips", "Record for Windows"];
   const shots = [[0, 2.8], [3.2, 6], [10, 13], [37.6, 40.6], [45, 48]];
   const fps = 60;
   const boundaries = [0];
@@ -49,11 +57,11 @@ async function renderFilm(browser) {
     "-vf", "scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p",
     "-colorspace", "bt709", "-c:v", "libx264", "-threads", "4", "-crf", "16", "-preset", "fast",
     "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temporary,
-  ], {stdio:["pipe","inherit","inherit"]});
+  ], {windowsHide:true,stdio:["pipe","inherit","inherit"]});
   const done = once(encoder, "close");
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 1920, height: 1080 } });
-    const panels = await Promise.all(names.map(async name => `<img class="screen" src="${await asset("media/" + name + "-7.png","image/png")}">`));
+    const panels = await Promise.all(names.map(async name => `<img class="screen" src="${await asset("media/" + name + ".png","image/png")}">`));
     await page.setContent(`<!doctype html><meta charset="utf-8"><style>
       @font-face{font-family:Inter;src:url("${await asset("frontend/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2","font/woff2")}") format("woff2")}
       body{margin:0;overflow:hidden;background:radial-gradient(ellipse at 60% -28%,#4b4d51 0,#1d1e21 48%,#070709 90%);height:1080px;color:#fff;font-family:Inter,sans-serif}
@@ -64,12 +72,13 @@ async function renderFilm(browser) {
       footer{position:absolute;left:48px;right:48px;bottom:20px;display:flex;align-items:center;gap:14px;color:#bfc0c6;font-size:21px;letter-spacing:.03em}
       small{margin-left:auto;font-size:16px;letter-spacing:.18em}i{height:3px;width:62px;background:#ffffff33;border-radius:4px}i.on{background:#eee}
     </style><main>${panels.join("")}</main>
-    <header><img src="${await asset("assets/silune/mark.svg","image/svg+xml")}">Silune <span>7.1</span></header>
+    <header><img src="${await asset("assets/silune/mark.svg","image/svg+xml")}">Silune <span>Overview</span></header>
     <footer>${names.map(()=>"<i></i>").join("")}<small>WINDOWS &nbsp; / &nbsp; DEMO</small></footer>`);
     await page.evaluate(async () => { await document.fonts.ready; await Promise.all([...document.images].map(img => img.decode())); });
     for (let frame = 0; frame < boundaries.at(-1); frame++) {
-      await page.evaluate(({frame, boundaries}) => {
+      await page.evaluate(({frame, boundaries, labels}) => {
         const current = boundaries.findIndex(n => n > frame) - 1;
+        document.querySelector("header span").textContent=labels[current];
         const smooth = x => (1 - Math.cos(Math.PI * Math.max(0, Math.min(1,x)))) / 2;
         document.querySelectorAll("header,footer").forEach(el => { el.style.opacity = smooth((frame-109)/24); });
       document.querySelectorAll("i").forEach((el,i) => el.classList.toggle("on",i===current));
@@ -87,7 +96,7 @@ async function renderFilm(browser) {
           const scale = 1 + (i===0 ? .43 : .035) * (1 - pan) - .07*(1-alpha);
           el.style.transform = `translate(-50%, -50%) translateX(${x}px) rotateY(${tilt}deg) rotateX(${3*(1-pan)}deg) scale(${scale})`;
         });
-      }, {frame,boundaries});
+      }, {frame,boundaries,labels});
       const bytes=await page.screenshot({type:"jpeg",quality:96});
       if(!encoder.stdin.write(bytes)) await once(encoder.stdin, "drain");
       if(frame%120===0) console.log("Frame",frame,"/",boundaries.at(-1));

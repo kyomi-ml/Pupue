@@ -12,8 +12,13 @@ The local MP4 includes all enabled audio tracks, even when your player plays onl
 
 Quality, pointer visibility, adapter preference, replay settings, recording shortcuts, the output folder and standard channel volume, mono, mute and delay live in `capture-v1.json`. The app does not persist window titles, selected applications, endpoint identifiers, monitoring, microphone permissions, push-to-talk keys or manual audio routes there. The mixer lists local audio sessions and device names when you open the list. Monitoring sends the permitted microphone to the headphones you select. Hiding an input from the mix can leave a separate recording of it in the same file. Device settings stay in their existing profile. The Studio worker receives tasks over inherited local pipes and has no network command listener.
 
+A source preview reads one frame when requested. Silune discards that image when the source changes or you leave the overview. The Clips view reads local metadata and video frames for visible thumbnails. The inline player starts muted. A short-lived local URL grants the web view access to a single file through the app. It expires on close or replacement. The player does not publish a network URL.
+
+The catalog stores local paths, file identities, sampled fingerprints, dates, sizes, titles, games, tags, albums, protection and trash flags. Folder scans cover one level. A folder budget moves only eligible replays to the app's trash. It does not erase their contents. Permanent deletion requires a separate confirmation and applies only to a verified replay that Silune created. An adjacent marker file may remain. Close Silune before copying or removing the catalog and its side files. Removing the catalog loses edits and folder policies. Reimported media is protected as external content.
+
 | Location | Purpose |
 |---|---|
+| `%LOCALAPPDATA%\Pupue\clips-v1.sqlite3`, `-wal`, `-shm` | Local clip index and SQLite transaction files. Keep them out of support bundles. |
 | `%LOCALAPPDATA%\Pupue\config.json` | Effective profile. Contains settings; `auth_key` is protected with Windows DPAPI when the profile is protected. |
 | `%LOCALAPPDATA%\Pupue\config.json.bak`, `.last-good` | Recovery copies; same protections/ACL as config. |
 | `%LOCALAPPDATA%\Pupue\.config.json.history\` | Optional profile history. |

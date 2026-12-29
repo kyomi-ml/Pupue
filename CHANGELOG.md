@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.4 · Studio Preview
+
+- Pick a source, request a single preview frame and manage audio and capture from the new overview. Open the last three available videos in place.
+- Browse local recordings in Clips. Search by date, game, album or tag. Protect, restore and relocate files without rewriting the originals. Import MP4, MOV and M4V from a local folder.
+- Choose a GPU or test its H.264 encoder on synthetic video. Automatic hardware selection can try another adapter. CPU encoding stays an explicit choice.
+- Open the recorder even if the optional device profile is unreadable. Advanced device settings are opt-in. Existing profiles are preserved.
+
 ## 0.8.3 · Studio Preview
 
 - Pick a source on the home screen. Switch pages without losing the recording controls at the bottom. Keyboard navigation, reduced motion and solid surfaces work in the same window.

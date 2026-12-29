@@ -30,6 +30,8 @@ pub struct Settings {
     #[serde(default)]
     pub adapter: Option<u64>,
     #[serde(default)]
+    pub gpu: Option<crate::gpu::Card>,
+    #[serde(default)]
     pub headphones: Option<String>,
 }
 impl Settings {
@@ -93,7 +95,7 @@ impl<S: Sink> Recorder<S> {
             settings.sources.iter().map(|s| s.strip.clone()).collect(),
             !settings.mix_only,
         )?;
-        let p = Pipeline::create(settings.video, settings.adapter)?;
+        let p = Pipeline::selected(settings.video, settings.adapter, settings.gpu)?;
         let mut inputs = Inputs::open(&settings.sources)?;
         let mut video = VideoInput::start(&p, settings.target, settings.crop, settings.cursor)?;
         let mut session = Session::new(p, mixer, sink)?;
