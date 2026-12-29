@@ -12,7 +12,7 @@
 В меню **Источник** можно обрезать кадр, а в **…** включить горячие клавиши записи и снимков. Ниже указана последняя проверенная загрузка. У версий Studio до 1.0.0 на GitHub стоит пометка Pre-release.
 
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi"><strong>Скачать MSI 7.1.0 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.0/Silune-0.8.0-windows-x64.msi"><strong>Скачать MSI 0.8.0 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
 
 <p align="center"><a href="#первый-запуск">Быстрый старт</a>　·　<a href="#проверка-на-одном-пикселе">Тест с платой</a>　·　<a href="#интерфейс">Интерфейс</a>　·　<a href="https://kyomi-ml.github.io/Silune/assets/silune-short.mp4">Видео со звуком</a></p>
 
@@ -27,9 +27,9 @@
 Для предыдущей версии доступно [руководство по Silune 7.0.2](https://github.com/kyomi-ml/Silune/blob/v0.7.2/docs/SILUNE-7.md#ru).
 
 <!-- downloads -->
-## Скачать MSI 7.1.0
+## Скачать MSI 0.8.0
 
-[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск». Для редактора нужен Microsoft Edge WebView2 Runtime.
+[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.0/Silune-0.8.0-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск». Для редактора нужен Microsoft Edge WebView2 Runtime.
 
 **Обновляетесь с Pupue?** Сохраните изменения и завершите сеанс через «STOP и выход» в трее. Сделайте приватную копию `%LOCALAPPDATA%\Pupue` и сохраните старый установщик. [Как обновиться и вернуться к прежней версии](#обновление-и-возврат)
 
@@ -40,14 +40,14 @@
 У MSI нет подписи издателя Authenticode. Откройте PowerShell в папке загрузки и проверьте файл перед запуском.
 
 ```powershell
-$file = ".\Silune-7.1.0-windows-x64.msi"
-$expected = 'a607c369173e2f120197b58dd604cc11561b47828b3c4d44fb7e8fbd95212aa0'
+$file = ".\Silune-0.8.0-windows-x64.msi"
+$expected = '0eef22f199a282f62b19a87a0d372ca620af936e816ad181bfa204f621dddce0'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Сумма не совпала. Не запускайте файл." }
 "SHA-256 совпадает"
 ```
 
-Проверьте происхождение сборки через GitHub CLI командой `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v7.1.0`. В [репозитории](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v7.1.0) сохранены подписанный манифест сборки, список зависимостей и контрольная сумма MSI.
+Проверьте происхождение сборки через GitHub CLI командой `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.0`. В [репозитории](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.0) сохранены подписанный манифест сборки, список зависимостей и контрольная сумма MSI.
 
 </details>
 <!-- /downloads -->

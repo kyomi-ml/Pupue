@@ -12,7 +12,7 @@
 Crop a frame under **Source** or enable recording and screenshot shortcuts in **…**. The download below tracks the last verified installer. Studio versions below 1.0.0 are marked Pre-release on GitHub.
 
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi"><strong>Download MSI 7.1.0 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.0/Silune-0.8.0-windows-x64.msi"><strong>Download MSI 0.8.0 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
 
 <p align="center"><a href="#quick-start">Quick start</a>　·　<a href="#single-pixel-test">Test a connected board</a>　·　<a href="#screenshots">Screenshots</a>　·　<a href="https://kyomi-ml.github.io/Silune/assets/silune-short.mp4">Video with sound</a></p>
 
@@ -27,9 +27,9 @@ The **colour trigger** is the only remaining mouse automation. Aim assist and re
 For the previous version, see the [Silune 7.0.2 guide](https://github.com/kyomi-ml/Silune/blob/v0.7.2/docs/SILUNE-7.md#en).
 
 <!-- downloads -->
-## Download MSI 7.1.0
+## Download MSI 0.8.0
 
-[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v0.7.3/Silune-7.1.0-windows-x64.msi) to install or upgrade Silune. Open Silune from Start. The editor requires Microsoft Edge WebView2 Runtime.
+[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.0/Silune-0.8.0-windows-x64.msi) to install or upgrade Silune. Open Silune from Start. The editor requires Microsoft Edge WebView2 Runtime.
 
 **Upgrading from Pupue?** Save your changes, quit through **STOP и выход** in the tray menu and make a private backup of `%LOCALAPPDATA%\Pupue`. Keep your previous installer. [Upgrade and recovery](#upgrade-and-recovery)
 
@@ -40,14 +40,14 @@ For the previous version, see the [Silune 7.0.2 guide](https://github.com/kyomi-
 The MSI has no Authenticode publisher signature. Open PowerShell in your download folder and check the file before running it.
 
 ```powershell
-$file = ".\Silune-7.1.0-windows-x64.msi"
-$expected = 'a607c369173e2f120197b58dd604cc11561b47828b3c4d44fb7e8fbd95212aa0'
+$file = ".\Silune-0.8.0-windows-x64.msi"
+$expected = '0eef22f199a282f62b19a87a0d372ca620af936e816ad181bfa204f621dddce0'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Checksum mismatch. Do not run this file." }
 "SHA-256 matches"
 ```
 
-To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v7.1.0`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v7.1.0) include the signed build manifest, dependency inventory and MSI checksum.
+To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.0`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.0) include the signed build manifest, dependency inventory and MSI checksum.
 
 </details>
 <!-- /downloads -->
