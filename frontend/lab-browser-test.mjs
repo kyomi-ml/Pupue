@@ -29,7 +29,7 @@ try {
     }));
     const host = (window.labHost = { reports: [], switches: [], stale: false });
     let message;
-    window.chrome.webview = {
+    (window.chrome ??= {}).webview = {
       addEventListener(type, cb) {
         if (type === "message") message = cb;
       },

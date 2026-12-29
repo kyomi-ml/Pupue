@@ -1,31 +1,15 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AudioLines, Camera, Check, ChevronDown, ChevronRight, Circle, Crop, Folder, Keyboard, Mic, Monitor, MousePointer2, Pause, Play, RefreshCw, History, SlidersHorizontal, Square, Volume2 } from "lucide-react";
+import React, { useLayoutEffect, useEffect, useRef, useState } from "react";
+import { AudioLines, Bookmark, Film, Camera, Check, ChevronDown, ChevronRight, Circle, Crop, Folder, Keyboard, Mic, Monitor, MousePointer2, Pause, Play, RefreshCw, History, SlidersHorizontal, Square, Volume2 } from "lucide-react";
 import { Action, Card, Row, Select, Switch } from "./controls";
-import { call } from "./bridge";
+import { MixPanel } from "./mixer";
 import { Shortcuts } from "./shortcuts";
 import { duration, Moment, ReplaySettings, tooLarge } from "./replay";
 import { recordText } from "./recording-strings.mjs";
+import { action, inspect, useRecording } from "./recording-state";
 export { recordText };
-
-let snapshot, revision = 0;
-const listeners = new Set();
-const subscribe = cb => { listeners.add(cb); return () => listeners.delete(cb); };
-const current = () => snapshot;
-const accept = value => {
-  if (!value || !Number.isSafeInteger(value.revision) || value.revision <= revision) return;
-  revision = value.revision;
-  snapshot = value;
-  for (const cb of listeners) cb();
-};
-window.addEventListener("silune-recording", e => accept(e.detail));
-export const recordingBusy = () => !!(snapshot?.active || snapshot?.lab || snapshot?.photo);
-const action = async (op, args = {}) => {
-  const value = await call("recording", { request: { op, ...args } });
-  accept(value);
-  return value;
-};
+export { recordingBusy } from "./recording-state";
 function useMenu(lang) {
-  const data = useSyncExternalStore(subscribe, current);
+  const data = useRecording();
   const [problem, error] = useState(""), [running, setRunning] = useState(false);
   const lock = useRef(false);
   const t = key => recordText(lang,key);
@@ -33,15 +17,21 @@ function useMenu(lang) {
     if (lock.current) return;
     lock.current = true;
     setRunning(true); error("");
-    try { return await action(op, args); }
+    try { return await (op==="inspect" ? inspect(lang) : action(op, args)); }
     catch (e) { error(e.message || t("unavailable")); }
     finally { lock.current = false; setRunning(false); }
   };
-  useEffect(() => { send("inspect",{ru:lang === "ru"}); }, [lang]);
+  // A shortcut can open the source list on the same render. A read-only
+  // refresh must never swallow the picker request under the command lock.
+  useEffect(() => {
+    let alive = true;
+    inspect(lang).catch(e=>{if(alive&&!lock.current)error(e.message || t("unavailable"));});
+    return ()=>{alive=false;};
+  }, [lang]);
   return { data, send, problem, t, running, busy: running || data?.pending };
 }
 export function RecordingIcon({ lang }) {
-  const data = useSyncExternalStore(subscribe,current);
+  const data = useRecording();
   if (!data?.active) return null;
   const paused = data.stats.paused;
   return <i className={"record-signal" + (paused ? " paused" : "")} role="status" aria-label={recordText(lang,paused ? "pause" : "recording")} />;
@@ -146,11 +136,24 @@ export function Recording({ui}){
   const {data,problem,send,t,running,busy} = menu;
   const [open,expand] = useState("");
   const transport = useRef(null);
+  useEffect(()=>{
+    if(!data||!ui.recJump)return;
+    const target=ui.recJump.target;
+    if(!data.active||target==="mixer"||target==="source"&&data.stats.paused)expand(target);
+    else transport.current?.scrollIntoView({block:"start"});
+    ui.consumeRecording();
+  },[ui.recJump,!!data]);
+  useLayoutEffect(()=>{
+    if(!open)return;
+    transport.current?.parentElement?.querySelector(".rec-expand[aria-expanded=true]")?.scrollIntoView({block:"start",behavior:"instant"});
+  },[open]);
   const toggle = key => expand(prev=>prev===key?"":key);
   const apply = async (op,args) => {if(await send(op,args))expand("");};
   const controls = (name,icon,label,disabled) => ({icon,name:t(name),label,disabled,open:open===name,pick:()=>toggle(name)});
   if (!data) return <div className="rec-empty" role="status">{problem || t("working")}{problem && <Action onClick={()=>send("inspect",{ru:ui.lang==="ru"})}>{t("refresh")}</Action>}</div>;
   const {stats,active,source,video,tracks,replay} = data;
+  const routed = data.mixer?.channels?.some(c=>c.settings.routes!=null);
+  const outputCount = routed ? t("routes")+" · "+data.mixer.outputs.length : null;
   const buffering = replay && !replay.also_record;
   const over = !active && tooLarge(data);
   const locked = busy || active || data.lab || data.photo;
@@ -163,7 +166,7 @@ export function Recording({ui}){
       <div className="rec-shine" aria-hidden="true"/>
       <div className="rec-clock"><div className="rec-state"><i/>{status}</div>
         <strong role="timer">{time(stats.elapsed_ms)}</strong>
-        <small>MP4 · H.264 · {tracks.length>1 ? t("mix")+" + "+tracks.length : tracks.length ? "AAC · 48 kHz" : t("silent")}</small>
+        <small>MP4 · H.264 · {outputCount || (tracks.length>1 ? t("mix")+" + "+tracks.length : tracks.length ? "AAC · 48 kHz" : t("silent"))}</small>
       </div>
       <div className="rec-transport">
         <Action disabled={!data.canSnapshot || busy} onClick={()=>send("snapshot")} aria-label={t("screenshot")} title={t("screenshot")}><Camera size={28}/></Action>
@@ -202,8 +205,11 @@ export function Recording({ui}){
         <Select id="record-audio" name={t("sound")} value={data.sound} options={sound.map(k=>[k,t(k)])} change={sound=>send("sound",{sound})}/>
       </fieldset></Row>
       <Row title={t("microphone")} icon={Mic}><Switch name={t("microphone")} disabled={locked} value={data.mic} onChange={enabled=>send("microphone",{enabled})}/></Row>
-      {!!tracks.length && <div className="rec-tracks">
-        <AudioLines size={23}/><span>{tracks.length>1?t("mix")+" · "+t("separate").toLowerCase()+" × "+tracks.length:"AAC · 48 kHz"}</span>
+      <Picker {...controls("mixer",AudioLines,data.mixer?.outputs?.length ? t("routes")+" · "+data.mixer.outputs.length : t("devices"),busy||data.lab)}>
+        <MixPanel menu={menu} gate={ui.f?.gate_button ?? ui.base?.gate_button}/>
+      </Picker>
+      {!!tracks.length && open!=="mixer" && <div className="rec-tracks">
+        <AudioLines size={23}/><span>{outputCount || (tracks.length>1?t("mix")+" · "+t("separate").toLowerCase()+" × "+tracks.length:"AAC · 48 kHz")}</span>
         {stats.levels.map((v,i)=><meter key={i} aria-label={tracks[i]} min="0" max="1" value={v}/>)}
       </div>}
     </section>
@@ -215,4 +221,65 @@ export function Recording({ui}){
       </Picker>
     </section>
   </div>
+}
+
+// Keep a single native recording session across pages. This subscriber does
+// not enumerate sources or initialize the media engine on application startup.
+export function RecordingDock({ui}){
+  const data=useRecording();
+  // Hotkeys and the dock also work before the recording page is opened.
+  useEffect(()=>{if(!data&&!window.preview)void inspect(ui.lang).catch(()=>{});},[ui.lang]);
+  const [pending,setPending]=useState(false);
+  const lock=useRef(false);
+  const t=k=>recordText(ui.lang,k);
+  const active=data?.active&&!data.lab;
+  const paused=data?.stats?.paused;
+  const source=data?.source;
+  const elapsed=data?.stats?.elapsed_ms||0;
+  const buffering=data?.replay&&!data.replay.also_record;
+  const busy=pending||data?.pending||data?.lab||data?.photo;
+  const disabled=busy||!active||!data?.started;
+  const start=active?"stop":!source?"pick":buffering?"buffer":"start";
+  async function run(op,args){
+    if(lock.current||busy)return;
+    lock.current=true;setPending(true);
+    try{await action(op,args);}
+    catch(e){ui.error(e);}
+    finally{lock.current=false;setPending(false);}
+  }
+  const route=key=>()=>ui.openRecording(key);
+  function control(label,Icon,command,off=false,primary=false){
+    return <button className={primary?"hub-action":"hub-icon"} aria-label={t("title")+" · "+t(label)}
+      disabled={!!off} title={t(label)} onClick={command}><Icon fill={primary?"currentColor":"none"}/></button>;
+  }
+  const status=active?(paused?"pause":buffering?"buffering":"recording"):source?"ready":"pick";
+  const progress=data?.replay?Math.min(1,(data.stats?.replay_ms||0)/1000/data.replay.seconds):0;
+  return <footer inert={!!ui.s.wizard} className="capture-dock" data-live={!!active}>
+    <button className="hub-summary" aria-label={t("title")+" · "+t("source")} onClick={()=>ui.go(9)}>
+      <span className="hub-cover"><img src={ui.pics.logo} alt=""/></span>
+      <span><strong>{source?.label||"Silune"}</strong><small>{t(status)}</small></span>
+    </button>
+    <div className="hub-transport">
+      <div>
+        {control("marker",Bookmark,()=>run("mark"),disabled)}
+        {control(paused?"resume":"pause",paused?Play:Pause,()=>run("pause"),disabled)}
+        {control(start,active?Square:Circle,active?()=>run("stop"):source?()=>run("start"):route("source"),busy||(active&&!data.started)||!!(source&&!active&&tooLarge(data)),true)}
+        {control("clip",Film,()=>run("clip",{short:false}),disabled||!data?.replay||!elapsed||data.stats.pending_clips>=32)}
+        {control("screenshot",Camera,()=>run("snapshot"),busy||!data?.canSnapshot)}
+      </div>
+      <div className="hub-progress"><small>{time(elapsed)}</small>
+        <span className={!paused&&ui.animate&&!ui.prefs.pauseWave?"runs":""} aria-hidden="true">
+          <i style={{width:100*progress+"%"}}/>
+        </span>
+        <small>{data?.replay?duration(data.replay.seconds):data?.video?data.video.fps+" FPS":"MP4"}</small>
+      </div>
+    </div>
+    <div className="hub-side">
+      {control("keys",Keyboard,route("keys"),active)}
+      {control("replay",History,route("replay"),active)}
+      {control("quality",SlidersHorizontal,route("quality"),active)}
+      {control("mixer",AudioLines,route("mixer"))}
+      {control("folder",Folder,route("folder"),active)}
+    </div>
+  </footer>;
 }

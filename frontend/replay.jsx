@@ -6,7 +6,7 @@ const defaults = {seconds:30, also_record:false, storage:"ssd"};
 export const duration = seconds => [Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,"0")).join(":");
 const bytes = (data,options) => {
   const count = data.tracks.length;
-  const rate = data.video.kbps + 160*(count+Number(count>1));
+  const rate = data.video.kbps + 160*(data.mixer?.outputs?.length ?? count+Number(count>1));
   return rate*125*(options.seconds+2);
 };
 export const tooLarge = (data,options=data.replay) => options?.storage==="ram" && bytes(data,options)>96*1024*1024;

@@ -608,6 +608,9 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
+Luma 3.4.0 · kyomi-ml, GPL-3.0-only
+Fabric and ribbon shaders, adapted for the shared Silune drawing surface. See frontend/material.js and the GNU GPL v3 in LICENSE.
+
 MIT License
 Copyright (c) 2026 Glass HQ
 Copyright (c) 2026 unzoid

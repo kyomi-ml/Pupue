@@ -17,6 +17,9 @@ The desktop distribution includes the following components and notices.
 The editor bundles React, React DOM, Scheduler, Lucide, Inter, UI SDK and the
 [Liquid Glass components](https://github.com/bilalgursen/liquid-glass/tree/2107a389cc0afecacc98e94c3ebb935123eea4d9).
 The compact renderer adapts GlassTabs and GlassLens to the zoomed WebView2 window.
+The refraction and ribbon shaders in `frontend/material.js` adapt kyomi-ml's Luma
+3.4.0 sources (`fabric-renderer.js` and `ribbon.js`, GPL-3.0-only).
+The [GPL v3 text](LICENSE) and [component notices](frontend/LICENSES.txt) accompany the installer.
 The lockfile is in `frontend/package-lock.json`. The build collects the upstream
 license texts, including the glass materials notice, in `frontend/LICENSES.txt`.
 Run `Silune.exe --licenses` to read those notices in the executable.

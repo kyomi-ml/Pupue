@@ -10,7 +10,7 @@ Opening Studio does not start capture. The window picker reads visible window ti
 
 The local MP4 includes all enabled audio tracks, even when your player plays only the first one. Review every track before sharing. A recording folder inside a synchronized directory follows your synchronization provider’s rules. Studio does not send recordings to a server. An interrupted recording can leave a playable partial file. Uninstalling Silune keeps the recordings. Delete unwanted copies directly in the recording folder.
 
-Quality, pointer visibility, adapter preference and the output folder live in `capture-v1.json`. The app does not persist window titles or audio selections there. Device settings stay in their existing profile. The Studio worker receives tasks over inherited local pipes and has no network command listener.
+Quality, pointer visibility, adapter preference, replay settings, recording shortcuts, the output folder and standard channel volume, mono, mute and delay live in `capture-v1.json`. The app does not persist window titles, selected applications, endpoint identifiers, monitoring, microphone permissions, push-to-talk keys or manual audio routes there. The mixer lists local audio sessions and device names when you open the list. Monitoring sends the permitted microphone to the headphones you select. Hiding an input from the mix can leave a separate recording of it in the same file. Device settings stay in their existing profile. The Studio worker receives tasks over inherited local pipes and has no network command listener.
 
 | Location | Purpose |
 |---|---|

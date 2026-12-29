@@ -989,7 +989,7 @@ input[type="range"]::-webkit-slider-thumb {
   background: #eeeef0;
   box-shadow: 0 1px 4px #0004;
 }
-footer,
+footer:not(.capture-dock),
 .actions {
   display: flex;
   justify-content: flex-end;
@@ -1004,7 +1004,7 @@ footer,
 .editor > * {
   flex-shrink: 0;
 }
-footer {
+footer:not(.capture-dock) {
   margin-top: auto;
   padding-top: 30px;
   position: sticky;
@@ -1012,7 +1012,7 @@ footer {
   z-index: 5;
   pointer-events: none;
 }
-footer button {
+footer:not(.capture-dock) button {
   min-width: 175px;
   font-size: 22px;
   pointer-events: auto;
@@ -1033,7 +1033,7 @@ footer button {
     inset 0 1px 0 #fff,
     0 3px 8px #0003;
 }
-footer .primary {
+footer:not(.capture-dock) .primary {
   min-width: 185px;
 }
 .fields .row {

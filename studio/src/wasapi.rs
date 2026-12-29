@@ -2,6 +2,8 @@
 //! Per-process audio can never silently fall back to the whole desktop.
 //! Each packet is placed against the same QPC epoch as video, including
 //! intervals in which Windows delivers no loopback packets.
+pub mod catalog;
+pub mod monitor;
 use crate::{
     audio::{AudioBlock, Strip, MAX_INPUTS},
     video::{RATE, SECOND},
@@ -41,6 +43,8 @@ pub enum Endpoint {
 pub struct Source {
     pub endpoint: Endpoint,
     pub strip: Strip,
+    #[serde(default)]
+    pub created: Option<u64>,
 }
 
 impl Source {
@@ -48,6 +52,7 @@ impl Source {
         Self {
             endpoint,
             strip: Strip::new(name),
+            created: None,
         }
     }
 }
@@ -77,6 +82,12 @@ fn process_tree() -> Result<std::collections::BTreeMap<u32, u32>> {
 }
 
 pub fn validate(sources: &[Source]) -> Result<()> {
+    validate_config(sources, true)
+}
+
+/// Removing or muting a source must still work when another selected process
+/// has exited. The worker always checks the live identity again on open.
+pub(crate) fn validate_config(sources: &[Source], check_live: bool) -> Result<()> {
     ensure!(sources.len() <= MAX_INPUTS, "Too many audio sources");
     let mut apps = Vec::new();
     let mut output = false;
@@ -88,6 +99,22 @@ pub fn validate(sources: &[Source]) -> Result<()> {
                 .any(|s| s.endpoint == source.endpoint),
             "Audio source already selected"
         );
+        source.strip.validate()?;
+        ensure!(
+            source.strip.ptt.is_none() || matches!(source.endpoint, Endpoint::Input { .. }),
+            "Push-to-talk requires a microphone"
+        );
+        if let Some(expected) = source.created {
+            let pid = match source.endpoint {
+                Endpoint::Application { pid }
+                | Endpoint::OtherApplications { exclude_pid: pid } => pid,
+                _ => bail!("Application identifier on a device"),
+            };
+            ensure!(
+                !check_live || catalog::process(pid)?.1 == expected,
+                "Audio application changed. Select it again."
+            );
+        }
         match &source.endpoint {
             Endpoint::Output { id } | Endpoint::Input { id } => {
                 if let Some(id) = id {
@@ -117,7 +144,7 @@ pub fn validate(sources: &[Source]) -> Result<()> {
             "Select the excluded application and its background mix together"
         );
     }
-    if apps.is_empty() {
+    if apps.is_empty() || !check_live {
         return Ok(());
     }
     let tree = process_tree()?;
@@ -313,6 +340,18 @@ impl Buffer {
     }
 }
 
+fn stereo() -> WAVEFORMATEX {
+    WAVEFORMATEX {
+        wFormatTag: WAVE_FORMAT_IEEE_FLOAT as u16,
+        nChannels: 2,
+        nSamplesPerSec: RATE,
+        nAvgBytesPerSec: RATE * 8,
+        nBlockAlign: 8,
+        wBitsPerSample: 32,
+        cbSize: 0,
+    }
+}
+
 struct Stream {
     capture: IAudioCaptureClient,
     client: IAudioClient,
@@ -344,15 +383,7 @@ impl Stream {
                 )
             }
         };
-        let format = WAVEFORMATEX {
-            wFormatTag: WAVE_FORMAT_IEEE_FLOAT as u16,
-            nChannels: 2,
-            nSamplesPerSec: RATE,
-            nAvgBytesPerSec: RATE * 8,
-            nBlockAlign: 8,
-            wBitsPerSample: 32,
-            cbSize: 0,
-        };
+        let format = stereo();
         let mut flags =
             AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
         if loopback {

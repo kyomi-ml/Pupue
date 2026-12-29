@@ -48,6 +48,7 @@ const html =
   read("studio.css") +
   read("recording.css") +
   read("vault.css") +
+  read("desktop.css") +
   '</style></head><body><div id="root"></div><script>' +
   js +
   "</script></body></html>\n";
@@ -66,6 +67,7 @@ const notices = [
 ].map(
   (p) => p.replace("node_modules/", "") + "\n" + read(p + "/LICENSE").trim(),
 );
+notices.push("Luma 3.4.0 · kyomi-ml, GPL-3.0-only\nFabric and ribbon shaders, adapted for the shared Silune drawing surface. See frontend/material.js and the GNU GPL v3 in LICENSE.");
 const optics = read("glass/glass-surface.tsx").match(
   /\/\/   MIT License[\s\S]+?OTHER DEALINGS IN THE SOFTWARE\./,
 );

@@ -1,6 +1,7 @@
 //! Named, opt-in shortcuts. Windows delivers keyboard presses without repeat.
 //! Only selected side buttons and currently held chords are sampled. No hooks,
 //! injection, system-wide keyboard scan or input history.
+use crate::shortcut::Chord;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -47,35 +48,6 @@ pub struct Binding {
     pub gesture: Gesture,
     pub hold_ms: u16,
     pub seconds: Option<u32>,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Chord(u16, u8);
-impl Chord {
-    fn mouse(self) -> bool {
-        matches!(self.0, 5 | 6)
-    }
-    fn validate(self) -> Result<()> {
-        let Self(key, mods) = self;
-        let function = matches!(key,112..=122|124..=135);
-        let typing = matches!(key,48..=57|65..=90|96..=105);
-        ensure!(
-            mods <= 7 && (self.mouse() || function || (typing && mods & 3 != 0)),
-            "Use F1–F11, F13–F24, a side button, or Ctrl/Alt with a letter or digit"
-        );
-        ensure!(!(key == 115 && mods & 1 != 0), "Alt + F4 is reserved");
-        Ok(())
-    }
-    fn down(self) -> bool {
-        // SAFETY: VK values are validated before registration. Only the
-        // physical down flag is used, never the global key history bit.
-        let held = |key: u16| unsafe { GetAsyncKeyState(i32::from(key)) < 0 };
-        held(self.0)
-            && [(1, VK_MENU), (2, VK_CONTROL), (4, VK_SHIFT)]
-                .into_iter()
-                .all(|(m, k)| held(k.0) == (self.1 & m != 0))
-            && !held(VK_LWIN.0)
-            && !held(VK_RWIN.0)
-    }
 }
 impl Binding {
     fn chord(self) -> Chord {

@@ -171,6 +171,13 @@ test("the archive keeps its original signed MSI and separates the 1.0.0 roadmap"
     assert.match(roadmap, /1\.0\.0/);
     assert.match(roadmap, /Rust/);
     const history = await readFile(new URL(route(lang, "changelog"), output), "utf8");
+    if (!release.archiveTag) {
+      const current = release.version.split(".").map(Number);
+      for (let patch=0;patch<=3;patch++) {
+        const published=current[0]!==0||current[1]>8||current[1]===8&&current[2]>=patch;
+        assert.equal(history.includes("Silune 0.8."+patch+" · "),published,lang+" history "+patch);
+      }
+    }
     for (const [label, build] of [["0.4.0", "4.0.0"], ["0.5.0", "5.0.0"], ["0.6.0", "6.0.0"],
         ["0.7.0", "7.0.0"], ["0.7.1", "7.0.1"], ["0.7.2", "7.0.2"], ["0.7.3", "7.1.0"]]) {
       assert.ok(history.includes(label + (lang === "ru" ? " · Сборка " : " · Build ") + build));

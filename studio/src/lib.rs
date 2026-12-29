@@ -15,6 +15,7 @@ pub mod pattern;
 pub mod recorder;
 pub mod replay;
 pub mod session;
+pub mod shortcut;
 pub mod snapshot;
 pub mod ui;
 pub mod video;

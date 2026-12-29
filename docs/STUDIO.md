@@ -7,7 +7,7 @@
 
 Откройте **Silune** в меню «Пуск» и выберите **Запись** в боковом меню. Начиная с 0.8.1 все настройки, запись и проверки находятся в одном окне. Для записи не нужны плата, учётная запись или сеть.
 
-<p align="center"><img src="../media/studio-ru.png" width="832" alt="Раздел «Запись» с выбором источника, качества и звука"></p>
+<p align="center"><img src="../media/studio-ru.png" width="832" alt="Главное окно с выбором источника и кнопками записи"></p>
 
 1. В строке **Источник** выберите экран или отдельное окно. Экран включает видимые уведомления и другие открытые программы. Для приватной записи выберите окно. Его закрытие завершает запись. Рабочий стол не подставляется на место закрытого окна.
 2. В **Качестве** выберите профиль. Начните с 1080p60 на GPU. Для слабой системы доступны 720p30 и 1080p30. Включите **Показывать курсор**, если в видео нужен указатель. При отсутствии аппаратного H.264 можно явно выбрать 720p30 на CPU. Этот режим нагружает процессор.
@@ -66,6 +66,30 @@
 
 При смене окна выбор звука приложения сбрасывается. После перезапуска заново выбираются источник и разрешения на звук. Папка и профиль качества сохраняются в `capture-v1.json` рядом с пользовательскими настройками. Заголовки окон, аудио и кадры не записываются в этот файл. Обрыв устройства оставляет тишину на его дорожке. Подключите устройство и начните новый сеанс.
 
+<a id="mixer-ru"></a>
+
+### Настройка микшера
+
+Пример с игрой, голосовым чатом и микрофоном.
+
+1. В главном окне нажмите **Выбрать источник**, выберите окно игры и установите **Звук → Только приложение**. Включите **Микрофон**, если нужен микрофон Windows по умолчанию.
+2. Откройте **Микшер → Программы и устройства**. Выберите **Голосовой чат**, затем активное приложение из списка и нажмите **Добавить источник**. Голосовой чат означает звук выбранной программы целиком. Silune не распознаёт отдельных участников разговора.
+3. Проверьте перечень **Дорожки файла**. До пяти входов помещаются в шесть дорожек вместе с миксом. Системный выход уже содержит звук открытых приложений. Чтобы не записать их дважды, Silune запрещает сочетать его с отдельными программами.
+4. Нажмите на имя канала. Задайте громкость от 0 до 400 %, моно или стерео и задержку от 0 до 2000 мс. Параметры применяются кнопкой **Применить**. Кнопка динамика сразу выключает канал на всех его дорожках. Проверяйте уровень при усилении выше 100 %.
+5. Если звук нужен только для монтажа, выключите **Разделять автоматически**, оставьте одну из дорожек A–E и снимите **Микс**. Оставьте хотя бы один другой канал в миксе. Одна буква у двух ручных входов объединяет их. Автоматический вход использует свободную букву.
+
+![Микрофон с задержкой и клавишей F7](../media/recording-mixer-ru.png)
+
+**Говорить при удержании** открывает микрофон на время нажатия. Назначьте свободную клавишу и при необходимости модификаторы. Отпускание очищает отложенный звук. Клавиша и маршрутизация меняются до старта.
+
+Для прослушивания подключите наушники, выберите их в **Программы и устройства → Наушники**, затем разрешите прослушивание на канале микрофона. Для защиты от повторной записи доступен только набор из микрофонов и отдельных приложений. Начинайте с низкой громкости. При потере наушников Silune не переключается на динамики.
+
+Нижняя панель остаётся доступной в других разделах. Круг начинает запись или открывает выбор источника. Во время записи квадрат останавливает её. Значки рядом отвечают за метку, паузу, клип и снимок. В строке под ними видно время. Волна декоративная. Уровни звука показаны в микшере.
+
+![Запись с меткой и буфером повтора](../media/recording-active-ru.png)
+
+После выхода сохраняются громкость, моно, задержка и выключение звука стандартных каналов. Разрешения, привязки процессов и устройств, раскладка дорожек и прослушивание действуют в текущем сеансе. Скрытие чата из микса не удаляет его из файла. Перед отправкой удалите лишние дорожки при экспорте.
+
 ### Совместимость и восстановление
 
 Рекомендуется Windows 11 x64 с поддержкой Direct3D 11, Windows Graphics Capture и Media Foundation. Для [аудио приложения](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/) нужна сборка Windows от 20348. Используются системные H.264 и AAC, SDR и 48 кГц. Защищённые или свёрнутые окна могут не выдавать кадры. Если GPU не проходит проверку, выберите меньший профиль или CPU. Если запись без звука работает, проверьте выбранное устройство и разрешения Windows на микрофон.
@@ -77,13 +101,33 @@
 
 Open **Silune** from Start and select **Recording** in the sidebar. Starting with 0.8.1, recording, preferences and Lab share one window. The recorder works offline with no device or account.
 
-<p align="center"><img src="../media/studio-en.png" width="832" alt="Recording with source, quality and sound controls"></p>
+<p align="center"><img src="../media/studio-en.png" width="832" alt="Home screen with source selection and recording controls"></p>
 
 1. Choose a display or window. A display includes visible notifications. Window capture stops when the selected window closes.
 2. Choose a GPU profile and whether to include the pointer. The 720p30 CPU profile is an explicit fallback when hardware encoding fails.
 3. Enable audio and microphone only when needed. **Application only** includes child processes. **App and other audio** records other applications separately and excludes the selected process tree from that background track. A single process may own multiple windows. **System audio** includes all sounds on the default output. Application audio requires Windows build 20348 or later.
 4. Choose a local folder, then **Start recording**. Minimize to keep recording. Pause and resume exclude the paused interval. Stop and wait for confirmation. A dot in the sidebar shows when recording is active. Switching pages keeps it running.
 5. **Silune Lab → Test recording** writes six seconds of synthetic video and audio without accessing the screen, microphone or speakers. The file itself contains audible reference signals.
+
+<a id="mixer-en"></a>
+
+### Set up the mixer
+
+1. Select the game window and choose **Application only**. Enable **Microphone** to include the default input. For a different input, select it separately in the mixer.
+2. In **Mixer → Apps and devices**, choose **Voice chat**, pick the chat application and select **Add source**. This includes the entire application audio. Silune cannot separate speakers inside a call.
+3. Check **File tracks**. Up to five inputs fit in six AAC tracks with the mix first. System audio already contains applications, so combining it with separate applications is blocked.
+4. Click a channel name to change volume (0–400%), delay (0–2000 ms) and mono. Select **Apply**. The speaker button immediately mutes the input on every route.
+5. For an editing-only track, turn off **Split automatically**, keep a letter A–E and clear **Mix**. Keep another source in the mix. Reusing the same letter on two manual routes combines them. Automatic tracks take unused slots. A conversation omitted from the mix may still be present in the file. Remove private tracks before sharing.
+
+![Microphone delay and the F7 binding](../media/recording-mixer-en.png)
+
+Set **Push to talk** on a microphone before recording. Use a key that no recording action needs. Release clears queued audio. For monitoring, choose **Apps and devices → Headphones** and enable listening on the microphone. Use low volume and individual applications so the monitor cannot feed back into a system audio track. Losing the device leaves monitoring off.
+
+The bottom bar follows you across sections. The center button picks a source, starts or stops recording. Use its neighbours to set a marker, pause, save a clip or take a screenshot. The wave under the buttons is decorative. Check input levels in the mixer.
+
+![Recording and instant replay](../media/recording-active-en.png)
+
+Standard channel gain, mute, delay and mono survive a restart. Process and device selections, audio permissions, monitoring, microphone keys and manual routes apply only to the current session.
 
 ### Instant replay and markers
 

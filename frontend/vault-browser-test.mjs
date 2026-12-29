@@ -21,7 +21,7 @@ try {
     const state={paused:true,checked:false,connected:false,sound:false,autostart:false,connection:1,revision:1};
     HTMLMediaElement.prototype.play=()=>Promise.resolve();
     let listen;
-    window.chrome.webview={
+    (window.chrome ??= {}).webview={
       addEventListener(type, cb){if(type==="message")listen=cb;},
       postMessage(req){
         const reply=(data,error)=>queueMicrotask(()=>listen({data:{seq:req.seq,data,error}}));

@@ -136,6 +136,7 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
             video,
             adapter: None,
             mix_only: false,
+            headphones: None,
             crop,
             cursor: false,
         };

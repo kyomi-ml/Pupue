@@ -1,6 +1,7 @@
 //! Recording controls for the main Silune menu. Own the worker and optional
 //! thread hotkeys here so switching pages never restarts capture.
 mod keys;
+mod mixing;
 mod model;
 use crate::{
     capture::{self, Source, Target},
@@ -22,20 +23,59 @@ use std::{
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
-    Inspect { ru: bool },
+    Inspect {
+        ru: bool,
+    },
     Sources,
-    Select { token: u64 },
-    Crop { region: Option<Crop> },
-    Video { video: Video },
-    Cursor { enabled: bool },
-    Folder { path: Option<PathBuf> },
-    Bindings { bindings: Vec<Binding> },
-    Learn { enabled: bool },
-    Replay { options: Option<Options> },
-    Clip { short: bool },
+    Select {
+        token: u64,
+    },
+    Crop {
+        region: Option<Crop>,
+    },
+    Video {
+        video: Video,
+    },
+    Cursor {
+        enabled: bool,
+    },
+    Folder {
+        path: Option<PathBuf>,
+    },
+    Bindings {
+        bindings: Vec<Binding>,
+    },
+    Learn {
+        enabled: bool,
+    },
+    Replay {
+        options: Option<Options>,
+    },
+    Clip {
+        short: bool,
+    },
     Mark,
-    Sound { sound: Sound },
-    Microphone { enabled: bool },
+    Sound {
+        sound: Sound,
+    },
+    Microphone {
+        enabled: bool,
+    },
+    AudioList,
+    AddAudio {
+        token: u64,
+        voice: bool,
+    },
+    RemoveAudio {
+        index: usize,
+    },
+    Channel {
+        index: usize,
+        settings: crate::audio::Strip,
+    },
+    Headphones {
+        token: Option<u64>,
+    },
     Start,
     Pause,
     Stop,
@@ -50,6 +90,7 @@ struct Menu {
     conflict: bool,
     learning: Option<Instant>,
     list: Vec<(u64, Source)>,
+    audio_list: Vec<(u64, crate::wasapi::catalog::Choice)>,
     counter: u64,
     revision: u64,
     size: Option<(u32, u32)>,
@@ -69,6 +110,7 @@ impl Menu {
             learning: None,
             holding: None,
             list: vec![],
+            audio_list: Vec::new(),
             counter: 0,
             revision: 0,
             size: None,
@@ -84,11 +126,12 @@ impl Menu {
                 "size":self.size,"crop":m.crop
             })
         });
-        json!({"revision":self.revision,"source":source,
+        let audio = m.sources().unwrap_or_default();
+        json!({"mixer":m.mixer_view(&audio),"revision":self.revision,"source":source,
             "folder":m.folder(),"defaultFolder":m.prefs.directory.is_none(),
             "sound":m.sound,"mic":m.mic,"video":m.prefs.video,"cursor":m.prefs.cursor,
             "replay":m.prefs.replay, "bindingConflict":self.conflict, "learning":self.learning.is_some(), "savedClips":m.saved_clips,
-            "bindings":m.prefs.bindings(),"tracks":m.sources().unwrap_or_default().into_iter().map(|s|s.strip.name).collect::<Vec<_>>(),
+            "bindings":m.prefs.bindings(),"tracks":audio.into_iter().map(|s|s.strip.name).collect::<Vec<_>>(),
             "status":m.status,"detail":m.detail,"note":m.note,"stats":m.stats,"error":m.error,
             "active":m.active(),"lab":m.lab,"started":m.started,"pending":m.pending,
             "photo":m.photo.is_some(),"canSnapshot":m.available(Control::Snapshot)})
@@ -147,6 +190,7 @@ impl Menu {
                         | Request::Stop
                         | Request::Pause
                         | Request::Snapshot
+                        | Request::Channel { .. }
                         | Request::Mark
                         | Request::Clip { .. }
                 )
@@ -225,6 +269,7 @@ impl Menu {
                 return Ok(self.view());
             }
             Request::Bindings { bindings } => {
+                mixing::check_chords(&m.sources()?, &bindings)?;
                 keys::check_buffer(&bindings, m.prefs.replay.map(|o| o.seconds))?;
                 if let Err(e) = self.keys.install(&bindings, || {
                     m.prefs.bindings = Some(bindings.clone());
@@ -245,8 +290,7 @@ impl Menu {
             Request::Replay { options } => {
                 if let Some(o) = options {
                     keys::check_buffer(&m.prefs.bindings(), Some(o.seconds))?;
-                    let count = m.sources()?.len();
-                    o.validate(m.prefs.video, count + usize::from(count > 1))?;
+                    o.validate(m.prefs.video, mixing::layout(&m.sources()?)?.len())?;
                 }
                 m.prefs.replay = options;
                 save = true;
@@ -258,9 +302,60 @@ impl Menu {
                     m.app_pid().is_some() || !matches!(sound, Sound::App | Sound::Split),
                     "Select a window first"
                 );
-                m.sound = sound;
+                m.rebuild_audio(|m| {
+                    m.sound = sound;
+                    Ok(())
+                })?;
             }
-            Request::Microphone { enabled } => m.mic = enabled,
+            Request::Microphone { enabled } => m.rebuild_audio(|m| {
+                m.mic = enabled;
+                Ok(())
+            })?,
+            Request::AudioList => {
+                let entries = crate::wasapi::catalog::choices()?;
+                self.audio_list.clear();
+                let mut items = Vec::new();
+                for entry in entries {
+                    use crate::wasapi::Endpoint::*;
+                    let kind = match entry.endpoint {
+                        Input { .. } => "input",
+                        Output { .. } => "output",
+                        Application { .. } => "application",
+                        OtherApplications { .. } => continue,
+                    };
+                    self.counter = self
+                        .counter
+                        .checked_add(1)
+                        .context("Source list limit reached")?;
+                    items.push(json!({"token":self.counter,"kind":kind,"label":entry.label.chars().take(100).collect::<String>()}));
+                    self.audio_list.push((self.counter, entry));
+                }
+                return Ok(json!({"items":items}));
+            }
+            Request::AddAudio { token, voice } => {
+                let entry = self
+                    .audio_list
+                    .iter()
+                    .find(|(t, _)| *t == token)
+                    .context("Refresh audio sources")?
+                    .1
+                    .clone();
+                m.rebuild_audio(|m| m.add_audio(entry, voice))?;
+            }
+            Request::RemoveAudio { index } => m.rebuild_audio(|m| m.remove_audio(index))?,
+            Request::Headphones { token } => {
+                let entry = token
+                    .map(|id| {
+                        self.audio_list
+                            .iter()
+                            .find(|(t, _)| *t == id)
+                            .map(|(_, e)| e.clone())
+                            .context("Refresh audio sources")
+                    })
+                    .transpose()?;
+                m.rebuild_audio(|m| m.change_output(entry))?;
+            }
+            Request::Channel { index, settings } => m.change_audio(index, settings)?,
             Request::Start => m.start(false)?,
             Request::Stop => {
                 ensure!(m.active() && !m.pending, "No active recording");

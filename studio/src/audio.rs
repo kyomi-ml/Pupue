@@ -4,6 +4,7 @@ use crate::{
     encode::Encoder,
     mf,
     mux::{Mux, Sink},
+    shortcut::Chord,
     video::{ticks, AAC_FRAMES, RATE},
 };
 use anyhow::{ensure, Result};
@@ -21,6 +22,11 @@ pub struct Strip {
     pub volume: f32,
     pub mute: bool,
     pub mono: bool,
+    pub delay_ms: u16,
+    /// None selects automatic splitting. Bit 0 is Mix, bits 1..5 are buses A..E.
+    pub routes: Option<u8>,
+    pub ptt: Option<Chord>,
+    pub monitor: bool,
 }
 
 impl Default for Strip {
@@ -30,6 +36,10 @@ impl Default for Strip {
             volume: 1.0,
             mute: false,
             mono: false,
+            delay_ms: 0,
+            routes: None,
+            ptt: None,
+            monitor: false,
         }
     }
 }
@@ -40,7 +50,7 @@ impl Strip {
             ..Default::default()
         }
     }
-    fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         ensure!(
             !self.name.trim().is_empty() && self.name.len() <= 160 && !self.name.contains('\0'),
             "Invalid track title"
@@ -49,83 +59,248 @@ impl Strip {
             self.volume.is_finite() && (0.0..=4.0).contains(&self.volume),
             "Invalid audio level"
         );
+        ensure!(self.delay_ms <= 2000, "Audio delay must be 0–2000 ms");
+        ensure!(
+            self.routes.is_none_or(|m| (1..=63).contains(&m)),
+            "Select one or more output tracks"
+        );
+        if let Some(key) = self.ptt {
+            key.validate()?;
+        }
         Ok(())
     }
 }
 
-pub struct Mixer {
-    inputs: Vec<Strip>,
+/// Outputs are compacted in order (Mix, A...E). An auto track follows
+/// one input. An explicitly shared bus carries the sum of routed inputs.
+struct Plan {
     tracks: Vec<String>,
-    blocks: Vec<Box<AudioBlock>>,
-    levels: Vec<f32>,
+    routes: Vec<u8>,
 }
-
-impl Mixer {
-    pub fn new(inputs: Vec<Strip>, separate: bool) -> Result<Self> {
+impl Plan {
+    fn new(inputs: &[Strip], separate: bool) -> Result<Self> {
         ensure!(
             inputs.len() <= MAX_INPUTS,
             "Select at most {MAX_INPUTS} independent sources"
         );
-        for input in &inputs {
-            input.validate()?;
+        let source_masks = Mixer::routes(inputs, separate)?;
+        let all = source_masks.iter().fold(0u8, |mask, bits| mask | bits);
+        ensure!(
+            inputs.is_empty() || all & 1 != 0,
+            "Select at least one source for Mix"
+        );
+        let mut tracks = Vec::new();
+        let mut routes = vec![0; inputs.len()];
+        for slot in 0..=MAX_INPUTS {
+            let bit = 1 << slot;
+            if all & bit == 0 {
+                continue;
+            }
+            let mut first = None;
+            let mut shared = false;
+            for (i, mask) in source_masks.iter().enumerate() {
+                if mask & bit != 0 {
+                    shared |= first.replace(i).is_some();
+                    routes[i] |= 1 << tracks.len();
+                }
+            }
+            let name = if slot == 0 {
+                "Mix".into()
+            } else if shared {
+                format!("Bus {}", char::from(b'A' + slot as u8 - 1))
+            } else {
+                inputs[first.unwrap_or_default()].name.clone()
+            };
+            tracks.push(name);
         }
-        let mut tracks = if inputs.is_empty() {
-            vec![]
-        } else {
-            vec!["Mix".to_string()]
-        };
-        if separate && inputs.len() > 1 {
-            tracks.extend(inputs.iter().map(|s| s.name.clone()));
+        Ok(Self { tracks, routes })
+    }
+}
+#[derive(Default)]
+struct Channel {
+    fifo: Vec<f32>,
+    head: usize,
+    open_since: Option<u64>,
+    dirty: bool,
+}
+impl Channel {
+    fn new(delay_ms: u16) -> Self {
+        Self {
+            fifo: vec![0.; usize::from(delay_ms) * CHANNELS * (RATE / 1000) as usize],
+            ..Default::default()
         }
-        let blocks = (0..tracks.len()).map(|_| Box::new([0.0; BLOCK])).collect();
-        let levels = vec![0.0; inputs.len()];
+    }
+    fn clear(&mut self) {
+        if self.dirty {
+            self.fifo.fill(0.);
+            self.head = 0;
+            self.dirty = false;
+        }
+    }
+    fn delay(&mut self, value: f32) -> f32 {
+        if self.fifo.is_empty() {
+            return value;
+        }
+        self.dirty = true;
+        let old = std::mem::replace(&mut self.fifo[self.head], value);
+        self.head += 1;
+        if self.head == self.fifo.len() {
+            self.head = 0;
+        }
+        old
+    }
+}
+pub struct Mixer {
+    inputs: Vec<Strip>,
+    tracks: Vec<String>,
+    routes: Vec<u8>,
+    channels: Vec<Channel>,
+    blocks: Vec<Box<AudioBlock>>,
+    levels: Vec<f32>,
+    headphones: Option<Box<AudioBlock>>,
+    cursor: u64,
+}
+
+impl Mixer {
+    /// Reserve manual buses before assigning stems. Removing or reordering
+    /// applications must not fold an automatic stem into a private channel.
+    pub fn routes(inputs: &[Strip], separate: bool) -> Result<Vec<u8>> {
+        ensure!(inputs.len() <= MAX_INPUTS, "Too many audio sources");
+        let mut taken = inputs
+            .iter()
+            .filter_map(|s| s.routes)
+            .fold(1u8, |a, b| a | b);
+        let mut masks = Vec::with_capacity(inputs.len());
+        for (i, s) in inputs.iter().enumerate() {
+            s.validate()?;
+            let mask = if let Some(mask) = s.routes {
+                ensure!(
+                    separate || mask == 1,
+                    "Manual tracks require split recording"
+                );
+                mask
+            } else if separate && inputs.len() > 1 {
+                let free = !taken & 0x3e;
+                ensure!(free != 0, "Free one output for each automatic track");
+                let preferred = 2 << i;
+                let bit = if preferred & free != 0 {
+                    preferred
+                } else {
+                    1 << free.trailing_zeros()
+                };
+                taken |= bit;
+                1 | bit
+            } else {
+                1
+            };
+            masks.push(mask);
+        }
+        Ok(masks)
+    }
+    pub fn layout(inputs: &[Strip], separate: bool) -> Result<Vec<String>> {
+        Ok(Plan::new(inputs, separate)?.tracks)
+    }
+    pub fn new(inputs: Vec<Strip>, separate: bool) -> Result<Self> {
+        let Plan { tracks, routes } = Plan::new(&inputs, separate)?;
+        let blocks = (0..tracks.len()).map(|_| Box::new([0.; BLOCK])).collect();
+        let levels = vec![0.; inputs.len()];
+        let channels = inputs.iter().map(|s| Channel::new(s.delay_ms)).collect();
+        let headphones = inputs
+            .iter()
+            .any(|s| s.monitor)
+            .then(|| Box::new([0.; BLOCK]));
         Ok(Self {
             inputs,
             tracks,
+            routes,
+            channels,
             blocks,
             levels,
+            headphones,
+            cursor: 0,
         })
     }
-
     pub fn tracks(&self) -> &[String] {
         &self.tracks
     }
     pub fn levels(&self) -> &[f32] {
         &self.levels
     }
+    pub fn headphones(&self) -> Option<&AudioBlock> {
+        self.headphones.as_deref()
+    }
     pub fn update(&mut self, idx: usize, settings: Strip) -> Result<()> {
         settings.validate()?;
+        let old = self
+            .inputs
+            .get(idx)
+            .ok_or_else(|| anyhow::anyhow!("Audio input unavailable"))?;
         ensure!(
-            idx < self.inputs.len() && self.inputs[idx].name == settings.name,
-            "Cannot change track identity while recording"
+            old.name == settings.name
+                && old.routes == settings.routes
+                && old.monitor == settings.monitor
+                && old.ptt == settings.ptt,
+            "Stop recording to change routing, monitoring or push-to-talk"
         );
+        if old.delay_ms != settings.delay_ms
+            || old.mute != settings.mute
+            || settings.volume == 0.
+            || old.mono != settings.mono
+        {
+            self.channels[idx] = Channel::new(settings.delay_ms);
+        }
         self.inputs[idx] = settings;
         Ok(())
     }
-
-    /// Missing devices contribute silence, not a copy of the default device.
-    /// Muting removes the source from both the mix and its individual track.
+    pub fn reset(&mut self) {
+        for c in &mut self.channels {
+            c.clear();
+            c.open_since = None;
+        }
+        if let Some(out) = &mut self.headphones {
+            out.fill(0.);
+        }
+        self.levels.fill(0.);
+    }
+    /// Poll on the capture clock. Input buffered before the key went down must
+    /// stay silent even when WASAPI delivers it after the key press.
+    pub fn gates(&mut self, at: u64, mut down: impl FnMut(Chord) -> bool) -> bool {
+        let mut flush_monitor = false;
+        for (s, c) in self.inputs.iter().zip(&mut self.channels) {
+            if let Some(b) = s.ptt {
+                if down(b) && !s.mute {
+                    c.open_since.get_or_insert(at);
+                } else {
+                    flush_monitor |= s.monitor && c.open_since.take().is_some();
+                    c.open_since = None;
+                    c.clear();
+                }
+            }
+        }
+        flush_monitor
+    }
     pub fn mix(&mut self, signals: &[Option<&AudioBlock>]) -> Result<&[Box<AudioBlock>]> {
         ensure!(
             signals.len() == self.inputs.len(),
             "Source count does not match the live mixer"
         );
         for out in &mut self.blocks {
-            out.fill(0.0);
+            out.fill(0.);
         }
-        self.levels.fill(0.0);
+        if let Some(out) = &mut self.headphones {
+            out.fill(0.);
+        }
+        self.levels.fill(0.);
         for (i, (signal, strip)) in signals.iter().zip(&self.inputs).enumerate() {
-            let Some(input) = signal else { continue };
-            if strip.mute {
+            let c = &mut self.channels[i];
+            let allowed = !strip.mute
+                && strip.volume > 0.
+                && (strip.ptt.is_none() || c.open_since.is_some_and(|s| self.cursor >= s));
+            let Some(input) = signal.filter(|_| allowed) else {
+                c.clear();
                 continue;
-            }
-            let clean = |v: f32| {
-                if v.is_finite() {
-                    v.clamp(-1.0, 1.0)
-                } else {
-                    0.0
-                }
             };
+            let clean = |v: f32| if v.is_finite() { v.clamp(-1., 1.) } else { 0. };
             let mut peak = 0f32;
             for k in (0..BLOCK).step_by(2) {
                 let mut l = clean(input[k]);
@@ -135,16 +310,23 @@ impl Mixer {
                     r = l;
                 }
                 for (idx, x) in [(k, l), (k + 1, r)] {
-                    let val = (x * strip.volume).clamp(-1.0, 1.0);
-                    self.blocks[0][idx] += val;
-                    if self.blocks.len() > 1 {
-                        self.blocks[1 + i][idx] = val;
+                    let val = (c.delay(x) * strip.volume).clamp(-1., 1.);
+                    let mut mask = self.routes[i];
+                    while mask != 0 {
+                        self.blocks[mask.trailing_zeros() as usize][idx] += val;
+                        mask &= mask - 1;
+                    }
+                    if strip.monitor {
+                        if let Some(out) = &mut self.headphones {
+                            out[idx] += val;
+                        }
                     }
                     peak = peak.max(val.abs());
                 }
             }
             self.levels[i] = peak;
         }
+        self.cursor += u64::from(AAC_FRAMES);
         Ok(&self.blocks)
     }
 }
@@ -196,6 +378,160 @@ impl AudioEncoders {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn automatic_stems_never_share_manual_buses_on_reorder() {
+        let auto = Strip::new("Game");
+        let private = Strip {
+            routes: Some(2),
+            ..Strip::new("Voice")
+        };
+        let both = [auto.clone(), private.clone()];
+        assert_eq!(Mixer::routes(&both, true).unwrap(), [5, 2]);
+        let mut m = Mixer::new(both.to_vec(), true).unwrap();
+        let audio = m.mix(&[Some(&[0.2; BLOCK]), Some(&[0.4; BLOCK])]).unwrap();
+        assert_eq!([audio[0][0], audio[1][0], audio[2][0]], [0.2, 0.4, 0.2]);
+        assert_eq!(
+            Mixer::routes(&[private, auto.clone()], true).unwrap(),
+            [2, 5]
+        );
+        assert!(Mixer::new(
+            vec![
+                auto,
+                Strip {
+                    routes: Some(63),
+                    ..Strip::default()
+                }
+            ],
+            true
+        )
+        .is_err());
+    }
+    #[test]
+    fn release_of_monitored_ptt_requests_exactly_one_device_flush() {
+        let mic = Strip {
+            monitor: true,
+            ptt: Some(Chord(118, 0)),
+            ..Strip::default()
+        };
+        let mut m = Mixer::new(vec![mic], true).unwrap();
+        assert!(!m.gates(0, |_| false));
+        assert!(!m.gates(200, |_| true));
+        assert!(m.gates(300, |_| false));
+        assert!(!m.gates(400, |_| false));
+    }
+    #[test]
+    fn buses_compact_in_order_and_mute_cannot_leak_to_headphones() {
+        let a = Strip {
+            routes: Some(1 | 32),
+            ..Strip::new("Game")
+        };
+        let b = Strip {
+            routes: Some(32),
+            monitor: true,
+            ..Strip::new("Voice")
+        };
+        let c = Strip {
+            routes: Some(1 | 8),
+            ..Strip::new("Mic")
+        };
+        let signal = |v| [v; BLOCK];
+        let (game, voice, mic) = (signal(0.125), signal(0.25), signal(0.5));
+        let sources = [Some(&game), Some(&voice), Some(&mic)];
+        let mut m = Mixer::new(vec![a, b.clone(), c], true).unwrap();
+        assert_eq!(m.tracks(), ["Mix", "Mic", "Bus E"]);
+        let tracks = m.mix(&sources).unwrap();
+        assert_eq!(tracks[0][3], 0.625);
+        assert_eq!(tracks[1][3], 0.5);
+        assert_eq!(tracks[2][3], 0.375);
+        assert_eq!(m.headphones(), Some(&voice));
+        assert!(m
+            .update(
+                1,
+                Strip {
+                    routes: Some(1),
+                    ..b.clone()
+                }
+            )
+            .is_err());
+        m.update(1, Strip { mute: true, ..b }).unwrap();
+        assert_eq!(m.mix(&sources).unwrap()[2][3], 0.125);
+        assert_eq!(m.levels(), [0.125, 0., 0.5]);
+        assert_eq!(m.headphones(), Some(&[0.; BLOCK]));
+    }
+    #[test]
+    fn push_to_talk_excludes_older_wasapi_blocks_and_flushes_delayed_audio() {
+        let key = Chord(118, 0);
+        let mut m = Mixer::new(
+            vec![Strip {
+                ptt: Some(key),
+                delay_ms: 1,
+                mono: true,
+                ..Strip::new("Voice")
+            }],
+            true,
+        )
+        .unwrap();
+        let mut input = [0.25; BLOCK];
+        input[0] = 0.5;
+        input[1] = 0.;
+        let check = |m: &mut Mixer, expected| {
+            let out = m.mix(&[Some(&input)]).unwrap();
+            assert_eq!(out[0][..96], [0.; 96]);
+            assert_eq!(out[0][96], expected);
+            assert_eq!(out[0][97], expected);
+        };
+        check(&mut m, 0.);
+        m.gates(1300, |k| k == key);
+        check(&mut m, 0.);
+        check(&mut m, 0.25);
+        m.gates(3200, |_| false);
+        check(&mut m, 0.);
+        m.gates(4096, |_| true);
+        check(&mut m, 0.25);
+        m.reset();
+        check(&mut m, 0.);
+    }
+    #[test]
+    fn invalid_routing_is_rejected_and_delay_is_bounded() {
+        for mask in [0, 2, 64, 255] {
+            assert!(Mixer::new(
+                vec![Strip {
+                    routes: Some(mask),
+                    ..Strip::default()
+                }],
+                true
+            )
+            .is_err());
+        }
+        assert!(Mixer::new(
+            vec![Strip {
+                delay_ms: 2001,
+                ..Strip::default()
+            }],
+            true
+        )
+        .is_err());
+        assert!(Mixer::new(
+            vec![Strip {
+                ptt: Some(Chord(65, 0)),
+                ..Strip::default()
+            }],
+            true
+        )
+        .is_err());
+        let a = Strip {
+            delay_ms: 2000,
+            ..Strip::default()
+        };
+        let mut m = Mixer::new(vec![a; MAX_INPUTS], true).unwrap();
+        assert_eq!(m.tracks().len(), 6);
+        let on = [0.5; BLOCK];
+        for _ in 0..95 {
+            m.mix(&[Some(&on); MAX_INPUTS]).unwrap();
+        }
+        assert_eq!(m.mix(&[None; MAX_INPUTS]).unwrap()[0][0], 0.);
+        assert_eq!(m.mix(&[Some(&on); MAX_INPUTS]).unwrap()[0][0], 0.);
+    }
     #[test]
     fn auto_split_and_mute_remain_isolated_on_unplug() {
         let mut m = Mixer::new(

@@ -35,7 +35,7 @@ async function setup(lang) {
     const monitors = [{ index: 1, name: "Display 1", width: 1920, height: 1080, hz: 120 }];
     const host = (window.sessionTest = { state, actions: [], refuse: true });
     let message;
-    window.chrome.webview = {
+    (window.chrome ??= {}).webview = {
       addEventListener(type, cb) { if (type === "message") message = cb; },
       postMessage(req) {
         if (!req.seq) return;

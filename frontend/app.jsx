@@ -24,7 +24,8 @@ import { Overview, Editor, PauseButton, Action, DraftActions, SessionNotice } fr
 import { useMeasurement } from "./performance";
 import { Lab } from "./lab";
 import { Welcome } from "./studio";
-import { Recording, RecordingIcon, recordingBusy, recordText } from "./recording";
+import { DesktopScene, ScreenTitle } from "./desktop";
+import { Recording, RecordingDock, RecordingIcon, recordingBusy, recordText } from "./recording";
 import { play } from "./feedback";
 import { Tools } from "./tools";
 import { Changes } from "./library";
@@ -62,30 +63,15 @@ window.addEventListener("blur", () => surface.classList.add("inactive"));
 window.addEventListener("focus", () => surface.classList.remove("inactive"));
 visibility();
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
+const solidSurfaces = matchMedia("(prefers-reduced-transparency: reduce)");
 const nav = [0];
 const noResults = { presets: [], labels: [], reports: [] };
 let userScale = 1;
 function resize() {
   const preview = document.body.classList.contains("preview");
-  const width =
-    (innerWidth - (preview ? Math.min(64, innerWidth * 0.06) : 0)) / 1422;
-  const height =
-    (innerHeight - (preview ? Math.min(48, innerHeight * 0.06) : 0)) / 921;
-  const small = innerWidth < 780;
-  const zoom = small
-    ? Math.min(0.75, innerWidth / 706)
-    : Math.max(
-        0.55,
-        Math.min(
-          width,
-          height * 1.17,
-          preview && !document.fullscreenElement ? 888 / 1422 : 1.25,
-        ),
-      );
-  surface.style.setProperty(
-    "--scale",
-    Math.min(zoom * userScale, innerWidth / (small ? 680 : 1230)),
-  );
+  const small=innerWidth<780;
+  const zoom=small?Math.min(.625,innerWidth/706):.625;
+  surface.style.setProperty("--scale",Math.min(zoom*userScale,innerWidth/(small?680:1180)));
   const radius = Math.max(
     22,
     Math.min(
@@ -110,6 +96,7 @@ function App({ data }) {
   const sections = pages.filter(([i]) => i !== 6 || !data.desktopOnly);
   const available = (id) => sections.some(([i]) => i === id);
   const lastTriggerTab = useRef(0);
+  const [recJump,setRecordingJump]=useState(null);
   const [page, setPage] = useState(available(data.state.page) ? data.state.page : 0),
     [tab, assignTab] = useState(0),
     [idx, setIdx] = useState(0);
@@ -204,6 +191,8 @@ function App({ data }) {
     resize();
   }, [prefs.scale]);
   const [reduced, setReduced] = useState(motion.matches);
+  const [reduceGlass,setReduceGlass]=useState(solidSurfaces.matches);
+  const solid=!!(prefs.opaque || prefs.highContrast || reduceGlass || prefs.transparency===0);
   const undo = useRef([]),
     redo = useRef([]),
     positions = useRef({}),
@@ -325,8 +314,13 @@ function App({ data }) {
   }, [dialog]);
   useEffect(() => {
     const cb = (e) => setReduced(e.matches);
+    const glass=e=>setReduceGlass(e.matches);
     motion.addEventListener("change", cb);
-    return () => motion.removeEventListener("change", cb);
+    solidSurfaces.addEventListener("change",glass);
+    return () => {
+      motion.removeEventListener("change", cb);
+      solidSurfaces.removeEventListener("change",glass);
+    };
   }, []);
   useEffect(() => {
     if (!prefs.uiSounds || !sound) return;
@@ -519,6 +513,7 @@ function App({ data }) {
       requestBackup(false);
     }
     if (next !== 8) { labQuick(false); setLabReport(undefined); }
+    if(next!==9)setRecordingJump(null);
     setPage(next);
     assignTab(next === 1 ? lastTriggerTab.current : 0);
   }
@@ -800,7 +795,9 @@ function App({ data }) {
     return result;
   }
   const ui = {
-    lang,
+    lang,names,recJump,
+    openRecording:target=>{go(9);setRecordingJump({target});},
+    consumeRecording:()=>setRecordingJump(null),
     measurement,
     languageMode: mode,
     call,
@@ -844,7 +841,7 @@ function App({ data }) {
     save,
     confirm,
     perform,
-    prefs,
+    prefs,solid,
     preference,
     dirty,
     error,
@@ -878,15 +875,17 @@ function App({ data }) {
     <div
       className={
         "shell " +
-        (prefs.opaque ? "opaque " : "") +
+        (solid ? "opaque " : "") +
         (prefs.highContrast ? "contrast " : "") +
         (!animate ? "still " : "") +
         (menu ? "drawer" : "")
       }
-      style={{ "--transparency": (prefs.opaque || prefs.highContrast ? 0 : (prefs.transparency ?? 100)) / 100 }}
+      style={{ "--transparency": (solid ? 0 : (prefs.transparency ?? 100)) / 100 }}
       data-section={page}
     >
+      <DesktopScene ui={ui} drawer={menu}/>
       <aside inert={!!s.wizard}>
+        <div className="mac-caption">
           <div className="traffic" aria-label={tr("Управление окном")}>
             <button
               aria-label={tr("Закрыть")}
@@ -912,67 +911,8 @@ function App({ data }) {
               </svg>
             </button>
           </div>
-          <div className="brand">
-            <img src={data.pictures.logo} alt="" />
-            Silune
-          </div>
-          <label className="search glass">
-            <Search size={25} />
-            <input
-              role="combobox"
-              aria-label={tr("Поиск")}
-              aria-keyshortcuts="Control+K"
-              aria-autocomplete="list"
-              aria-expanded={palette}
-              aria-controls={palette ? "search-hits" : undefined}
-              aria-activedescendant={hits[hit] ? "search-hit-" + hit : undefined}
-              ref={input}
-              value={query}
-              onFocus={() => showPalette(true)}
-              onBlur={closePalette}
-              onChange={(e) => {
-                showPalette(true);
-                search(e.target.value);
-                highlight(0);
-              }}
-              onKeyDown={(e) => {
-                if (!hits.length || e.nativeEvent.isComposing) return;
-                if (e.key === "Enter") execute(hits[hit]);
-                if (e.key === "Tab") closePalette();
-                if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-                e.preventDefault();
-                const delta = e.key === "ArrowDown" ? 1 : -1;
-                const next = (hit + delta + hits.length) % hits.length;
-                highlight(next);
-                document.getElementById("search-hit-" + next)?.scrollIntoView({ block: "nearest" });
-              }}
-              placeholder={tr("Поиск")}
-            />
-            <kbd aria-hidden="true">Ctrl K</kbd>
-          </label>
-          {palette && (
-            <div className="hits" role="listbox" id="search-hits" aria-label={tr("Поиск")}>
-              {hits.length ? (
-                hits.map((x, i) => (
-                  <button
-                    key={x.id ?? x.label + i}
-                    role="option"
-                    id={"search-hit-" + i}
-                    aria-selected={i === hit}
-                    tabIndex={-1}
-                    onPointerMove={() => highlight(i)}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => execute(x)}
-                  >
-                    {x.label}
-                    {x.group && <small>{x.group}</small>}
-                  </button>
-                ))
-              ) : (
-                <span role="status">{tr("Ничего не найдено")}</span>
-              )}
-            </div>
-          )}
+          <div className="brand">Silune</div>
+        </div>
           <nav data-glass-host="">
             <GlassLens
               compact
@@ -987,6 +927,7 @@ function App({ data }) {
                 <React.Fragment key={name}>
                   {i === 5 && <hr />}
                   <button
+                    aria-label={name} title={name}
                     data-section={i}
                     aria-current={page === i ? "page" : undefined}
                     onClick={() => go(i)}
@@ -1002,6 +943,11 @@ function App({ data }) {
               );
             })}
           </nav>
+          <button className="account" title={profileName||tr("Активный профиль")} aria-label={tr("Активный профиль")} onClick={()=>go(4)}>
+            <img src={data.pictures.logo} alt=""/>
+            <span><strong>{profileName || "Silune"}</strong><small>{tr("Активный профиль")}</small></span>
+            <ChevronRight size={20}/>
+          </button>
       </aside>
       <main inert={!!s.wizard}>
             <header>
@@ -1028,9 +974,65 @@ function App({ data }) {
               >
                 <ChevronRight />
               </button>
-              <strong id="section-title" role="heading" aria-level="1">
-                {names[page]}
-              </strong>
+              <div className="command-bar">
+                <label className="search glass">
+                  <Search size={25} />
+                  <input
+                    role="combobox"
+                    aria-label={tr("Поиск")}
+                    aria-keyshortcuts="Control+K"
+                    aria-autocomplete="list"
+                    aria-expanded={palette}
+                    aria-controls={palette ? "search-hits" : undefined}
+                    aria-activedescendant={hits[hit] ? "search-hit-" + hit : undefined}
+                    ref={input}
+                    value={query}
+                    onFocus={() => showPalette(true)}
+                    onBlur={closePalette}
+                    onChange={(e) => {
+                      showPalette(true);
+                      search(e.target.value);
+                      highlight(0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (!hits.length || e.nativeEvent.isComposing) return;
+                      if (e.key === "Enter") execute(hits[hit]);
+                      if (e.key === "Tab") closePalette();
+                      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+                      e.preventDefault();
+                      const delta = e.key === "ArrowDown" ? 1 : -1;
+                      const next = (hit + delta + hits.length) % hits.length;
+                      highlight(next);
+                      document.getElementById("search-hit-" + next)?.scrollIntoView({ block: "nearest" });
+                    }}
+                    placeholder={tr("Поиск")}
+                  />
+                  <kbd aria-hidden="true">Ctrl K</kbd>
+                </label>
+                {palette && (
+                  <div className="hits" role="listbox" id="search-hits" aria-label={tr("Поиск")}>
+                    {hits.length ? (
+                      hits.map((x, i) => (
+                        <button
+                          key={x.id ?? x.label + i}
+                          role="option"
+                          id={"search-hit-" + i}
+                          aria-selected={i === hit}
+                          tabIndex={-1}
+                          onPointerMove={() => highlight(i)}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => execute(x)}
+                        >
+                          {x.label}
+                          {x.group && <small>{x.group}</small>}
+                        </button>
+                      ))
+                    ) : (
+                      <span role="status">{tr("Ничего не найдено")}</span>
+                    )}
+                  </div>
+                )}
+              </div>
               {s.standalone ? (
                 <button
                   className="pause glass"
@@ -1054,6 +1056,7 @@ function App({ data }) {
                 openMenu(false);
               }}
             >
+              <ScreenTitle ui={ui} title={names[page]}/>
               {page === 0 ? (
                 <Overview ui={ui} />
               ) : page === 9 ? (
@@ -1068,6 +1071,7 @@ function App({ data }) {
             </article>
             {dirty && <DraftActions ui={ui} />}
       </main>
+      <RecordingDock ui={ui}/>
       {welcome && !s.wizard && (
         <Welcome
           ui={ui}

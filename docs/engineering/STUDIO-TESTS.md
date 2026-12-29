@@ -1,5 +1,20 @@
 # Studio verification on Windows
 
+## 0.8.3 mixer and main window
+
+The mixer fixture sends five synthetic frequencies through four inputs for six seconds, with a different signal on each side of the game channel. It never uses speakers, a microphone, another application or a keyboard. The game receives an automatic stem despite the first bus being reserved for the chat. The chat is excluded from playback. A virtual key opens a mono microphone at 1 s with 250 ms delay and releases at 3 s. A half-volume effects input feeds two buses and is muted at 2 s. The independent FFmpeg check decoded 180 sequential video frames and all six stereo AAC streams. It checked the frequencies in both channels at ten points per track, including the absence of chat in the mix and of delayed microphone audio after release.
+
+```powershell
+$mix = Join-Path $env:TEMP ("mix-" + [guid]::NewGuid().ToString("N") + ".mp4")
+cargo run --locked -p silune-studio --example mixer -- $mix
+python -X utf8 scripts/test_studio_mixer.py $mix
+cargo test --locked -p silune-studio --lib enumerate_without_starting_capture -- --ignored
+```
+
+Local endpoint discovery on Windows 11 listed one input, two outputs and three application sessions. No microphone or headphone stream was opened. Live listening, removal of an active physical endpoint and real multi-application isolation remain separate hardware checks.
+
+The compact layout at 888 × 576 and the expanded layout at 1330 × 875 have measured geometry tests for the rail, toolbar, search, first section, banner and bottom controls. The 12 px window buttons respond to proximity without moving their 20 px hit boxes. Separate tests exercised reduced motion, fallback without WebGL2 and loss and restoration of the context. On headless Chromium 159, the 1100 × 740 motion fixture at 150% scale had a 33.4 ms p95 frame interval with a multisampled background. After limiting the drawing surface to about 1.05 million pixels and smoothing only the strands, the repeat measured 16.8 ms during interaction and 16.7 ms after settling. A later run during compilation and site checks reached 33.3 ms p95 at 150% and 16.8 ms at 100%. These are browser observations under different system loads. They do not measure installed WebView2 memory, presentation to a display or 120 Hz operation.
+
 ## 0.8.2 instant replay
 
 The test clock drives the Media Foundation encoders for 22 seconds with 400, 600 and 800 Hz pulses. At 18.5 s it requests twenty 15 s clips, then requests one at the end and immediately stops. Each burst produced twenty matching MP4 hashes and matching marker files within its run. A separate FFmpeg decode read the frame IDs and checked timing, mix and isolation in all four audio tracks. The 15.5 s clip started at the preceding IDR at 3.0 s. The last clip began at 7.0 s. The first burst contains two markers, the last clip three.
@@ -13,6 +28,8 @@ The test clock drives the Media Foundation encoders for 22 seconds with 400, 600
 Separate WGC tests used the actual worker from the local release build, a small non-activating window and only its silent audio process. Software replay in RAM produced two clips of 462 and 470 frames. Hardware recording and disk replay produced 1,056 frames plus clips of 920 and 936 frames. Both runs reported zero missed deadlines. All five outputs passed independent checks of colour bars, motion, seek, duration and silence. A separate unit test uses simulated timestamps to verify rotation, eviction and pinned data over 20 minutes.
 
 Two additional 20-minute wall-clock runs wrote a full recording and two overlapping 20-minute clips each on the SSD. All six MP4 files decoded from start to finish (325,153 frames in total), including seeks, motion and silent process-only audio. The debug workers accepted 52.86 and 37.37 frames/s at a 60 fps target. Their p95 Private Bytes after 120 seconds were 96.1 and 95.4 MiB. These numbers exclude the desktop and GPU allocations. Do not treat them as a 60 fps guarantee. A separate 392.7-second instrumented run accepted 23,554 frames and missed nine deadlines. The small test window updates less often than the configured encode rate.
+
+A local release build then ran the same 20-minute SSD exercise on the integrated AMD encoder at 1080p60. Over 1,202.816 s the worker accepted 72,153 frames (59.99 fps), reported 16 missed deadlines and received 43,949 source updates. Two overlapping clips contained 72,016 and 72,027 frames and a marker each. All 216,196 frames across the three files decoded successfully, with silent audio. After the first 120 s, the worker's p95 Private Bytes were 101.5 MiB and its p95 working set was 89.6 MiB. This excludes the UI process tree and GPU allocations. Repeated source frames do not represent unique updates.
 
 Shortcut tests cover presses just below and exactly at the configured threshold, late release, key repeat, never starting a momentary recording on release, failed preference writes and restoration after abandoned input capture. Browser fixtures assign the same chord to two clip lengths, edit a threshold and select recording until release. A separate disposable Windows test registers and releases one chord and posts a notification only to its own thread. It does not exercise a physical keyboard.
 

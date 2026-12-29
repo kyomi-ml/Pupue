@@ -156,3 +156,42 @@
  .shell:not(.still) .recording .button{transition:filter 140ms var(--ease-out), transform 110ms var(--spring)}
  .shell:not(.still) .recording .button:not(:disabled):active{transform:scale(.97)}
 }
+
+.mix-panel,.mix-fader{display:grid;grid-template-columns:minmax(0,1fr);gap:17px;font-size:21px}
+.mix-summary,.mix-source,.mix-checks,.mix-gain{display:grid;align-items:center;gap:14px;min-width:0}
+.mix-outputs,.mix-delay,.mix-name{display:flex;align-items:center;gap:11px;min-width:0}
+.mix-outputs{flex-wrap:wrap;color:var(--muted)}
+.mix-outputs small{border-radius:11px;background:#ffffff0b;padding:6px 11px;color:#eee}
+.mix-summary{grid-template-columns:minmax(0,1fr) 26% 64px 44px}
+.mix-summary meter{width:100%;height:14px;accent-color:silver}
+.mix-summary meter::-webkit-meter-optimum-value{background:linear-gradient(90deg,#858585,#fff)}
+.mix-summary>span{text-align:right;font-size:19px;font-variant-numeric:tabular-nums}
+.mix-strip{border-radius:20px;padding:12px 18px;background:#ffffff0a;box-shadow:inset 0 1px 0 #ffffff09}
+.mix-name{justify-content:flex-start;min-height:44px}
+.mix-name span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.mix-name[aria-expanded=true]>svg:last-child{transform:rotate(180deg)}
+.mix-mute{width:43px;height:43px;border-radius:50%}
+.mix-mute[aria-pressed=true]{background:#eee;color:#171717}
+.mix-fader{border-top:1px solid var(--line);margin:10px 0;padding-top:22px}
+.mix-fader small{color:var(--muted);line-height:1.45}
+.mix-fader .rec-fields{flex-wrap:wrap}
+.mix-checks{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mix-gain{grid-template-columns:auto minmax(0,1fr) auto;gap:24px}
+.mix-gain input[type=range]{width:100%;margin:0}
+.mix-delay input{width:100px;height:44px;font-size:20px}
+.mix-source{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) auto}
+.mix-panel .select,.mix-panel fieldset{max-width:100%;width:100%}
+.mix-panel .select select{text-overflow:ellipsis}
+.mix-fader .rec-fields .select{max-width:220px}
+.mix-panel .row{padding-block:8px;gap:8px;min-height:54px;height:auto;flex-wrap:wrap}
+.mix-panel .row .title{flex:1}
+.mix-panel .row .right{margin-left:auto}
+@media(max-width:1050px){
+  .mix-gain,.mix-source{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+  .mix-delay,.mix-source .button{grid-column:1/-1}
+  .mix-delay{justify-content:space-between}
+}
+@media(max-width:800px){
+ .mix-checks,.mix-source{grid-template-columns:minmax(0,1fr)}
+ .mix-summary{grid-template-columns:minmax(0,1fr) 18% 55px 44px}
+}

@@ -39,7 +39,7 @@ try {
       return Promise.resolve();
     };
     let listen;
-    window.chrome.webview = {
+    (window.chrome ??= {}).webview = {
       addEventListener(type, cb) {
         if (type === "message") listen = cb;
       },

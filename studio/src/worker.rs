@@ -163,14 +163,7 @@ pub(crate) fn check_path(path: &Path) -> Result<()> {
 
 fn begin(settings: Settings, path: PathBuf, options: Option<Options>) -> Result<Recorder<Outputs>> {
     check_path(&path)?;
-    let count = settings.sources.len();
-    let tracks = if count == 0 {
-        0
-    } else if settings.mix_only || count == 1 {
-        1
-    } else {
-        count + 1
-    };
+    let tracks = settings.tracks()?.len();
     let sink = Outputs::open(&path, settings.video, tracks, options)?;
     Recorder::start(settings, sink)
 }

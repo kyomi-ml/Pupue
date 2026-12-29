@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.3 · Studio Preview
+
+- Pick a source on the home screen. Switch pages without losing the recording controls at the bottom. Keyboard navigation, reduced motion and solid surfaces work in the same window.
+- Route up to five inputs to six AAC tracks. Choose separate applications, voice chat, input devices and headphones. Automatic tracks stay isolated when a manual bus already occupies a slot.
+- Change volume, mono, mute and delay during capture. Set microphone push to talk before starting. Device identities, process choices, monitoring and manual routing expire when the app exits.
+- Recover from a device loss or a closed application without silently enabling a different source. Remove multiple stale selections independently.
+
 ## 0.8.2 · Studio Preview
 
 - Under **Recording → Instant replay**, choose 15 seconds to 20 minutes of history. Save independent clips and place markers while optionally keeping the full recording. Every clip preserves the recording's audio tracks.

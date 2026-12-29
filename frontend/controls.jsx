@@ -1,6 +1,6 @@
 import { displayLabel, tr } from "./locale.mjs";
 import { selectedChanges } from "./draft.mjs";
-import { Wave } from "./wave";
+import { RecordingHero } from "./desktop";
 import React, { useRef, useState } from "react";
 import {
   ChevronsUpDown,
@@ -136,7 +136,7 @@ function deviceTitle(ui) {
 }
 
 export function Overview({ ui }) {
-  const { s, base, pics, go, animate } = ui;
+  const { s, base, go } = ui;
   const state = ui.device;
   const title = deviceTitle(ui);
   const offline = s.standalone || !s.connected;
@@ -146,9 +146,8 @@ export function Overview({ ui }) {
   const time = (ms) => new Date(ms).toLocaleTimeString(ui.lang);
   return (
     <div className="overview">
-      <div className="hero">
-        <Wave animate={animate && !ui.prefs.pauseWave} />
-        <img src={pics.mouse} alt="" draggable="false" />
+      <RecordingHero ui={ui}/>
+      <div className="legacy-device card glass">
         <div className="device">
           <h1 title={title}>{title}</h1>
           <p className="activeProfile">

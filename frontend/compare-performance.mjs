@@ -51,7 +51,7 @@ try {
           const state = { standalone: true, checked: false, connected: false, paused: true, trigger: false };
           const monitors = [{ index: 1, name: "Дисплей 1", width: 1920, height: 1080 }];
           let receive;
-          window.chrome.webview = {
+          (window.chrome ??= {}).webview = {
             addEventListener(_, cb) { receive = cb; },
             postMessage({ seq, action, prefs }) {
               const reply = (data) => queueMicrotask(() => receive({ data: { seq, data } }));
@@ -91,7 +91,7 @@ try {
         await session.send("Performance.enable");
         async function sampleBackground(animated) {
           await page.waitForTimeout(380);
-          const count = await page.evaluate(() => document.querySelector(".wave").getAnimations({ subtree: true }).length);
+          const count = await page.evaluate(() => (document.querySelector(".wave") || document.querySelector(".hub-progress")).getAnimations({ subtree: true }).length);
           assert.equal(count > 0, animated);
           async function metrics() {
             const { metrics } = await session.send("Performance.getMetrics");

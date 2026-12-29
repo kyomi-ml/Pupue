@@ -25,7 +25,7 @@ export async function testModes(browser, fixture) {
       const monitors = [{ index: 1, name: "Дисплей 1", width: 1920, height: 1080 }];
       const host = window.testHost = { requests: [], prefs: {} };
       let receive;
-      window.chrome.webview = {
+      (window.chrome ??= {}).webview = {
         addEventListener(_, cb) { receive = cb; },
         postMessage({ seq, action, prefs }) {
           const send = (data) => queueMicrotask(() => receive({ data: { seq, data } }));
@@ -106,17 +106,19 @@ export async function testModes(browser, fixture) {
       await page.locator(".tools [role=switch]").first().click();
       await page.waitForFunction(() => window.testHost.prefs.still === true);
       await page.reload();
-      await page.locator(".hero").waitFor();
+      await page.locator(".record-hero").waitFor();
       assert.equal(await page.evaluate(() => window.testHost.prefs.still), true, locale + " restored preferences");
       assert.equal(await page.locator(".welcome").count(), 0, locale + " returning session");
       assert.equal(await page.locator("html").getAttribute("lang"), lang);
-      assert.equal(await page.locator(".hero > img").getAttribute("alt"), "");
+      assert.equal(await page.locator(".record-hero > .light-orb").getAttribute("aria-hidden"), "true");
+      assert.equal(await page.locator(".silk").getAttribute("aria-hidden"), "true");
+      assert.equal(await page.locator(".hub-cover img").getAttribute("alt"), "");
       assert.equal(await page.locator(".activeProfile button").textContent(), "Studio");
       if (lang === "ru" && exit === "finish") {
         for (const id of [2, 3]) {
           startPage = id;
           await page.reload();
-          await page.locator(".hero").waitFor();
+          await page.locator(".record-hero").waitFor();
           assert.equal(await nav(0).getAttribute("aria-current"), "page");
         }
       }
@@ -134,7 +136,7 @@ export async function testModes(browser, fixture) {
     if (lang === "en") {
       saved = { lang: "ru", still: true };
       await page.reload();
-      await page.locator(".hero").waitFor();
+      await page.locator(".record-hero").waitFor();
       assert.equal(await page.locator("html").getAttribute("lang"), "ru");
     }
     assert.deepEqual(errors, []);

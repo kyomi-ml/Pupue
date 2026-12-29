@@ -42,6 +42,7 @@ pub struct Preferences {
     pub replay: Option<Options>,
     pub clip_shortcuts: super::keys::Set,
     pub bindings: Option<Vec<super::keys::Binding>>,
+    pub audio: std::collections::BTreeMap<String, crate::audio::Strip>,
     pub directory: Option<PathBuf>,
     pub cursor: bool,
     pub adapter: Option<u64>,
@@ -63,6 +64,7 @@ impl Preferences {
         );
         let p: Self = serde_json::from_slice(&std::fs::read(path)?)?;
         p.video.validate()?;
+        super::mixing::validate_saved(&p.audio)?;
         super::keys::validate(&p.bindings())?;
         ensure!(
             p.replay.is_none_or(|o| (15..=1200).contains(&o.seconds)),
@@ -123,6 +125,8 @@ pub struct Model {
     pub photo: Option<Client>,
     pub sound: Sound,
     pub mic: bool,
+    pub(super) mix: super::mixing::MixState,
+    pub(super) pending_channel: Option<(u64, crate::audio::Strip)>,
     pub prefs: Preferences,
     pub status: String,
     pub detail: String,
@@ -138,7 +142,7 @@ pub struct Model {
     settings_file: PathBuf,
     valid_settings: bool,
     default_folder: PathBuf,
-    ack: Option<u64>,
+    pub(super) ack: Option<u64>,
     pub(super) selection: Option<(u64, Source, Option<Crop>)>,
 }
 
@@ -154,6 +158,8 @@ impl Model {
             photo: None,
             sound: Sound::Off,
             mic: false,
+            mix: Default::default(),
+            pending_channel: None,
             prefs: options.unwrap_or_default(),
             status: String::new(),
             detail: String::new(),
@@ -287,7 +293,7 @@ impl Model {
         if self.mic {
             inputs.push(Audio::new("Microphone", Endpoint::Input { id: None }));
         }
-        Ok(inputs)
+        self.resolved_sources(inputs)
     }
     pub fn start(&mut self, lab: bool) -> Result<()> {
         ensure!(self.client.is_none(), "Already recording");
@@ -316,18 +322,20 @@ impl Model {
                 .context("Select a capture source")?
                 .target;
             target.check()?;
+            let sources = self.sources()?;
+            super::mixing::check_chords(&sources, &self.prefs.bindings())?;
             let settings = Settings {
                 video: self.prefs.video,
                 target,
                 crop: self.crop,
                 cursor: self.prefs.cursor,
-                sources: self.sources()?,
+                headphones: self.monitor_device(&sources),
+                sources,
                 mix_only: false,
                 adapter: self.prefs.adapter,
             };
             if let Some(options) = self.prefs.replay {
-                let count = settings.sources.len();
-                options.validate(settings.video, count + usize::from(count > 1))?;
+                options.validate(settings.video, settings.tracks()?.len())?;
                 Action::Buffered {
                     settings,
                     path,
@@ -496,6 +504,11 @@ impl Model {
         if self.ack == Some(msg.seq) {
             self.pending = false;
             self.ack = None;
+            if let Some((seq, settings)) = self.pending_channel.take() {
+                if seq == msg.seq && matches!(msg.body, Event::State { .. }) {
+                    self.accept_channel(settings)?;
+                }
+            }
             if let Some((seq, source, crop)) = self.selection.take() {
                 if seq == msg.seq && matches!(msg.body, Event::State { .. }) {
                     self.source = Some(source);
@@ -602,6 +615,7 @@ impl Model {
     }
     fn reset(&mut self) {
         self.selection = None;
+        self.pending_channel = None;
         self.stats.paused = false;
         self.client.take();
         self.started = false;

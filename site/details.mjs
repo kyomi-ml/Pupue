@@ -34,12 +34,12 @@ export const information = {
         [["Record a window", "Записать окно"],
          ["Select a window, choose your audio sources and press Record. After stopping, open the output folder to play your MP4.",
           "Выберите окно и источники звука. Начните запись. После остановки откройте папку с готовым MP4."],
-          ...(introduced(8, 2) ? [
-        [["Silune 0.8.2 · Instant replay", "Silune 0.8.2 · Мгновенный повтор"],
-         ["Keep the last 15 seconds to 20 minutes. Save clips, add markers or keep the entire recording with separate audio tracks.",
-          "Сохраняйте последние 15 секунд или до 20 минут видео. Добавляйте метки, сохраняйте клипы и весь сеанс с раздельным звуком."]],
-      ] : []),
-      ...(introduced(8, 1) ? [] : [".\\Silune.exe --studio"])],
+          ...(introduced(8, 1) ? [] : [".\\Silune.exe --studio"])],
+        ...(introduced(8, 3) ? [
+          [["Record a voice chat separately", "Записать голосовой чат отдельно"],
+           ["Select the application sound only. Open Mixer, choose Apps and devices, then add your chat app. Add the microphone if needed. Recording the whole desktop audio at the same time would duplicate the chat.",
+            "Выберите звук только приложения. В микшере откройте «Программы и устройства» и добавьте приложение голосового чата. При желании включите микрофон. Системный звук уже содержит чат, поэтому эти варианты нельзя объединить."]],
+        ] : []),
         ...(introduced(8, 2) ? [
           [["Save a clip", "Сохранить клип"],
            ["In Recording, open Instant replay and choose the duration. Enable Save full session for a continuous copy. Select Apply and start the buffer. Save clips or add markers below the timer.",
@@ -90,6 +90,16 @@ export const information = {
       "Версии до 1.0 предварительные. Для обновления старых установок в Windows используется отдельный номер сборки.",
     ],
     rows: [
+      ...(introduced(8, 3) ? [
+        [["Silune 0.8.3 · Audio mixer", "Silune 0.8.3 · Микшер"],
+         ["Mix up to five sources into six tracks. Choose app audio and microphone controls in the main window. The bottom bar keeps recording controls within reach.",
+          "Объедините до пяти источников в шесть дорожек. Выберите звук приложений и настройте микрофон в главном окне. Управление записью доступно на нижней панели."]],
+      ] : []),
+      ...(introduced(8, 2) ? [
+        [["Silune 0.8.2 · Instant replay", "Silune 0.8.2 · Мгновенный повтор"],
+         ["Keep the last 15 seconds to 20 minutes. Save clips, add markers or keep the entire recording with separate audio tracks.",
+          "Сохраняйте последние 15 секунд или до 20 минут видео. Добавляйте метки, сохраняйте клипы и весь сеанс с раздельным звуком."]],
+      ] : []),
       ...(introduced(8, 1) ? [
         [["Silune 0.8.1 · Capture controls", "Silune 0.8.1 · Управление записью"],
          ["Crop a window, save a PNG, switch windows while paused and adjust bitrate and FPS. Use Shortcuts at the bottom of Recording. Lab and recording share one window.",

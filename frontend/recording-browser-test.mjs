@@ -23,7 +23,7 @@ try{
     const page=await browser.newPage({locale:lang,offline:true,viewport:{width:888,height:576},deviceScaleFactor:1.5,reducedMotion:"reduce"});
     const errors=[];
     page.setDefaultTimeout(10000);
-    page.on("pageerror",error=>errors.push(error.message));
+    page.on("pageerror",error=>{errors.push(error.message);console.error("Recording view",error.message.slice(0,164));});
     page.on("popup",()=>errors.push("unexpected popup"));
     page.on("dialog",dialog=>{errors.push(dialog.type());void dialog.dismiss();});
     await page.addInitScript(({fixture,lang})=>{
@@ -35,8 +35,9 @@ try{
         active:false,started:false,lab:false,error:false,detail:"",note:"",canSnapshot:false};
       const monitors=[{index:1,name:"1920 × 1080",width:1920,height:1080}];
       let receive;
+      const mix={};let extras=[],headphones=null;
       const host=window.recorderFixture={ops:[],settings};
-      window.chrome.webview={
+      (window.chrome ??= {}).webview={
         addEventListener(name,fn){if(name==="message")receive=fn;},
         postMessage({seq,action,request}){
           const send=(data,error)=>{const envelope=structuredClone({seq,data,error}); queueMicrotask(()=>receive({data:envelope}));};
@@ -53,6 +54,11 @@ try{
             case "select":settings.source={label:"Silune Lab · Motion test",window:true,size:[1280,720],crop:null};settings.canSnapshot=true;break;
             case "microphone":settings.mic=request.enabled;break;
             case "sound":settings.sound=request.sound;break;
+            case "audio_list":return send({items:[{token:1,kind:"application",label:"Team Voice"},{token:2,kind:"input",label:"Line"},{token:3,kind:"output",label:"Headphones"}]});
+            case "add_audio":extras.push(request.voice?"Voice 1":"Mic 1");break;
+            case "headphones":headphones=request.token?"Headphones":null;break;
+            case "remove_audio":extras=[];break;
+            case "channel":mix[request.settings.name]=request.settings;break;
             case "crop":settings.source.crop=request.region;break;
             case "video":settings.video=request.video;break;
             case "cursor":settings.cursor=request.enabled;break;
@@ -69,7 +75,12 @@ try{
             case "lab":settings.detail="Lab 001.mp4";break;
             default:throw Error(op);
           }
-          settings.tracks=[...(settings.sound==="split"?["Application","Other"]:[]),...(settings.mic?["Microphone"]:[])];
+          settings.tracks=[...(settings.sound==="split"?["Application","Other"]:settings.sound==="app"?["Application"]:[]),...(settings.mic?["Microphone"]:[]),...extras];
+          const routed=Array.from({length:5},(_,bus)=>settings.tracks.filter((name,i)=>((mix[name]?.routes??(settings.tracks.length>1?1|(2<<i):1))&(2<<bus))));
+          const outputs=routed.map((list,i)=>list.length>1?"Bus "+"ABCDE"[i]:list[0]).filter(Boolean);
+          settings.mixer={headphones,outputs:settings.tracks.length?["Mix",...outputs]:[],
+            channels:settings.tracks.map(name=>({input:name==="Microphone"?"input":name==="Other"?"other":"application",extra:extras.includes(name),
+            label:extras.includes(name)?"Team Voice":null,settings:mix[name]||{name,volume:1,mono:false,mute:false,delay_ms:0,ptt:null,monitor:false,routes:null}}))};
           settings.revision++;
           send(settings);
         }
@@ -80,22 +91,56 @@ try{
     const button=key=>page.getByRole("button",{name:t(key),exact:true});
     const picker=key=>menu.locator(".rec-expand").filter({hasText:t(key)}).first();
     const nav=n=>page.locator('nav [data-section="'+n+'"]');
-    await menu.locator(".rec-console").waitFor();
+    await menu.locator(".rec-console").waitFor().catch(async e=>{console.error("Loaded controls",(await page.locator("body").innerText()).slice(0,160));throw e;});
     await page.evaluate(()=>document.fonts.ready);
     const snap=async name=>{if(shots)await page.screenshot({path:join(shots,"menu-"+lang+"-"+name+".png")})};
-    const fits=async()=>assert.deepEqual(await menu.evaluate(root=>Array.from(root.querySelectorAll(".rec-console,.rec-expand,.rec-transport,.row,.rec-fields,.rec-settings,.rec-list,.rec-binds,.rec-bind-grid,.rec-key-list button,.rec-moment,.rec-line")).filter(el=>el.scrollWidth>el.clientWidth+2).map(el=>el.className)),[]);
+    const fits=async()=>assert.deepEqual(await menu.evaluate(root=>Array.from(root.querySelectorAll(".rec-console,.rec-expand,.rec-transport,.row,.rec-fields,.rec-settings,.rec-list,.rec-binds,.rec-bind-grid,.mix-panel,.mix-checks,.mix-gain,.mix-source,.mix-fader,.mix-summary,.rec-key-list button,.rec-moment,.rec-line")).filter(el=>el.scrollWidth>el.clientWidth+2).map(el=>el.className)),[]);
     for (const [width,height] of [[1440,900],[390,740],[768,576],[888,576]]){
       await page.setViewportSize({width,height});
       await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
       if(width===888 || width===390)await snap(width);
       await fits();
     }
-    await button("pick").click();
+    await nav(0).click();
+    await page.locator("main .overview").waitFor();
+    assert.equal(await nav(6).count(),0);
+    for(const [width,height] of [[1330,875],[390,740],[888,576]]){
+      await page.setViewportSize({width,height});
+      await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+      await snap("overview-"+width);
+    }
+    await page.locator(".record-hero .record-primary").click();
     await menu.getByRole("searchbox").fill("Motion");
     await menu.getByText("Silune Lab · Motion test",{exact:true}).click();
     await menu.locator("#record-audio").selectOption("split");
     await menu.getByRole("switch",{name:t("microphone")}).click();
     await menu.locator(".rec-tracks").getByText(/3$/).waitFor();
+    await picker("mixer").click();
+    await button("devices").click();
+    await menu.locator("#rec-mix-role").selectOption("voice");
+    await menu.locator("#rec-mix-device").selectOption("1");
+    assert(await button("addSource").isDisabled());
+    await menu.locator("#record-audio").selectOption("app");
+    await button("addSource").click();
+    const mixer=menu.locator(".mix-panel");
+    await mixer.getByText(t("voice")+" · Team Voice",{exact:true}).waitFor();
+    await mixer.locator(".mix-name").nth(1).click();
+    await mixer.getByRole("switch",{name:t("ptt")}).click();
+    await mixer.locator("#rec-ptt").selectOption("118");
+    await mixer.getByRole("switch",{name:t("mono")}).click();
+    await mixer.getByLabel(t("delay"),{exact:true}).fill("2001");
+    assert(await button("apply").isDisabled());
+    await mixer.getByLabel(t("delay"),{exact:true}).fill("150");
+    await mixer.getByRole("switch",{name:t("automatic")}).click();
+    await mixer.getByRole("button",{name:"D",exact:true}).click();
+    await page.setViewportSize({width:390,height:740});await fits();
+    await page.setViewportSize({width:888,height:576});
+    await mixer.locator(".mix-fader").evaluate(e=>e.scrollIntoView({block:"center"}));
+    await snap("mixer");
+    await button("apply").click();
+    await mixer.locator(".mix-name").nth(2).click();
+    await button("remove").click();
+    await menu.locator("#record-audio").selectOption("split");
     await picker("area").click();
     await menu.getByLabel(t("width"),{exact:true}).fill("1400");
     assert(await button("apply").isDisabled());
@@ -168,6 +213,11 @@ try{
     await snap("active");
     assert(await picker("quality").isDisabled());
     assert(await picker("replay").isDisabled());
+    await picker("mixer").click();
+    await mixer.locator(".mix-mute").nth(1).click();
+    await mixer.locator('.mix-mute[aria-pressed=true]').waitFor();
+    assert.equal(await button("devices").count(),0);
+    await picker("mixer").click();
     await button("marker").click();
     await button("clip").click();
     await menu.getByText("Clip 30.mp4").waitFor();
@@ -204,6 +254,9 @@ try{
     assert.equal(result.settings.bindings[0].gesture,"press");
     assert.equal(result.settings.bindings[3].gesture,"while_held");
     assert.equal(result.settings.learning,false);
+    assert(result.settings.mixer.channels[1].settings.mute);
+    const mic=result.settings.mixer.channels[2].settings;
+    assert.equal(mic.delay_ms,150);assert(mic.mono);assert.deepEqual(mic.ptt,[118,0]);assert.equal(mic.routes,21);
     assert.deepEqual(result.settings.replay,{storage:"ssd",seconds:30,also_record:false});
     assert.equal(result.settings.savedClips,2);
     assert.equal(result.settings.stats.markers,1);

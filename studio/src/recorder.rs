@@ -29,6 +29,21 @@ pub struct Settings {
     pub mix_only: bool,
     #[serde(default)]
     pub adapter: Option<u64>,
+    #[serde(default)]
+    pub headphones: Option<String>,
+}
+impl Settings {
+    pub fn tracks(&self) -> Result<Vec<String>> {
+        wasapi::monitor::validate(&self.sources, self.headphones.as_deref())?;
+        Mixer::layout(
+            &self
+                .sources
+                .iter()
+                .map(|s| s.strip.clone())
+                .collect::<Vec<_>>(),
+            !self.mix_only,
+        )
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -41,6 +56,10 @@ pub struct Stats {
     pub levels: Vec<f32>,
     pub disconnected: Vec<usize>,
     #[serde(default)]
+    pub monitor_lost: bool,
+    #[serde(default)]
+    pub monitor_drops: u64,
+    #[serde(default)]
     pub replay_ms: u64,
     #[serde(default)]
     pub pending_clips: usize,
@@ -51,6 +70,7 @@ pub struct Stats {
 pub struct Recorder<S> {
     video: Option<VideoInput>,
     inputs: Inputs,
+    monitor: Option<wasapi::monitor::Monitor>,
     session: Session<S>,
     settings: Settings,
     epoch: i64,
@@ -63,6 +83,12 @@ impl<S: Sink> Recorder<S> {
     pub fn start(settings: Settings, sink: S) -> Result<Self> {
         settings.target.check()?;
         wasapi::validate(&settings.sources)?;
+        settings.tracks()?;
+        let monitor = settings
+            .headphones
+            .as_deref()
+            .map(wasapi::monitor::Monitor::open)
+            .transpose()?;
         let mixer = Mixer::new(
             settings.sources.iter().map(|s| s.strip.clone()).collect(),
             !settings.mix_only,
@@ -83,6 +109,7 @@ impl<S: Sink> Recorder<S> {
         Ok(Self {
             video: Some(video),
             inputs,
+            monitor,
             session,
             settings,
             epoch,
@@ -111,7 +138,18 @@ impl<S: Sink> Recorder<S> {
         ticks(self.next, self.settings.video.fps) as u64
     }
     pub fn change_strip(&mut self, index: usize, settings: Strip) -> Result<()> {
-        self.session.mixer.update(index, settings)
+        let cut = settings.monitor && (settings.mute || settings.volume == 0.);
+        self.session.mixer.update(index, settings)?;
+        if cut {
+            self.flush_monitor();
+        }
+        Ok(())
+    }
+    fn flush_monitor(&mut self) {
+        if self.monitor.as_mut().is_some_and(|m| m.pause().is_err()) {
+            self.stats.monitor_lost = true;
+            self.monitor = None;
+        }
     }
     pub fn stats(&self) -> Stats {
         let mut stats = self.stats.clone();
@@ -132,8 +170,30 @@ impl<S: Sink> Recorder<S> {
         } else {
             u64::from(AAC_FRAMES)
         };
+        let at = timestamp()?.saturating_sub(self.epoch).max(0);
+        let sample = (i128::from(at) * i128::from(RATE) / i128::from(SECOND)) as u64;
+        if self
+            .session
+            .mixer
+            .gates(sample, crate::shortcut::Chord::down)
+        {
+            self.flush_monitor();
+        }
         while ticks(self.session.position() + slack, RATE) < until {
             self.session.audio(&self.inputs.take())?;
+            if !final_block {
+                if let (Some(m), Some(block)) = (&mut self.monitor, self.session.mixer.headphones())
+                {
+                    match m.push(block) {
+                        Ok(true) => {}
+                        Ok(false) => self.stats.monitor_drops += 1,
+                        Err(_) => {
+                            self.stats.monitor_lost = true;
+                            self.monitor = None;
+                        }
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -143,8 +203,10 @@ impl<S: Sink> Recorder<S> {
         self.video.take();
         self.inputs.poll(timestamp()?);
         self.inputs.pause()?;
-        self.flush_audio(ticks(self.next, self.settings.video.fps), false)?;
+        self.flush_audio(ticks(self.next, self.settings.video.fps), true)?;
         self.captured_before_pause = self.stats.received;
+        self.session.mixer.reset();
+        self.flush_monitor();
         self.stats.paused = true;
         Ok(())
     }
