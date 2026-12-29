@@ -171,7 +171,10 @@ try {
         $latest=[System.Windows.Automation.AutomationElement]::FromHandle($h)
         $visibleTree=$latest.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
         $prefsFile=Join-Path $env:PUPUE_DATA_DIR 'silune-ui.json'
-        $optIn=if (Test-Path -LiteralPath $prefsFile) { (Get-Content -Raw -LiteralPath $prefsFile|ConvertFrom-Json).showTrigger }
+        $optIn=if (Test-Path -LiteralPath $prefsFile) {
+            $prefs=Get-Content -Raw -LiteralPath $prefsFile|ConvertFrom-Json -AsHashtable
+            if ($prefs -is [Collections.IDictionary]) { $prefs['showTrigger'] }
+        }
         throw "Control missing $name after $($clock.ElapsedMilliseconds) ms (window $($latest.Current.BoundingRectangle), $($visibleTree.Count) accessible nodes, developer opt-in $optIn)"
      }
      function Wait-SiluneSetting([string]$File, [string]$Key, $Expected) {
@@ -182,7 +185,10 @@ try {
           if ([IO.File]::Exists($path)) {
             try {
               $data = [IO.File]::ReadAllText($path) | ConvertFrom-Json -ErrorAction Stop
-              if ($data.$Key -eq $Expected) { return $data }
+              # An upgraded profile legitimately omits new settings until
+              # the first atomic write. StrictMode must poll that case too.
+              if ($null -ne $data -and $null -ne $data.PSObject.Properties[$Key] -and
+                  $data.$Key -eq $Expected) { return $data }
             } catch [IO.IOException] {
               # The profile is being replaced. Retry within the same deadline.
             }
@@ -459,8 +465,10 @@ try {
        if (!$proc.WaitForExit(6000) -or $proc.ExitCode -ne 0) { throw 'Restart failed' }
        if ($optionalInput -and $test -eq 'saved') {
          $lastDraft = Join-Path $env:PUPUE_DATA_DIR 'silune-draft.json'
-         if ((Test-Path -LiteralPath $lastDraft) -and
-             (Get-Content -Raw -LiteralPath $lastDraft | ConvertFrom-Json).edits) {
+         $savedDraft = if (Test-Path -LiteralPath $lastDraft) {
+           Get-Content -Raw -LiteralPath $lastDraft | ConvertFrom-Json
+         }
+         if ($null -ne $savedDraft -and $savedDraft.edits) {
            throw 'A completed profile save left an unapplied draft on disk.'
          }
        }
