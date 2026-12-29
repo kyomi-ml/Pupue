@@ -156,12 +156,23 @@ try {
         $pattern=$null
         if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
             $pattern.Invoke()
+        } elseif ($el.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
+            # WebView2 exposes disclosure buttons with aria-expanded through
+            # ExpandCollapse rather than Invoke on some Windows versions.
+            if ($pattern.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed) {
+                $pattern.Expand()
+            } elseif ($pattern.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+                $pattern.Collapse()
+            } else {
+                throw "Unexpected disclosure state for $name"
+            }
         } elseif ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
             $pattern.Toggle()
         } elseif ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
             $pattern.Select()
         } else {
-            throw "No Invoke or Toggle pattern on $name ($($el.Current.ControlType.ProgrammaticName))"
+            $available = @($el.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ', '
+            throw "No supported action on $name ($($el.Current.ControlType.ProgrammaticName), $available)"
         }
         Start-Sleep -Milliseconds 200
      }
