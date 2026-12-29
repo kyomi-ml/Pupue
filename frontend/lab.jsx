@@ -1,3 +1,4 @@
+import { RecordingLab } from "./recording";
 import { labMessages } from "./lab-i18n.mjs";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -939,6 +940,7 @@ export function Lab({ ui }) {
         onValueChange={(v) => navigate(+v)}
         options={labels.map((label, i) => ({ label, value: String(i) }))}
       />
+      {tab === 0 && !active && <RecordingLab ui={ui} />}
       {tab === 0 && (
         <Measurement
           {...{ t, active, setActive, result, stop, saved, persist, status, ui, slot, setSlot }}

@@ -188,6 +188,7 @@ jobs:
           $env:SILUNE_CHROME = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
           if (!(Test-Path -LiteralPath $env:SILUNE_CHROME -PathType Leaf)) { throw 'Google Chrome is required.' }
           node frontend/browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
+          node frontend/recording-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
           node frontend/lab-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
           node frontend/session-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')
           node frontend/vault-browser-test.mjs (Join-Path $env:RUNNER_TEMP 'silune-fixture.json')

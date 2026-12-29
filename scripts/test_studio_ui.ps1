@@ -5,6 +5,12 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Only run the native Studio UI check on disposable Windows.'
 }
+$info=(Get-Item -LiteralPath $Exe).VersionInfo
+if ([version]$info.FileVersion -ge [version]'8.0.1') {
+    & (Join-Path $PSScriptRoot 'test_silune.ps1') -Exe $Exe -Recording
+    return
+}
+# The archived 0.8.0 package predates the single menu.
 if (!('StudioFixture' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;

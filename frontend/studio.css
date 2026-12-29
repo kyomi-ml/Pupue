@@ -261,141 +261,12 @@ nav button[data-section="8"] svg {
 .personal .select {
   max-width: 54%;
 }
-.personal .select:has(#compact-size) {
-  width: 310px;
-}
 .personal .right {
   flex: 1;
   justify-content: flex-end;
 }
 .personal input[type="range"] {
   width: min(235px, 50%);
-}
-.mini {
-  --scale: 1;
-}
-.widget {
-  box-sizing: border-box;
-  height: 100%;
-  padding: 22px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 20px;
-  font-size: 16px;
-  app-region: drag;
-  -webkit-app-region: drag;
-}
-.widget button {
-  app-region: no-drag;
-  -webkit-app-region: no-drag;
-}
-.widgetTop,
-.widgetContent,
-.widgetContent > div,
-.widgetContent button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.widgetTop strong {
-  font-size: 20px;
-  letter-spacing: -0.045em;
-}
-.widgetTop img {
-  width: 34px;
-  height: 34px;
-}
-.widgetTop .pin {
-  margin-left: auto;
-}
-.widgetTop button {
-  width: 30px;
-  height: 30px;
-  border-radius: 10px;
-}
-.widgetTop button:hover,
-.widgetTop button[aria-pressed="true"] {
-  background: #ffffff1f;
-}
-.widgetContent {
-  flex-wrap: wrap;
-  justify-content: space-between;
-}
-.widgetContent small {
-  display: block;
-  color: var(--muted);
-  width: 100%;
-  font-size: 14px;
-  letter-spacing: 0;
-}
-.widgetContent button {
-  height: 37px;
-  min-width: 100px;
-  padding: 0 14px;
-  border-radius: 13px;
-  font-size: 15px;
-  margin: 6px 0 0;
-}
-.widget.size-nano {
-  padding: 6px 14px;
-  gap: 0;
-}
-.widget.size-nano img,
-.widget.size-mini img {
-  width: 26px;
-  height: 26px;
-}
-.widget.size-nano strong,
-.widget.size-mini strong {
-  font-size: 17px;
-}
-.widget.size-mini {
-  padding: 10px 16px;
-  gap: 8px;
-  display: flex !important;
-}
-.widget.size-mini .widgetContent {
-  gap: 4px;
-  font-size: 12px;
-}
-.widget.size-mini .widgetContent button {
-  height: 30px;
-  font-size: 13px;
-  min-width: auto;
-  margin: 0;
-  padding: 0 10px;
-}
-.widget.size-mini .widgetContent > div {
-  max-width: 143px;
-}
-.widget .signal {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #a6a8b2;
-}
-.widget .signal.live,
-.widget .signal.verified {
-  background: white;
-  box-shadow: 0 0 8px #ffffff8a;
-}
-.widget .signal.danger,
-.widget .signal.offline {
-  background: #ff997d;
-}
-.preview .shell.mini[data-widget="nano"] {
-  width: 220px;
-  height: 48px;
-}
-.preview .shell.mini[data-widget="mini"] {
-  width: 320px;
-  height: 112px;
-}
-.preview .shell.mini[data-widget="compact"] {
-  width: 385px;
-  height: 220px;
 }
 @media (max-width: 779px) {
   .studioDialog.welcome[open] {
@@ -761,10 +632,6 @@ nav button[data-section="8"] svg {
   gap: 9px;
   max-width: 100%;
   font-size: 18px;
-}
-.widget .signal.observing {
-  background: transparent;
-  border: 2px solid currentColor;
 }
 .deviceStatus {
   display: inline-flex;

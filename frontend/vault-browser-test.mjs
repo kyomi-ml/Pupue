@@ -63,9 +63,10 @@ try {
   await page.keyboard.press("Escape");
   await dialog.waitFor({state:"hidden"});
   await page.locator("#vault-export").click();
-  const pending=page.waitForEvent("download");
-  await dialog.locator(".primary").click();
-  const download=await pending;
+  const [download]=await Promise.all([
+    page.waitForEvent("download", {timeout: 15000}),
+    dialog.locator(".primary").click(),
+  ]);
   assert.equal(download.suggestedFilename(),"Silune.presets.json");
   const input=page.locator('.vault input[type=file]');
   for(const payload of ["{}","valid"]){

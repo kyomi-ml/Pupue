@@ -278,7 +278,7 @@ impl StallWatchdog {
         let handle = std::thread::Builder::new()
             .name("pupue-watchdog".into())
             .spawn(move || {
-                // While a tray menu / Control Center / update check blocks the
+                // While the system tray menu temporarily blocks the
                 // owner thread, keep the board's 3 s host-silence failsafe fed
                 // with an authenticated no-op. No trigger command is sent;
                 // STATS replies are still read only by the owner after it resumes.
@@ -288,7 +288,7 @@ impl StallWatchdog {
                     if stop_thread.load(Ordering::SeqCst) {
                         break;
                     }
-                    if crate::tray::menu_is_open() || crate::tray::ui_is_blocked() {
+                    if crate::tray::menu_is_open() {
                         let keepalive_due = last_keepalive
                             .map(|at| at.elapsed() >= Duration::from_secs(1))
                             .unwrap_or(true);
@@ -596,17 +596,6 @@ impl<'a> Runner<'a> {
         }
     }
 
-    fn control_center_context(&self) -> crate::control_center::ControlCenterContext {
-        crate::control_center::ControlCenterContext {
-            board_checked: !self.session.dry_run,
-            connected: self.connected,
-            firmware: self.firmware,
-            protocol: self.protocol,
-            paused: self.session.paused,
-            trigger_on: self.session.trigger_on,
-        }
-    }
-
     fn desktop_state(&mut self) -> Value {
         let mut state = json!({
             "checked":!self.session.dry_run,"connected":self.connected, "paused":self.session.paused,
@@ -682,7 +671,10 @@ impl<'a> Runner<'a> {
             if let Some(ui) = self.desktop.take() {
                 if let Err(e) = ui.finish() {
                     self.log("WARN", e);
-                    self.open_legacy_center();
+                    self.log(
+                        "ERROR",
+                        "Не удалось открыть главное меню. Проверьте WebView2.",
+                    );
                 }
             }
             return;
@@ -725,29 +717,11 @@ impl<'a> Runner<'a> {
             Ok(ui) => self.desktop = Some(ui),
             Err(error) => {
                 self.log("WARN", error);
-                self.open_legacy_center();
+                self.log(
+                    "ERROR",
+                    "Не удалось открыть главное меню. Проверьте WebView2.",
+                );
             }
-        }
-    }
-
-    fn open_legacy_center(&mut self) {
-        if !self.session.paused {
-            self.toggle_pause(self.now());
-        }
-        let context = self.control_center_context();
-        let mut edited = self.cfg.clone();
-        crate::tray::set_ui_blocked(true);
-        let outcome = crate::control_center::open(&mut edited, &context);
-        crate::tray::set_ui_blocked(false);
-        match outcome {
-            Ok(crate::control_center::ControlOutcome::Saved) => {
-                match self.install_revision(edited) {
-                    Ok(status) => self.log("INFO", status),
-                    Err(error) => self.log("WARN", error),
-                }
-            }
-            Ok(crate::control_center::ControlOutcome::Cancelled) => {}
-            Err(error) => self.log("ERROR", format!("Control Center: {error}")),
         }
     }
 
@@ -2755,7 +2729,7 @@ pub fn run_simple(
     // The tray owns interactive lifetime. Silune can be hidden and restored.
     // Finite headless runs keep a plain non-interactive sink for their JSON line.
     let mut panel = if seconds.is_none() {
-        match TerminalPanel::open_tray(cfg.path.clone(), diagnostics::report_folder()) {
+        match TerminalPanel::open_tray() {
             Ok(panel) => panel,
             Err(error) => {
                 eprintln!("error: system tray unavailable: {error}");

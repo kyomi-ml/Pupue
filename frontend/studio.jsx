@@ -4,27 +4,18 @@ import {
   ChevronRight,
   Monitor,
   Mouse,
-  Pin,
-  Expand,
   ArrowLeft,
   Volume2,
   FlaskConical,
   ShieldCheck,
-  RefreshCw,
   X,
   SlidersHorizontal,
   Laptop,
 } from "lucide-react";
-import { Action, Row, Card, Select, Switch, PauseButton } from "./controls";
+import { Action, Row, Card, Select, Switch } from "./controls";
 import { tr } from "./locale.mjs";
 import { studioText } from "./studio-i18n.mjs";
-import { frame } from "./bridge";
 import { play } from "./feedback";
-const sizes = [
-  ["nano", "Nano · 220 × 48"],
-  ["mini", "Mini · 320 × 112"],
-  ["compact", "Compact · 385 × 220"],
-];
 export const languages = [
   ["ru", "Русский"],
   ["en", "English"],
@@ -53,20 +44,10 @@ export function StudioPreferences({ ui }) {
   const t = (key) => studioText(ui.lang, key);
   const [vol, volume] = useState(ui.prefs.soundVolume ?? 50);
   const fx = t("sounds");
-  const size = t("widget");
   return (
     <Card title={t("personalise")} className="personal">
       <Row title={t("language")}>
         <LanguagePicker ui={ui} />
-      </Row>
-      <Row title={size}>
-        <Select
-          id="compact-size"
-          name={size}
-          options={[["", t("classic")], ...sizes]}
-          value={ui.prefs.compactSize ?? ""}
-          change={(v) => ui.preference("compactSize", v || undefined)}
-        />
       </Row>
       <Row title={tr("Звуки")}>
         <Switch
@@ -287,62 +268,5 @@ export function Welcome({ ui, done }) {
         </div>
       </div>
     </StudioDialog>
-  );
-}
-export function Compact({ ui, pinned, pin }) {
-  const size = ui.prefs.compactSize ?? "classic";
-  const nano = size === "nano";
-  const label = tr(ui.device.text);
-  return (
-    <div className={"widget size-" + size}>
-      <div className="widgetTop">
-        <img src={ui.pics.logo} alt="" />
-        <strong>Silune</strong>
-        <button
-          className="pin"
-          aria-label={tr("Поверх окон")}
-          aria-pressed={pinned}
-          onClick={() => {
-            pin(!pinned);
-            frame(pinned ? "unpin" : "pin");
-          }}
-        >
-          <Pin size={16} />
-        </button>
-        <button aria-label={tr("Вернуться")} onClick={ui.compact}>
-          <Expand size={18} />
-        </button>
-      </div>
-      {!nano && (
-        <div className="widgetContent">
-          <div>
-            <span className={"signal " + ui.device.kind} />
-            {label}
-          </div>
-          {size !== "mini" && (
-            <small>
-              {ui.device.firmware
-                ? "Leonardo v" +
-                  ui.device.firmware +
-                  " · RawHID v" +
-                  ui.device.protocol
-                : studioText(ui.lang, "localProfile")}
-            </small>
-          )}
-          {ui.s.standalone ? (
-            <button
-              className="glass"
-              disabled={ui.busy}
-              onClick={() => ui.command("reconnect")}
-            >
-              <RefreshCw size={17} />
-              {tr("Проверить")}
-            </button>
-          ) : (
-            <PauseButton {...ui} />
-          )}
-        </div>
-      )}
-    </div>
   );
 }

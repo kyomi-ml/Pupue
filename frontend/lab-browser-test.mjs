@@ -160,7 +160,7 @@ try {
     await tab(name);
     assert.equal(await page.locator(".silune-lab").evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, name);
   }
-  assert.ok(await button("Открыть окно теста").isDisabled());
+  assert.ok(await button("Запустить проверку").isDisabled());
   assert.deepEqual(errors, []);
   console.log("Lab manual motion, display request, frame pattern, restore and narrow layout OK");
 } finally {

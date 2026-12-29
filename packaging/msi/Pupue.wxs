@@ -48,12 +48,8 @@
         <Directory Id="SiluneProgramMenuFolder" Name="Silune">
           <Component Id="StartMenuShortcutComponent" Guid="93B1C0ED-42A5-49A8-BB33-19CFA9DF3319" Win64="yes">
             <Shortcut Id="StartMenuShortcutLink" Name="Silune"
-                      Description="Silune - Device Studio"
+                      Description="Silune"
                       Target="[INSTALLFOLDER]Silune.exe" WorkingDirectory="INSTALLFOLDER"
-                      Icon="SiluneAppIcon" />
-            <Shortcut Id="StudioShortcutLink" Name="Silune Studio"
-                      Description="Record video and separate audio tracks"
-                      Target="[INSTALLFOLDER]Silune.exe" Arguments="--studio" WorkingDirectory="INSTALLFOLDER"
                       Icon="SiluneAppIcon" />
             <RemoveFolder Id="RemoveSiluneProgramMenuFolder" On="uninstall" Directory="SiluneProgramMenuFolder" />
             <RegistryValue Root="HKCU" Key="Software\Kyomi-ml\Silune" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
@@ -63,7 +59,7 @@
       <Directory Id="DesktopFolder">
         <Component Id="DesktopShortcutComponent" Guid="2F7034EA-7B69-414A-9B9A-C7A370C979F9" Win64="yes">
           <Shortcut Id="DesktopShortcutLink" Name="Silune"
-                    Description="Silune - Device Studio"
+                    Description="Silune"
                     Target="[INSTALLFOLDER]Silune.exe" WorkingDirectory="INSTALLFOLDER"
                     Icon="SiluneAppIcon" />
           <RegistryValue Root="HKCU" Key="Software\Kyomi-ml\Silune" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />

@@ -124,7 +124,7 @@ fn read<T: DeserializeOwned>(r: &mut impl Read) -> Result<Message<T>> {
     Ok(msg)
 }
 
-fn check_path(path: &Path) -> Result<()> {
+pub(crate) fn check_path(path: &Path) -> Result<()> {
     use std::path::{Component, Prefix};
     ensure!(
         path.is_absolute()

@@ -291,7 +291,7 @@ export interface BridgeActions {
   state: [void, State];
   probe: [void, Probe & { state: OfflineState }];
   monitors: [void, { monitors: Monitor[] }];
-  openStudio: [void, { opened: boolean }];
+  recording: [{ request: { op: string, [key: string]: unknown } }, Record<string, unknown>];
   devices: [
     void,
     { mice: { index: number; name: string }[]; monitors: Monitor[] },
@@ -371,12 +371,7 @@ export function call<A extends Action>(
   ...args: RequestArgs<A>
 ): Promise<Reply<A>>;
 export function frame(
-  action: "full" | "close" | "minimize" | "pin" | "unpin" | "escape",
-): void;
-export function frame(action: "mini", edge?: Preferences["compactSize"]): void;
-export function frame(
-  action: "compactSize",
-  edge: NonNullable<Preferences["compactSize"]>,
+  action: "full" | "close" | "minimize" | "escape",
 ): void;
 export function frame(
   action: "resize",

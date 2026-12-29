@@ -53,11 +53,14 @@ try {
     await document.fonts.ready;
     await Promise.all(document.querySelector(".app-frame").getAnimations().map((a) => a.finished));
   });
+  await page.locator(".stage").evaluate(el => el.scrollIntoView({block:"center", behavior:"instant"}));
   const stage = await page.locator(".stage").boundingBox();
+  assert.equal(await page.evaluate(({x,y})=>!!document.elementFromPoint(x+35,y+120)?.closest(".stage"),stage),true);
   await page.mouse.move(stage.x + 35, stage.y + 120);
   await page.mouse.down();
   await page.mouse.move(stage.x + 135, stage.y + 120, {steps: 5});
   await page.mouse.up();
+  await page.waitForFunction(()=>document.querySelector('.app-frame input[aria-label="Zoom"]')?.value==="115");
   assert.equal(await zoom.inputValue(), "115");
   const scale = await page.locator(".silhouette[aria-hidden=false]").evaluate((image) =>
     new DOMMatrix(getComputedStyle(image).transform).a);

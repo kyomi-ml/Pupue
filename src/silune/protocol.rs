@@ -1,6 +1,5 @@
 //! Decode the WebView envelope before selecting a queue. The regular worker
 //! owns domain validation. Window messages never reach that worker.
-use super::preferences::CompactSize;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -13,32 +12,19 @@ enum Frame {
     Close,
     Minimize,
     Full,
-    Mini { edge: Option<CompactSize> },
-    Pin,
-    Unpin,
     Escape,
     Resize { edge: u8 },
-    CompactSize { edge: CompactSize },
 }
 
 impl Frame {
     fn message(self) -> Option<(usize, isize)> {
-        let size = |v| match v {
-            CompactSize::Nano => 1,
-            CompactSize::Mini => 2,
-            CompactSize::Compact => 3,
-        };
         Some(match self {
             Self::Close => (0, 0),
             Self::Minimize => (1, 0),
             Self::Full => (2, 0),
-            Self::Mini { edge } => (3, edge.map(size).unwrap_or_default()),
-            Self::Pin => (4, 0),
-            Self::Unpin => (5, 0),
             Self::Escape => (6, 0),
             Self::Resize { edge } if (1..=8).contains(&edge) => (7, edge.into()),
             Self::Resize { .. } => return None,
-            Self::CompactSize { edge } => (8, size(edge)),
         })
     }
 }
@@ -79,14 +65,18 @@ mod tests {
     #[test]
     fn frame_fields_are_checked_before_posting_native_messages() {
         for (msg, op, edge) in [
-            (r#"{"window":"mini"}"#, 3, 0),
-            (r#"{"window":"mini","edge":"nano"}"#, 3, 1),
-            (r#"{"window":"compactSize","edge":"mini"}"#, 8, 2),
+            (r#"{"window":"minimize"}"#, 1, 0),
+            (r#"{"window":"full"}"#, 2, 0),
+            (r#"{"window":"escape"}"#, 6, 0),
             (r#"{"window":"resize","edge":8}"#, 7, 8),
         ] {
             assert!(matches!(decode(msg), Some(Message::Frame(x,y)) if x == op && y == edge));
         }
         for bad in [
+            r#"{"window":"mini"}"#,
+            r#"{"window":"mini","edge":"nano"}"#,
+            r#"{"window":"compactSize","edge":"mini"}"#,
+            r#"{"window":"pin"}"#,
             r#"{"window":"resize","edge":9}"#,
             r#"{"window":"resize","edge":"left"}"#,
             r#"{"window":"mini","edge":"huge"}"#,

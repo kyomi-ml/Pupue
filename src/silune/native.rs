@@ -1,6 +1,5 @@
 //! Single STA for the webview. No worker thread owns an HWND or COM interface.
 use super::*;
-use preferences::CompactSize;
 use std::cell::RefCell;
 use std::sync::atomic::AtomicBool;
 use webview2_com::{
@@ -39,7 +38,6 @@ struct WindowState {
     results: mpsc::Receiver<Value>,
     tray: bool,
     original: Option<RECT>,
-    compact: Option<(RECT, Option<CompactSize>)>,
     lab_restore: Option<RECT>,
     lab_moving: bool,
     clip: Option<(i32, i32, i32)>,
@@ -70,7 +68,7 @@ unsafe fn clip_frame(h: HWND, width: i32, height: i32) {
     let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96) as i32;
     let Some((radius, changed_mode, web)) = STATE.with_borrow_mut(|state| {
         let s = state.as_mut()?;
-        let full = (s.original.is_some() || s.lab_restore.is_some()) && s.compact.is_none();
+        let full = s.original.is_some() || s.lab_restore.is_some();
         let radius = if full { 0 } else { corner_radius(width, dpi) };
         let next = (width, height, radius);
         if s.clip == Some(next) {
@@ -128,16 +126,7 @@ impl IsVisible {
         IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool()
     }
 }
-/// The application and widget have independent geometries. Switching between
-/// widget sizes must never replace the restore rectangle of the editor.
-enum Presentation {
-    Full,
-    ToggleCompact(Option<CompactSize>),
-    ResizeCompact(CompactSize),
-    RefitCompact { suggested: Option<RECT>, snap: bool },
-}
-
-unsafe fn presentation(h: HWND, change: Presentation) {
+unsafe fn toggle_fullscreen(h: HWND) {
     let mut bounds = RECT::default();
     if GetWindowRect(h, &mut bounds).is_err() {
         return;
@@ -146,49 +135,20 @@ unsafe fn presentation(h: HWND, change: Presentation) {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    let anchor = match &change {
-        Presentation::RefitCompact {
-            suggested: Some(r), ..
-        } => *r,
-        _ => bounds,
-    };
     if !GetMonitorInfoW(
-        MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST),
+        MonitorFromRect(&bounds, MONITOR_DEFAULTTONEAREST),
         &mut monitor,
     )
     .as_bool()
     {
         return;
     }
-    let dpi = windows::Win32::UI::HiDpi::GetDpiForWindow(h);
     let target = STATE.with_borrow_mut(|state| {
         let state = state.as_mut()?;
-        match change {
-            Presentation::Full if state.compact.is_none() => {
-                Some(state.original.take().unwrap_or_else(|| {
-                    state.original = Some(bounds);
-                    monitor.rcMonitor
-                }))
-            }
-            Presentation::Full => None,
-            Presentation::ToggleCompact(size) => {
-                if let Some((previous, _)) = state.compact.take() {
-                    return Some(previous);
-                }
-                let next = placement::widget_rect(anchor, monitor.rcWork, dpi, size, false)?;
-                state.compact = Some((bounds, size));
-                Some(next)
-            }
-            Presentation::ResizeCompact(size) => {
-                let (_, active) = state.compact.as_mut()?;
-                let next = placement::widget_rect(anchor, monitor.rcWork, dpi, Some(size), false)?;
-                *active = Some(size);
-                Some(next)
-            }
-            Presentation::RefitCompact { snap, .. } => {
-                placement::widget_rect(anchor, monitor.rcWork, dpi, state.compact?.1, snap)
-            }
-        }
+        Some(state.original.take().unwrap_or_else(|| {
+            state.original = Some(bounds);
+            monitor.rcMonitor
+        }))
     });
     if let Some(r) = target {
         let _ = SetWindowPos(
@@ -215,7 +175,7 @@ unsafe fn lab_window(h: HWND, request: Option<&Value>) -> Result<Value, String> 
         STATE
             .with_borrow_mut(|slot| {
                 let state = slot.as_mut()?;
-                if state.compact.is_some() || state.lab_restore.is_some() {
+                if state.lab_restore.is_some() {
                     return None;
                 }
                 state.lab_restore = Some(current);
@@ -301,13 +261,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_NCACTIVATE => return DefWindowProcW(h, msg, wp, LPARAM(-1)),
         WM_GETMINMAXINFO => {
             if lp.0 != 0 {
-                let widget =
-                    STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.compact.is_some()));
-                (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize = if widget {
-                    POINT { x: 1, y: 1 }
-                } else {
-                    POINT { x: 362, y: 216 }
-                };
+                (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 362, y: 216 };
             }
             return LRESULT(0);
         }
@@ -319,16 +273,6 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 return LRESULT(0);
             }
             let r = *(lp.0 as *const RECT);
-            if STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.compact.is_some())) {
-                presentation(
-                    h,
-                    Presentation::RefitCompact {
-                        suggested: Some(r),
-                        snap: false,
-                    },
-                );
-                return LRESULT(0);
-            }
             let _ = SetWindowPos(
                 h,
                 None,
@@ -340,31 +284,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             );
             return LRESULT(0);
         }
-        WM_DISPLAYCHANGE | WM_SETTINGCHANGE if !IsIconic(h).as_bool() => {
-            if msg == WM_DISPLAYCHANGE {
-                cancel_lab_window(h);
-            }
-            if STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.compact.is_some())) {
-                presentation(
-                    h,
-                    Presentation::RefitCompact {
-                        suggested: None,
-                        snap: false,
-                    },
-                );
-            }
+        WM_DISPLAYCHANGE if !IsIconic(h).as_bool() => {
+            cancel_lab_window(h);
         }
         WM_EXITSIZEMOVE if !IsIconic(h).as_bool() && !IsZoomed(h).as_bool() => {
-            if STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.compact.is_some())) {
-                presentation(
-                    h,
-                    Presentation::RefitCompact {
-                        suggested: None,
-                        snap: true,
-                    },
-                );
-                return LRESULT(0);
-            }
             let mut r = RECT::default();
             if GetWindowRect(h, &mut r).is_ok() {
                 let position = placement::Placement::from_window(
@@ -373,10 +296,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 );
                 STATE.with_borrow(|slot| {
                     let Some(state) = slot else { return };
-                    if state.original.is_none()
-                        && state.compact.is_none()
-                        && state.lab_restore.is_none()
-                    {
+                    if state.original.is_none() && state.lab_restore.is_none() {
                         if let Some(tx) = &state.storage {
                             let _ = tx.try_send(Work::Placement(position));
                         }
@@ -435,45 +355,13 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 1 => {
                     let _ = ShowWindow(h, SW_MINIMIZE);
                 }
-                2 => presentation(h, Presentation::Full),
-                3 | 8 => {
-                    let size = match lp.0 {
-                        1 => Some(CompactSize::Nano),
-                        2 => Some(CompactSize::Mini),
-                        3 => Some(CompactSize::Compact),
-                        _ => None,
-                    };
-                    if wp.0 == 3 {
-                        presentation(h, Presentation::ToggleCompact(size));
-                    } else if let Some(size) = size {
-                        presentation(h, Presentation::ResizeCompact(size));
-                    }
-                }
-                4 | 5 => {
-                    let _ = SetWindowPos(
-                        h,
-                        Some(if wp.0 == 4 {
-                            HWND_TOPMOST
-                        } else {
-                            HWND_NOTOPMOST
-                        }),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                    );
-                }
+                2 => toggle_fullscreen(h),
                 6 => {
                     if STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.original.is_some())) {
-                        presentation(h, Presentation::Full);
+                        toggle_fullscreen(h);
                     }
                 }
                 7 => {
-                    if STATE.with_borrow(|slot| slot.as_ref().is_some_and(|s| s.compact.is_some()))
-                    {
-                        return LRESULT(0);
-                    }
                     let _ = PostMessageW(
                         Some(h),
                         WM_SYSCOMMAND,
@@ -740,6 +628,15 @@ unsafe fn run(
     let storage = Some(send.clone());
     let tray = link.is_some();
     let replies = respond.clone();
+    let (media, media_rx) = mpsc::sync_channel::<(u64, Value)>(24);
+    let media_replies = respond.clone();
+    let recorder = std::thread::Builder::new()
+        .name("silune-media-control".into())
+        .spawn(move || {
+            silune_studio::ui::serve(&crate::paths::app_data_dir(), media_rx, |seq, result| {
+                answer(&media_replies, id, seq, result);
+            });
+        })?;
     let (updates, checks) = mpsc::sync_channel::<(u64, Value)>(1);
     let pending = Arc::new(AtomicBool::new(false));
     let busy = pending.clone();
@@ -822,7 +719,9 @@ unsafe fn run(
                 answer(&respond, id, seq, lab_window(h, request));
                 return Ok(());
             }
-            let queued = if data["action"] == "pause" && data["enabled"] == true && tray {
+            let queued = if data["action"] == "recording" {
+                media.try_send((seq, data["request"].clone())).is_ok()
+            } else if data["action"] == "pause" && data["enabled"] == true && tray {
                 pause_tx
                     .try_send((seq, data["connection"].as_u64().unwrap_or_default()))
                     .is_ok()
@@ -859,7 +758,6 @@ unsafe fn run(
             results,
             tray,
             original: None,
-            compact: None,
             lab_restore: None,
             lab_moving: false,
             clip: None,
@@ -884,6 +782,7 @@ unsafe fn run(
             state.storage.take();
         }
     });
+    let _ = recorder.join();
     let _ = worker.join();
     if let Some(emergency) = emergency {
         let _ = emergency.join();

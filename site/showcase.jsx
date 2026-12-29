@@ -74,6 +74,11 @@ export function Showcase({ lang, id }) {
       host.style.setProperty("--drift", dx * 18 + "px");
     });
   };
+  function dragZoom(e) {
+    const held = drag.current;
+    if (held?.pointer === e.pointerId)
+      setZoom(Math.max(75, Math.min(125, Math.round(held.zoom + (e.clientX - held.x) * .15))));
+  }
   function reset() {
     illuminate(70);
     setZoom(100);
@@ -104,11 +109,9 @@ export function Showcase({ lang, id }) {
       <div className="stage" ref={target} style={{ "--intensity": light / 100, "--zoom": zoom / 100 }}
         onPointerMove={(e) => {
           if (!calm) moveLight(e.clientX, e.clientY);
-          const held = drag.current;
-          if (held?.pointer === e.pointerId) {
-            setZoom(Math.max(75, Math.min(125, Math.round(held.zoom + (e.clientX - held.x) * .15))));
-          }
+          dragZoom(e);
         }}
+        onPointerUp={dragZoom}
         onPointerDown={(e) => {
           if (!e.isPrimary || e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);

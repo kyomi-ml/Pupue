@@ -8,7 +8,6 @@
 
 use std::collections::VecDeque;
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
 use std::time::Duration;
 
 use crossterm::cursor::{Hide, MoveTo, Show};
@@ -98,10 +97,7 @@ pub struct TerminalPanel {
     pub logs: VecDeque<(String, String)>,
     last_draw: Option<std::time::Instant>,
     tray: Option<crate::tray::Tray>,
-    tray_config_path: PathBuf,
-    tray_reports_path: PathBuf,
     tray_status: String,
-    tray_tooltip: String,
 }
 
 impl TerminalPanel {
@@ -126,10 +122,7 @@ impl TerminalPanel {
             logs: VecDeque::new(),
             last_draw: None,
             tray: None,
-            tray_config_path: PathBuf::new(),
-            tray_reports_path: PathBuf::new(),
             tray_status: String::new(),
-            tray_tooltip: String::new(),
         }
     }
 
@@ -138,31 +131,12 @@ impl TerminalPanel {
         Self::empty(false)
     }
 
-    /// Default interactive mode: only a notification-area icon and its menu.
-    /// No console window, no TUI, no application window.
-    pub fn open_tray(config_path: PathBuf, reports_path: PathBuf) -> Result<Self, String> {
+    /// One tray icon for reopening the main frame or exiting the session.
+    pub fn open_tray() -> Result<Self, String> {
         crate::tray::hide_console_window();
         let tray = crate::tray::Tray::new()?;
         let mut panel = Self::empty(true);
         panel.tray = Some(tray);
-        panel.tray_config_path = config_path;
-        panel.tray_reports_path = reports_path;
-        // Explain the tray-only UI once after the first launch / upgrade. The
-        // marker is an implementation detail; a failed write only means it is
-        // shown again.
-        let marker = crate::paths::app_data_dir().join("onboarding-v3");
-        if !marker.exists() {
-            if let Some(tray) = panel.tray.as_mut() {
-                tray.notify(
-                    "Silune — первый запуск",
-                    "Левый клик по иконке открывает Silune. Правый клик показывает быстрые действия. Чтобы остановить сеанс и выйти, выберите «STOP и выход».",
-                );
-            }
-            if let Some(parent) = marker.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = std::fs::write(&marker, "onboarding-v3\n");
-        }
         Ok(panel)
     }
 
@@ -238,7 +212,6 @@ impl TerminalPanel {
                 }
             }
             self.tray_status = status;
-            self.tray_tooltip = tip.clone();
             if let Some(tray) = self.tray.as_mut() {
                 tray.update_tooltip(&tip);
             }
@@ -335,118 +308,14 @@ impl TerminalPanel {
 
     /// Non-blocking key read. Returns None when no key is pending.
     pub fn poll_key(&mut self) -> io::Result<Option<KeyEvent>> {
-        if self.tray.is_some() {
-            loop {
-                let Some(command) = self.tray.as_mut().and_then(|tray| tray.poll()) else {
-                    return Ok(None);
+        if let Some(tray) = self.tray.as_mut() {
+            return Ok(tray.poll().map(|command| {
+                let key = match command {
+                    crate::tray::TrayCommand::ControlCenter => 'n',
+                    crate::tray::TrayCommand::Exit => 'q',
                 };
-                let key_char = match command {
-                    crate::tray::TrayCommand::Pause => Some('p'),
-                    crate::tray::TrayCommand::ResumeSession => Some('v'),
-                    crate::tray::TrayCommand::Trigger => Some('t'),
-                    crate::tray::TrayCommand::NextGate => Some('g'),
-                    crate::tray::TrayCommand::Reconnect => Some('c'),
-                    crate::tray::TrayCommand::ControlCenter => Some('n'),
-                    crate::tray::TrayCommand::Report => Some('r'),
-                    crate::tray::TrayCommand::Flash => Some('f'),
-                    crate::tray::TrayCommand::Exit => Some('q'),
-                    crate::tray::TrayCommand::OpenConfig => {
-                        crate::tray::shell_open(&self.tray_config_path);
-                        None
-                    }
-                    crate::tray::TrayCommand::OpenReports => {
-                        crate::tray::shell_open(&self.tray_reports_path);
-                        None
-                    }
-                    crate::tray::TrayCommand::OpenFlashLog => {
-                        let path = crate::paths::app_data_dir().join("flash.log");
-                        if !path.exists() {
-                            if let Some(parent) = path.parent() {
-                                let _ = std::fs::create_dir_all(parent);
-                            }
-                            let _ = std::fs::OpenOptions::new()
-                                .create(true)
-                                .append(true)
-                                .open(&path);
-                        }
-                        crate::tray::shell_open(&path);
-                        None
-                    }
-                    crate::tray::TrayCommand::SupportBundle => Some('u'),
-                    crate::tray::TrayCommand::CheckUpdates => {
-                        use std::sync::atomic::{AtomicBool, Ordering};
-                        static CHECKING: AtomicBool = AtomicBool::new(false);
-                        if !CHECKING.swap(true, Ordering::AcqRel) {
-                            let started=std::thread::Builder::new().name("tray-update".into()).spawn(||{
-                                use crate::update_check::Stable;
-                                let (text,level)=match crate::update_check::check_stable(){
-                                    Ok(Stable::Empty)=>("Стабильная версия ещё не опубликована.".to_owned(),"INFO"),
-                                    Ok(Stable::Update(release))=>{
-                                        crate::sounds::play(crate::sounds::Sound::UpdateReady);
-                                        (format!("Доступна версия {}. Открыть страницу можно через меню «Ещё».",release.version),"INFO")
-                                    },
-                                    Ok(Stable::Current)=>(format!("Установлена последняя версия {}.",crate::VERSION),"INFO"),
-                                    Err(error)=>(error,"ERROR"),
-                                };
-                                CHECKING.store(false,Ordering::Release);
-                                crate::tray::notify_global("Silune — обновления",&text,level);
-                            });
-                            if started.is_err() {
-                                CHECKING.store(false, Ordering::Release);
-                            }
-                        }
-                        None
-                    }
-                    crate::tray::TrayCommand::ToggleSound => Some('m'),
-                    crate::tray::TrayCommand::ToggleAutostart => {
-                        let was = crate::autostart::is_enabled();
-                        match crate::autostart::set_enabled(!was) {
-                            Ok(()) => {
-                                crate::sounds::play(crate::sounds::Sound::Success);
-                                if let Some(tray) = self.tray.as_mut() {
-                                    tray.notify(
-                                        "Silune — автозапуск",
-                                        if was {
-                                            "Автозапуск выключен."
-                                        } else {
-                                            "Автозапуск включён."
-                                        },
-                                    );
-                                }
-                            }
-                            Err(error) => {
-                                if let Some(tray) = self.tray.as_mut() {
-                                    tray.notify_level("ERROR", "Silune — автозапуск", &error);
-                                }
-                            }
-                        }
-                        None
-                    }
-                    crate::tray::TrayCommand::OpenReleases => {
-                        crate::tray::shell_open(std::path::Path::new(
-                            crate::update_check::RELEASES_PAGE,
-                        ));
-                        None
-                    }
-                    crate::tray::TrayCommand::ShowStatus => {
-                        let body = self.tray_tooltip.clone();
-                        if let Some(tray) = self.tray.as_mut() {
-                            tray.notify("Silune — состояние", &body);
-                        }
-                        None
-                    }
-                    crate::tray::TrayCommand::Help => {
-                        let body = "В меню Silune можно включить паузу (P), переключить триггер (T), выбрать следующую кнопку (G), открыть настройки (N) или переподключить плату (C). В разделе «Ещё» доступны отчёты, обновления, звуки и автозапуск. «STOP и выход» останавливает сеанс и закрывает подключение к плате.";
-                        if let Some(tray) = self.tray.as_mut() {
-                            tray.notify("Silune — как пользоваться", body);
-                        }
-                        None
-                    }
-                };
-                if let Some(ch) = key_char {
-                    return Ok(Some(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE)));
-                }
-            }
+                KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE)
+            }));
         }
         if !self.interactive {
             return Ok(None);

@@ -5,7 +5,7 @@ import release from "./release.json" with { type: "json" };
 import { DeviceList } from "./directory.jsx";
 import { widgets } from "./widgets.jsx";
 import { categories, devices, links, localize, pages, repo, route, source, types } from "./catalog.mjs";
-import { edition, information, resources } from "./details.mjs";
+import { edition, information, introduced, resources } from "./details.mjs";
 
 const downloadText = ["Download " + edition, "Скачать " + edition];
 const nav = ["features", "lab", "devices", "docs"];
@@ -148,8 +148,9 @@ export function render({ lang, id }) {
         </div>
         {studio && <div className="recorder">
           <picture><source type="image/webp" srcSet={asset("studio-" + lang + ".webp")} />
-          <img src={asset("studio-" + lang + ".png")} width="440" height="504" alt={t("Silune Studio recording controls", "Панель записи Silune Studio")} /></picture>
+          <img src={asset("studio-" + lang + ".png")} width="1332" height="864" alt={t("Recording in the main Silune window", "Запись в главном окне Silune")} /></picture>
           <div className="reading">
+            {!introduced(8,1) && <small>{t("Preview of the 0.8.1 menu", "Меню будущей версии 0.8.1")}</small>}
             <h2>{t("Hear each source on its own", "Каждый источник отдельно")}</h2>
             <p>{t(
               "Choose a window and split its sound from the rest of the system. Include the microphone only when you need it. Keep the mix for playback and use the individual tracks in your editor.",
@@ -202,7 +203,10 @@ export function render({ lang, id }) {
         "Windows Installer shows build " + release.windowsVersion + " so it can upgrade older installations. ",
         "Для обновления старых установок Windows Installer использует номер сборки " + release.windowsVersion + ". ",
       )}<a href={source("docs/STUDIO.md") + "#" + lang}>{t("Recording guide", "Руководство по записи")}</a></p>}
-      <p className="intro">{studio ? t(
+      <p className="intro">{introduced(8,1) ? t(
+        "Open Silune from Start and select Recording in the main menu. You need Windows x64 and Microsoft Edge WebView2. Only the colour trigger requires a compatible controller.",
+        "Откройте Silune через «Пуск» и выберите «Запись» в главном меню. Для работы нужны Windows x64 и Microsoft Edge WebView2. Плата нужна только для цветового триггера.",
+      ) : studio ? t(
         "On Windows x64, open Silune Studio from Start to record without a controller. The profile editor uses Microsoft Edge WebView2. The colour trigger requires a compatible controller.",
         "В Windows x64 откройте Silune Studio через меню «Пуск». Для записи плата не нужна. Редактор профилей использует Microsoft Edge WebView2. Для цветового триггера нужна совместимая плата.",
       ) : t(

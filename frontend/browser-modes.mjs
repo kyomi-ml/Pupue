@@ -45,7 +45,11 @@ export async function testModes(browser, fixture) {
                 send(prefs);
               });
             case "state": return send(state);
-            case "openStudio": return send({ opened: true });
+            case "recording": return send({
+              revision: host.requests.length, folder: "Videos / Silune", source: null,
+              cursor:false, stats:{elapsed_ms:0,levels:[]}, shortcuts:"off", tracks:[],sound:"off",
+              video:{width:1920,height:1080,kbps:20000,fps:60,encoder:"hardware"},
+            });
             case "monitors": case "devices": return send({ monitors, mice: [] });
             case "labLoad": return send([]);
             case "profiles": return send({ presets: [], revisions: [], limit: 9 });
@@ -88,11 +92,16 @@ export async function testModes(browser, fixture) {
       assert.deepEqual(
         await page.locator("nav [data-section]").evaluateAll((buttons) =>
           buttons.map((b) => Number(b.dataset.section))),
-        [0, 8, 1, 4, 5, 7],
+        [0, 9, 8, 1, 4, 5, 7],
       );
       assert.equal(await page.locator(".management .row").count(), 1);
-      await page.getByRole("button", { name: "Silune Studio", exact: true }).click();
-      assert.equal(await page.evaluate(() => window.testHost.requests.filter(x => x === "openStudio").length), 1);
+      await nav(9).click();
+      await page.locator("main .recording .rec-console").waitFor();
+      assert.equal(await nav(9).getAttribute("aria-current"), "page");
+      assert.equal(await page.locator(".studio-open, .widget, .shell.mini").count(),0);
+      assert.equal(await page.evaluate(() => window.testHost.requests.includes("openStudio")),false);
+      assert.equal(page.context().pages().length,1);
+      assert.equal(await page.locator(".recording").evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,lang);
       await nav(7).click();
       await page.locator(".tools [role=switch]").first().click();
       await page.waitForFunction(() => window.testHost.prefs.still === true);

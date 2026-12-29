@@ -260,16 +260,16 @@ pub struct Cli {
     #[arg(long)]
     pub protect_profile: bool,
 
-    /// Open the native settings window (requires that no Silune instance is running).
-    #[arg(long)]
+    /// Compatibility alias for the Silune main menu.
+    #[arg(long, hide = true)]
     pub control_center: bool,
 
     /// Open the Silune desktop editor offline, without connecting to a board.
     #[arg(long)]
     pub silune: bool,
 
-    /// Open Silune Studio without connecting to a board or starting capture.
-    #[arg(long)]
+    /// Compatibility alias for the Silune main menu. Never starts capture.
+    #[arg(long, hide = true)]
     pub studio: bool,
 
     /// Direct input number from --list-mice.

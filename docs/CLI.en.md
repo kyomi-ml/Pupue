@@ -15,7 +15,7 @@ Silune.exe --mouse-buttons-direct [--mouse-device N] | --record-board-health CSV
 Silune.exe --usb-info | --licenses | --distribution-info
 Silune.exe --profile-history | --profile-diff REV | --restore-profile REV
 Silune.exe --seal-config | --protect-profile | --repair-profile
-Silune.exe --control-center | --silune
+Silune.exe --silune
 Silune.exe --restore-desktop BACKUP NEW_FOLDER
 Silune.exe --check-update [SOURCE] | --check-release | --rollback-app VERSION NEW_FOLDER
 ```

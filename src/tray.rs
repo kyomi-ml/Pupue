@@ -1,17 +1,15 @@
-//! System-tray interface for the default runtime (no terminal panel, no app
-//! window). A hidden message-only window owns a notification-area icon and a
-//! context menu; all actions are returned to the runner as compact commands.
+//! The system tray reopens the existing Silune frame or requests a safe exit.
+//! Its hidden message receiver never owns a second editor.
 
 #![cfg(windows)]
 
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
-    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_ERROR,
-    NIIF_INFO, NIIF_NOSOUND, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_ERROR, NIIF_INFO,
+    NIIF_NOSOUND, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -27,17 +25,6 @@ static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 
 pub fn menu_is_open() -> bool {
     MENU_OPEN.load(Ordering::SeqCst)
-}
-
-/// The fallback native editor still runs a modal loop.
-static UI_BLOCKED: AtomicBool = AtomicBool::new(false);
-
-pub fn ui_is_blocked() -> bool {
-    UI_BLOCKED.load(Ordering::SeqCst)
-}
-
-pub fn set_ui_blocked(value: bool) {
-    UI_BLOCKED.store(value, Ordering::SeqCst);
 }
 
 const TRAY_CALLBACK: u32 = WM_APP + 41;
@@ -62,28 +49,10 @@ const TPM_NONOTIFY: u32 = 0x0080;
 const SW_HIDE: i32 = 0;
 const IDI_APPLICATION: usize = 32512;
 
-const ID_PAUSE: u32 = 101;
-const ID_TRIGGER: u32 = 102;
-const ID_NEXT_GATE: u32 = 103;
-const ID_REPORT: u32 = 104;
-const ID_CONFIG: u32 = 105;
-const ID_REPORTS: u32 = 106;
-const ID_FLASH: u32 = 107;
-const ID_HELP: u32 = 108;
 const ID_EXIT: u32 = 109;
-const ID_STATUS: u32 = 110;
-const ID_FLASH_LOG: u32 = 111;
-const ID_SUPPORT_BUNDLE: u32 = 112;
-const ID_CHECK_UPDATES: u32 = 113;
-const ID_OPEN_RELEASES: u32 = 114;
-const ID_SOUND_TOGGLE: u32 = 115;
-const ID_AUTOSTART_TOGGLE: u32 = 116;
-const ID_RECONNECT: u32 = 117;
 const ID_CONTROL_CENTER: u32 = 118;
-const ID_RESUME_SESSION: u32 = 122;
-const ID_STUDIO: u32 = 123;
 
-// Cached runner state for check marks. Updated by Runner::sync_tray_state
+// Cached runner state for the status label. Updated by Runner::sync_tray_state
 // before every render; the tray does not keep a second copy of session state.
 static MENU_STATE: AtomicU32 = AtomicU32::new(0);
 const MENU_PAUSED: u32 = 1 << 0;
@@ -142,36 +111,10 @@ fn observation_tray_never_marks_the_trigger_live_or_offers_an_unsafe_resume() {
     assert_eq!(menu_flags(MenuSession::Paused, false), MENU_PAUSED);
 }
 
-const fn checked_if(bits: u32, mask: u32) -> u32 {
-    MF_STRING
-        | if bits & mask != 0 {
-            windows_sys::Win32::UI::WindowsAndMessaging::MF_CHECKED
-        } else {
-            0
-        }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
-    Pause,
-    ResumeSession,
-    Trigger,
-    NextGate,
-    Reconnect,
     ControlCenter,
-    Report,
-    Flash,
-    Help,
     Exit,
-    OpenConfig,
-    OpenReports,
-    OpenFlashLog,
-    SupportBundle,
-    CheckUpdates,
-    OpenReleases,
-    ToggleSound,
-    ToggleAutostart,
-    ShowStatus,
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -424,98 +367,21 @@ impl Tray {
             return None;
         }
         let menu_state = MENU_STATE.load(Ordering::SeqCst);
-        Self::append(menu, MF_STRING, ID_CONTROL_CENTER, "Silune");
-        Self::append(menu, MF_STRING, ID_STUDIO, "Silune Studio");
-        let observing = menu_state & MENU_OBSERVING != 0;
-        if observing {
-            Self::append(
-                menu,
-                MF_STRING | windows_sys::Win32::UI::WindowsAndMessaging::MF_GRAYED,
-                0,
-                if menu_state & MENU_STOP_UNCONFIRMED != 0 {
-                    "Наблюдение · STOP не подтверждён"
-                } else {
-                    "Наблюдение · клики остановлены"
-                },
-            );
-            if menu_state & MENU_RESUMABLE != 0 {
-                Self::append(
-                    menu,
-                    MF_STRING,
-                    ID_RESUME_SESSION,
-                    "Проверить и возобновить",
-                );
-            }
-        }
-        Self::append(
-            menu,
-            checked_if(menu_state, MENU_PAUSED),
-            ID_PAUSE,
-            if menu_state & MENU_PAUSED != 0 {
-                "Продолжить"
-            } else {
-                "Пауза"
-            },
-        );
-        Self::append(menu, MF_SEPARATOR, 0, "");
-        Self::append(
-            menu,
-            checked_if(menu_state, MENU_TRIGGER_ON)
-                | if observing {
-                    windows_sys::Win32::UI::WindowsAndMessaging::MF_GRAYED
-                } else {
-                    0
-                },
-            ID_TRIGGER,
-            "Триггер",
-        );
-        Self::append(menu, MF_STRING, ID_RECONNECT, "Переподключить");
-        let extra = CreatePopupMenu();
-        if !extra.is_null() {
-            for (id, label) in [
-                (ID_NEXT_GATE, "Следующая кнопка"),
-                (ID_REPORT, "Отчёт"),
-                (ID_CONFIG, "Файл настроек"),
-                (ID_REPORTS, "Папка отчётов"),
-                #[cfg(not(feature = "desktop-only"))]
-                (ID_FLASH_LOG, "Журнал прошивки"),
-                (ID_SUPPORT_BUNDLE, "Пакет поддержки"),
-                #[cfg(not(feature = "desktop-only"))]
-                (ID_FLASH, "Прошивка"),
-                (ID_STATUS, "Состояние"),
-                (ID_HELP, "Справка"),
-                (ID_CHECK_UPDATES, "Обновления"),
-                (ID_OPEN_RELEASES, "GitHub Releases"),
-            ] {
-                Self::append(extra, MF_STRING, id, label);
-            }
-            Self::append(
-                extra,
-                checked_if(crate::sounds::is_enabled() as u32, 1),
-                ID_SOUND_TOGGLE,
-                "Звуки",
-            );
-            Self::append(
-                extra,
-                checked_if(crate::autostart::is_enabled() as u32, 1),
-                ID_AUTOSTART_TOGGLE,
-                "Автозапуск",
-            );
-            let label = wide("Ещё");
-            if AppendMenuW(
-                menu,
-                windows_sys::Win32::UI::WindowsAndMessaging::MF_POPUP,
-                extra as usize,
-                label.as_ptr(),
-            ) == 0
-            {
-                DestroyMenu(extra);
-            }
-        }
+        let label = if menu_state & MENU_STOP_UNCONFIRMED != 0 {
+            "Открыть Silune · STOP не подтверждён"
+        } else if menu_state & MENU_OBSERVING != 0 {
+            "Открыть Silune · Наблюдение"
+        } else if menu_state & MENU_PAUSED != 0 {
+            "Открыть Silune · Пауза"
+        } else if menu_state & MENU_TRIGGER_ON != 0 {
+            "Открыть Silune · Триггер включён"
+        } else {
+            "Открыть Silune"
+        };
+        Self::append(menu, MF_STRING, ID_CONTROL_CENTER, label);
         Self::append(menu, MF_SEPARATOR, 0, "");
         Self::append(menu, MF_STRING, ID_EXIT, "STOP и выход");
 
-        // Keep a check mark on pause/trigger for discoverability.
         let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
         GetCursorPos(&mut point);
         SetForegroundWindow(self.hwnd);
@@ -535,30 +401,7 @@ impl Tray {
         DestroyMenu(menu);
         PostMessageW(self.hwnd, WM_NULL, 0, 0);
         match selected {
-            ID_PAUSE => Some(TrayCommand::Pause),
-            ID_RESUME_SESSION => Some(TrayCommand::ResumeSession),
-            ID_TRIGGER => Some(TrayCommand::Trigger),
-            ID_NEXT_GATE => Some(TrayCommand::NextGate),
-            ID_RECONNECT => Some(TrayCommand::Reconnect),
             ID_CONTROL_CENTER => Some(TrayCommand::ControlCenter),
-            ID_STUDIO => {
-                if silune_studio::ui::launch().is_err() {
-                    self.notify("Silune Studio", "Не удалось открыть окно записи.");
-                }
-                None
-            }
-            ID_REPORT => Some(TrayCommand::Report),
-            ID_CONFIG => Some(TrayCommand::OpenConfig),
-            ID_REPORTS => Some(TrayCommand::OpenReports),
-            ID_FLASH_LOG => Some(TrayCommand::OpenFlashLog),
-            ID_SUPPORT_BUNDLE => Some(TrayCommand::SupportBundle),
-            ID_FLASH => Some(TrayCommand::Flash),
-            ID_STATUS => Some(TrayCommand::ShowStatus),
-            ID_HELP => Some(TrayCommand::Help),
-            ID_CHECK_UPDATES => Some(TrayCommand::CheckUpdates),
-            ID_OPEN_RELEASES => Some(TrayCommand::OpenReleases),
-            ID_SOUND_TOGGLE => Some(TrayCommand::ToggleSound),
-            ID_AUTOSTART_TOGGLE => Some(TrayCommand::ToggleAutostart),
             ID_EXIT => Some(TrayCommand::Exit),
             _ => None,
         }
@@ -617,22 +460,6 @@ pub fn notify_global(title: &str, body: &str, level: &str) -> bool {
             _ => NIIF_INFO,
         };
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) != 0 }
-}
-
-/// Open a local file or folder in the shell's default handler. Only called from trusted tray commands.
-pub fn shell_open(path: &Path) {
-    let target = wide(&path.to_string_lossy());
-    let verb = wide("open");
-    unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            verb.as_ptr(),
-            target.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            1,
-        );
-    }
 }
 
 /// Hide and detach from the console when the default (tray) mode starts from a

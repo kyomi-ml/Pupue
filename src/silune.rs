@@ -93,6 +93,11 @@ impl Desktop {
     pub fn finished(&self) -> bool {
         self.thread.is_finished()
     }
+    /// Native parent for the in-menu Lab surface. The handle never crosses IPC.
+    pub(crate) fn frame(&self) -> Option<isize> {
+        let handle = self.hwnd.load(Ordering::Acquire);
+        (handle > 0 && !self.finished()).then_some(handle)
+    }
     pub fn restore(&self) {
         native::signal(self.hwnd.load(Ordering::Acquire), false)
     }
@@ -230,11 +235,6 @@ impl Backend {
             }
             "preferences" => Preferences::save(&crate::paths::app_data_dir(), &data["prefs"]),
             "monitors" => Ok(json!({"monitors":monitors()})),
-            "openStudio" => {
-                silune_studio::ui::launch()
-                    .map_err(|_| "Не удалось открыть Silune Studio.".to_owned())?;
-                Ok(json!({"opened":true}))
-            }
             "devices" => {
                 let mice = crate::mouse_bench::direct_mice(Some(&self.base))
                     .map_err(|_| "Не удалось получить список мышей. Повторите проверку.")?;

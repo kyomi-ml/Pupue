@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1 · Studio Preview
+
+- Use **Recording** and **Silune Lab → Test recording** inside the main Silune window. The MSI installs one shortcut. The pixel test stays within the main frame and checks that the target fits before starting. The tray reopens Silune or stops the session.
+- Select an application, display or region. Capture a PNG, switch sources while paused, configure shortcuts, set custom dimensions, FPS and bitrate, and choose a local folder. Multi-display and DXGI capture still need broader hardware coverage.
+- Windows Installer advances to 8.0.1. Existing preferences and the identity of connected hardware are preserved.
+
 ## 0.8.0 · Studio Preview
 
 - Open Silune Studio from Start, the tray, the editor or `Silune.exe --studio`. Select a display or window and record H.264 and AAC in a local MP4. Recording works independently of the device session.

@@ -147,14 +147,14 @@ a,button { display: inline-flex; align-items: center; justify-content: center; g
 .hero-intro { max-width: 505px; justify-self: end }
 .recorder {
   display: grid;
-  grid-template-columns: minmax(0,440px) minmax(0,480px);
+  grid-template-columns: minmax(0,680px) minmax(0,405px);
   justify-content: center;
   align-items: center;
   gap: clamp(36px,7vw,125px);
   padding: clamp(28px,4vw,70px) 0;
   background: radial-gradient(ellipse at 29% 56%, #acbdcc21, transparent 60%);
 }
-.recorder img { display: block; width: 100%; max-width: 440px; height: auto; margin: auto; border-radius: 16px; box-shadow: 0 25px 56px #0006 }
+.recorder img { display: block; width: 100%; max-width: 680px; height: auto; margin: auto; border-radius: 16px; box-shadow: 0 25px 56px #0006 }
 .lab-heading { margin-top: 40px }
 @media (max-width: 760px) {
   .recorder { display: block; padding-block-end: 0 }

@@ -631,9 +631,6 @@ function Settings({ ui }) {
             change={(v) => ui.preference("scale", Number(v))}
           />
         </Row>
-        <Row title={tr("Компактное окно")}>
-          <Action onClick={ui.compact}>{tr("Открыть")}</Action>
-        </Row>
       </Card>
       <StudioPreferences ui={ui} />
       <Card title={tr("Приложение")}>

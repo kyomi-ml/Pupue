@@ -1,8 +1,8 @@
-//! Only explicit, non-repeating combinations while the Studio panel is open.
+//! Only explicit, non-repeating combinations while the main menu is alive.
 use super::model::Control;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use windows::Win32::{Foundation::HWND, UI::Input::KeyboardAndMouse::*};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,15 +28,13 @@ const BINDINGS: [(VIRTUAL_KEY, Control); 3] = [
 ];
 
 pub struct Keys {
-    owner: HWND,
     active: Set,
     registered: usize,
 }
 
 impl Keys {
-    pub fn new(w: HWND) -> Self {
+    pub fn new() -> Self {
         Self {
-            owner: w,
             active: Set::Off,
             registered: 0,
         }
@@ -49,7 +47,7 @@ impl Keys {
         if self.active == choice {
             return Ok(());
         }
-        let mut next = Keys::new(self.owner);
+        let mut next = Keys::new();
         next.active = choice;
         if choice != Set::Off {
             let mods = MOD_NOREPEAT
@@ -62,15 +60,8 @@ impl Keys {
             for (i, (key, _)) in BINDINGS.iter().enumerate() {
                 // SAFETY: unique IDs per group, same GUI thread throughout.
                 // On conflict next drops its partial set, leaving self intact.
-                unsafe {
-                    RegisterHotKey(
-                        Some(self.owner),
-                        choice.group() + i as i32,
-                        mods,
-                        key.0.into(),
-                    )
-                }
-                .with_context(|| format!("F{} · Shortcut in use", i + 8))?;
+                unsafe { RegisterHotKey(None, choice.group() + i as i32, mods, key.0.into()) }
+                    .with_context(|| format!("F{} · Shortcut in use", i + 8))?;
                 next.registered += 1;
             }
         }
@@ -83,7 +74,7 @@ impl Drop for Keys {
         for i in 0..self.registered {
             // SAFETY: only remove registrations owned by this panel.
             unsafe {
-                let _ = UnregisterHotKey(Some(self.owner), self.active.group() + i as i32);
+                let _ = UnregisterHotKey(None, self.active.group() + i as i32);
             }
         }
     }
@@ -94,7 +85,7 @@ mod tests {
     use super::*;
     #[test]
     fn disabled_keys_cannot_dispatch_or_accept_stale_ids() {
-        let keys = Keys::new(HWND::default());
+        let keys = Keys::new();
         assert_eq!(keys.action(0), None);
         assert_eq!(keys.action(2000), None);
         assert_eq!(keys.action(usize::MAX), None);

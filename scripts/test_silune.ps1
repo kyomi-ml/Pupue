@@ -2,11 +2,16 @@
 # Run in a separate pwsh process with an interactive Windows desktop.
 param(
     [string]$Exe = (Join-Path $PSScriptRoot '../target/release/pupue.exe'),
-    [switch]$UpgradeProfile
+    [switch]$UpgradeProfile,
+    [switch]$Recording
 )
 $Exe = (Resolve-Path -LiteralPath $Exe -ErrorAction Stop).Path
 $metadata = (Get-Item -LiteralPath $Exe).VersionInfo
 $appVersion = [version]::new($metadata.FileMajorPart, $metadata.FileMinorPart, $metadata.FileBuildPart)
+if ($Recording -and ($UpgradeProfile -or $appVersion -lt [version]'8.0.1' -or
+    $env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted')) {
+    throw 'Test recording only in the unified menu on a disposable runner.'
+}
 $triggerOnly = $appVersion -ge [version]'7.1.0'
 $previousData = $env:PUPUE_DATA_DIR
 $previousBrowserArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
@@ -26,6 +31,10 @@ try {
     } else {
         $env:PUPUE_DATA_DIR=Join-Path ([System.IO.Path]::GetTempPath()) ('silune-ui-'+[guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $env:PUPUE_DATA_DIR|Out-Null
+    }
+    if ($Recording) {
+        @{ directory=$env:PUPUE_DATA_DIR } | ConvertTo-Json -Compress |
+          Set-Content -LiteralPath (Join-Path $env:PUPUE_DATA_DIR 'capture-v1.json') -Encoding utf8NoBOM
     }
     $out=Join-Path $env:PUPUE_DATA_DIR 'out.log'
     $err=Join-Path $env:PUPUE_DATA_DIR 'err.log'
@@ -62,6 +71,19 @@ try {
       [DllImport("user32.dll")]public static extern bool ShowWindowAsync(IntPtr h,int cmd);
       [DllImport("user32.dll",CharSet=CharSet.Unicode)]public static extern IntPtr FindWindowEx(IntPtr parent,IntPtr current,string cls,string name);
       [DllImport("user32.dll")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint id);
+      [DllImport("user32.dll")]private static extern bool IsWindowVisible(IntPtr hwnd);
+      public static void CheckSingleWindow(IntPtr main, uint pid) {
+        IntPtr candidate = IntPtr.Zero;
+        int count = 0;
+        while ((candidate = FindWindowEx(IntPtr.Zero, candidate, null, null)) != IntPtr.Zero) {
+          uint owner;
+          GetWindowThreadProcessId(candidate, out owner);
+          if (owner != pid || !IsWindowVisible(candidate)) continue;
+          if (candidate != main) throw new Exception("Unexpected second application window");
+          count++;
+        }
+        if (count != 1) throw new Exception("The main window must stay visible");
+      }
       [DllImport("user32.dll")]public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int width,int height,uint flags);
       [DllImport("user32.dll")]public static extern bool PostMessage(IntPtr h,uint msg,IntPtr w,IntPtr l);
     }
@@ -101,7 +123,7 @@ try {
           try {
             $current=[System.Windows.Automation.AutomationElement]::FromHandle($h)
             $item=$current.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$q)
-            if ($null -ne $item) {
+            if ($null -ne $item -and ($name -ne 'Проверить запись' -or $item.Current.IsEnabled)) {
               if ($name -eq 'Триггер') {Write-Host "WebView2 controls ready after $($clock.ElapsedMilliseconds) ms"}
               return $item
             }
@@ -172,6 +194,36 @@ try {
        return
      }
      [void](Find-SiluneControl 'Триггер')
+     if ($Recording) {
+       $work=$env:PUPUE_DATA_DIR
+       function Get-ControllerDigest {
+         $settings = Join-Path $work 'config.json'
+         if (Test-Path -LiteralPath $settings) { return (Get-FileHash -LiteralPath $settings).Hash }
+         return 'absent'
+       }
+       $before=Get-ControllerDigest
+       Invoke-SiluneClick 'Запись'
+       [void](Find-SiluneControl 'Показывать курсор')
+       [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+       Invoke-SiluneClick 'Silune Lab'
+       Invoke-SiluneClick 'Проверить запись'
+       $watch=[Diagnostics.Stopwatch]::StartNew()
+       do {
+         Start-Sleep -Milliseconds 150
+         [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+         $outputs=@(Get-ChildItem -LiteralPath $work -Filter 'Lab *.mp4' -File)
+       } while (!$outputs.Count -and !$proc.HasExited -and $watch.Elapsed.TotalSeconds -lt 45)
+       if ($outputs.Count -ne 1 -or $outputs[0].Length -lt 4096) { throw 'Lab produced no recording.' }
+       [void](Find-SiluneControl 'Проверить запись')
+       Invoke-SiluneClick 'Обзор'
+       [void](Find-SiluneControl 'Цветовой триггер')
+       [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+       if ((Get-ControllerDigest) -cne $before -or @(Get-ChildItem -LiteralPath $work -Filter '*.partial').Count) {
+         throw 'Lab changed controller settings or left an incomplete recording.'
+       }
+       Write-Host 'PASS installed Silune, Recording and silent Lab in one window, original controller state'
+       return
+     }
      $bounds = $root.Current.BoundingRectangle
      $scale = [SiluneWindowTest]::GetDpiForWindow($h) / 96.0
      Write-Host "Window $($bounds.Width) x $($bounds.Height) at scale $scale"
@@ -185,7 +237,8 @@ try {
      [void](Find-SiluneControl 'Начать')
      if ($appVersion -ge [version]'7.0.1') {
        Invoke-SiluneClick 'Пиксель'
-       $launch = Find-SiluneControl 'Открыть окно теста'
+       $label = if ($appVersion -lt [version]'8.0.1') { 'Открыть окно теста' } else { 'Запустить проверку' }
+       $launch = Find-SiluneControl $label
        if ($launch.Current.IsEnabled) { throw 'Offline Lab must keep the board test disabled.' }
      }
      Write-Host "Lab ready without device access"
@@ -222,10 +275,22 @@ try {
      foreach($page in ($pages + @('Настройки','Обзор'))) {
       Invoke-SiluneClick $page
       if ($page -eq 'Настройки') {
-        Invoke-SiluneClick 'Открыть'
-        Test-SiluneCorners
-        Invoke-SiluneClick 'Вернуться'
-        Test-SiluneCorners
+        if ($appVersion -lt [version]'8.0.1') {
+          Invoke-SiluneClick 'Открыть'
+          Test-SiluneCorners
+          Invoke-SiluneClick 'Вернуться'
+          Test-SiluneCorners
+        } else {
+          [void](Find-SiluneControl 'Уменьшить движение')
+          [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+          foreach ($removed in 'Компактное окно','Вернуться') {
+            $condition = [System.Windows.Automation.PropertyCondition]::new(
+              [System.Windows.Automation.AutomationElement]::NameProperty, $removed)
+            if ($root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+              throw "Retired widget action still present: $removed"
+            }
+          }
+        }
         $condition = [System.Windows.Automation.PropertyCondition]::new(
           [System.Windows.Automation.AutomationElement]::NameProperty, 'Уменьшить движение')
         $toggles = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)

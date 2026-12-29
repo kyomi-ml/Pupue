@@ -142,10 +142,10 @@ test("unsolicited events, duplicate replies and errors do not resolve another re
   deliver({ seq: 3, error: "read failed" });
   await assert.rejects(failure, /read failed/);
   frame("resize", 8);
-  frame("mini", "nano");
+  frame("minimize");
   assert.deepEqual(messages.slice(3), [
     { window: "resize", edge: 8 },
-    { window: "mini", edge: "nano" },
+    { window: "minimize", edge: undefined },
   ]);
 });
 

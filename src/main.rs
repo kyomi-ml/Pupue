@@ -353,15 +353,6 @@ fn print_history(profile: &Path) -> i32 {
 
 fn run() -> i32 {
     let cli = Cli::parse();
-    if cli.studio {
-        return match silune_studio::ui::run(&paths::app_data_dir()) {
-            Ok(()) => 0,
-            Err(error) => {
-                eprintln!("Silune Studio: {error:#}");
-                1
-            }
-        };
-    }
     if cli.distribution_info {
         let desktop = cfg!(feature = "desktop-only");
         println!(
@@ -448,7 +439,7 @@ fn run() -> i32 {
         !cfg!(debug_assertions) && clean_first_run(&paths::app_data_dir(), ordinary_launch);
     let existing = !cfg!(debug_assertions)
         && cli.config.is_none()
-        && (ordinary_launch || cli.silune || cli.control_center)
+        && (ordinary_launch || cli.silune || cli.control_center || cli.studio)
         && paths::app_data_dir().join(paths::CONFIG_NAME).is_file();
     let profile = profile_path(&cli);
 
@@ -609,9 +600,9 @@ fn run() -> i32 {
         if cli.selftest {
             return selftest(&cfg, &warnings, cli.deep);
         }
-        if cli.control_center || cli.silune || first_run {
+        if cli.control_center || cli.silune || cli.studio || first_run {
             if !cfg.source_ok {
-                eprintln!("No readable primary profile. Start Silune once so it can create the default config, then use --control-center.");
+                eprintln!("No readable primary profile. Start Silune once so it can create the default config, then use --silune.");
                 return 1;
             }
             if !cfg.seal_ok {
@@ -623,7 +614,7 @@ fn run() -> i32 {
             let _instance = match acquire_single_instance() {
                 Ok(Some(lock)) => lock,
                 Ok(None) => {
-                    eprintln!("Another Silune instance is already running. Use its tray menu to open the Control Center.");
+                    eprintln!("Another Silune instance is already running. Use its tray menu to open Silune.");
                     return 3;
                 }
                 Err(error) => {
@@ -632,30 +623,16 @@ fn run() -> i32 {
                 }
             };
             preserve_settings(&cfg, existing);
-            if cli.silune || first_run {
-                pupue::screen::set_dpi_aware();
-                let result = if first_run {
-                    pupue::silune::welcome(cfg)
-                } else {
-                    pupue::silune::offline(cfg)
-                };
-                return match result {
-                    Ok(()) => 0,
-                    Err(error) => {
-                        eprintln!("{error}");
-                        1
-                    }
-                };
-            }
-            let context = pupue::control_center::ControlCenterContext::default();
-            return match pupue::control_center::open(&mut cfg, &context) {
-                Ok(pupue::control_center::ControlOutcome::Saved) => {
-                    println!("Settings saved: {}", cfg.path.display());
-                    0
-                }
-                Ok(pupue::control_center::ControlOutcome::Cancelled) => 0,
+            pupue::screen::set_dpi_aware();
+            let result = if first_run {
+                pupue::silune::welcome(cfg)
+            } else {
+                pupue::silune::offline(cfg)
+            };
+            return match result {
+                Ok(()) => 0,
                 Err(error) => {
-                    eprintln!("Control Center failed: {error}");
+                    eprintln!("{error}");
                     1
                 }
             };

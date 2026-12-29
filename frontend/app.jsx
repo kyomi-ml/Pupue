@@ -14,7 +14,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Menu,
-  Expand,
   Minus,
   X,
 } from "lucide-react";
@@ -24,7 +23,8 @@ import { GlassLens } from "./glass/glass-lens";
 import { Overview, Editor, PauseButton, Action, DraftActions, SessionNotice } from "./controls";
 import { useMeasurement } from "./performance";
 import { Lab } from "./lab";
-import { Welcome, Compact } from "./studio";
+import { Welcome } from "./studio";
+import { Recording, RecordingIcon, recordingBusy, recordText } from "./recording";
 import { play } from "./feedback";
 import { Tools } from "./tools";
 import { Changes } from "./library";
@@ -35,6 +35,7 @@ import { call, frame, equal, triggerGroups } from "./bridge";
 // These IDs are shared with the native shortcuts and the recent command list.
 const pages = [
   [0, "Обзор", Home],
+  [9, "Запись", Video],
   [8, "Silune Lab", FlaskConical],
   [1, "Триггер", MousePointer2],
   [4, "Профили", Layers],
@@ -120,9 +121,7 @@ function App({ data }) {
     [labReport, setLabReport] = useState(),
     [createBackup, requestBackup] = useState(false),
     [preset, setPreset] = useState(),
-    [menu, openMenu] = useState(false),
-    [mini, compact] = useState(false),
-    [pinned, pin] = useState(false);
+    [menu, openMenu] = useState(false);
   const [welcome, showWelcome] = useState(
     !!data.firstRun && !data.prefs?.onboarded,
   );
@@ -218,7 +217,7 @@ function App({ data }) {
   useLayoutEffect(() => {
     surface.lang = lang;
   }, [lang]);
-  const names = Object.fromEntries(sections.map(([id, label]) => [id, tr(label)]));
+  const names = Object.fromEntries(sections.map(([id, label]) => [id, id === 9 ? recordText(lang, "title") : tr(label)]));
   const fields = React.useMemo(
     () => localFields(data.schema, lang),
     [data.schema, lang],
@@ -270,7 +269,7 @@ function App({ data }) {
     draftSaved.current = false;
   };
   useEffect(() => {
-    if (recovery === undefined || welcome || s.wizard || dialog || mini) return;
+    if (recovery === undefined || welcome || s.wizard || dialog) return;
     if (recovery) {
       const { edits, conflicts } = recover(recovery, f);
       const count = Object.keys(edits).length;
@@ -301,7 +300,7 @@ function App({ data }) {
         setRecovery(null);
       });
     }
-  }, [recovery, welcome, s.wizard, dialog, mini]);
+  }, [recovery, welcome, s.wizard, dialog]);
   useEffect(() => {
     if (recovery !== null) return;
     if (!dirty) {
@@ -849,58 +848,9 @@ function App({ data }) {
     preference,
     dirty,
     error,
-    compact: () => {
-      compact(!mini);
-      frame("mini", prefs.compactSize);
-    },
   };
-  async function chooseConnection() {
-    const check = await confirm({
-      title: tr("Работа с платой"),
-      body: tr(
-        "Можно настроить профиль без устройства. Проверка прочитает версию платы и состояние мыши один раз. Для рабочего сеанса закрой редактор и запусти Silune из меню «Пуск».",
-      ),
-      buttons: [
-        [tr("Открыть без платы"), false],
-        [tr("Проверить подключение"), true],
-      ],
-    });
-    if (check === false) {
-      go(0);
-      return;
-    }
-    if (!check) return;
-    await perform(async () => {
-      const result = await probe();
-      if (result.ok === false) {
-        notify(
-          result.error === "not_found"
-            ? tr("Плата не найдена. Проверьте USB.")
-            : tr("Нет ответа платы"),
-        );
-        return;
-      }
-      const mouse =
-        result.mouse === true
-          ? tr("Мышь подключена.")
-          : result.mouse === false
-            ? tr("Проверь подключение мыши к плате.")
-            : tr("Плата не сообщает состояние мыши.");
-      await confirm({
-        title: tr("Плата отвечает"),
-        body:
-          tr("Прошивка v") +
-          result.firmware +
-          " · RawHID v" +
-          result.protocol +
-          ". " +
-          mouse +
-          tr(" Проверка завершена. Рабочий сеанс выключен."),
-        buttons: [[tr("Готово"), true]],
-      });
-    });
-  }
   async function close() {
+    if (s.standalone && recordingBusy() && !(await confirm({title: recordText(lang,"finish"),body: recordText(lang,"finishHint"),buttons:[[tr("Назад"),false],[tr("Закрыть"),true]]}))) return;
     if (
       s.standalone &&
       dirty &&
@@ -931,15 +881,12 @@ function App({ data }) {
         (prefs.opaque ? "opaque " : "") +
         (prefs.highContrast ? "contrast " : "") +
         (!animate ? "still " : "") +
-        (menu ? "drawer " : "") +
-        (mini ? "mini" : "")
+        (menu ? "drawer" : "")
       }
-      data-widget={prefs.compactSize || "classic"}
       style={{ "--transparency": (prefs.opaque || prefs.highContrast ? 0 : (prefs.transparency ?? 100)) / 100 }}
       data-section={page}
     >
-      {!mini && (
-        <aside inert={!!s.wizard}>
+      <aside inert={!!s.wizard}>
           <div className="traffic" aria-label={tr("Управление окном")}>
             <button
               aria-label={tr("Закрыть")}
@@ -1049,18 +996,14 @@ function App({ data }) {
                     )}
                     <Icon size={29} strokeWidth={1.73} />
                     <span>{name}</span>
+                    {i === 9 && <RecordingIcon lang={lang} />}
                   </button>
                 </React.Fragment>
               );
             })}
           </nav>
-        </aside>
-      )}
+      </aside>
       <main inert={!!s.wizard}>
-        {mini ? (
-          <Compact ui={ui} pinned={pinned} pin={pin} />
-        ) : (
-          <>
             <header>
               <button
                 className="hamburger"
@@ -1088,23 +1031,12 @@ function App({ data }) {
               <strong id="section-title" role="heading" aria-level="1">
                 {names[page]}
               </strong>
-              <button
-                type="button"
-                className="studio-open glass"
-                disabled={busy}
-                onClick={() => perform(() => call("openStudio"))}
-                title="Silune Studio"
-                aria-label="Silune Studio"
-              >
-                <Video size={22} />
-                <span>Studio</span>
-              </button>
               {s.standalone ? (
                 <button
                   className="pause glass"
                   disabled={busy}
-                  onClick={chooseConnection}
-                  title={tr("Режим без платы и проверка подключения")}
+                  onClick={ui.diagnostics}
+                  title={tr("Проверить подключение")}
                 >
                   <Cpu size={21} />
                   {tr("Подключение")}
@@ -1124,6 +1056,8 @@ function App({ data }) {
             >
               {page === 0 ? (
                 <Overview ui={ui} />
+              ) : page === 9 ? (
+                <Recording ui={ui} />
               ) : page === 8 ? (
                 <Lab ui={ui} />
               ) : page === 1 ? (
@@ -1133,8 +1067,6 @@ function App({ data }) {
               )}
             </article>
             {dirty && <DraftActions ui={ui} />}
-          </>
-        )}
       </main>
       {welcome && !s.wizard && (
         <Welcome

@@ -1,4 +1,4 @@
-//! A small, non-modal Win32 tool window on the tray thread. No global
+//! A native Lab control embedded in the main Silune client area. No global
 //! hooks, input injection, user files, or direct access to the board.
 use super::{
     geometry::{Area, Layout},
@@ -15,7 +15,8 @@ use windows_sys::Win32::{
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         Input::KeyboardAndMouse::{
-            GetAsyncKeyState, GetCapture, ReleaseCapture, SetCapture, VK_ESCAPE, VK_XBUTTON2,
+            GetAsyncKeyState, GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus,
+            VK_ESCAPE, VK_XBUTTON2,
         },
         WindowsAndMessaging::*,
     },
@@ -89,6 +90,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             EndPaint(hwnd, &ps);
             0
         }
+        WM_NCDESTROY => {
+            VIEW.with_borrow_mut(|v| {
+                if let Some(view) = v {
+                    view.failed = true
+                }
+            });
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_CLOSE | WM_KILLFOCUS | WM_CANCELMODE | WM_CAPTURECHANGED | WM_DISPLAYCHANGE
         | WM_DPICHANGED => {
             record(Event::Cancel);
@@ -159,25 +168,123 @@ pub(super) fn dpi(area: Area) -> u32 {
     }
 }
 
+fn client_area(parent: HWND) -> Option<Area> {
+    let mut origin = POINT::default();
+    let mut rect = RECT::default();
+    let mut owner = 0;
+    // SAFETY: query only the application's authenticated desktop handle.
+    // A closing or already destroyed frame cannot be a new parent.
+    unsafe {
+        if parent.is_null()
+            || GetWindowThreadProcessId(parent, &mut owner) == 0
+            || owner != std::process::id()
+            || GetClientRect(parent, &mut rect) == 0
+            || ClientToScreen(parent, &mut origin) == 0
+        {
+            return None;
+        }
+    }
+    Some((origin.x, origin.y, rect.right, rect.bottom))
+}
+
+fn intersection(a: Area, b: Area) -> Option<Area> {
+    let left = a.0.max(b.0);
+    let top = a.1.max(b.1);
+    let right = (a.0 + a.2).min(b.0 + b.2);
+    let bottom = (a.1 + a.3).min(b.1 + b.3);
+    (right > left && bottom > top).then_some((left, top, right - left, bottom - top))
+}
+
+pub(super) fn visible_area(frame: isize, display: Area) -> Option<Area> {
+    let parent = frame as HWND;
+    let client = client_area(parent)?;
+    // SAFETY: do not activate, reposition or resize the user's window.
+    unsafe {
+        if GetForegroundWindow() != parent || IsIconic(parent) != 0 || IsWindowVisible(parent) == 0
+        {
+            return None;
+        }
+    }
+    intersection(client, display)
+}
+
 pub(super) struct Window {
     handle: HWND,
+    parent: HWND,
+    previous_focus: HWND,
+    #[cfg(test)]
+    owned_fixture: bool,
     opened: Instant,
     pub layout: Layout,
 }
 
 impl Window {
-    pub fn open(layout: Layout, lang: String) -> Option<Self> {
-        let window = Self::create_hidden(layout, lang)?;
-        // SAFETY: this is the live, caller-requested window on its owner thread.
+    pub fn open(frame: isize, layout: Layout, lang: String) -> Option<Self> {
+        let parent = frame as HWND;
+        let mut window = Self::attach(parent, layout, lang)?;
+        // SAFETY: the control belongs to this thread, is clipped by the
+        // main frame and may only take keyboard focus within that frame.
         unsafe {
-            ShowWindow(window.handle, SW_SHOW);
-            SetForegroundWindow(window.handle);
+            if GetForegroundWindow() != parent
+                || SetWindowPos(
+                    window.handle,
+                    HWND_TOP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                ) == 0
+            {
+                return None;
+            }
+            window.previous_focus = SetFocus(window.handle);
             UpdateWindow(window.handle);
         }
-        Some(window)
+        window.focused().then_some(window)
     }
 
+    #[cfg(test)]
     pub(super) fn create_hidden(layout: Layout, lang: String) -> Option<Self> {
+        // SAFETY: a private hidden fixture represents the main application
+        // window in tests. It never receives focus or real user input.
+        unsafe {
+            let frame = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                CAPTION,
+                WS_POPUP | WS_CLIPCHILDREN,
+                layout.x - 12,
+                layout.y - 12,
+                layout.w + 24,
+                layout.h + 24,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null_mut()),
+                null_mut(),
+            );
+            if frame.is_null() {
+                return None;
+            }
+            match Self::attach(frame, layout, lang) {
+                Some(mut window) => {
+                    window.owned_fixture = true;
+                    Some(window)
+                }
+                None => {
+                    DestroyWindow(frame);
+                    None
+                }
+            }
+        }
+    }
+
+    fn attach(parent: HWND, layout: Layout, lang: String) -> Option<Self> {
+        let client = client_area(parent)?;
+        let panel = (layout.x, layout.y, layout.w, layout.h);
+        if intersection(client, panel) != Some(panel) {
+            return None;
+        }
         if VIEW.with_borrow(Option::is_some) {
             return None;
         }
@@ -196,15 +303,15 @@ impl Window {
                 return None;
             }
             let h = CreateWindowExW(
-                WS_EX_TOOLWINDOW,
+                0,
                 CLASS,
                 CAPTION,
-                WS_POPUP,
-                layout.x,
-                layout.y,
+                WS_CHILD | WS_CLIPSIBLINGS,
+                layout.x - client.0,
+                layout.y - client.1,
                 layout.w,
                 layout.h,
-                null_mut(),
+                parent,
                 null_mut(),
                 module,
                 null_mut(),
@@ -215,6 +322,10 @@ impl Window {
             }
             let window = Self {
                 handle: h,
+                parent,
+                previous_focus: null_mut(),
+                #[cfg(test)]
+                owned_fixture: false,
                 opened: Instant::now(),
                 layout,
             };
@@ -255,7 +366,7 @@ impl Window {
                 view.stage = stage
             }
         });
-        // SAFETY: invalidation only targets the live tool window. Returning
+        // SAFETY: invalidation only targets the live child control. Returning
         // from WM_PAINT does not mean the desktop has presented that frame.
         unsafe {
             InvalidateRect(self.handle, null_mut(), 0);
@@ -268,7 +379,9 @@ impl Window {
         let mut r = RECT::default();
         // SAFETY: all window queries run on the window thread.
         unsafe {
-            GetForegroundWindow() == self.handle
+            GetForegroundWindow() == self.parent
+                && GetFocus() == self.handle
+                && GetAncestor(self.handle, GA_ROOT) == self.parent
                 && IsWindowVisible(self.handle) != 0
                 && GetWindowRect(self.handle, &mut r) != 0
                 && (r.left, r.top, r.right - r.left, r.bottom - r.top) == (l.x, l.y, l.w, l.h)
@@ -304,7 +417,20 @@ impl Drop for Window {
             if GetCapture() == self.handle {
                 ReleaseCapture();
             }
-            DestroyWindow(self.handle);
+            if GetParent(self.handle) == self.parent {
+                if GetFocus() == self.handle
+                    && GetForegroundWindow() == self.parent
+                    && !self.previous_focus.is_null()
+                    && IsChild(self.parent, self.previous_focus) != 0
+                {
+                    SetFocus(self.previous_focus);
+                }
+                DestroyWindow(self.handle);
+            }
+            #[cfg(test)]
+            if self.owned_fixture {
+                DestroyWindow(self.parent);
+            }
             UnregisterClassW(CLASS, GetModuleHandleW(null_mut()));
         }
         VIEW.set(None);
@@ -314,6 +440,21 @@ impl Drop for Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_main_frame_on_the_selected_display_can_host_the_test() {
+        let frame = (-500, 80, 900, 570);
+        assert_eq!(
+            intersection(frame, (-1920, 0, 1920, 1080)),
+            Some((-500, 80, 500, 570))
+        );
+        assert_eq!(
+            intersection(frame, (0, 0, 1920, 1080)),
+            Some((0, 80, 400, 570))
+        );
+        assert_eq!(intersection(frame, (400, 0, 1920, 1080)), None);
+        assert_eq!(visible_area(0, (0, 0, 1920, 1080)), None);
+    }
+
     #[test]
     fn queued_click_preserves_its_wait_time_even_if_the_message_pump_is_busy() {
         let _guard = TEST_CLASS.lock().unwrap_or_else(|e| e.into_inner());
@@ -367,6 +508,14 @@ mod tests {
             // No activation, capture, cursor movement, or global input.
             unsafe {
                 assert_eq!(IsWindowVisible(h), 0);
+                assert_ne!(h, window.parent);
+                assert_eq!(GetAncestor(h, GA_ROOT), window.parent);
+                assert_ne!(GetWindowLongW(h, GWL_STYLE) as u32 & WS_CHILD, 0);
+                assert_eq!(GetWindowLongW(h, GWL_STYLE) as u32 & WS_POPUP, 0);
+                assert_eq!(
+                    client_area(h),
+                    Some((layout.x, layout.y, layout.w, layout.h))
+                );
                 SendMessageW(h, WM_LBUTTONDOWN, 0, 0);
                 SendMessageW(h, WM_XBUTTONUP, 2 << 16, 0);
                 SendMessageW(h, WM_KEYDOWN, VK_ESCAPE as usize, 0);

@@ -5,11 +5,11 @@
 
 [Silune 1.0.0 roadmap (in Russian)](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Release and installer versions](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
-**Studio Preview** adds local H.264 recording, automatic audio separation and a silent recording test. Open **Silune Studio** from Start or the **Studio** button in the editor. No board, account or network is required. [Recording guide](docs/STUDIO.md#en)
+**Studio Preview** adds local H.264 recording, automatic audio separation and a silent recording test. In the main Silune menu choose **Recording**. To check the encoder, go to **Silune Lab → Test recording**. No board, account or network is required. [Recording guide](docs/STUDIO.md#en)
 
-<p align="center"><a href="docs/STUDIO.md"><img src="media/studio-en.png" width="440" alt="Silune Studio"></a></p>
+<p align="center"><a href="docs/STUDIO.md"><img src="media/studio-en.png" width="832" alt="Recording in the main Silune window"></a></p>
 
-Crop a frame under **Source** or enable recording and screenshot shortcuts in **…**. The download below tracks the last verified installer. Studio versions below 1.0.0 are marked Pre-release on GitHub.
+Choose a window, set a **Capture region** and configure **Shortcuts** for recording and screenshots. The download below tracks the last verified installer. Studio versions below 1.0.0 are marked Pre-release on GitHub.
 
 <!-- stable-buttons -->
 <p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.0/Silune-0.8.0-windows-x64.msi"><strong>Download MSI 0.8.0 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
@@ -54,17 +54,17 @@ To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyo
 
 ## Quick start
 
-To record, open **Silune Studio** from Start. Check the output directory, choose a window and enable only the audio you want. With two or more sources, the MP4 contains both the mix and the separate tracks. **Lab** creates a reference recording without capturing your screen. [Recording guide](docs/STUDIO.md#en)
+Open **Silune → Recording**. Check the output directory, choose a window and enable only the audio you want. With two or more sources, the MP4 contains both the mix and the separate tracks. **Test recording** in Lab creates a reference recording without capturing your screen. [Recording guide](docs/STUDIO.md#en)
 
 ### Colour trigger
 
 [![Colour trigger settings](media/trigger-7.png)](media/trigger-7.png)
 
-1. **Open Silune from Start.** On a fresh profile, choose a language and scale. If the editor is hidden, click the tray icon. Right-click it for quick actions.
+1. **Open Silune from Start.** On a fresh profile, choose a language and scale. If the editor is hidden, click the tray icon. Right-click to reopen Silune or stop and exit.
 2. **Check Overview.** With a controller connected, you can see its connection state, firmware version and protocol. A live session needs a compatible board that is already set up and a mouse connected to it. [Tested devices](docs/DEVICES.md)
 3. **Open Trigger.** Check the three tabs below. For your first test, choose XButton 2 and turn off always-on mode. Select **Apply**.
 4. If you are in the offline editor, close it and start Silune again from the Start menu. In the live session, check that the board is connected and the trigger is on. If paused, release XButton 2 and select **Resume**.
-5. **Go to Silune Lab → Pixel.** Select **Open test window** and follow the prompts. Press `Esc` to cancel the test.
+5. **Go to Silune Lab → Pixel.** Centre the main window on the detection area, then select **Start test** and follow the prompts. Press `Esc` to cancel the test.
 
 | Tab | What to set | What to check |
 | --- | --- | --- |
@@ -76,7 +76,7 @@ To record, open **Silune Studio** from Start. Check the output directory, choose
 
 ## Single-pixel test
 
-Start a live session with a controller and enable the colour trigger. Place the pointer on the light pad in the [test window](media/pixel-window-7.png). Hold **XButton 2** until asked to release it. Keep the mouse still and avoid pressing the left button. The window counts manual clicks too.
+Start a live session with a controller and enable the colour trigger. Place the pointer on the light pad in the [test area](media/pixel-window-7.png). Hold **XButton 2** until asked to release it. Keep the mouse still and avoid pressing the left button. The window counts manual clicks too.
 
 | Phases | What appears | Expected clicks |
 | --- | --- | --- |
@@ -92,13 +92,13 @@ Expand **Last click relative to removal**. The first pass is on the left and the
 | --- | --- |
 | [![Connection state and device details](media/overview-7.png)](media/overview-7.png) | [![Input test in Silune Lab](media/lab-7.png)](media/lab-7.png) |
 | **[Profiles](media/profiles-7.png)** | **[Settings](media/settings-7.png)** |
-| [![Named presets and folders](media/profiles-7.png)](media/profiles-7.png) | [![Scale, compact window, language and sound settings](media/settings-7.png)](media/settings-7.png) |
+| [![Named presets and folders](media/profiles-7.png)](media/profiles-7.png) | [![Scale, language and sound settings in the previous release](media/settings-7.png)](media/settings-7.png) |
 
 Screenshots use sample data. Windows reports your display mode. **Events / s** in Lab measures motion events received by the window. [Measurement notes](docs/LAB.md) · [7.1 preview with sound](media/silune-short.mp4) · [Download the 6.0 video](https://github.com/kyomi-ml/Silune/releases/download/v0.6.0/silune-6.mp4)
 
 - **Profiles.** Save a named preset and add tags or notes. On import, choose individual fields and review your draft. `Ctrl+K` opens search, `Ctrl+Z` and `Ctrl+Y` undo and redo changes, and `Ctrl+S` applies them.
 - **Reports.** Save two mouse tests in Lab and select both for comparison. Export the summary as JSON, CSV, PNG or PDF.
-- **Settings.** Choose the language, sound level and widget size. Pin a compact window above other apps. Check for updates on demand.
+- **Settings.** Choose the language, scale and sound level. All sections stay in the same window. Check for updates on demand.
 
 ## Upgrade and recovery
 
@@ -113,7 +113,7 @@ To roll back, quit Silune, keep any new data separately and reinstall the previo
 ## Troubleshooting
 
 - **[Monitoring only](media/observation-7.png).** Clicks are disabled. Once the board reconnects, release the activation button and choose **Check and resume**. If STOP is unconfirmed, keep the session paused and check the USB connection.
-- **Editor unavailable.** Check that WebView2 Runtime is installed. Quit the tray session and try the classic editor with `.\Silune.exe --control-center`.
+- **Editor unavailable.** Check that WebView2 Runtime is installed. Quit the tray session and try reopening with `.\Silune.exe --silune`.
 - **Need diagnostics?** Quit the tray session. From the application folder run `.\Silune.exe --selftest --deep`, then `.\Silune.exe --doctor`. For a separate controller check, run `.\Silune.exe --board-status`. Inspect reports before sharing them.
 
 [User guide](docs/SILUNE-7.md#en) · [Support](SUPPORT.md) · [CLI reference](docs/CLI.en.md) · [Privacy](PRIVACY.md) · [Report a bug](https://github.com/kyomi-ml/Silune/issues/new/choose) · [Security](SECURITY.md)

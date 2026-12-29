@@ -330,6 +330,11 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
                 throw 'Expected the original mixed draft in the 7.0 checkpoint.'
             }
         }
+        $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Silune'
+        $retired = Join-Path $startMenu 'Silune Studio.lnk'
+        if ($Version -eq '0.8.0' -and !(Test-Path -LiteralPath $retired -PathType Leaf)) {
+            throw 'The old installer did not exercise the retired Studio shortcut.'
+        }
         Invoke-PupueInstaller /i $current
         $installed = $current
         # INSTALLSTATE_DEFAULT (5) means a product is installed for this user.
@@ -340,6 +345,10 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         $exe = Join-Path $install 'Silune.exe'
         if ($sameName -and (Get-FileHash -LiteralPath $exe).Hash -eq $previousExe[$Version]) {
             throw 'The old Silune.exe was not replaced.'
+        }
+        if ((Test-Path -LiteralPath $retired) -or
+            !(Test-Path -LiteralPath (Join-Path $startMenu 'Silune.lnk') -PathType Leaf)) {
+            throw 'Upgraded installer must have one main menu shortcut.'
         }
         Test-PupueProfile $data 'Upgrade'
         Test-PupueStart $target

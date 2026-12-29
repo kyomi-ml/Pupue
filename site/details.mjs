@@ -5,7 +5,7 @@ import release from "./release.json" with { type: "json" };
 // the original version. A fresh stable sync has no archiveTag.
 const { version, files, authenticode, archiveTag } = release;
 const studio = !archiveTag;
-const introduced = (minor, patch) => {
+export const introduced = (minor, patch) => {
   const [a, b, c] = version.split(".").map(Number);
   return studio && (a > 0 || b > minor || (b === minor && c >= patch));
 };
@@ -19,7 +19,10 @@ const publicRelease = repo + "/releases/tag/" + tag;
 export const information = {
   docs: {
     title: ["Using Silune on Windows", "Работа с Silune в Windows"],
-    intro: studio ? [
+    intro: introduced(8, 1) ? [
+      "Open Silune from Start and select Recording. Test the encoder in Silune Lab without capturing your screen or microphone.",
+      "Откройте Silune через «Пуск» и выберите «Запись». В Silune Lab можно проверить кодировщик без захвата экрана и микрофона.",
+    ] : studio ? [
       "Open Studio from Start to record without a controller. You can also launch it from the Silune editor.",
       "Чтобы вести запись без контроллера, откройте Studio в меню «Пуск». В неё можно перейти и из редактора Silune.",
     ] : [
@@ -31,7 +34,7 @@ export const information = {
         [["Record a window", "Записать окно"],
          ["Select a window, choose your audio sources and press Record. After stopping, open the output folder to play your MP4.",
           "Выберите окно и источники звука. Начните запись. После остановки откройте папку с готовым MP4."],
-          ".\\Silune.exe --studio"],
+          ...(introduced(8, 1) ? [] : [".\\Silune.exe --studio"])],
         [["Separate audio tracks", "Разделить звук"],
          ["Select an app and the rest of the system, then add a microphone if needed. Players use the mix. Your editor can use the separate sources instead.",
           "Разделите звук приложения и остальной системы. При необходимости добавьте микрофон. Проигрыватель откроет общий микс, а для монтажа доступны отдельные источники."]],
@@ -79,8 +82,8 @@ export const information = {
     rows: [
       ...(introduced(8, 1) ? [
         [["Silune 0.8.1 · Capture controls", "Silune 0.8.1 · Управление записью"],
-         ["Crop a window, save a PNG, switch windows while paused and adjust bitrate and FPS. Open the menu in the title bar for recording shortcuts.",
-          "Обрезайте кадр, сохраняйте PNG, переключайте окна на паузе и задавайте битрейт и FPS. Сочетания клавиш включаются в меню заголовка."]],
+         ["Crop a window, save a PNG, switch windows while paused and adjust bitrate and FPS. Use Shortcuts at the bottom of Recording. Lab and recording share one window.",
+          "Обрезайте кадр, сохраняйте PNG, переключайте окна на паузе и задавайте битрейт и FPS. Горячие клавиши находятся внизу раздела «Запись». Запись и Lab работают в одном окне."]],
       ] : []),
       ...(studio ? [
         [["Silune 0.8.0 · Studio", "Silune 0.8.0 · Studio"],

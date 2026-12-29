@@ -1,4 +1,4 @@
-//! The window supplies visual stimuli, never button events or a policy.
+//! The in-menu Lab surface supplies visual stimuli, never button events or a policy.
 //! Only a fresh capture can assert colour. Lab may retire stale evidence
 //! when it removes its own target, but cannot arm a session.
 mod geometry;
@@ -137,9 +137,15 @@ impl Runner<'_> {
             .map(crate::screen::primary_first)
             .and_then(|list| list.get(monitor).map(|d| d.rect()));
         let conditions = self.pixel_conditions();
+        let frame = self
+            .desktop
+            .as_ref()
+            .and_then(|ui| ui.frame())
+            .ok_or("Откройте главное окно Silune.")?;
         let layout = display.ok_or("geometry").and_then(|rect| {
+            let client = window::visible_area(frame, rect).ok_or("geometry")?;
             Layout::new(
-                rect,
+                client,
                 self.capture.box_rect(),
                 window::dpi(rect),
                 &self.detector,
@@ -156,7 +162,8 @@ impl Runner<'_> {
         if !self.send_colour(false, self.now()) {
             return Err("Не удалось сбросить состояние цвета. Проверьте подключение.".into());
         }
-        let window = Window::open(layout, lang).ok_or("Не удалось открыть окно теста.")?;
+        let window = Window::open(frame, layout, lang)
+            .ok_or("Не удалось показать проверку в Silune Lab.")?;
         self.pixels.run = Some(Run {
             id,
             window,

@@ -68,11 +68,7 @@ try {
     $shortcutHash = (Get-FileHash -LiteralPath $shortcut.TargetPath -Algorithm SHA256).Hash
     $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
     if ($shortcutHash -ne $exeHash) { throw "Start Menu shortcut targets a different file: $($shortcut.TargetPath)" }
-    if (!(Test-Path -LiteralPath $studioLink -PathType Leaf)) { throw 'No Silune Studio shortcut.' }
-    $studio = $shell.CreateShortcut($studioLink)
-    if ($studio.Arguments -cne '--studio' -or (Get-FileHash -LiteralPath $studio.TargetPath).Hash -ne $exeHash) {
-        throw 'Studio shortcut must open the installed EXE without starting recording.'
-    }
+    if ((Test-Path -LiteralPath $studioLink) -or $shortcut.Arguments) { throw 'Expected a single Silune shortcut, opening the main menu.' }
     & (Join-Path $PSScriptRoot 'test_studio_ui.ps1') -Exe $exe
     $v = Start-Process -FilePath $exe -ArgumentList '--version' -PassThru -Wait -RedirectStandardOutput $versionOut
     if ($v.ExitCode -ne 0) { throw "Installed Silune.exe --version failed with exit code $($v.ExitCode)" }
