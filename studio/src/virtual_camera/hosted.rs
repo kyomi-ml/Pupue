@@ -26,10 +26,33 @@ fn session_supported(api: &Api) -> Result<bool> {
     }
 }
 
-// Only policy denial when requesting a current-user camera is an unavailable host.
-// Failures configuring the source, starting it or reading frames must still fail CI.
+// Distinguish initial creation from activation, configuration and delivery failures.
 fn denied_creation(error: &anyhow::Error) -> bool {
     error.is::<CameraCreation>() && access_denied(error)
+}
+
+// The experimental 1.0.0 session has one recorded exception on hosted Windows Server.
+// A client OS, another API, another HRESULT or a later release remains a hard failure.
+fn server_start_denied(error: &anyhow::Error, product_type: &str, version: &str) -> bool {
+    product_type == "3" && version == "1.0.0" && error.is::<CameraStart>() && access_denied(error)
+}
+
+#[test]
+fn server_exception_requires_the_exact_version_stage_platform_and_hresult() {
+    use windows::Win32::Foundation::E_INVALIDARG;
+    let denied = || anyhow::Error::from(windows::core::Error::from(E_ACCESSDENIED));
+    let failure = denied().context(CameraStart);
+    assert!(server_start_denied(&failure, "3", "1.0.0"));
+    assert!(!server_start_denied(&failure, "1", "1.0.0"));
+    assert!(!server_start_denied(&failure, "3", "1.0.1"));
+    assert!(!server_start_denied(
+        &denied().context("ReadSample"),
+        "3",
+        "1.0.0"
+    ));
+    let invalid =
+        anyhow::Error::from(windows::core::Error::from(E_INVALIDARG)).context(CameraStart);
+    assert!(!server_start_denied(&invalid, "3", "1.0.0"));
 }
 
 #[test]
@@ -95,6 +118,25 @@ fn registered_component() -> Result<()> {
     let registration = match api.open(key) {
         Err(e) if denied_creation(&e) => {
             eprintln!("::warning::SKIP virtual session. Windows denied current-user MFCreateVirtualCamera (0x80070005)");
+            return Ok(());
+        }
+        Err(e)
+            if server_start_denied(
+                &e,
+                &get("SILUNE_CAMERA_PRODUCT_TYPE"),
+                env!("CARGO_PKG_VERSION"),
+            ) =>
+        {
+            ensure!(
+                !crate::camera::enumerate()?
+                    .iter()
+                    .any(
+                        |(_, id, name)| (name == "Silune" || name.starts_with("Silune ("))
+                            && !before.iter().any(|(_, old, _)| old == id)
+                    ),
+                "A denied camera session left a new device behind"
+            );
+            println!("EXPERIMENTAL: Windows Server denied IMFVirtualCamera::Start (0x80070005). System delivery unverified.");
             return Ok(());
         }
         result => result?,

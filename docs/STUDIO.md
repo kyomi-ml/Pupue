@@ -196,7 +196,9 @@
 <a id="camera-ru"></a>
 ### Виртуальная камера
 
-Вы можете передать сцену или выбранный источник другой программе на этом компьютере. Камера выдаёт видео 1280 × 720 при 30 кадрах/с. Звук и микрофон выберите отдельно в приложении для звонков.
+**Экспериментальная функция.** На Windows Server в GitHub Actions компонент установился и передал кадры напрямую через COM. При запуске системного видеосеанса Windows вернула «Доступ запрещён» (`IMFVirtualCamera::Start`, `0x80070005`). Передача видео в приложения для звонков пока не подтверждена.
+
+Чтобы передать сцену или выбранный источник другой программе на этом компьютере, установите компонент отдельно. Формат видео 1280 × 720 при 30 кадрах/с. Звук и микрофон выберите отдельно в приложении для звонков.
 
 1. В Windows 11 x64 завершите текущий захват и откройте **Запись → Виртуальная камера**. Нажмите **Установить компонент** и подтвердите действие. Windows запросит права администратора для установки **Silune Camera** на компьютере. Основная программа работает без компонента и без повышения прав.
 2. Выберите источник или подготовьте сцену для записи. Проверьте кадр, особенно уведомления и вкладки браузера. Вернитесь в **Виртуальную камеру**, нажмите **Включить камеру** и подтвердите выбор. Установка сама по себе передачу не запускает.
@@ -204,7 +206,7 @@
 4. Нажмите **Выключить камеру** в Silune. При отдельном запуске камеры файл и повторы не создаются. Если подключить её к ручной записи, отключение камеры оставит запись активной. Пауза записи прерывает передачу. Перед повторным включением проверьте кадр.
 5. Для удаления завершите захват и нажмите **Удалить компонент** либо удалите **Silune Camera** в списке установленных приложений Windows. Компонент удаляется отдельно от Silune.
 
-В локальном тесте проверили выдачу кадров напрямую из компонента через COM. Системная регистрация и видеозвонок через стороннее приложение в этот тест не входили.
+Если камера недоступна, остановите передачу в Silune. Обычная запись и эфир работают без компонента. Удалить его можно через **Запись → Виртуальная камера → Удалить компонент**. Не меняйте системные разрешения ради теста.
 
 <a id="stream-ru"></a>
 ### Прямой эфир
@@ -334,6 +336,8 @@ In Settings, **Local control · WebSocket** is off by default. Choose a port and
 <a id="camera-en"></a>
 ### Virtual camera
 
+**Experimental feature.** Installation and direct COM frame delivery passed on Windows Server in GitHub Actions. Windows denied the system session at `IMFVirtualCamera::Start` (`0x80070005`). Video delivery to calling apps remains unverified.
+
 Send a scene or selected source to another app on this PC. The camera outputs 1280 × 720 video at 30 fps. Select audio and microphone separately in your calling app.
 
 1. On Windows 11 x64, stop any active capture. Open **Recording → Virtual camera**, choose **Install component** and confirm. Windows requests administrator approval to install **Silune Camera** for the computer. The main app works without the component and without elevation.
@@ -342,7 +346,7 @@ Send a scene or selected source to another app on this PC. The camera outputs 12
 4. Choose **Stop camera** in Silune. Running the camera by itself creates no file or replay. If you add it to a manual recording, stopping the camera leaves that recording running. Pausing the recording interrupts sharing. Check your picture again before restarting it.
 5. To uninstall, stop capture and choose **Remove component** or remove **Silune Camera** in Windows Installed apps. Uninstall this component separately from Silune.
 
-Local tests read frames directly from the component through COM. System registration and a third-party video call were outside that test.
+If the camera is unavailable, stop sharing in Silune. Recording and streaming work without the component. To uninstall it, use **Recording → Virtual camera → Remove component**. Keep your existing Windows privacy settings.
 
 <a id="stream-en"></a>
 ### Live streaming

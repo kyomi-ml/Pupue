@@ -24,8 +24,8 @@ export const liveTools = [
     ["Check the destination and mix before you start. Twitch and YouTube presets fill in the server address. RTMP, RTMPS and SRT were tested on local servers only.",
      "Проверьте адрес и общий микс перед началом эфира. Профили Twitch и YouTube подставят адрес сервера. RTMP, RTMPS и SRT проверены только на локальных серверах."]],
   ["camera", ["Share a scene in a video call", "Покажите сцену в видеозвонке"],
-    ["On Windows 11, open Recording → Virtual camera. Installing the optional component needs administrator approval (UAC). Start the camera in Silune, then select Silune in your calling app.",
-     "В Windows 11 откройте «Запись → Виртуальная камера». Установку компонента нужно отдельно подтвердить в окне UAC. Запустите камеру в Silune и выберите её в приложении для звонков."]],
+    ["Experimental in 1.0.0. Windows Server blocked the camera session (0x80070005). Delivery to calling apps is unverified. On Windows 11, open Recording → Virtual camera. Installing the optional component needs administrator approval (UAC). Start the camera in Silune, then select Silune in your calling app.",
+     "Экспериментальная функция 1.0.0. Windows Server отклонила запуск сеанса (0x80070005). Передача видео в приложения для звонков не подтверждена. В Windows 11 откройте «Запись → Виртуальная камера». Установку компонента нужно отдельно подтвердить в окне UAC. Запустите камеру в Silune и выберите её в приложении для звонков."]],
 ];
 
 // Copy and links are translated together. Claims attached to a specific build
@@ -259,7 +259,7 @@ export const information = {
         [["Streaming", "Трансляции"],
          ["Review the destination and mix before going live. Individual audio tracks stay local. The connection keeps credentials in memory for retries until the stream ends. Plain RTMP and SRT without a passphrase are unencrypted.",
           "До начала эфира проверьте адрес и общий микс. Отдельные дорожки остаются на компьютере. До конца эфира данные подключения хранятся в памяти для повторного соединения. Обычный RTMP и SRT без пароля передают данные без шифрования."]],
-        [["Virtual camera", "Виртуальная камера"],
+        [["Experimental virtual camera", "Экспериментальная виртуальная камера"],
          ["Installing Silune Camera does not start sharing. After you start it, apps with camera access in your Windows session may receive the video. Stop the camera in Silune when you finish.",
           "Установка Silune Camera сама по себе не запускает передачу. После запуска камеры видео могут получить приложения с доступом к камере в вашем сеансе Windows. По завершении остановите камеру в Silune."]],
       ] : []),

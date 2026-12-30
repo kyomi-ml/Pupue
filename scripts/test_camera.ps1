@@ -67,6 +67,7 @@ try {
     }
 
     $previousMode = $env:SILUNE_HOSTED_CAMERA
+    $previousType = $env:SILUNE_CAMERA_PRODUCT_TYPE
     try {
         $install = Start-Process -FilePath $msiexec -ArgumentList @('/i', ('"' + $msi + '"'), '/qn', '/norestart') -WindowStyle Hidden -Wait -PassThru
         if ($install.ExitCode -ne 0) { throw "Camera MSI installation failed (exit $($install.ExitCode))." }
@@ -95,14 +96,21 @@ try {
         # policy, and report which part of the Windows integration was exercised.
         $service = Get-Service -Name FrameServer -ErrorAction SilentlyContinue
         $env:SILUNE_HOSTED_CAMERA = if ($service -and $service.StartType -ne 'Disabled') { 'session' } else { 'com' }
-        Write-Host "Testing registered Silune Camera ($env:SILUNE_HOSTED_CAMERA)"
+        $env:SILUNE_CAMERA_PRODUCT_TYPE = [string](Get-CimInstance Win32_OperatingSystem -Property ProductType).ProductType
+        Write-Host "Testing registered Silune Camera ($env:SILUNE_HOSTED_CAMERA), OS product type $env:SILUNE_CAMERA_PRODUCT_TYPE"
         $result = @(& cargo test --locked -p silune-studio --lib virtual_camera::hosted::registered_component -- --exact --ignored --nocapture)
         $result | Write-Host
+        if ($result -match 'EXPERIMENTAL: Windows Server denied IMFVirtualCamera::Start') {
+            $note = 'Experimental camera. Windows Server denied IMFVirtualCamera::Start (0x80070005). System delivery unverified.'
+            Write-Host "::warning::$note"
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $note
+        }
         if ($LASTEXITCODE -ne 0 -or !($result -cmatch '^test result: ok\. 1 passed; 0 failed;')) {
             throw 'Expected exactly one successful registered camera test.'
         }
     } finally {
         $env:SILUNE_HOSTED_CAMERA = $previousMode
+        $env:SILUNE_CAMERA_PRODUCT_TYPE = $previousType
         if ($installer.ProductState($product) -ne -1) {
             $remove = Start-Process -FilePath $msiexec -ArgumentList @('/x', $product, '/qn', '/norestart') -WindowStyle Hidden -Wait -PassThru
             if ($remove.ExitCode -ne 0) { throw "Camera MSI removal failed (exit $($remove.ExitCode))." }

@@ -43,6 +43,14 @@ impl std::fmt::Display for CameraCreation {
     }
 }
 
+#[derive(Debug)]
+struct CameraStart;
+impl std::fmt::Display for CameraStart {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("IMFVirtualCamera::Start")
+    }
+}
+
 struct Api {
     dll: HMODULE,
     create: Create,
@@ -85,7 +93,7 @@ impl Api {
                 .0
                 .SetGUID(&GUID::from_u128(wire::ROUTE), &key)
                 .context("Set camera route")?;
-            object.0.Start(None).context("IMFVirtualCamera::Start")?;
+            object.0.Start(None).context(CameraStart)?;
             Ok(object)
         }
     }

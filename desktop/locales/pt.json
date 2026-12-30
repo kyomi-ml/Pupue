@@ -35,7 +35,7 @@
   "cast.installHelp": "O Windows pedirá permissão de administrador para instalar o componente neste PC. Inicie a câmera separadamente.",
   "cast.removeHelp": "O Windows pedirá permissão de administrador para remover o componente para todos. Silune, ajustes e clipes serão mantidos.",
   "cast.select": "Escolha uma fonte ou cena para a captura manual. Retome a captura se estiver pausada.",
-  "cast.help": "Escolha Silune como câmera em outro app. Vídeo em 720p a 30 fps sem áudio.",
+  "cast.help": "Recurso experimental. Escolha Silune como câmera em outro app. Vídeo em 720p a 30 fps sem áudio.",
   "cast.privacy": "Apps com acesso à câmera poderão ver a fonte e as trocas de cena. A câmera não transmite áudio.",
   "cast.alone": "Esta sessão não salva vídeo em disco.",
   "cast.linked": "Desligar a câmera mantém a captura. Pausar desliga a câmera.",

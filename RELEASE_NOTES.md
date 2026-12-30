@@ -10,6 +10,8 @@
 4. Откройте **Клипы → Сведения** и сохраните MP4 или MKV без перекодирования. В MKV остаются все звуковые дорожки, а метки становятся главами. Для обрезки, титров и экспорта нового MP4 откройте **Монтаж**.
 5. В **Записи** запустите эфир. По умолчанию ключ не сохраняется. Для Twitch и YouTube можно включить сохранение ключа с защитой Windows DPAPI для текущего пользователя. Виртуальная камера 720p30 устанавливается отдельной кнопкой с подтверждением Windows. Звук выберите в приложении для звонка.
 
+**Ограничение камеры.** Виртуальная камера в 1.0.0 экспериментальная. На Windows Server в GitHub Actions компонент установился и передал кадры напрямую через COM. При запуске системного видеосеанса Windows вернула «Доступ запрещён» (`IMFVirtualCamera::Start`, `0x80070005`). Передача видео в приложения для звонков пока не подтверждена.
+
 **Кодеки и HDR.** Откройте **Запись → Качество** и выберите H.264, HEVC или AV1. Silune проверяет запись и воспроизведение HEVC и AV1 перед сохранением профиля. Обычные профили преобразуют HDR в SDR. Для **HEVC HDR** включите HDR в Windows, выберите одно окно или один дисплей через Windows Graphics Capture и отключите сцены, наложения, эфир и виртуальную камеру.
 
 **Если работа прервалась.** Оставьте `.mp4.partial` в папке записи. Silune попробует автоматически восстановить целые фрагменты последней записи в отдельный MP4. Редактор хранит одно задание экспорта в локальной очереди SQLite и после сбоя может запустить его заново. Отменённое задание не повторится.
@@ -36,6 +38,8 @@ gh attestation verify .\Silune-1.0.0-windows-x64.msi --repo kyomi-ml/Silune --si
 - In **Scenes**, arrange sources, import supported OBS collection items and check a transition before putting it on air.
 - In **Clips → Details**, save an MP4 or MKV without re-encoding. MKV preserves all audio tracks and turns markers into chapters. Open **Video editor** to trim, title and export a new MP4 while keeping the originals.
 - In **Recording**, start a broadcast. Saving keys is off by default. Twitch and YouTube presets offer optional per-user storage with Windows DPAPI. The 720p30 virtual camera installs separately with a Windows elevation prompt. Choose audio in the calling application.
+
+**Camera limitation.** The virtual camera is experimental in 1.0.0. Installation and direct COM frame delivery passed on Windows Server in GitHub Actions. Windows denied the system session at `IMFVirtualCamera::Start` (`0x80070005`). Video delivery to calling apps remains unverified.
 
 **Codecs and HDR.** Choose H.264, HEVC or AV1 under **Recording → Quality**. Silune tests HEVC and AV1 encoding and playback before saving the profile. Standard profiles convert HDR input to SDR. For **HEVC HDR**, enable Windows HDR, select a single window or display with Windows Graphics Capture and turn off scenes, overlays, streaming and the virtual camera.
 

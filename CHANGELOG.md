@@ -10,7 +10,7 @@
 - Filter rumble, reduce background noise, compress speech and limit peaks in the mixer. Let speech lower the game in the main mix while keeping a separate game track for editing.
 - Stream to RTMP, RTMPS or SRT. Choose a Twitch or YouTube preset, review the destination and send video with or without the main mix. Keep recording locally through a network outage. Optionally save a Twitch or YouTube key with per-user Windows DPAPI protection. Saving is off by default. Protocol checks used local servers only.
 - Import supported OBS scenes or video settings after reviewing the report. Grant a local WebSocket client status, recording or scene access for the current session.
-- Use the optional Windows 11 virtual camera to share video. The single download includes the component. Installation requires a separate administrator confirmation, and sharing starts only on request.
+- The virtual camera is experimental in 1.0.0. Installation and direct COM frame delivery passed on Windows Server in GitHub Actions. Windows denied the system session at `IMFVirtualCamera::Start` (`0x80070005`). Video delivery to calling apps remains unverified. The single download includes the component. Installation requires a separate administrator confirmation, and sharing starts only on request.
 
 Hardware HEVC and HEVC HDR checks used synthetic video. Physical HDR display capture and hardware AV1 encoding remain unverified.
 

@@ -81,7 +81,7 @@ Choose a clip and open **Video editor**. Use ← and → to find a cut, press **
 
 - **[Scenes](docs/STUDIO.md#scenes-en)**. Add a game window, camera and caption. Prepare a break screen in the draft. During recording, choose **Take to program** and select a transition.
 - **[Live streaming](docs/STUDIO.md#stream-en)**. Choose Twitch, YouTube, RTMP(S) or SRT. Review the picture and main mix before going live. By default, stream keys stay in memory. Twitch and YouTube presets offer optional per-user storage with Windows DPAPI. Protocol tests used local receivers. Twitch and YouTube account broadcasts remain untested.
-- **[Virtual camera](docs/STUDIO.md#camera-en)**. Requires Windows 11 build 22000 or newer. The component passed direct frame delivery tests. Compatibility with individual calling apps is still unverified. The main MSI installs without administrator access. Installing the bundled camera component requires a separate UAC confirmation. Start sharing manually.
+- **[Virtual camera · experimental](docs/STUDIO.md#camera-en)**. Requires Windows 11 build 22000 or newer. Installation and direct COM frame delivery passed on Windows Server in GitHub Actions. Windows denied the system session at `IMFVirtualCamera::Start` (`0x80070005`). Video delivery to calling apps remains unverified. The main MSI installs without administrator access. Installing the bundled camera component requires a separate UAC confirmation. Start sharing manually.
 - **[Moving from OBS](docs/STUDIO-INTEROP.md#obs)**. Review the report before importing a collection or profile. To control Silune on this computer, enable [local WebSocket control](docs/STUDIO-INTEROP.md#ws) and choose the client permissions.
 
 ## Upgrade and recovery

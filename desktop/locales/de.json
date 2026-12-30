@@ -35,7 +35,7 @@
   "cast.installHelp": "Windows fordert zur Installation auf diesem PC Administratorrechte an. Starte die Kamera separat.",
   "cast.removeHelp": "Windows benötigt Administratorrechte, um die Kamera für alle Nutzer zu entfernen. Silune, Einstellungen und Clips bleiben erhalten.",
   "cast.select": "Wähle eine Quelle oder Szene für die manuelle Aufnahme. Setze eine pausierte Aufnahme fort.",
-  "cast.help": "Wähle Silune in einer anderen App als Kamera. Video in 720p mit 30 Bildern/s ohne Ton.",
+  "cast.help": "Experimentelle Funktion. Wähle Silune in einer anderen App als Kamera. Video in 720p mit 30 Bildern/s ohne Ton.",
   "cast.privacy": "Apps mit Kamerazugriff sehen die gewählte Quelle und alle Szenenwechsel. Die Kamera überträgt keinen Ton.",
   "cast.alone": "In dieser Sitzung wird kein Video gespeichert.",
   "cast.linked": "Der Aufnahmevorgang läuft nach Abschalten der Kamera weiter. Eine Pause stoppt die Kamera.",

@@ -35,7 +35,7 @@
   "cast.installHelp": "Windows asks for administrator approval to install this component on this PC. Start the camera separately.",
   "cast.removeHelp": "Windows asks for administrator approval to remove the camera component for all users. Silune, settings and clips will stay.",
   "cast.select": "Choose a source or scene for manual capture. Resume capture if paused.",
-  "cast.help": "Select Silune as the camera in another app. Video is sent at 720p, 30 fps without audio.",
+  "cast.help": "Experimental feature. Select Silune as the camera in another app. Video is sent at 720p, 30 fps without audio.",
   "cast.privacy": "Apps with camera access can see the selected source and any scene changes. The camera sends no audio.",
   "cast.alone": "This session saves no video to disk.",
   "cast.linked": "Turning off the camera keeps capture running. Pausing stops the camera.",

@@ -35,7 +35,7 @@
   "cast.installHelp": "Windows bu bilgisayara bileşeni yüklemek için yönetici onayı ister. Kamerayı ayrıca başlatın.",
   "cast.removeHelp": "Windows tüm kullanıcılar için kamera bileşenini kaldırmak üzere yönetici onayı ister. Silune, ayarlar ve klipler korunur.",
   "cast.select": "Elle yakalama için kaynak veya sahne seçin. Duraklatıldıysa yakalamaya devam edin.",
-  "cast.help": "Başka bir uygulamada kamera olarak Silune’u seçin. Video sessiz olarak 720p ve 30 kare/sn ile aktarılır.",
+  "cast.help": "Deneysel özellik. Başka bir uygulamada kamera olarak Silune’u seçin. Video sessiz olarak 720p ve 30 kare/sn ile aktarılır.",
   "cast.privacy": "Kameraya erişimi olan uygulamalar seçili kaynağı ve sahne değişikliklerini görebilir. Kamera ses göndermez.",
   "cast.alone": "Bu oturumda diske video kaydedilmez.",
   "cast.linked": "Kamerayı kapatmak yakalamayı durdurmaz. Duraklatma kamerayı kapatır.",
