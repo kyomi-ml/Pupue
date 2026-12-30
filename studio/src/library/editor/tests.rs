@@ -261,6 +261,8 @@ fn library_roundtrip_reopens_cancels_and_indexes_an_export() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let profile = temp.path().to_owned();
     let dir = profile.join("renders");
+    // The chosen spelling may differ from the directory entry on Windows.
+    std::fs::create_dir(profile.join("Renders"))?;
     std::fs::write(
         profile.join("capture-v1.json"),
         serde_json::to_vec(&json!({"directory":dir}))?,
@@ -335,9 +337,15 @@ fn library_roundtrip_reopens_cancels_and_indexes_an_export() -> Result<()> {
     assert_eq!(result["render"]["state"], "saved", "{result}");
     assert!(result["render"]["id"].as_i64().is_some());
     assert_eq!(result["library"]["saved"], true);
-    assert_eq!(std::fs::read_dir(&dir)?.count(), 1);
+    let files = std::fs::read_dir(&dir)?.collect::<std::io::Result<Vec<_>>>()?;
+    assert_eq!(files.len(), 1);
     let output = std::path::Path::new(result["render"]["path"].as_str().unwrap());
-    assert!(output.starts_with(dir.canonicalize()?) || output.starts_with(&dir));
+    assert_eq!(
+        output.parent().unwrap().canonicalize()?,
+        dir.canonicalize()?
+    );
+    assert_eq!(output.canonicalize()?, files[0].path().canonicalize()?);
+    assert!(output.is_file() && output.extension().is_some_and(|ext| ext == "mp4"));
     to.send(Job::Request(13, json!({"op":"list","query":{}})))?;
     assert_eq!(recv(13)?["total"], 2);
     to.send(Job::Shutdown)?;
