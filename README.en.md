@@ -3,7 +3,7 @@
 <p align="center"><strong>Game recording, instant replay and live streaming for Windows</strong></p>
 
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.6/Silune-0.8.6-windows-x64.msi"><strong>Download MSI 0.8.6 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v1.0.0/Silune-1.0.0-windows-x64.msi"><strong>Download MSI 1.0.0 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
 
 <p align="center"><a href="#quick-start">Quick start</a>　·　<a href="docs/STUDIO.md#en">Recording guide</a>　·　<a href="https://kyomi-ml.github.io/Silune/en/">Website</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
 
@@ -16,9 +16,9 @@ Local recording works offline without an account. The native Rust interface uses
 [Test results and limits](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/STUDIO-TESTS.md#candidate-100) · [Silune 1.0.0 roadmap (in Russian)](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Release and installer versions](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
 <!-- downloads -->
-## Download MSI 0.8.6
+## Download MSI 1.0.0
 
-[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.6/Silune-0.8.6-windows-x64.msi) to install or upgrade Silune. Open Silune from Start.
+[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v1.0.0/Silune-1.0.0-windows-x64.msi) to install or upgrade Silune. Open Silune from Start.
 
 **Upgrading from Pupue?** Save your changes, quit through **STOP и выход** in the tray menu and make a private backup of `%LOCALAPPDATA%\Pupue`. Keep your previous installer. [Upgrade and recovery](#upgrade-and-recovery)
 
@@ -29,14 +29,14 @@ Local recording works offline without an account. The native Rust interface uses
 The MSI has no Authenticode publisher signature. Open PowerShell in your download folder and check the file before running it.
 
 ```powershell
-$file = ".\Silune-0.8.6-windows-x64.msi"
-$expected = '4220845c35c1dac4bcc572f983af4ca90907b7fcda8e2a87796dc397efc53850'
+$file = ".\Silune-1.0.0-windows-x64.msi"
+$expected = '8638e01a74807b757bdc5111540419ff9283d6a4571606e9d4d2eeb4c50dd530'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Checksum mismatch. Do not run this file." }
 "SHA-256 matches"
 ```
 
-To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.6`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.6) include the signed build manifest, dependency inventory and MSI checksum.
+To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v1.0.0`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v1.0.0) include the signed build manifest, dependency inventory and MSI checksum.
 
 </details>
 <!-- /downloads -->

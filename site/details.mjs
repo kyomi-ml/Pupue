@@ -23,7 +23,7 @@ export const liveTools = [
   ["stream", ["Go live", "Выйдите в эфир"],
     ["Check the destination and mix before you start. Twitch and YouTube presets fill in the server address. RTMP, RTMPS and SRT were tested on local servers only.",
      "Проверьте адрес и общий микс перед началом эфира. Профили Twitch и YouTube подставят адрес сервера. RTMP, RTMPS и SRT проверены только на локальных серверах."]],
-  ["camera", ["Share a scene in a video call", "Покажите сцену в видеозвонке"],
+  ["camera", ["Experimental virtual camera", "Экспериментальная виртуальная камера"],
     ["Experimental in 1.0.0. Windows Server blocked the camera session (0x80070005). Delivery to calling apps is unverified. On Windows 11, open Recording → Virtual camera. Installing the optional component needs administrator approval (UAC). Start the camera in Silune, then select Silune in your calling app.",
      "Экспериментальная функция 1.0.0. Windows Server отклонила запуск сеанса (0x80070005). Передача видео в приложения для звонков не подтверждена. В Windows 11 откройте «Запись → Виртуальная камера». Установку компонента нужно отдельно подтвердить в окне UAC. Запустите камеру в Silune и выберите её в приложении для звонков."]],
 ];
@@ -126,8 +126,8 @@ export const information = {
     rows: [
       ...(stable ? [
         [["Silune 1.0.0 · Scenes and live streaming", "Silune 1.0.0 · Сцены и прямые эфиры"],
-         ["Build scenes, apply layer filters and lower game audio while speaking. Stream to RTMP, RTMPS or SRT. Import supported OBS settings and share a scene through the optional Windows 11 virtual camera.",
-          "Собирайте сцены, применяйте фильтры к слоям и приглушайте игру во время речи. Ведите эфир по RTMP, RTMPS или SRT. Переносите поддерживаемые настройки OBS и показывайте сцену через виртуальную камеру Windows 11."]],
+         ["Build scenes, apply layer filters and lower game audio while speaking. Stream to RTMP, RTMPS or SRT. Import supported OBS settings. The Windows 11 virtual camera is experimental. Video delivery to calling apps remains unverified.",
+          "Собирайте сцены, применяйте фильтры к слоям и приглушайте игру во время речи. Ведите эфир по RTMP, RTMPS или SRT. Переносите поддерживаемые настройки OBS. Виртуальная камера Windows 11 пока экспериментальная. Передача видео в приложения для звонков не подтверждена."]],
       ] : []),
       ...(introduced(8, 6) ? [
         [["Silune 0.8.6 · Clip editor", "Silune 0.8.6 · Монтаж клипов"],

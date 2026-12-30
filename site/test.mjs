@@ -221,6 +221,14 @@ test("the archive keeps its signed MSI and release history stops at the public v
     assert.equal(roadmap.includes(lang === "ru" ? "После Silune 1.0.0" : "After Silune 1.0.0"), stable);
     const history = await readFile(new URL(route(lang, "changelog"), output), "utf8");
     assert.equal(history.includes("Silune 1.0.0 · "), stable);
+    if (stable && release.version === "1.0.0") {
+      const guide = await readFile(new URL(route(lang, "docs"), output), "utf8");
+      assert.ok(guide.includes("0x80070005"), lang + " camera session error");
+      for (const html of [guide, history]) {
+        assert.match(html, lang === "ru" ? /экспериментальная/i : /experimental/i);
+        assert.match(html, lang === "ru" ? /не подтверждена/i : /unverified/i);
+      }
+    }
     if (!release.archiveTag) {
       const current = release.version.split(".").map(Number);
       for (let patch=0;patch<=6;patch++) {
