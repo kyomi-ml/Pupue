@@ -50,9 +50,9 @@ The separate Caterina bootloader already on the board is not distributed with Si
 
 ## 2. Rust dependencies
 
-This table covers all 279 registry packages pinned in `Cargo.lock`, including build tools and dependencies specific to other targets. The CycloneDX inventory also lists the first-party libraries. Windows x64 uses Schannel for TLS. The OpenSSL and Apple security bindings in the lock file serve other platforms.
+This table covers all 276 registry packages pinned in `Cargo.lock`, including build tools and dependencies specific to other targets. The CycloneDX inventory also lists the first-party libraries. Windows x64 uses Schannel for TLS. The OpenSSL and Apple security bindings in the lock file serve other platforms.
 
-The **Declared license** column copies the SPDX expression from each crate's `Cargo.toml`. Where a crate offers a choice, Silune relies on the MIT license, except `ryu`, which is used under the Boost Software License 1.0. The **Used under** column also identifies BSD-3-Clause, Apache-2.0, Zlib and Unicode-3.0 dependencies. The `unicode-ident` crate requires both MIT and the Unicode License v3. Section 3 includes the applicable texts.
+The **Declared license** column copies the SPDX expression from each crate's `Cargo.toml`. Where a crate offers a choice, Silune relies on the MIT license. The **Used under** column also identifies BSD-3-Clause, Apache-2.0, Zlib and Unicode-3.0 dependencies. The `unicode-ident` crate requires both MIT and the Unicode License v3. Section 3 includes the applicable texts.
 
 | Crate | Version | Declared license | Used under | Upstream |
 | --- | --- | --- | --- | --- |
@@ -105,8 +105,6 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 | `crypto-common` | 0.1.7 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/RustCrypto/traits>) |
 | `crypto-common` | 0.2.2 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/RustCrypto/traits>) |
 | `crypto-mac` | 0.10.1 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/RustCrypto/traits>) |
-| `csv` | 1.4.0 | `Unlicense/MIT` | `MIT` | [source](<https://github.com/BurntSushi/rust-csv>) |
-| `csv-core` | 0.1.13 | `Unlicense/MIT` | `MIT` | [source](<https://github.com/BurntSushi/rust-csv>) |
 | `ctr` | 0.9.2 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/RustCrypto/block-modes>) |
 | `curve25519-dalek` | 4.1.3 | `BSD-3-Clause` | `BSD-3-Clause` | [source](<https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek>) |
 | `curve25519-dalek-derive` | 0.1.1 | `MIT/Apache-2.0` | `MIT` | [source](<https://github.com/dalek-cryptography/curve25519-dalek>) |
@@ -218,7 +216,6 @@ The **Declared license** column copies the SPDX expression from each crate's `Ca
 | `rustc_version` | 0.4.1 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/djc/rustc-version-rs>) |
 | `rustix` | 1.1.6 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | `MIT` | [source](<https://github.com/bytecodealliance/rustix>) |
 | `rustversion` | 1.0.23 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/dtolnay/rustversion>) |
-| `ryu` | 1.0.23 | `Apache-2.0 OR BSL-1.0` | `BSL-1.0` | [source](<https://github.com/dtolnay/ryu>) |
 | `schannel` | 0.1.31 | `MIT` | `MIT` | [source](<https://github.com/steffengy/schannel-rs>) |
 | `scopeguard` | 1.2.0 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/bluss/scopeguard>) |
 | `security-framework` | 3.7.0 | `MIT OR Apache-2.0` | `MIT` | [source](<https://github.com/kornelski/rust-security-framework>) |
@@ -502,9 +499,9 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-#### MIT license text 6 (6 works)
+#### MIT license text 6 (4 works)
 
-Applies to: `aho-corasick 1.1.5`, `byteorder 1.5.1`, `csv 1.4.0`, `csv-core 0.1.13`, `memchr 2.8.4`, `streaming-stats 0.2.3`
+Applies to: `aho-corasick 1.1.5`, `byteorder 1.5.1`, `memchr 2.8.4`, `streaming-stats 0.2.3`
 
 ````text
 The MIT License (MIT)
@@ -4239,38 +4236,6 @@ PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
 LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-````
-
-### BSL-1.0
-
-#### BSL-1.0 license text 1 (1 work)
-
-Applies to: `ryu 1.0.23`
-
-````text
-Boost Software License - Version 1.0 - August 17th, 2003
-
-Permission is hereby granted, free of charge, to any person or organization
-obtaining a copy of the software and accompanying documentation covered by
-this license (the "Software") to use, reproduce, display, distribute,
-execute, and transmit the Software, and to prepare derivative works of the
-Software, and to permit third-parties to whom the Software is furnished to
-do so, all subject to the following:
-
-The copyright notices in the Software and this entire statement, including
-the above license grant, this restriction and the following disclaimer,
-must be included in all copies of the Software, in whole or in part, and
-all derivative works of the Software, unless such copies or derivative
-works are solely in the form of machine-executable object code generated by
-a source language processor.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
-SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
-FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
-ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ````
 
 ### Zlib

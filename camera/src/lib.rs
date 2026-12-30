@@ -79,9 +79,15 @@ impl IClassFactory_Impl for Factory_Impl {
         if lock.as_bool() {
             LOCKS.fetch_add(1, Ordering::AcqRel);
         } else {
-            LOCKS
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
-                .map_err(|_| windows_core::Error::from(E_UNEXPECTED))?;
+            let mut count = LOCKS.load(Ordering::Acquire);
+            loop {
+                let next = count.checked_sub(1).ok_or(E_UNEXPECTED)?;
+                match LOCKS.compare_exchange_weak(count, next, Ordering::AcqRel, Ordering::Acquire)
+                {
+                    Ok(_) => break,
+                    Err(actual) => count = actual,
+                }
+            }
         }
         Ok(())
     }
@@ -118,5 +124,26 @@ pub extern "system" fn DllCanUnloadNow() -> HRESULT {
         S_OK
     } else {
         S_FALSE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extra_unlock_cannot_wrap_the_server_lock_count() -> Result<()> {
+        let factory: IClassFactory = Factory {
+            _count: Count::new(),
+        }
+        .into();
+        // SAFETY: this test owns a live COM class factory and passes only BOOLs.
+        unsafe {
+            factory.LockServer(true)?;
+            factory.LockServer(false)?;
+            assert_eq!(factory.LockServer(false).unwrap_err().code(), E_UNEXPECTED);
+        }
+        assert_eq!(LOCKS.load(Ordering::Acquire), 0);
+        Ok(())
     }
 }

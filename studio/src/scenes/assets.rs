@@ -183,6 +183,18 @@ impl Stream {
     }
 }
 
+// Two graphs of 24 slideshows, two videos and one loader, plus stinger.
+fn reserve_reader(active: &AtomicUsize) -> Result<()> {
+    let mut count = active.load(Ordering::Relaxed);
+    loop {
+        ensure!(count < 56, "Too many scene readers");
+        match active.compare_exchange_weak(count, count + 1, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return Ok(()),
+            Err(actual) => count = actual,
+        }
+    }
+}
+
 // Native readers may not return from an open or a seek. Never join them on
 // the output clock. Count even cancelled readers until they really exit, so
 // repeated timeouts cannot leave an unbounded number of native threads.
@@ -194,14 +206,7 @@ fn spawn(run: impl FnOnce() + Send + 'static) -> Result<()> {
             ACTIVE.fetch_sub(1, Ordering::Relaxed);
         }
     }
-    // Two graphs of 24 slideshows, two videos and one loader, plus stinger.
-    ensure!(
-        ACTIVE
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < 56)
-                .then_some(n + 1))
-            .is_ok(),
-        "Too many scene readers"
-    );
+    reserve_reader(&ACTIVE)?;
     let permit = Permit;
     thread::Builder::new()
         .name("silune-scene-asset".into())
@@ -326,6 +331,15 @@ impl Animation {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_last_reader_slot_cannot_be_claimed_twice() -> Result<()> {
+        let active = AtomicUsize::new(55);
+        reserve_reader(&active)?;
+        assert!(reserve_reader(&active).is_err());
+        assert_eq!(active.load(Ordering::Relaxed), 56);
+        Ok(())
+    }
 
     #[test]
     fn cancelling_a_stalled_scene_reader_does_not_join_or_run_queued_jobs() -> Result<()> {
