@@ -3,7 +3,7 @@
 <p align="center"><strong>Screen recording, instant replay and separate audio tracks</strong></p>
 
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.4/Silune-0.8.4-windows-x64.msi"><strong>Download MSI 0.8.4 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.5/Silune-0.8.5-windows-x64.msi"><strong>Download MSI 0.8.5 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
 
 <p align="center"><a href="#quick-start">Quick start</a>　·　<a href="docs/STUDIO.md#en">Recording guide</a>　·　<a href="https://kyomi-ml.github.io/Silune/en/">Website</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
 
@@ -16,9 +16,9 @@
 [Silune 1.0.0 roadmap (in Russian)](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Release and installer versions](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
 <!-- downloads -->
-## Download MSI 0.8.4
+## Download MSI 0.8.5
 
-[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.4/Silune-0.8.4-windows-x64.msi) to install or upgrade Silune. Open Silune from Start.
+[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.5/Silune-0.8.5-windows-x64.msi) to install or upgrade Silune. Open Silune from Start.
 
 **Upgrading from Pupue?** Save your changes, quit through **STOP и выход** in the tray menu and make a private backup of `%LOCALAPPDATA%\Pupue`. Keep your previous installer. [Upgrade and recovery](#upgrade-and-recovery)
 
@@ -29,14 +29,14 @@
 The MSI has no Authenticode publisher signature. Open PowerShell in your download folder and check the file before running it.
 
 ```powershell
-$file = ".\Silune-0.8.4-windows-x64.msi"
-$expected = '75446437140e504af94adac03db024e33b85e9863c1abed69c89228c12c9bcb9'
+$file = ".\Silune-0.8.5-windows-x64.msi"
+$expected = 'f132a0951a51971bd03db0c93567bb9ad939bf8afad9f2fdc5b626e4419efc5b'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Checksum mismatch. Do not run this file." }
 "SHA-256 matches"
 ```
 
-To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.4`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.4) include the signed build manifest, dependency inventory and MSI checksum.
+To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.5`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.5) include the signed build manifest, dependency inventory and MSI checksum.
 
 </details>
 <!-- /downloads -->

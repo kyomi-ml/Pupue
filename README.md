@@ -3,7 +3,7 @@
 <p align="center"><strong>Запись экрана, мгновенные повторы и отдельные дорожки звука</strong></p>
 
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.4/Silune-0.8.4-windows-x64.msi"><strong>Скачать MSI 0.8.4 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.5/Silune-0.8.5-windows-x64.msi"><strong>Скачать MSI 0.8.5 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
 
 <p align="center"><a href="#первый-запуск">Быстрый старт</a>　·　<a href="docs/STUDIO.md#ru">Руководство</a>　·　<a href="https://kyomi-ml.github.io/Silune/ru/">Сайт</a>　·　<a href="CHANGELOG.md">История версий</a></p>
 
@@ -16,9 +16,9 @@
 [План Silune 1.0.0](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Архив и версии установщиков](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
 <!-- downloads -->
-## Скачать MSI 0.8.4
+## Скачать MSI 0.8.5
 
-[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.4/Silune-0.8.4-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск».
+[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.5/Silune-0.8.5-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск».
 
 **Обновляетесь с Pupue?** Сохраните изменения и завершите сеанс через «STOP и выход» в трее. Сделайте приватную копию `%LOCALAPPDATA%\Pupue` и сохраните старый установщик. [Как обновиться и вернуться к прежней версии](#обновление-и-возврат)
 
@@ -29,14 +29,14 @@
 У MSI нет подписи издателя Authenticode. Откройте PowerShell в папке загрузки и проверьте файл перед запуском.
 
 ```powershell
-$file = ".\Silune-0.8.4-windows-x64.msi"
-$expected = '75446437140e504af94adac03db024e33b85e9863c1abed69c89228c12c9bcb9'
+$file = ".\Silune-0.8.5-windows-x64.msi"
+$expected = 'f132a0951a51971bd03db0c93567bb9ad939bf8afad9f2fdc5b626e4419efc5b'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Сумма не совпала. Не запускайте файл." }
 "SHA-256 совпадает"
 ```
 
-Проверьте происхождение сборки через GitHub CLI командой `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.4`. В [репозитории](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.4) сохранены подписанный манифест сборки, список зависимостей и контрольная сумма MSI.
+Проверьте происхождение сборки через GitHub CLI командой `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.5`. В [репозитории](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.5) сохранены подписанный манифест сборки, список зависимостей и контрольная сумма MSI.
 
 </details>
 <!-- /downloads -->

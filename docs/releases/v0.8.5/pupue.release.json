@@ -1,0 +1,27 @@
+{
+  "schema_version": 3,
+  "product": "Pupue",
+  "platform": "windows-x64",
+  "version": "0.8.5",
+  "windows_version": "8.0.5",
+  "release_channel": "preview",
+  "variant": "pupue",
+  "files": {
+    "Silune.exe": "110deed0816a35b7caf44218a512b58f802581c3b8196d5b27dd1a06b0089f21",
+    "Silune.exe.sha256": "8630974e1a8fccb40c733430b6360a621245ed77f29bb04ec48255dcecc38ba0",
+    "Silune-0.8.5-windows-x64.msi": "f132a0951a51971bd03db0c93567bb9ad939bf8afad9f2fdc5b626e4419efc5b",
+    "Silune-0.8.5-windows-x64.msi.sha256": "d4c0935e9b8882f90b4806c173e9803ccc57fbc8b0b8408c38083c2a6f5a7174",
+    "Silune-0.8.5-windows-x64.zip": "9ecbf890ced9271daf2ca9a5a0b74c17b7eb9f7bd7c47dbc30fb321b5164acb1",
+    "Silune-0.8.5-windows-x64.zip.sha256": "c1c8279325017fe932d5ca579cc760a297cbc232533f2caee1f14f6421780c14",
+    "pupue.sbom.json": "56fe32385a42895c5d0ed6f7dba022f5157164cdab3f75db3076363fba8e80c7"
+  },
+  "build_inputs": {
+    "app.ico": "28df8406141637065280fb1627b555d6435e259f5586fb131e8e5cc60874fa23",
+    "default-config.json": "5600f43d4009d7b692e4d026d7dedc404c29f9fc7979905de7360a12db8ea13a"
+  },
+  "signature": {
+    "scheme": "ed25519",
+    "key_id": "pupue-release-1",
+    "value": "f7ab39aa116f6ec8d5d4aba0bd0ba4a5d6b6c1a03e9970ef15cdf3d2ee3eca3d13a4b53734adda9f8b31bb110e34bcbcf11588f217b4f9f29e67f9bff4eb3403"
+  }
+}
