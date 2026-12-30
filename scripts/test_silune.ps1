@@ -159,7 +159,7 @@ try {
           try {
             $current=[System.Windows.Automation.AutomationElement]::FromHandle($h)
             $item=$current.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$q)
-            if ($null -ne $item -and ($name -notin @('Проверить запись','Воспроизвести') -or $item.Current.IsEnabled)) {
+            if ($null -ne $item -and ($name -notin @('Проверить запись','Воспроизвести','Формат','Отменить правку','Повторить правку','Экспорт MP4','Открыть результат') -or $item.Current.IsEnabled)) {
               if ($name -eq 'Триггер') {Write-Host "Desktop controls ready after $($clock.ElapsedMilliseconds) ms"}
               return $item
             }
@@ -362,6 +362,34 @@ try {
          [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
          Invoke-SiluneClick 'Назад'
          Write-Host 'PASS installed library opened the actual silent Lab file with playback in the same window.'
+         if ($appVersion -ge [version]'8.0.6') {
+           $sourceDigest = (Get-FileHash -LiteralPath $outputs[0].FullName).Hash
+           Invoke-SiluneClick 'Монтаж'
+           Invoke-SiluneClick 'Формат'
+           Invoke-SiluneClick '9:16'
+           Invoke-SiluneClick '360'
+           Invoke-SiluneClick 'Применить'
+           Invoke-SiluneClick 'Отменить правку'
+           Invoke-SiluneClick 'Повторить правку'
+           [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+           Invoke-SiluneClick 'Экспорт MP4'
+           $watch.Restart()
+           do {
+             Start-Sleep -Milliseconds 200
+             [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+             $exports = @(Get-ChildItem -LiteralPath $work -Filter 'Silune Edit *.mp4' -File)
+           } while (!$exports.Count -and !$proc.HasExited -and $watch.Elapsed.TotalSeconds -lt 90)
+           if ($exports.Count -ne 1 -or $exports[0].Length -lt 4096) { throw 'Editor did not publish one MP4.' }
+           if ((Get-FileHash -LiteralPath $outputs[0].FullName).Hash -cne $sourceDigest) { throw 'Editor changed the source movie.' }
+           if (@(Get-ChildItem -LiteralPath $work -Force -Filter '.silune-render-*').Count) { throw 'Editor left working files behind.' }
+           Invoke-SiluneClick 'Открыть результат'
+           Invoke-SiluneClick 'Воспроизвести'
+           [void](Find-SiluneControl 'Пауза')
+           [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+           Invoke-SiluneClick 'Назад'
+           Invoke-SiluneClick 'Назад'
+           Write-Host 'PASS installed timeline, portrait export, undo/redo, playback and byte-identical source'
+         }
        }
        Invoke-SiluneClick 'Обзор'
        if ($optionalInput) { [void](Find-SiluneControl 'Начать запись') }

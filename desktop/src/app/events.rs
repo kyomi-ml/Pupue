@@ -86,6 +86,9 @@ impl App {
             match key.as_str() {
                 "portable" => 65536,
                 "query" | "clips.text" => 160,
+                "cut.title" => 120,
+                "cut.line0" | "cut.line1" | "cut.line2" => 240,
+                "cut.query" => 160,
                 "meta.title" => 160,
                 "meta.game" | "rule.name" => 80,
                 "directory" | "new.folder" | "import" => 2048,
@@ -108,6 +111,11 @@ impl App {
             "query" => {
                 self.search = text;
                 self.scroll = 0.;
+            }
+            "edit.seek" => {
+                if let Ok(ms) = text.parse() {
+                    self.seek_edit(ms, true);
+                }
             }
             "clip.seek" => {
                 if let Ok(secs) = text.parse::<f64>() {
@@ -136,6 +144,9 @@ impl App {
                 self.update_extra(&k[6..], val);
             }
             _ => {
+                if key == "cut.query" {
+                    self.filter_sources();
+                }
                 if key == "clips.text" {
                     self.clip_search(&text);
                 }
@@ -271,6 +282,27 @@ impl App {
             }
             return true;
         }
+        if self.panel() == Some(Panel::Editor) {
+            match key {
+                90 | 89 if ctrl && !repeat => {
+                    let redo = shift || key == 89;
+                    let k = if redo { "redo" } else { "undo" };
+                    if self.editor.doc[k] == true {
+                        self.edit_do(if redo { "edit.redo" } else { "edit.undo" }, Value::Null);
+                    }
+                    return true;
+                }
+                37 | 39 if !ctrl => {
+                    self.edit_do("edit.step", json!(key == 39));
+                    return true;
+                }
+                32 if !repeat && c.is_none_or(|x| x.id == "edit.position") => {
+                    self.edit_do("edit.transport", Value::Null);
+                    return true;
+                }
+                _ => {}
+            }
+        }
         if key == 75 && ctrl && !repeat {
             self.show(Panel::Search);
             return true;
@@ -335,7 +367,10 @@ impl App {
                 run.position(us, x, y, area.rect);
             }
         }
-        if self.input.pressed == "play.position" {
+        if matches!(
+            self.input.pressed.as_str(),
+            "play.position" | "edit.position"
+        ) {
             self.seek_point(frame, x);
             return;
         }
@@ -373,7 +408,10 @@ impl App {
         }
     }
     fn seek_point(&mut self, frame: &Frame, x: f32) {
-        if let Some(r) = frame.find("play.position").map(|c| c.rect) {
+        if let Some(r) = frame.find("edit.position").map(|c| c.rect) {
+            let ratio = ((x - r.x) / r.w.max(1.)).clamp(0., 1.) as f64;
+            self.seek_edit((ratio * self.editor.duration() as f64).round() as u64, true);
+        } else if let Some(r) = frame.find("play.position").map(|c| c.rect) {
             let at = ((x - r.x) / r.w.max(1.)).clamp(0., 1.) as f64 * self.clips.playback.duration;
             self.clip_do("clip.seek", json!(at));
         }
@@ -428,7 +466,7 @@ impl App {
             }
             self.input.pressed = c.id.clone();
             self.input.drag_start = matches!(c.kind, Kind::Tab(_)).then_some(x);
-            if c.id == "play.position" {
+            if c.id == "play.position" || c.id == "edit.position" {
                 self.seek_point(frame, x);
             }
             if c.edit().is_some() {
@@ -443,7 +481,7 @@ impl App {
             if let Some(c) =
                 c.filter(|c| c.id == pressed || dragged && matches!(c.kind, Kind::Tab(_)))
             {
-                if c.id == "play.position" {
+                if c.id == "play.position" || c.id == "edit.position" {
                     self.seek_point(frame, x);
                 } else if c.edit().is_none() {
                     self.activate(c);

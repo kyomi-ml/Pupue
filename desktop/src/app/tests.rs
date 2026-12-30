@@ -450,3 +450,213 @@ fn recording_status_and_time_follow_every_tab_without_moving_navigation() {
         }
     }
 }
+
+#[test]
+fn explicit_resume_is_only_available_after_the_session_owner_says_it_is_safe() {
+    let mut a = configured("ru", false);
+    a.live = true;
+    a.prefs["showTrigger"] = json!(true);
+    a.command(Command::Page(Tab::Extra));
+    for (paused, allowed) in [(true, false), (false, false), (false, true)] {
+        a.tools.state = json!({"checked":true,"connected":true,"paused":paused,
+            "canResume":allowed,"connection":42,"observation":"timeout"});
+        assert_eq!(frame(&mut a).find("extra.resume").unwrap().enabled, allowed);
+    }
+    take_requests(&mut a);
+    activate(&mut a, "extra.resume");
+    assert_eq!(a.panel(), Some(Panel::Confirm));
+    assert!(take_requests(&mut a).is_empty());
+    activate(&mut a, "approve");
+    let requests = take_requests(&mut a);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["action"], "resumeSession");
+    assert_eq!(requests[0]["connection"], 42);
+    assert_eq!(requests[0]["confirmed"], true);
+}
+
+#[test]
+fn latency_sheets_distinguish_an_old_host_stall_and_a_running_session() {
+    let mut a = configured("ru", false);
+    a.live = true;
+    a.prefs["showTrigger"] = json!(true);
+    a.command(Command::Page(Tab::Extra));
+    a.tools.state = json!({"checked":true,"connected":true,"fps":74.0,
+        "timing":{"host_timing":{"windows":[{"start_s":2400,"expired":2,"onset_write":{"mean_ms":4.3,"max_ms":8.0}}]}}});
+    a.tools.sessions = json!({"sessions":[{"id":"test","frame_health":{"host_stalled":true}}]});
+    a.show(Panel::Diagnostics);
+    activate(&mut a, "response.live");
+    assert_eq!(a.panel(), Some(Panel::Custom("response")));
+    assert!(a.tools.info.is_null());
+    activate(&mut a, "sheet.back");
+    assert_eq!(a.panel(), Some(Panel::Diagnostics));
+    a.scroll = 190.;
+    activate(&mut a, "response.0");
+    assert_eq!(a.panel(), Some(Panel::Custom("response")));
+    assert_eq!(a.tools.info["host_stalled"], true);
+    frame(&mut a);
+}
+
+fn demo_project(id: u64, rev: u64) -> Value {
+    json!({"id":id,"revision":rev,"undo":rev>0,"redo":false,"starts":[0,1800],"duration":4800,"project":{
+        "output":{"shape":"landscape","side":720,"fps":30,"encoder":"software"},"captions":[],
+        "parts":(0..2).map(|i|json!({"source":{"id":i+1,"duration":3900,"title":"Test","labels":["Mix","Mic"],"tracks":2},
+        "settings":{"start":100,"end":if i==0{1900}else{3100},"speed":100,"zoom":100,"fit":true,"freeze":0,"x":0,"y":0,
+            "title":"","gain":[100,0,0,0,0,0],"look":"natural","join":"cut","blend":300}})).collect::<Vec<_>>()
+    }})
+}
+
+fn open_editor(lang: &str) -> App {
+    let mut a = configured(lang, false);
+    a.command(choose("edit.open", 12));
+    let req = take_requests(&mut a).pop().unwrap();
+    assert_eq!(req["request"]["command"], json!({"kind":"open","id":12}));
+    a.reply(n(&req["seq"]), Ok(demo_project(12, 1)));
+    assert_eq!(a.panel(), Some(Panel::Editor));
+    a
+}
+#[test]
+fn editor_only_displays_requested_frame_and_seeks_to_precise_frame_boundaries() {
+    let mut a = open_editor("ru");
+    let first = take_requests(&mut a).pop().unwrap();
+    assert_eq!(first["request"]["op"], "edit_preview");
+    activate(&mut a, "cut.step.next");
+    assert_eq!(a.editor.position, 34);
+    for _ in 1..30 {
+        activate(&mut a, "cut.step.next");
+    }
+    assert_eq!(a.editor.position, 1000);
+    activate(&mut a, "cut.step.back");
+    assert_eq!(a.editor.position, 967);
+    let f = frame(&mut a);
+    let t = f.find("edit.position").unwrap().rect;
+    a.button(&f, t.x + 5., t.cy(), 0, 0, true);
+    for i in 0..15 {
+        a.mouse_move(&f, t.cx() + i as f32, t.cy(), i * 10);
+    }
+    a.button(&f, t.cx(), t.cy(), 0, 0, false);
+    assert_eq!(a.editor.position, 2400);
+    assert!(take_requests(&mut a).is_empty());
+    a.reply(
+        n(&first["seq"]),
+        Ok(json!({"id":12,"revision":1,"at":0,"image":"outdated"})),
+    );
+    assert!(a.editor.image.is_none());
+    a.advance(1100);
+    let current = take_requests(&mut a).pop().unwrap();
+    assert_eq!(current["request"]["at"], 2400);
+    a.reply(
+        n(&current["seq"]),
+        Ok(json!({"id":12,"revision":1,"at":2400,"image":"current"})),
+    );
+    assert_eq!(a.editor.image.as_deref(), Some("current"));
+    assert_eq!(a.editor.selected, 1);
+    activate(&mut a, "cut.split");
+    let split = take_requests(&mut a).pop().unwrap();
+    assert_eq!(
+        split["request"]["command"],
+        json!({"kind":"modify","id":12,"revision":1,"change":{"kind":"split","index":1,"at":700}})
+    );
+    a.command(Command::Back);
+    a.reply(n(&split["seq"]), Ok(demo_project(12, 2)));
+    assert!(a.editor.doc.is_null());
+    assert_eq!(a.panel(), None);
+}
+#[test]
+fn editor_settings_apply_once_and_respect_failed_saves() {
+    let mut a = open_editor("en");
+    take_requests(&mut a);
+    activate(&mut a, "cut.tool.0");
+    a.fields.insert("cut.start".into(), "4000".into());
+    activate(&mut a, "cut.apply");
+    assert!(take_requests(&mut a).is_empty());
+    assert_eq!(a.panel(), Some(Panel::EditPart));
+    a.fields.insert("cut.start".into(), "500".into());
+    activate(&mut a, "cut.section.3");
+    a.fields.insert("cut.audio0".into(), "0".into());
+    a.fields.insert("cut.audio1".into(), "85".into());
+    activate(&mut a, "cut.apply");
+    assert!(!frame(&mut a).find("cut.apply").unwrap().enabled);
+    let save = take_requests(&mut a).pop().unwrap();
+    let settings = &save["request"]["command"]["change"]["settings"];
+    assert_eq!(settings["start"], 500);
+    assert_eq!(settings["gain"], json!([0, 85, 0, 0, 0, 0]));
+    a.reply(n(&save["seq"]), Err("offline".to_owned()));
+    assert_eq!(a.panel(), Some(Panel::EditPart));
+    assert_eq!(a.field("cut.audio1"), "85");
+    activate(&mut a, "sheet.back");
+    activate(&mut a, "cut.tool.2");
+    activate(&mut a, "cut.shape.1");
+    activate(&mut a, "cut.out.apply");
+    let output = take_requests(&mut a).pop().unwrap();
+    assert_eq!(
+        output["request"]["command"]["change"]["output"]["shape"],
+        "portrait"
+    );
+    a.reply(n(&output["seq"]), Ok(demo_project(12, 2)));
+    assert_eq!(a.panel(), Some(Panel::Editor));
+}
+#[test]
+fn a_new_render_uses_its_own_token_and_playback_preserves_the_original() {
+    let mut a = open_editor("fr");
+    a.clips.item = json!({"id":12,"title":"Original"});
+    take_requests(&mut a);
+    activate(&mut a, "cut.export");
+    let open = take_requests(&mut a).pop().unwrap();
+    let status =
+        json!({"render":{"state":"running","owner":12,"revision":1,"token":891,"progress":55}});
+    a.reply(n(&open["seq"]), Ok(status.clone()));
+    activate(&mut a, "cut.cancel");
+    let cancel = take_requests(&mut a).pop().unwrap();
+    assert_eq!(cancel["request"]["command"]["token"], 891);
+    a.reply(n(&cancel["seq"]), Ok(status.clone()));
+    a.reply(
+        0,
+        Ok(json!({"render":{"token":891,"state":"saved","owner":12,"revision":1,"id":18}})),
+    );
+    a.reply(0, Ok(status));
+    assert!(!a.editor.running());
+    activate(&mut a, "cut.result");
+    assert_eq!(a.panel(), Some(Panel::Player));
+    assert_eq!(take_requests(&mut a).pop().unwrap()["request"]["id"], 18);
+    activate(&mut a, "sheet.back");
+    assert_eq!(a.clips.item["id"], 12);
+    assert_eq!(a.panel(), Some(Panel::Editor));
+}
+#[test]
+fn all_editor_sheets_have_stable_labels_on_a_small_window() {
+    for (lang, _) in LANGUAGES {
+        let mut a = open_editor(lang);
+        for p in [
+            Panel::Editor,
+            Panel::EditPart,
+            Panel::EditOutput,
+            Panel::EditCaptions,
+            Panel::EditCaption,
+            Panel::EditSources,
+        ] {
+            if p != Panel::Editor {
+                a.show(p);
+            }
+            for d in [96, 120, 144] {
+                let f = a.layout(804 * d / 96, 536 * d / 96, d as u32);
+                let mut ids = HashSet::new();
+                for c in f.controls {
+                    assert!(ids.insert(c.id.clone()), "Duplicate {} {p:?}", c.id);
+                    assert!(
+                        !c.title.is_empty() && !c.title.starts_with("edit."),
+                        "{} / {lang}",
+                        c.title
+                    );
+                    assert!(
+                        c.rect.x >= 0. && c.rect.w > 0. && c.rect.right() <= f.w,
+                        "{p:?} / {lang} / {}",
+                        c.id
+                    );
+                }
+            }
+            if p != Panel::Editor {
+                a.leave_panel();
+            }
+        }
+    }
+}

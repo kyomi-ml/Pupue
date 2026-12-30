@@ -81,6 +81,7 @@ impl App {
     }
     pub(super) fn next_thumbnail(&mut self) {
         if !self.visible
+            || self.in_editor()
             || self.pending("clips", "thumbnail")
             || !matches!(self.tab, Tab::Home | Tab::Clips)
         {
@@ -92,6 +93,7 @@ impl App {
     }
     pub(super) fn clip_reply(&mut self, p: Pending, mut data: Value) {
         match p.op.as_str() {
+            "editor" | "edit_preview" | "edit_sources" => self.edit_reply(p, data),
             "list" => {
                 if p.request["query"] != self.clips.last_request {
                     return;
@@ -241,6 +243,9 @@ impl App {
         }
     }
     pub(super) fn close_player(&mut self) {
+        if let Some(original) = self.editor.original_item.take() {
+            self.clips.item = original;
+        }
         self.effects.push_back(Effect::Player(PlayerAction::Close));
         if let Some(token) = self.clips.lease.take() {
             self.library(json!({"op":"close","token":token}));

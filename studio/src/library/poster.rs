@@ -11,18 +11,23 @@ use windows::Win32::{
     System::Com::StructuredStorage::{PropVariantClear, PropVariantToUInt64},
 };
 
-pub fn start(
+pub(super) enum Work {
+    Thumbnail(File),
+    Edit(Box<super::editor::Preview>),
+}
+pub(super) fn start(
     mut reply: impl FnMut(u64, Result<Value, String>) + Send + 'static,
-) -> Option<SyncSender<(u64, File)>> {
+) -> Option<SyncSender<(u64, Work)>> {
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("silune-poster".into())
         .spawn(move || {
-            while let Ok((seq, file)) = rx.recv() {
-                reply(
-                    seq,
-                    frame(file).map_err(|e| format!("Preview unavailable. {e}")),
-                );
+            while let Ok((seq, work)) = rx.recv() {
+                let result = match work {
+                    Work::Thumbnail(file) => frame(file),
+                    Work::Edit(preview) => preview.render(),
+                };
+                reply(seq, result.map_err(|e| format!("Preview unavailable. {e}")));
             }
         })
         .ok()?;

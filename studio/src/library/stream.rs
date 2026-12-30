@@ -54,10 +54,14 @@ impl MediaGate {
         }
     }
     pub fn stream(&self, token: &str) -> Option<IStream> {
+        self.without_tracks(token, Vec::new())
+    }
+    pub(super) fn without_tracks(&self, token: &str, skip: Vec<u64>) -> Option<IStream> {
         let slot = self.0.lock().ok()?;
         let grant = slot.as_ref().filter(|g| g.token == token)?;
         Some(
             ClipStream {
+                skip: skip.into(),
                 reader: grant.reader.clone(),
                 start: 0,
                 length: grant.size,
@@ -70,6 +74,7 @@ impl MediaGate {
 
 #[implement(IStream)]
 struct ClipStream {
+    skip: Arc<[u64]>,
     reader: Arc<Reader>,
     start: u64,
     length: u64,
@@ -111,6 +116,18 @@ impl ISequentialStream_Impl for ClipStream_Impl {
         };
         if f.read_exact(dst).is_err() {
             return STG_E_READFAULT;
+        }
+        // In an audio-only view, signal unrelated audio track headers as
+        // four-byte 'free' boxes. Payload sizes and every offset stay valid.
+        // Changes are confined to this output span, even across a split read.
+        for &offset in self.skip.iter() {
+            let first = self.start + *pos;
+            let begin = offset.max(first);
+            let end = (offset + 4).min(first + size as u64);
+            if begin < end {
+                dst[(begin - first) as usize..(end - first) as usize]
+                    .copy_from_slice(&b"free"[(begin - offset) as usize..(end - offset) as usize]);
+            }
         }
         *pos += size as u64;
         if !read.is_null() {
@@ -172,6 +189,7 @@ impl IStream_Impl for ClipStream_Impl {
             .lock()
             .map_err(|_| Error::from_hresult(STG_E_READFAULT))?;
         Ok(ClipStream {
+            skip: self.skip.clone(),
             reader: self.reader.clone(),
             start: self.start,
             length: self.length,

@@ -3,6 +3,7 @@
 use crate::{app::*, scene::*};
 use serde_json::{json, Value};
 mod clips;
+mod editor;
 mod home;
 mod lab;
 mod recording;

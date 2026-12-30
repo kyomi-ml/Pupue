@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 
 pub(crate) mod clips;
+pub(crate) mod editor;
 mod events;
 pub(crate) mod extra;
 mod lab;
@@ -107,6 +108,7 @@ pub struct App {
     pub(crate) visible: bool,
     pub(crate) media: Recorder,
     pub(crate) clips: Clips,
+    pub(crate) editor: editor::Edit,
     pub(crate) tools: Tools,
     pub(crate) fields: HashMap<String, String>,
     pub(crate) search: String,
@@ -144,6 +146,7 @@ impl App {
             visible: true,
             media: Recorder::default(),
             clips: Clips::default(),
+            editor: editor::Edit::default(),
             tools: Tools::default(),
             fields: HashMap::new(),
             search: String::new(),
@@ -250,7 +253,7 @@ impl App {
         if self.pending(&action, &op)
             && !matches!(
                 op.as_str(),
-                "list" | "close" | "thumbnail" | "inspect" | "learn"
+                "list" | "close" | "thumbnail" | "inspect" | "learn" | "editor" | "edit_sources"
             )
             && !matches!(
                 action.as_str(),
@@ -278,6 +281,9 @@ impl App {
         if seq == 0 {
             match result {
                 Ok(data) => {
+                    if data["render"].is_object() {
+                        self.accept_render(&data["render"], true);
+                    }
                     if data["recording"].is_object() {
                         self.accept_media(data["recording"].clone());
                     }
@@ -300,6 +306,9 @@ impl App {
                 if p.action == "preferences" && !self.pending("preferences", "") {
                     self.prefs = self.prefs_disk.clone();
                     self.tr.update(&self.prefs, self.first);
+                }
+                if p.action == "clips" && self.editor_error(&p, &e) {
+                    return;
                 }
                 if p.op == "thumbnail" {
                     self.next_thumbnail();
@@ -409,6 +418,7 @@ impl App {
             self.input.held = None;
             match prev.panel {
                 Panel::Player => self.close_player(),
+                Panel::Editor => self.close_editor(),
                 Panel::Keys => self.end_learn(),
                 Panel::Rules => self.media.confirm_rule = None,
                 Panel::Rule => self.media.rule = Default::default(),
@@ -460,6 +470,9 @@ impl App {
         {
             return;
         }
+        if self.panel() == Some(Panel::Editor) {
+            self.editor.playing = None;
+        }
         self.layers.push(Layer {
             panel,
             return_focus: std::mem::take(&mut self.input.focus),
@@ -489,6 +502,12 @@ impl App {
             | Panel::Moments
             | Panel::Overlays
             | Panel::Replay => self.media_panel(panel),
+            Panel::Editor
+            | Panel::EditPart
+            | Panel::EditOutput
+            | Panel::EditSources
+            | Panel::EditCaptions
+            | Panel::EditCaption => self.editor_panel(panel),
             Panel::Filters
             | Panel::Library
             | Panel::Budget
@@ -500,6 +519,10 @@ impl App {
         }
     }
     pub fn request_close(&mut self, force: bool) {
+        if !force && !self.live && self.editor.running() {
+            self.show(Panel::Custom("renderQuit"));
+            return;
+        }
         if !force && self.media.busy() {
             self.show(Panel::Quit);
             return;
@@ -567,6 +590,7 @@ impl App {
             }
             Command::Do(k, v) if k.starts_with("rule.") => self.rule_do(k, v),
             Command::Do(k, v) if k.starts_with("rec.") => self.media_do(k, v),
+            Command::Do(k, v) if k.starts_with("edit.") => self.edit_do(k, v),
             Command::Do(k, v) if k.starts_with("clip.") => self.clip_do(k, v),
             Command::Do(k, v) => self.tool_do(k, v),
         }
@@ -577,6 +601,7 @@ impl App {
             self.next_thumbnail();
         }
         if !visible {
+            self.editor.playing = None;
             self.blur();
             self.media.preview = None;
             if self.clips.playback.playing {
@@ -622,6 +647,7 @@ impl App {
             self.dirty = true;
         }
         self.clip_tick();
+        self.editor_tick();
         self.tool_tick();
     }
     pub fn next_delay(&self) -> Option<u32> {
@@ -634,10 +660,16 @@ impl App {
             .notice
             .as_ref()
             .map(|(_, _, t)| t.saturating_sub(self.now).clamp(1, 6800) as u32);
-        [lens, notice, self.clip_delay(), self.tool_delay()]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            lens,
+            notice,
+            self.clip_delay(),
+            self.tool_delay(),
+            self.editor_delay(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
     pub fn layout(&mut self, w: i32, h: i32, dpi: u32) -> Frame {
         let mut scene = crate::view::draw(self, w, h, dpi);

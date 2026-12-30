@@ -1,5 +1,6 @@
 //! Single owner for the clip index, separate from the capture clock and
 //! the window thread. Disk scans are cancellable and yield after each batch.
+mod editor;
 mod files;
 pub mod player;
 mod poster;
@@ -48,7 +49,13 @@ pub type Sender = SyncSender<Job>;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
+    Editor {
+        command: editor::Command,
+    },
     List {
+        query: Query,
+    },
+    EditSources {
         query: Query,
     },
     Import {
@@ -95,9 +102,11 @@ enum Request {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum ImageRequest {
+    EditPreview { id: i64, revision: i64, at: u64 },
     Thumbnail { id: i64 },
 }
 struct Library {
+    editor: editor::Editor,
     catalog: Catalog,
     dir: PathBuf,
     media: MediaGate,
@@ -108,6 +117,7 @@ struct Library {
 impl Library {
     fn open(dir: &Path, media: MediaGate) -> Result<Self> {
         Ok(Self {
+            editor: editor::Editor::default(),
             catalog: Catalog::open(dir)?,
             dir: dir.to_owned(),
             media,
@@ -147,6 +157,8 @@ impl Library {
     fn request(&mut self, r: Request) -> Result<Value> {
         let db = &mut self.catalog;
         match r {
+            Request::Editor { command } => return self.editor.request(db, &self.dir, command),
+            Request::EditSources { query } => return db.query(query),
             Request::List { query } => {
                 let mut value = db.query(query)?;
                 value["progress"] = json!(self.progress);
@@ -235,13 +247,34 @@ pub fn serve(
 ) {
     let images = poster::start(reply.clone());
     let mut lib: Option<Library> = None;
+    let mut next_progress = std::time::Instant::now();
     loop {
+        if let Some(l) = lib.as_mut() {
+            if let Some(outcome) = l.editor.finish(&mut l.catalog) {
+                let saved = outcome["state"] == "saved";
+                reply(
+                    0,
+                    Ok(
+                        json!({"render":outcome,"library":if saved{json!({"saved":true})}else{Value::Null}}),
+                    ),
+                );
+            } else if l.editor.active() && std::time::Instant::now() >= next_progress {
+                reply(0, Ok(json!({"render":l.editor.status()})));
+                next_progress = std::time::Instant::now() + std::time::Duration::from_millis(250);
+            }
+        }
         let job = if let Some(active) = lib.as_mut().filter(|l| l.scan.is_some()) {
             active.step();
             match rx.try_recv() {
                 Ok(job) => job,
                 Err(TryRecvError::Disconnected) => break,
                 Err(TryRecvError::Empty) => continue,
+            }
+        } else if lib.as_ref().is_some_and(|l| l.editor.active()) {
+            match rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                Ok(job) => job,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
             }
         } else {
             let Ok(job) = rx.recv() else { break };
@@ -270,12 +303,27 @@ pub fn serve(
         let Some(l) = &mut lib else { continue };
         match job {
             Job::Request(n, v) => {
-                if let Ok(ImageRequest::Thumbnail { id }) = ImageRequest::deserialize(&v) {
-                    let posted = l.catalog.read(id).and_then(|file| {
+                if let Ok(command) = ImageRequest::deserialize(&v) {
+                    let request = match command {
+                        ImageRequest::Thumbnail { id } => {
+                            l.catalog.read(id).map(poster::Work::Thumbnail)
+                        }
+                        ImageRequest::EditPreview { id, revision, at } => {
+                            l.editor.preview(&l.catalog, id, revision, at).map(|plan| {
+                                poster::Work::Edit(Box::new(editor::Preview {
+                                    plan,
+                                    id,
+                                    revision,
+                                    at,
+                                }))
+                            })
+                        }
+                    };
+                    let posted = request.and_then(|work| {
                         images
                             .as_ref()
                             .context("No preview worker")?
-                            .try_send((n, file))
+                            .try_send((n, work))
                             .map_err(|_| anyhow::anyhow!("Preview busy"))
                     });
                     if let Err(e) = posted {

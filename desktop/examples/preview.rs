@@ -89,6 +89,29 @@ fn run() -> Result<()> {
         populate(&mut ui, &mut rec, lang)?;
         show(&mut ui, &mut renderer, name)?;
     }
+    ui.command(Command::Page(Tab::Clips));
+    populate(&mut ui, &mut rec, lang)?;
+    ui.command(choose("edit.open", 1u64));
+    populate(&mut ui, &mut rec, lang)?;
+    ui.command(choose("edit.seek", 15840u64));
+    populate(&mut ui, &mut rec, lang)?;
+    show(&mut ui, &mut renderer, "Editor")?;
+    for (p, name) in [
+        (Panel::EditPart, "EditPart"),
+        (Panel::EditOutput, "EditOutput"),
+        (Panel::EditCaptions, "EditCaptions"),
+    ] {
+        ui.command(Command::Show(p));
+        show(&mut ui, &mut renderer, name)?;
+        if p == Panel::EditPart {
+            for (i, key) in [(1, "EditCrop"), (2, "EditLook"), (3, "EditMix")] {
+                ui.command(choose("edit.section", i));
+                show(&mut ui, &mut renderer, key)?;
+            }
+        }
+        ui.command(Command::Back);
+    }
+    ui.command(Command::Back);
     ui.command(Command::Page(Tab::Record));
     for p in [
         Panel::Quality,
@@ -283,6 +306,17 @@ fn populate(ui: &mut App, rec: &mut Value, lang: &str) -> Result<()> {
             Some("thumbnail") => {
                 json!({"image":poster(req["id"].as_u64().unwrap_or_default() as u32)?})
             }
+            Some("editor") if req["command"]["kind"] == "open" => {
+                let parts=(1..=3).map(|id|json!({
+                    "source":{"id":id,"title":(["Voyage","Canyon","Orbit"][id-1]),"duration":18000,"tracks":4,"labels":["Mix","Game","Music","Mic"]},
+                    "settings":{"start":1250,"end":13250,"speed":100,"zoom":120,"fit":false,"freeze":0,
+                    "x":0,"y":0,"look":"contrast","join":"fade","blend":300,"title":"Silune","gain":[0,80,40,100,0,0]}
+                })).collect::<Vec<_>>();
+                json!({"id":1,"revision":3,"project":{"parts":parts,"captions":[{"start":3000,"end":11000,"text":"Voyage"},{"start":15800,"end":24100,"text":"Canyon"}],
+                    "output":{"shape":"landscape","side":1080,"fps":60,"encoder":"hardware"}},
+                    "starts":[0,11700,23400],"duration":35400,"undo":true,"redo":false})
+            }
+            Some("edit_preview") => json!({"id":1,"revision":3,"at":req["at"],"image":poster(2)?}),
             Some("inspect") => rec.clone(),
             _ if data["action"] == "labLoad" => json!([]),
             _ => json!({}),

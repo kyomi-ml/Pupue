@@ -56,16 +56,81 @@ pub(super) fn timeout_count(quality: &Value) -> u64 {
         .saturating_add(quality["sync_timeouts"].as_u64().unwrap_or_default())
 }
 
+// The journal can also come from an older installation. Only project numeric
+// aggregates and known phase names, never arbitrary contents of the document.
+fn host_metrics(frame: &Value, health: &mut Map<String, Value>) {
+    if let Some(stalled) = frame["watchdog"]["stalled"].as_bool() {
+        health.insert("host_stalled".into(), json!(stalled));
+    }
+    let t = &frame["host_timing"];
+    let Some(windows) = t["windows"].as_array() else {
+        return;
+    };
+    let mut timings = measurements(t, &["window_s", "slow_steps"]);
+    for key in ["longest_step", "last_slow_step"] {
+        let step = &t[key];
+        if let Some(name) = step["stage"].as_str().filter(|s| {
+            matches!(
+                *s,
+                "startup"
+                    | "control"
+                    | "desktop"
+                    | "preferences"
+                    | "tray_menu"
+                    | "pixel_lab"
+                    | "connection"
+                    | "display_check"
+                    | "session"
+                    | "capture"
+                    | "detect"
+                    | "colour_write"
+                    | "accounting"
+                    | "status"
+                    | "heartbeat"
+                    | "panel"
+                    | "wait"
+                    | "stop"
+                    | "shutdown"
+            )
+        }) {
+            let mut out = measurements(step, &["at_ms", "duration_ms"]);
+            out.insert("stage".into(), json!(name));
+            timings.insert(key.into(), Value::Object(out));
+        }
+    }
+    let rows = windows
+        .iter()
+        .take(13)
+        .filter_map(|row| {
+            let at = row["start_s"].as_u64()?;
+            let mut out = measurements(row, &["expired"]);
+            out.insert("start_s".into(), json!(at));
+            for key in ["frame_age", "gap", "onset_write", "status_rtt"] {
+                let stat = measurements(&row[key], &["samples", "mean_ms", "max_ms"]);
+                if !stat.is_empty() {
+                    out.insert(key.into(), Value::Object(stat));
+                }
+            }
+            Some(Value::Object(out))
+        })
+        .collect();
+    timings.insert("windows".into(), Value::Array(rows));
+    health.insert("host_timing".into(), Value::Object(timings));
+}
+
 /// One diagnostics projection shared by the console, the UI and support export.
 pub fn session_metrics(source: &Value) -> Value {
     let frame = &source["frame_health"];
     let mut health = measurements(frame, &FRAME_HEALTH_FIELDS);
+    host_metrics(frame, &mut health);
     health.extend(measurements(
         frame,
         &[
             "frames",
             "errors",
             "duration_s",
+            "freshness_limit_ms",
+            "expired_frames",
             "fps_limit",
             "frames_per_s",
             "last_frame_ms",
@@ -145,6 +210,25 @@ pub(crate) fn issue(code: &str, title: &str, severity: &str, action: &str, count
 pub(crate) fn session_issues(source: &Value, readings: &Value) -> Vec<Value> {
     let mut issues = Vec::new();
     let quality = &readings["quality"];
+    let health = &readings["frame_health"];
+    if health["host_stalled"] == true {
+        issues.push(issue(
+            "session.host_stall",
+            "Основной цикл завис",
+            "warning",
+            "review_capture",
+            1,
+        ));
+    }
+    if let Some(n) = health["expired_frames"].as_u64().filter(|&n| n > 0) {
+        issues.push(issue(
+            "capture.expired",
+            "Пропущены устаревшие кадры",
+            "warning",
+            "review_capture",
+            n,
+        ));
+    }
     for (count, problem, title, action) in [
         (
             quality["consecutive_misses"].as_u64().unwrap_or_default(),
@@ -188,6 +272,27 @@ pub(crate) fn session_issues(source: &Value, readings: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_stall_is_preserved_in_old_and_new_journals_without_untrusted_labels() {
+        let old = json!({"frame_health":{"watchdog":{"stalled":true}}});
+        let issues = session_issues(&old, &session_metrics(&old));
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0]["code"], "session.host_stall");
+        let w = json!({"start_s":300,"onset_write":{"samples":12,"mean_ms":4.3,"max_ms":"PRIVATE"},
+                     "frame_age":{"samples":{"ignored":"PRIVATE"}}});
+        let source = json!({"frame_health":{"expired_frames":3,"host_timing":{
+            "longest_step":{"stage":"PRIVATE","at_ms":12},
+            "last_slow_step":{"stage":"display_check","duration_ms":143.3},
+            "windows":vec![w;20]}}});
+        let out = session_metrics(&source);
+        assert!(!out.to_string().contains("PRIVATE"));
+        let frames = &out["frame_health"]["host_timing"];
+        assert_eq!(frames["windows"].as_array().unwrap().len(), 13);
+        assert_eq!(frames["windows"][0]["onset_write"]["mean_ms"], 4.3);
+        assert_eq!(frames["last_slow_step"]["stage"], "display_check");
+        assert_eq!(session_issues(&source, &out)[0]["count"], 3);
+    }
 
     #[test]
     fn idle_or_invalid_samples_do_not_look_fresh() {

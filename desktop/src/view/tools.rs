@@ -82,7 +82,7 @@ impl View<'_> {
                     true,
                 );
             } else {
-                self.row("extra.resume","Проверить и возобновить","CirclePlay","",choose("confirm",json!({"action":"resumeSession","connection":state["connection"],"confirmed":true})),state["paused"]==true);
+                self.row("extra.resume","Проверить и возобновить","CirclePlay","",choose("confirm",json!({"action":"resumeSession","connection":state["connection"],"confirmed":true})), state["canResume"]==true && state["paused"]!=true && !a.pending("resumeSession",""));
             }
         } else {
             let probe = &state["lastProbe"];
@@ -392,6 +392,7 @@ impl View<'_> {
                     );
                 }
             }
+            Panel::Custom("response") => self.response_sheet(),
             Panel::Diagnostics => {
                 let p = &t.performance;
                 self.section("Silune");
@@ -400,6 +401,16 @@ impl View<'_> {
                     p["privateMiB"].as_f64().unwrap_or_default(),
                     p["workingMiB"].as_f64().unwrap_or_default()
                 ));
+                if a.live && t.state["timing"].is_object() {
+                    self.row(
+                        "response.live",
+                        "response.title",
+                        "Activity",
+                        &format!("{:.0} FPS", t.state["fps"].as_f64().unwrap_or_default()),
+                        do_it("response"),
+                        true,
+                    );
+                }
                 self.row(
                     "doctor",
                     "Проверка состояния",
@@ -450,6 +461,23 @@ impl View<'_> {
                         choose("showInfo", item.clone()),
                         true,
                     );
+                    let health = &item["frame_health"];
+                    if health["host_timing"].is_object() || health["host_stalled"] == true {
+                        let expired = n(&health["expired_frames"]);
+                        let suffix = if expired == 0 {
+                            String::new()
+                        } else {
+                            format!("{} · {expired}", a.t("response.expired"))
+                        };
+                        self.row(
+                            &format!("response.{j}"),
+                            "response.title",
+                            "Activity",
+                            &suffix,
+                            choose("response", health.clone()),
+                            true,
+                        );
+                    }
                     self.toggle(
                         &format!("pin.{j}"),
                         "Закрепить",
@@ -555,6 +583,76 @@ impl View<'_> {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+impl View<'_> {
+    fn response_sheet(&mut self) {
+        let t = &self.a.tools;
+        let health = if t.info.is_null() {
+            &t.state["timing"]
+        } else {
+            &t.info
+        };
+        if health["host_stalled"] == true {
+            self.detail("response.stall");
+        }
+        let timing = &health["host_timing"];
+        let windows = rows(&timing["windows"]);
+        if windows.is_empty() {
+            self.detail("response.legacy");
+            return;
+        }
+        self.detail("response.hint");
+        self.gap(7.);
+        let edges = [0., 0.137, 0.372, 0.60, 0.836, 1.];
+        let head = self.take(37.);
+        self.card(head, 11.);
+        let cell = |r: Rect, i: usize| {
+            rect(
+                r.x + r.w * edges[i] + 3.,
+                r.y,
+                r.w * (edges[i + 1] - edges[i]) - 6.,
+                r.h,
+            )
+        };
+        for (i, key) in [
+            "response.minute",
+            "response.age",
+            "response.signal",
+            "response.usb",
+            "response.expired",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let r = cell(head, i);
+            let title = self.t(key);
+            self.f
+                .text(r, &title, fitted(&title, 13, r.w).strong().mid(), MILK);
+        }
+        let display = |entry: &Value| match (entry["mean_ms"].as_f64(), entry["max_ms"].as_f64()) {
+            (Some(mean), Some(high)) => format!("{mean:.1}  /  {high:.1}"),
+            _ => "—".to_string(),
+        };
+        for w in windows.iter().take(13) {
+            let row = self.take(37.);
+            let mut fields = vec![(n(&w["start_s"]) / 60).to_string()];
+            for metric in ["frame_age", "onset_write", "status_rtt"] {
+                fields.push(display(&w[metric]));
+            }
+            fields.push(n(&w["expired"]).to_string());
+            for (i, field) in fields.iter().enumerate() {
+                let r = cell(row, i);
+                self.f.text(
+                    r,
+                    field,
+                    fitted(field, 14, r.w).mid(),
+                    if i == 2 { WHITE } else { SOFT },
+                );
+            }
+            self.rule(row.inset(6., 0.));
         }
     }
 }

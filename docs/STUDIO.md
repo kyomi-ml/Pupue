@@ -126,6 +126,21 @@
 
 **Слои записи.** Перед ручной записью выберите источник и откройте **Слои записи**. Разрешите стрелки и кнопки мыши для выбранного окна или нажмите **Найти камеры**, выберите камеру и угол изображения. Нажмите **Применить**. Слои попадают в видео и повторы. Проверяйте их перед публикацией. Отображение ввода ограничено четырьмя стрелками и левой и правой кнопками мыши в активном окне. Буквы и цифры не читаются. Пауза освобождает камеру до продолжения, смена источника или окончание ручной записи сбрасывает выбор. При недоступной камере основная запись продолжается. Если речевой компонент не установлен, используйте обычную метку.
 
+<a id="edit-ru"></a>
+### Монтаж в 0.8.6
+
+1. Откройте **Клипы**, выберите MP4 и нажмите **Монтаж**. Для проверки на знакомом примере создайте клип через **Silune Lab → Проверить запись**. Ещё один вариант входа в редактор — кнопка с ножницами на карточке.
+2. Нажмите пробел для просмотра. Стрелки ← и → перемещают курсор на один кадр выбранной частоты экспорта. Предпросмотр уменьшен и отключает звук. Нажмите **Разделить** на границе нужного эпизода и удалите лишний фрагмент. Меняйте порядок стрелками под шкалой или выберите **Добавить клип**.
+3. Для точных границ откройте **Изменить → Обрезка**. Начало включается, конец исключается. Время обрезки относится к исходному клипу. Скорость от 25 до 400% влияет на высоту звука. Для стоп-кадра задайте от 40 до 60 000 мс. Он показывает первый кадр выбранного диапазона без звука.
+4. В разделе **Кадр** выберите **Вписать** для целого изображения с полями или **Заполнить** для кадра без полей. Подстройте масштаб и положение. В разделе **Стиль** задайте цвет, надпись или переход из предыдущего фрагмента. Наплыв и сдвиг сокращают итоговую длительность на время перекрытия.
+5. Если хотите убрать разговор, установите громкость общего микса и дорожек с речью в ноль, затем поднимите громкость нужной отдельной дорожки. Сумма общего микса и тех же каналов может дать слишком громкий звук. В MP4 будет один стереомикс.
+6. В разделе **Субтитры** задайте интервалы от начала всего проекта. Разрешено до 1000 непересекающихся субтитров. В каждом до трёх строк и 240 символов. Надписи видны в самих кадрах. При сокращении проекта сначала поправьте субтитры, выходящие за новую границу.
+7. В **Формате** выберите 16:9, 9:16 или 1:1, короткую сторону 360, 720 или 1080 пикселей и частоту 24, 25, 30, 50 или 60 кадров/с. CPU подходит для программного кодирования. При выборе GPU необходим доступный аппаратный кодировщик H.264. Нажмите **Экспорт MP4**, затем **Открыть результат**. Проверьте звук в самой копии.
+
+Один проект привязан к первому клипу, из которого вы открыли редактор. В нём может быть до 128 фрагментов общей длительностью до суток. Повторно откройте **Монтаж** у того же клипа. Подтверждённые правки сохраняются в локальной базе. Ctrl+Z и Ctrl+Y отменяют и возвращают недавние правки в текущем сеансе. Если последняя сохранённая версия повреждена, Silune попробует открыть предыдущую. Не переносите и не заменяйте исходные файлы во время работы.
+
+Экспорт можно отменить без удаления исходников. Для второго варианта измените формат и экспортируйте заново. Готовые копии хранятся в папке записи и видны в **Клипах**. Начните с короткого ролика, если на диске мало места. Для экспорта нужно место и под временный файл.
+
 ### Совместимость и восстановление
 
 Рекомендуется Windows 11 x64 с поддержкой Direct3D 11, Windows Graphics Capture и Media Foundation. Для [аудио приложения](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/) нужна сборка Windows от 20348. Используются системные H.264 и AAC, SDR и 48 кГц. Защищённые или свёрнутые окна могут не выдавать кадры. Если GPU не проходит проверку, выберите меньший профиль или CPU. Если запись без звука работает, проверьте выбранное устройство и разрешения Windows на микрофон.
@@ -170,6 +185,21 @@ Choose a source and request one preview frame on the overview. Check the crop an
 4. To mark a moment by voice during capture, enter a two-to-six-word phrase and grant temporary microphone access. Wait until local Windows speech recognition is ready. This requires an installed compatible recognizer. The microphone stays out of the mix unless enabled separately. Pause, source change or stop ends voice control.
 5. For experimental Counter-Strike 2 highlights, select **Create CS2 integration file**. Supply the game's full `game\csgo\cfg` directory. Silune never replaces an existing `gamestate_integration_silune.cfg`. Keep that file private. Enable **Mark eliminations in CS2**, restart the game and record its window. Only increases in the local player's live round kill count are supported. Voice and game events request clips whenever replay is on. Stop recording and disable the switch to stop listening. Remove just the generated file from the game directory and restart the game to stop its local posts. This integration has been tested with synthetic events. All other games can use manual highlights.
 6. For the next manual capture, select a source and open **Recording overlays**. Choose directional keys and mouse buttons for a window, or use **Find cameras** to choose a camera and corner. Apply before starting. Overlays become part of the recording and replays. Only the four arrows and primary mouse buttons are sampled while the window has focus. Pause releases the camera until resume. Changing the source or ending the manual session clears the choices. Losing a camera leaves the base recording running.
+
+<a id="edit-en"></a>
+### Video editor in 0.8.6
+
+1. In **Clips**, choose an MP4 and open **Video editor** or use the scissors on its card. Silune Lab can generate a test recording if you want to try the workflow offline.
+2. Press Space for a silent, reduced-resolution preview. Step by an output frame with ← and →. **Split** at a cut, remove the extra segment, reorder segments with the arrows below the timeline or **Add a clip**.
+3. Under **Adjust**, set the trim range in source time. It includes the start and excludes the end. Speed ranges from 25 to 400% and changes pitch. A 40–60,000 ms freeze holds the first frame of the range in silence.
+4. Fit the full image with bars or fill the frame by cropping. Set zoom, horizontal and vertical position, color and title. A fade or slide overlaps the previous segment and shortens the video by the overlap.
+5. To keep only game audio, mute the combined mix and all other tracks, then raise the game track. Combining a mix with its own inputs can double the volume. Export produces one stereo mix.
+6. Under **Subtitles**, enter project times for up to 1,000 non-overlapping captions of up to three lines and 240 characters each. Text is burned into the video. Shorten any subtitles that would run past a new end before trimming the project.
+7. Under **Format**, choose 16:9, 9:16 or 1:1, a short side of 360, 720 or 1080 pixels and 24, 25, 30, 50 or 60 fps. Use CPU for software encoding. GPU needs an available hardware H.264 encoder. Click **Export MP4**. Review the sound in the exported copy.
+
+Reopen the editor on the original starting clip to resume its project. It holds up to 128 segments and 24 hours. Applied changes are saved in the local library. Ctrl+Z and Ctrl+Y undo and redo recent changes in this session. Silune can recover the previous valid revision if the last save is damaged. Keep the source files in place.
+
+Canceling an export leaves your originals intact. Switch the format and export again to create another version. Find finished copies in the recording folder and in **Clips**. Allow room for the temporary output file.
 
 ### Set up the mixer
 

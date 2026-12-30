@@ -20,6 +20,8 @@ impl Runner<'_> {
         let reason = &self.session.disarmed_reason;
         Some(if self.session.auto_resume_after_reconnect {
             "waiting"
+        } else if reason == DisarmReason::HostLoopStall.label() {
+            "stall"
         } else if reason == DisarmReason::BoardStatusTimeout.label() {
             "timeout"
         } else if reason == DisarmReason::MouseDisconnected.label()

@@ -72,6 +72,22 @@ impl View<'_> {
             !c.progress(),
         );
         self.gap(15.);
+        if a.editor.running() {
+            let status = format!(
+                "{}   {}%    ·    {}",
+                a.t("edit.export"),
+                n(&a.editor.render["progress"]) / 10,
+                a.t("lab.cancel")
+            );
+            self.pill(
+                "clips.cancelRender",
+                &status,
+                "X",
+                do_it("edit.cancel"),
+                Glass,
+                a.editor.render["state"] != "canceling" && !a.changing_edit(),
+            );
+        }
         if !c.failure.is_empty() {
             self.detail(&c.failure);
             self.pill(
@@ -238,8 +254,17 @@ impl View<'_> {
         } else {
             day(item["changed"].as_i64().unwrap_or_default())
         };
-        self.f
-            .text(rect(line.x, line.y, line.w - 75., 30.), sub, font(13), SOFT);
+        self.f.text(
+            rect(
+                line.x,
+                line.y,
+                (line.w - if trash { 75. } else { 107. }).max(0.),
+                30.,
+            ),
+            sub,
+            font(13),
+            SOFT,
+        );
         let first = rect(line.right() - 65., line.y, 31., 30.);
         let last = first.shift(34., 0.);
         if trash {
@@ -267,6 +292,15 @@ impl View<'_> {
                 );
             }
         } else {
+            self.button(
+                &format!("cut.{id}"),
+                first.shift(-34., 0.),
+                "edit.title",
+                "Scissors",
+                choose("edit.open", id),
+                Quiet,
+                enabled,
+            );
             self.button(
                 &format!("fav.{id}"),
                 first,
@@ -458,6 +492,14 @@ impl View<'_> {
                     size(n(&i["bytes"])),
                     day(i["changed"].as_i64().unwrap_or_default())
                 ));
+                self.pill(
+                    "meta.cut",
+                    "edit.title",
+                    "Scissors",
+                    choose("edit.open", i["id"].clone()),
+                    Glass,
+                    i["available"] == true && i["trash"] != true,
+                );
                 self.field("meta.title", "clip.name");
                 self.field("meta.game", "clip.game");
                 self.field("meta.tags", "clip.tags");
@@ -554,7 +596,7 @@ impl View<'_> {
                 let bar = self.take(40.);
                 self.button(
                     "transport",
-                    rect(bar.x, bar.y, 192., 40.),
+                    rect(bar.x, bar.y, 128., 40.),
                     if state.playing {
                         "rec.pause"
                     } else {
@@ -565,8 +607,16 @@ impl View<'_> {
                     Main,
                     state.ready,
                 );
+                self.small(
+                    "play.cut",
+                    rect(bar.x + 135., bar.y, 40., 40.),
+                    "edit.title",
+                    "Scissors",
+                    choose("edit.open", c.item["id"].clone()),
+                    !a.in_editor(),
+                );
                 self.f.text(
-                    bar,
+                    bar.inset(178., 0.),
                     format!(
                         "{} / {}",
                         time((state.current * 1000.) as u64, false),

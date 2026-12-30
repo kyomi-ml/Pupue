@@ -242,6 +242,7 @@ impl App {
     "discard"=>{self.tools.values=self.tools.base.clone();self.save_draft();self.request_close(false);}
     "copy"=>self.effects.push_back(Effect::Clipboard(strval(&v))),
     "showInfo"=>{self.tools.info=v;self.show(Panel::Custom("info"));}
+    "response"=>{self.tools.info=v;self.show(Panel::Custom("response"));}
     "lab.page"=>{self.finish_lab("switch");self.tools.lab_page=n(&v) as usize;self.scroll=0.;}
     "lab.duration"=>self.tools.duration=n(&v),
     "lab.slot"=>self.tools.lab_slot=n(&v),

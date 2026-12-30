@@ -686,12 +686,54 @@ impl ScreenCapture {
     /// Capture into a caller-owned buffer, reusing its allocation across
     /// frames. The returned tuple is (width, height); pixels are BGRA.
     pub fn grab_into(&mut self, pixels: &mut Vec<u8>) -> Result<(u32, u32), String> {
+        self.copy_from(self.screen_dc, self.rect.0, self.rect.1, pixels)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn grab_pattern(
+        &mut self,
+        source: &mut Self,
+        visible: bool,
+        pixels: &mut Vec<u8>,
+    ) -> Result<(u32, u32), String> {
+        if source.closed
+            || self.zone_size != source.zone_size
+            || source.bits.is_null()
+            || source.mem_dc.is_null()
+        {
+            return Err("Missing private test surface".into());
+        }
+        let (w, h) = source.zone_size;
+        // SAFETY: sole owner of the source DIB. Each previous copy completed
+        // GdiFlush before we write the central pixel. No desktop DC is read.
+        unsafe {
+            source
+                .bits
+                .cast::<u32>()
+                .write_bytes(0, w as usize * h as usize);
+            let at = (h / 2 * w + w / 2) as usize;
+            source
+                .bits
+                .cast::<u32>()
+                .add(at)
+                .write(if visible { 0x00fa64fa } else { 0 });
+        }
+        self.copy_from(source.mem_dc, 0, 0, pixels)
+    }
+
+    fn copy_from(
+        &mut self,
+        source: HDC,
+        x: i32,
+        y: i32,
+        pixels: &mut Vec<u8>,
+    ) -> Result<(u32, u32), String> {
         let started = Instant::now();
         if self.closed || self.mem_dc.is_null() || self.bits.is_null() {
             self.errors += 1;
             return Err("capture is closed".to_string());
         }
-        let (x, y, bw, bh) = self.rect;
+        let (_, _, bw, bh) = self.rect;
         let ok = unsafe {
             BitBlt(
                 self.mem_dc,
@@ -699,7 +741,7 @@ impl ScreenCapture {
                 0,
                 bw,
                 bh,
-                self.screen_dc,
+                source,
                 x,
                 y,
                 SRCCOPY | CAPTUREBLT,

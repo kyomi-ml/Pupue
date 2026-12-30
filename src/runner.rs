@@ -30,8 +30,11 @@ use crate::screen::{CaptureEnvironment, EnvEvent, ScreenCapture};
 use crate::simple::{self, ColorTracker, DisarmReason, GatePolicy, SessionState};
 use crate::terminal_panel::{Row, TerminalPanel};
 use crate::wintimer;
+#[cfg(test)]
+mod latency_tests;
 mod pixel_lab;
 mod session_control;
+mod timing;
 
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_FAIL: i32 = 1;
@@ -433,6 +436,7 @@ struct Runner<'a> {
     last_startup_log_at: f64,
     reconnect_attempts: u64,
     detected_present: Option<bool>,
+    timing: timing::Timing,
     last_detect_ms: f64,
     last_gap_ms: Option<f64>,
     fps: f64,
@@ -601,6 +605,7 @@ impl<'a> Runner<'a> {
             "checked":!self.session.dry_run,"connected":self.connected, "paused":self.session.paused,
             "trigger":self.session.trigger_on,"armed":self.session.armed,"stop":self.stop_confirmed,
             "observation":self.observation_code(), "canResume":self.can_resume_session(),
+            "timing": {"host_timing":self.timing.report(),"expired_frames":self.timing.expired},
             "pixel": self.pixel_state(),
             "boardAgeMs":self.actual_stats_at.map(|time|((self.now()-time).max(0.0)*1000.0).round()),
             "firmware":self.firmware,"protocol":self.protocol,
@@ -1005,7 +1010,11 @@ impl<'a> Runner<'a> {
         let Some(link) = self.link.as_ref() else {
             return true;
         };
-        if link.trigger_state(decision, ttl, false) {
+        let started = Instant::now();
+        let delivered = link.trigger_state(decision, ttl, false);
+        self.measurements
+            .observe("notify", started.elapsed().as_secs_f64() * 1000.);
+        if delivered {
             self.tracker_mark(decision, now);
             if decision {
                 self.presents += 1;
@@ -1075,6 +1084,9 @@ impl<'a> Runner<'a> {
         let stats = link.poll_stats(request);
         if let Some(stats) = stats {
             self.status_window_start = now;
+            self.timing.status(now, stats.roundtrip_ms);
+            self.measurements.observe("usb", stats.roundtrip_ms);
+            self.measurements.observe("usb_poll", stats.poll_delay_ms);
             self.last_stats = Some(stats.to_json());
             self.actual_stats_at = Some(now);
             if self.session.armed && !stats.trigger_on {
@@ -1321,6 +1333,12 @@ impl<'a> Runner<'a> {
             "Активен".to_string()
         } else if self.session.armed {
             "Триггер выключен".to_string()
+        } else if self.observation_code() == Some("stall") {
+            if self.stop_confirmed == Some(false) {
+                "Сеанс остановлен · основной цикл завис · STOP не подтверждён".to_string()
+            } else {
+                "Сеанс остановлен · основной цикл завис".to_string()
+            }
         } else if self.observation_code() == Some("timeout") {
             if self.stop_confirmed == Some(false) {
                 "Наблюдение · тайм-аут платы · STOP не подтверждён".to_string()
@@ -2212,10 +2230,11 @@ impl<'a> Runner<'a> {
     }
 
     fn handle_watchdog_trip(&mut self) {
+        self.timing.enter("stop", self.started);
         if self.exit_code == EXIT_OK {
             self.exit_code = EXIT_FAIL;
         }
-        self.session.disarm(DisarmReason::BoardStatusTimeout);
+        self.session.disarm(DisarmReason::HostLoopStall);
         self.session.running = false;
         self.priority.restore();
         self.close_link();
@@ -2234,6 +2253,101 @@ impl<'a> Runner<'a> {
         self.last_frame_at = None;
     }
 
+    fn process_frame(
+        &mut self,
+        tick_start: f64,
+        grab_started: f64,
+        capture_ms: f64,
+        background: bool,
+    ) {
+        self.timing.enter("detect", self.started);
+        let detect_started = Instant::now();
+        let (count, ratio) = self.detector.count_and_ratio(&self.frame_pixels);
+        let mut present = count > 0;
+        let detect_ms = detect_started.elapsed().as_secs_f64() * 1000.0;
+        self.last_capture_ms = capture_ms;
+        self.last_detect_ms = detect_ms;
+        self.last_ratio = ratio;
+        // A successful driver return can be arbitrarily late. Never give
+        // old pixels a fresh controller TTL, even after a short local stall.
+        let budget = self.cfg.trigger_ttl_ms().min(timing::MAX_AGE_MS) as f64;
+        if self.pixels.busy() && capture_ms < budget {
+            present &= self.pixels.frame(&self.frame_pixels, count);
+        }
+        // Re-check the PC keyboard gate after the blocking
+        // capture: a key released while grabbing must not
+        // produce a true frame.
+        if let Some(key) = self.gate.pc_gate {
+            if !hotkeys::is_down(key) {
+                present = false;
+            }
+        }
+        let gap_ms = self
+            .last_frame_at
+            .map(|last| ((tick_start - last) * 1000.0).max(0.0));
+        let now_after = self.now();
+        let age_ms = ((now_after - grab_started) * 1000.0).max(capture_ms);
+        let expired = !age_ms.is_finite() || age_ms >= budget || self.watchdog.tripped();
+        if expired {
+            present = false;
+            self.last_ratio = 0.0;
+            self.detected_present = None;
+        } else {
+            self.detected_present = Some(count > 0);
+        }
+        // Validate and publish on the same tick, before diagnostics or any
+        // shell notification can block. Expired frames can only clear state.
+        if self.session.armed && self.connected {
+            let onset = present && self.last_present != Some(true);
+            let accepted = self.presents;
+            self.timing.enter("colour_write", self.started);
+            let _ = self.send_colour(present, now_after);
+            if onset && self.presents > accepted {
+                self.timing
+                    .onset(now_after, (self.now() - grab_started) * 1000.0);
+            }
+        }
+        self.timing.enter("accounting", self.started);
+        self.timing.frame(
+            now_after,
+            age_ms,
+            self.last_frame_at.map(|at| (now_after - at) * 1000.),
+            expired,
+        );
+        self.capture_monitor.frame_pacer = Some(self.pacer.clone());
+        self.capture_monitor.frame_processed(
+            now_after,
+            tick_start,
+            capture_ms,
+            detect_ms,
+            background,
+            Some(grab_started),
+            &mut self.measurements,
+        );
+        self.pacer.observe_read(capture_ms);
+        self.capture_monitor.frame_pacer = Some(self.pacer.clone());
+        self.capture_monitor.capture_error = false;
+        self.capture_monitor.pipeline_fault.clear();
+        self.capture_monitor.capture_retry_at = None;
+        self.capture_monitor.frames += 1;
+        self.frames = self.capture_monitor.frames;
+        self.errors = self.capture_monitor.errors;
+        self.drain_capture_events();
+        self.last_gap_ms = gap_ms;
+        self.last_frame_at = Some(now_after);
+        self.fps_window_frames += 1;
+        let elapsed = now_after - self.fps_window_start;
+        if elapsed >= 1.0 {
+            self.fps = self.fps_window_frames as f64 / elapsed;
+            while self.fps_history.len() >= 30 {
+                self.fps_history.pop_front();
+            }
+            self.fps_history.push_back(self.fps);
+            self.fps_window_frames = 0;
+            self.fps_window_start = now_after;
+        }
+    }
+
     fn run(&mut self) -> i32 {
         let _ = self.render();
         let mut logged_disconnected = false;
@@ -2242,6 +2356,7 @@ impl<'a> Runner<'a> {
         // local pause, not as a board timeout.
         self.last_loop_seen = self.now();
         loop {
+            self.timing.enter("control", self.started);
             if !self.session.running {
                 break;
             }
@@ -2265,14 +2380,17 @@ impl<'a> Runner<'a> {
             self.note_loop_progress(now);
             self.finish_report(false);
             self.finish_sound(false);
+            self.timing.enter("desktop", self.started);
             self.poll_desktop();
             if !self.session.running {
                 break;
             }
+            self.timing.enter("preferences", self.started);
             self.maybe_reload_config(now);
 
             // One dispatcher before and after the board appears. Preserve the
             // original Escape-to-quit shortcut during startup.
+            self.timing.enter("tray_menu", self.started);
             if let Some(key) = self.panel.poll_key().unwrap_or(None) {
                 if (self.startup_failed && key.modifiers.is_empty() && key.code == KeyCode::Esc)
                     || self.handle_key(key)
@@ -2283,8 +2401,10 @@ impl<'a> Runner<'a> {
                 }
             }
 
+            self.timing.enter("pixel_lab", self.started);
             self.poll_pixel_lab();
 
+            self.timing.enter("connection", self.started);
             // Finish a reconnect auto-resume only after a real gate-release
             // observation. Unknown/hardware-held gates keep the session disarmed.
             if self.connected
@@ -2332,9 +2452,11 @@ impl<'a> Runner<'a> {
             }
 
             let now = self.now();
+            self.timing.enter("display_check", self.started);
             if let Some(event) = self.environment.poll(Some(now)) {
                 self.handle_display_event(event);
             }
+            self.timing.enter("session", self.started);
             if self.session.paused {
                 // While paused the link may be reopened, but always unarmed:
                 // try_reconnect calls open_board(false), which verifies STOP
@@ -2419,6 +2541,7 @@ impl<'a> Runner<'a> {
                     // slot deadline. Resets clear the pacer deadline explicitly.
                     self.next_capture = now;
                     let tick_start = now;
+                    self.timing.enter("capture", self.started);
                     let grab_started_at = Instant::now();
                     let grab_started = self.now();
                     let grabbed = self.capture.grab_into(&mut self.frame_pixels);
@@ -2430,70 +2553,8 @@ impl<'a> Runner<'a> {
                     }
                     match grabbed {
                         Ok((_width, _height)) => {
-                            let detect_started = Instant::now();
-                            let (count, ratio) = self.detector.count_and_ratio(&self.frame_pixels);
-                            let mut present = count > 0;
-                            let detect_ms = detect_started.elapsed().as_secs_f64() * 1000.0;
-                            self.last_capture_ms = capture_ms;
-                            self.last_detect_ms = detect_ms;
-                            self.last_ratio = ratio;
-                            self.detected_present = Some(present);
-                            if self.pixels.busy() {
-                                present &= self.pixels.frame(&self.frame_pixels, count);
-                            }
-                            // Re-check the PC keyboard gate after the blocking
-                            // capture: a key released while grabbing must not
-                            // produce a true frame.
-                            if let Some(key) = self.gate.pc_gate {
-                                if !hotkeys::is_down(key) {
-                                    present = false;
-                                }
-                            }
-                            let gap_ms = self
-                                .last_frame_at
-                                .map(|last| ((tick_start - last) * 1000.0).max(0.0));
-                            let now_after = self.now();
-                            // Loss has priority over diagnostics and rendering
-                            // in every session, including captures outside Lab.
-                            if !present && self.session.armed && self.connected {
-                                let _ = self.send_colour(false, now_after);
-                            }
-                            self.capture_monitor.frame_pacer = Some(self.pacer.clone());
-                            self.capture_monitor.frame_processed(
-                                now_after,
-                                tick_start,
-                                capture_ms,
-                                detect_ms,
-                                background,
-                                Some(grab_started),
-                                &mut self.measurements,
-                            );
-                            self.pacer.observe_read(capture_ms);
-                            self.capture_monitor.frame_pacer = Some(self.pacer.clone());
-                            self.capture_monitor.capture_error = false;
-                            self.capture_monitor.pipeline_fault.clear();
-                            self.capture_monitor.capture_retry_at = None;
-                            self.capture_monitor.frames += 1;
-                            self.frames = self.capture_monitor.frames;
-                            self.errors = self.capture_monitor.errors;
-                            self.drain_capture_events();
-                            self.last_gap_ms = gap_ms;
-                            self.last_frame_at = Some(now_after);
+                            self.process_frame(tick_start, grab_started, capture_ms, background);
                             completed_frame = true;
-                            self.fps_window_frames += 1;
-                            let elapsed = now_after - self.fps_window_start;
-                            if elapsed >= 1.0 {
-                                self.fps = self.fps_window_frames as f64 / elapsed;
-                                while self.fps_history.len() >= 30 {
-                                    self.fps_history.pop_front();
-                                }
-                                self.fps_history.push_back(self.fps);
-                                self.fps_window_frames = 0;
-                                self.fps_window_start = now_after;
-                            }
-                            if present && self.session.armed && self.connected {
-                                let _ = self.send_colour(true, now_after);
-                            }
                         }
                         Err(error) => {
                             if self.session.armed && self.connected {
@@ -2522,17 +2583,22 @@ impl<'a> Runner<'a> {
 
             let now = self.now();
             if self.connected {
+                self.timing.enter("status", self.started);
                 self.collect_stats(now);
+                self.timing.enter("heartbeat", self.started);
                 self.send_noise(now);
             }
 
+            self.timing.enter("panel", self.started);
             let _ = self.render();
             let poll_s = self.cfg.get_i64("poll_ms").unwrap_or(2).clamp(1, 10) as f64 / 1000.0;
             let now_after = self.now();
             let delay = self.pacer.sleep_delay(now_after, poll_s, completed_frame);
             self.watchdog.beat();
+            self.timing.enter("wait", self.started);
             wintimer::wait_seconds(delay);
         }
+        self.timing.enter("shutdown", self.started);
         self.exit_code
     }
 
@@ -2553,14 +2619,18 @@ impl<'a> Runner<'a> {
     }
 
     fn capture_report(&self, now: f64) -> Value {
-        capture_report_json(
+        let mut report = capture_report_json(
             &self.capture_monitor,
             &self.measurements,
             now,
             self.session.paused,
             self.session.trigger_on,
             self.watchdog.tripped(),
-        )
+        );
+        report["expired_frames"] = json!(self.timing.expired);
+        report["host_timing"] = self.timing.report();
+        report["freshness_limit_ms"] = json!(self.cfg.trigger_ttl_ms().min(timing::MAX_AGE_MS));
+        report
     }
 }
 
@@ -2695,6 +2765,7 @@ impl<'a> Runner<'a> {
             next_auto_arm: 0.0,
             last_frame_at: None,
             last_capture_ms: 0.0,
+            timing: timing::Timing::new(),
             last_detect_ms: 0.0,
             last_gap_ms: None,
             last_sent_at: 0.0,

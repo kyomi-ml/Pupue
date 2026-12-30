@@ -1,5 +1,31 @@
 # Studio verification on Windows
 
+## 0.8.6 timeline and session timing
+
+The editor fixtures generate their own MP4 and PCM on Windows. Run the tests from the repository root in an isolated profile.
+
+```powershell
+cargo test --locked -p silune-studio --lib library::editor:: -- --include-ignored --test-threads=1
+cargo test --locked -p silune-desktop --lib
+cargo test --locked -p pupue --lib runner::latency_tests -- --nocapture --test-threads=1
+```
+
+| Check | Local result |
+| --- | --- |
+| Trim 500–2500 ms from a three-second 30 fps reference | Decoding the export recovered exactly frames 15 through 74. Reader timestamps rounded by one 100 ns tick are accepted. |
+| Mix and source order | The Windows reader enumerated the fixture's audio in reverse order. Selecting a single track by MP4 order retained the correct pulse. Independent PCM inspection found the expected 600 Hz signal in the second isolated input. |
+| Portrait and landscape | Both outputs decoded to completion with FFmpeg. The portrait variant exercised a transition, a speed change and text. |
+| Catalog and recovery | The tests reopened an edit, refused a stale write, recovered a damaged current revision, canceled a render, rejected an occupied output path and indexed a finished export. |
+| Host timing | A private GDI bitmap and an in-memory controller simulated a button held before each appearance. In a 45-minute virtual session all 2,700 onsets were sent on their detection tick. No screen, microphone, physical button or device was used. |
+
+A 1,210 ms delay inserted between capture and the handler used to pass a stale match to the link. The regression tests reject old samples on cold start, after 40 minutes and after restarting the host session with the same simulated board. The status now distinguishes a host watchdog trip from a missing reply. The time from capture start to writing a new match excludes the delay until a real click. These checks do not establish the cause of an intermittent slowdown on hardware.
+
+To measure wall time separately, run the following test. It takes 45 minutes and does not send physical input.
+
+```powershell
+cargo test --locked -p pupue --lib runner::latency_tests::realtime_extended_capture -- --ignored --nocapture
+```
+
 ## 0.8.5 app rules and optional highlights
 
 The Windows fixture launches its own silent, non-activating 320 × 180 window in two different processes. It exercises real process identity checks, file persistence, Windows Graphics Capture, the packaged worker protocol, software H.264 at 640 × 360 and 30 fps, SSD replay and final MP4 publication. The test substitutes the foreground choice so the user can keep working. No user window, microphone or game was recorded.

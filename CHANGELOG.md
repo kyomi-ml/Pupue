@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.6 · Studio Preview
+
+- Edit clips in the main window. Split, reorder, trim, crop and mix recordings with transitions, speed changes, freeze frames, titles and subtitles.
+- Save each edit locally, undo or redo recent changes, recover the previous valid revision and export a separate landscape, portrait or square MP4. Cancel an export without replacing the original.
+- Reject stale colour samples, tell a stalled host loop apart from a device reply timeout and compare session timing in five-minute windows. Keep the optional device section hidden by default.
+
 ## 0.8.5 · Studio Preview
 
 - Save app rules with separate consent for recording and app audio. Set a focus delay and optional stop timer. Manual stop suppresses that process until rearmed or restarted.

@@ -11,7 +11,7 @@
 
 <p align="center"><a href="docs/STUDIO.md#en"><img src="media/studio-en.png" width="832" alt="Silune overview with source, timer, recent clips and audio"></a></p>
 
-**Studio Preview** · Pre-release builds for Windows x64. Screenshots show 0.8.4 with sample data. From 0.8.4, Silune runs in one native Rust window with Direct2D and DirectWrite. Local recording works offline without an account. Download links are updated after release verification.
+**Studio Preview** · Pre-release builds for Windows x64. Screenshots show 0.8.4 and the 0.8.6 editor with sample data. From 0.8.4, Silune runs in one native Rust window with Direct2D and DirectWrite. Local recording works offline without an account. Download links are updated after release verification.
 
 [Silune 1.0.0 roadmap (in Russian)](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Release and installer versions](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
@@ -62,6 +62,12 @@ To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyo
 <p align="center"><img src="media/clips-en.png" width="832" alt="Clip library with search and sample videos"></p>
 
 Originals stay on disk. Moving a clip to Silune's **Trash** hides it from the list. Freeing space requires a separate confirmation to delete a replay file. Check every audio track before sharing. A conversation may still have its own track even when you removed it from the mix.
+
+## Make a video from your clips
+
+From 0.8.6, choose a clip and open **Video editor**. Use ← and → to find a cut, press **Split** and remove the part you don't need. Add another clip, adjust the audio mix and choose 9:16 under **Format** for a vertical video. **Export MP4** creates a separate video in your recording folder. [Follow the walkthrough](docs/STUDIO.md#edit-en).
+
+<p align="center"><img src="media/studio-editor-en.png" width="832" alt="Silune editor with three segments, subtitles and a timeline"></p>
 
 ## Upgrade and recovery
 

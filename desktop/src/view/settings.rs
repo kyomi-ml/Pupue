@@ -182,6 +182,12 @@ impl View<'_> {
             Panel::Erase => "clip.deleteFile",
             Panel::Detail => "clip.change",
             Panel::Player => s(&a.clips.item["title"]),
+            Panel::Editor => "edit.title",
+            Panel::EditPart => "edit.part",
+            Panel::EditOutput => "edit.output",
+            Panel::EditCaptions => "edit.captions",
+            Panel::EditCaption => "edit.caption",
+            Panel::EditSources => "edit.add",
             Panel::Profiles => "Профили",
             Panel::Diagnostics => "Диагностика",
             Panel::Draft => "Восстановить черновик?",
@@ -190,6 +196,7 @@ impl View<'_> {
             Panel::Pixel => "pixel.title",
             Panel::Confirm => "Применить изменения",
             Panel::Custom(key) => match key {
+                "renderQuit" => "edit.export",
                 "tour" => "studio.welcome",
                 "appearance" => "studio.personalise",
                 "updates" => "updates.updates",
@@ -198,6 +205,8 @@ impl View<'_> {
                     .as_array()
                     .and_then(|list| list.iter().find(|f| f["key"] == a.tools.editor))
                     .unwrap_or(&Value::Null)["label"]),
+                "response" => "response.title",
+                "segments" => "edit.part",
                 "report" => "lab.fullReport",
                 "reportCompare" => "lab.compare",
                 "reportExport" => "lab.export",
@@ -210,16 +219,19 @@ impl View<'_> {
         };
         let desired = match p {
             Panel::Player => (w - 70., h - 62.),
+            Panel::Editor => (1190., 826.),
             Panel::Detail
             | Panel::Keys
             | Panel::Mixer
             | Panel::Diagnostics
             | Panel::Profiles
-            | Panel::Custom("report" | "info" | "reportExport" | "reportCompare") => (700., 640.),
+            | Panel::Custom("report" | "info" | "reportExport" | "reportCompare" | "response") => {
+                (700., 640.)
+            }
             Panel::Quit
             | Panel::Draft
             | Panel::Erase
-            | Panel::Custom("unsaved" | "removeReport") => (460., 220.),
+            | Panel::Custom("unsaved" | "removeReport" | "renderQuit") => (460., 220.),
             Panel::Folder | Panel::Import | Panel::Scale | Panel::Confirm => (560., 300.),
             Panel::Sound | Panel::Custom("tour") => (485., 345.),
             _ => (572., 580.),
@@ -393,6 +405,13 @@ impl View<'_> {
             | Panel::Custom("report" | "removeReport" | "reportExport" | "reportCompare") => {
                 self.lab_sheet(p)
             }
+            Panel::Editor
+            | Panel::EditPart
+            | Panel::EditCaption
+            | Panel::EditCaptions
+            | Panel::EditOutput
+            | Panel::EditSources
+            | Panel::Custom("renderQuit" | "segments") => self.editor_sheet(p),
             _ => self.tool_sheet(p),
         }
         self.finish();

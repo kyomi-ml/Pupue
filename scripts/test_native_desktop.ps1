@@ -20,8 +20,9 @@ try {
     $env:SILUNE_TEST_SCHEMA = Join-Path $dir 'schema.json'
     cargo test --locked -p pupue --lib export_ui_fixture -- --ignored
     if (!(Test-Path -LiteralPath $env:SILUNE_TEST_SCHEMA -PathType Leaf)) { throw 'Missing Rust test fixture.' }
+    cargo test --locked -p silune-studio --lib library::editor:: -- --include-ignored --test-threads=1
     cargo run --locked -p silune-desktop --example preview -- $dir ru 888 all
-    foreach ($view in 'home','record','active','settings','developer','optional','library','lab','Keys','Mixer','Rules','Rule','Moments','Overlays') {
+    foreach ($view in 'home','record','active','settings','developer','optional','library','lab','Keys','Mixer','Rules','Rule','Moments','Overlays','Editor','EditOutput','EditPart','EditMix','EditLook','EditCrop','EditCaptions') {
         $frame = Get-Item -LiteralPath (Join-Path $dir "$view-ru-888.bgra")
         if ($frame.Length -ne 888*576*4) { throw "Incomplete frame $view" }
     }
