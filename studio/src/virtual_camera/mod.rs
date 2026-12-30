@@ -35,6 +35,14 @@ type Create = unsafe extern "system" fn(
     u32,
     *mut *mut c_void,
 ) -> HRESULT;
+#[derive(Debug)]
+struct CameraCreation;
+impl std::fmt::Display for CameraCreation {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("MFCreateVirtualCamera")
+    }
+}
+
 struct Api {
     dll: HMODULE,
     create: Create,
@@ -69,11 +77,15 @@ impl Api {
                 0,
                 &mut raw,
             )
-            .ok()?;
+            .ok()
+            .context(CameraCreation)?;
             ensure!(!raw.is_null(), "Missing virtual camera");
             let object = Registration(IMFVirtualCamera::from_raw(raw));
-            object.0.SetGUID(&GUID::from_u128(wire::ROUTE), &key)?;
-            object.0.Start(None)?;
+            object
+                .0
+                .SetGUID(&GUID::from_u128(wire::ROUTE), &key)
+                .context("Set camera route")?;
+            object.0.Start(None).context("IMFVirtualCamera::Start")?;
             Ok(object)
         }
     }

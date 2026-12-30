@@ -14,16 +14,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  package:
-    name: build and test
+  native:
+    name: Native desktop and Rust tests
     runs-on: windows-latest
-    # The forward upgrade test also builds an uncached patch version in a fresh directory.
-    timeout-minutes: 65
-    outputs:
-      sources: ${{ steps.candidate.outputs.sources }}
-      msi: ${{ steps.candidate.outputs.msi }}
-      exe: ${{ steps.candidate.outputs.exe }}
-      artifact: ${{ steps.candidate.outputs.artifact }}
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
         with:
@@ -36,14 +30,10 @@ jobs:
           ./scripts/test_published_workflow.ps1
           node --test scripts/release_manifest.test.mjs
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-
+      - uses: Swatinem/rust-cache@v2
       - name: Check the native desktop and render test frames
         shell: pwsh
         run: |
@@ -75,7 +65,41 @@ jobs:
           cargo test --all-targets --locked --no-default-features
           cargo test --locked -p silune-studio --lib windows_shortcut_registration_and_message_queue -- --ignored
 
-      - name: Build release and test the optional camera on the hosted runner
+      - name: Verify the replay and separate audio tracks
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          ./scripts/test_studio_exe.ps1 -Exe ./target/debug/pupue.exe
+          $clips = Join-Path $env:RUNNER_TEMP ("studio-replay-" + [guid]::NewGuid().ToString("N"))
+          cargo run --locked -p silune-studio --example replay -- $clips ssd sw
+          python -X utf8 scripts/test_studio_replay.py $clips
+          $mix = Join-Path $clips 'six-tracks.mp4'
+          cargo run --locked -p silune-studio --example mixer -- $mix
+          python -X utf8 scripts/test_studio_mixer.py $mix
+
+  package:
+    name: build and test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      sources: ${{ steps.candidate.outputs.sources }}
+      msi: ${{ steps.candidate.outputs.msi }}
+      exe: ${{ steps.candidate.outputs.exe }}
+      artifact: ${{ steps.candidate.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build the release and verify the embedded camera
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -83,14 +107,7 @@ jobs:
           "SILUNE_CAMERA_MSI=$env:SILUNE_CAMERA_MSI" >> $env:GITHUB_ENV
           cargo build --release --locked --features desktop-only
           node scripts/check_distribution.mjs
-          ./scripts/test_camera.ps1
           ./scripts/test_studio_exe.ps1 -Exe ./target/release/pupue.exe
-          $clips = Join-Path $env:RUNNER_TEMP ("studio-replay-" + [guid]::NewGuid().ToString("N"))
-          cargo run --locked -p silune-studio --example replay -- $clips ssd sw
-          python -X utf8 scripts/test_studio_replay.py $clips
-          $mix = Join-Path $clips 'six-tracks.mp4'
-          cargo run --locked -p silune-studio --example mixer -- $mix
-          python -X utf8 scripts/test_studio_mixer.py $mix
 
       - name: Test scripted install ownership and rollback
         shell: powershell
@@ -177,7 +194,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'MSI action test compilation failed.' }
           & $actions
           if ($LASTEXITCODE) { throw 'MSI action tests failed.' }
-          ./scripts/test_msi_forward.ps1 -MsiPath $msi
 
       - name: Share the same QA installer with the upgrade runners
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -186,6 +202,77 @@ jobs:
           path: target/release/Silune-*-QA-windows-x64.msi
           if-no-files-found: error
           retention-days: 1
+
+      - name: Preserve the exact camera package for a separate disposable runner
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: camera-${{ steps.candidate.outputs.artifact }}
+          path: |
+            target/camera-package/SiluneCamera.msi
+            target/camera-package/silune_camera.dll
+            target/release/pupue.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  camera:
+    name: Optional camera installation and removal
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: camera-${{ needs.package.outputs.artifact }}
+          path: target
+      - name: Verify the supplied build and test Windows registration
+        shell: pwsh
+        env:
+          EXE_SHA256: ${{ needs.package.outputs.exe }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:SILUNE_CAMERA_MSI = (Resolve-Path ./target/camera-package/SiluneCamera.msi).Path
+          if ((Get-FileHash ./target/release/pupue.exe).Hash -cne $env:EXE_SHA256) { throw 'Unexpected camera test EXE.' }
+          ./scripts/test_camera.ps1
+
+  forward:
+    name: MSI to the next patch
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.package.outputs.artifact }}
+          path: ${{ runner.temp }}/silune-candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: camera-${{ needs.package.outputs.artifact }}
+          path: target
+      - name: Verify the candidate and build a separate upgrade
+        shell: pwsh
+        env:
+          MSI_SHA256: ${{ needs.package.outputs.msi }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          . ./scripts/msi_upgrade_sources.ps1
+          $msi = Join-Path $env:RUNNER_TEMP "silune-candidate/Silune-$(Get-SiluneUpgradeTarget)-QA-windows-x64.msi"
+          if ((Get-FileHash $msi).Hash -cne $env:MSI_SHA256) { throw 'Unexpected upgrade test MSI.' }
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          $env:SILUNE_CAMERA_MSI = (Resolve-Path ./target/camera-package/SiluneCamera.msi).Path
+          ./scripts/test_msi_forward.ps1 -MsiPath $msi
 
   upgrade:
     name: MSI from ${{ matrix.source }}
@@ -219,7 +306,7 @@ jobs:
   # Keep the existing required check. A skipped or failed upgrade cannot pass it.
   test:
     name: test
-    needs: [package, upgrade]
+    needs: [native, package, camera, forward, upgrade]
     if: always()
     runs-on: windows-latest
     timeout-minutes: 5
@@ -227,11 +314,15 @@ jobs:
       - name: Require a clean installation and every upgrade
         shell: pwsh
         env:
+          NATIVE_RESULT: ${{ needs.native.result }}
+          CAMERA_RESULT: ${{ needs.camera.result }}
+          FORWARD_RESULT: ${{ needs.forward.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
           UPGRADE_RESULT: ${{ needs.upgrade.result }}
         run: |
-          if ($env:PACKAGE_RESULT -cne 'success' -or $env:UPGRADE_RESULT -cne 'success') {
-            throw 'The build, clean install and all upgrade paths must pass.'
+          if ($env:NATIVE_RESULT -cne 'success' -or $env:CAMERA_RESULT -cne 'success' -or
+              $env:FORWARD_RESULT -cne 'success' -or $env:PACKAGE_RESULT -cne 'success' -or $env:UPGRADE_RESULT -cne 'success') {
+            throw 'Native tests, camera setup, clean install and every upgrade must pass.'
           }
 
   browser:

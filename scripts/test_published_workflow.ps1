@@ -132,9 +132,15 @@ $ci = Get-Content -LiteralPath (Join-Path $root '.github/workflows/ci.yml') -Raw
         throw 'A selected upgrade requires both trusted candidate hashes. Release mode must run the full set.'
     }
     if ($ci -notmatch '(?ms)^  upgrade:\s+.+?runs-on: windows-latest.+?fail-fast: false.+?fromJSON\(needs.package.outputs.sources\).+?test_msi_upgrade\.ps1 -MsiPath \$msi -FromTag \$env:SOURCE_TAG -MsiSha256 \$env:MSI_SHA256 -ExeSha256 \$env:EXE_SHA256' -or
-        $ci -notmatch '(?m)^  test:\s+name: test\s+needs: \[package, upgrade\]\s+if: always\(\)' -or
+        $ci -notmatch '(?m)^  test:\s+name: test\s+needs: \[native, package, camera, forward, upgrade\]\s+if: always\(\)' -or
         $publish -notmatch '(?m)test_msi_upgrade\.ps1 -MsiPath \$msi\[0\]\.FullName\r?$') {
         throw 'Require isolated upgrade jobs in CI and the entire signed candidate matrix before release.'
+    }
+    foreach ($job in 'NATIVE','PACKAGE','CAMERA','FORWARD','UPGRADE') {
+        if (!$ci.Contains(('$env:' + $job + "_RESULT -cne 'success'")) -or
+            !$ci.Contains(('needs.' + $job.ToLowerInvariant() + '.result'))) {
+            throw "Required CI result missing for $job"
+        }
     }
     Write-Host "PASS independent MSI upgrade paths, signed Studio files, aliases and archive pins: $expected"
 }

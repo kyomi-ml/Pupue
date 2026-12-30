@@ -4,6 +4,44 @@ use super::*;
 use std::time::Duration;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 
+use windows::Win32::Foundation::E_ACCESSDENIED;
+
+fn access_denied(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<windows::core::Error>()
+        .is_some_and(|e| e.code() == E_ACCESSDENIED)
+}
+
+fn session_supported(api: &Api) -> Result<bool> {
+    type Query =
+        unsafe extern "system" fn(MFVirtualCameraType, *mut windows::core::BOOL) -> HRESULT;
+    // SAFETY: this is the mfvirtualcamera.h signature. Api keeps the system module loaded.
+    unsafe {
+        let entry = GetProcAddress(api.dll, s!("MFIsVirtualCameraTypeSupported"))
+            .context("Missing camera capability API")?;
+        let query: Query = std::mem::transmute(entry);
+        let mut available = windows::core::BOOL::default();
+        query(MFVirtualCameraType_SoftwareCameraSource, &mut available).ok()?;
+        Ok(available.as_bool())
+    }
+}
+
+// Only policy denial when requesting a current-user camera is an unavailable host.
+// Failures configuring the source, starting it or reading frames must still fail CI.
+fn denied_creation(error: &anyhow::Error) -> bool {
+    error.is::<CameraCreation>() && access_denied(error)
+}
+
+#[test]
+fn denied_creation_is_distinct_from_a_broken_source() {
+    let denied = || anyhow::Error::from(windows::core::Error::from(E_ACCESSDENIED));
+    assert!(denied_creation(&denied().context(CameraCreation)));
+    for stage in ["Set camera route", "IMFVirtualCamera::Start", "ReadSample"] {
+        assert!(!denied_creation(&denied().context(stage)));
+    }
+    assert!(!denied_creation(&anyhow::anyhow!("MFCreateVirtualCamera")));
+}
+
 #[test]
 #[ignore = "Hosted Windows only, requires the test system component"]
 fn registered_component() -> Result<()> {
@@ -38,12 +76,33 @@ fn registered_component() -> Result<()> {
         return Ok(());
     }
     let api = Api::load()?;
-    let mut pipe = wire::Publisher::bind(key.to_u128())?;
-    let before = crate::camera::enumerate()?;
-    let registration = api.open(key)?;
+    match session_supported(&api) {
+        Ok(true) => eprintln!("Windows reports software camera support"),
+        Ok(false) => {
+            eprintln!(
+                "::warning::SKIP virtual session. Windows reports software cameras unsupported"
+            );
+            return Ok(());
+        }
+        Err(e) if access_denied(&e) => {
+            eprintln!("::warning::SKIP virtual session. MFIsVirtualCameraTypeSupported denied access (0x80070005)");
+            return Ok(());
+        }
+        Err(e) => return Err(e.context("MFIsVirtualCameraTypeSupported")),
+    }
+    let mut pipe = wire::Publisher::bind(key.to_u128()).context("Camera transport")?;
+    let before = crate::camera::enumerate().context("Enumerating cameras before registration")?;
+    let registration = match api.open(key) {
+        Err(e) if denied_creation(&e) => {
+            eprintln!("::warning::SKIP virtual session. Windows denied current-user MFCreateVirtualCamera (0x80070005)");
+            return Ok(());
+        }
+        result => result?,
+    };
     let mut selected = None;
     for _ in 0..50 {
-        selected = crate::camera::enumerate()?
+        selected = crate::camera::enumerate()
+            .context("Enumerating the new camera")?
             .into_iter()
             .find(|(_, id, name)| {
                 (name == "Silune" || name.starts_with("Silune ("))
@@ -58,8 +117,11 @@ fn registered_component() -> Result<()> {
     // SAFETY: only the newly enumerated Silune device is activated. Samples
     // are read on this MTA while the session and reader are alive.
     unsafe {
-        let source: IMFMediaSource = active.ActivateObject()?;
-        let reader = MFCreateSourceReaderFromMediaSource(&source, None)?;
+        let source: IMFMediaSource = active
+            .ActivateObject()
+            .context("Activating Frame Server camera")?;
+        let reader =
+            MFCreateSourceReaderFromMediaSource(&source, None).context("Creating camera reader")?;
         let sid = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
         let format = reader.GetCurrentMediaType(sid)?;
         ensure!(format.GetGUID(&MF_MT_SUBTYPE)? == MFVideoFormat_NV12);
@@ -73,7 +135,15 @@ fn registered_component() -> Result<()> {
                     pipe.send(&frame)?;
                 }
                 let mut sample = None;
-                reader.ReadSample(sid, 0, None, None, None, Some(&mut sample))?;
+                let mut flags = 0;
+                reader
+                    .ReadSample(sid, 0, None, Some(&mut flags), None, Some(&mut sample))
+                    .context("ReadSample")?;
+                ensure!(
+                    flags & (MF_SOURCE_READERF_ERROR.0 | MF_SOURCE_READERF_ENDOFSTREAM.0) as u32
+                        == 0,
+                    "Unexpected camera reader flags {flags:#x}"
+                );
                 let Some(sample) = sample else { continue };
                 let buffer = sample.ConvertToContiguousBuffer()?;
                 let mut bytes = std::ptr::null_mut();
