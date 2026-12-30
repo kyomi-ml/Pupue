@@ -1,0 +1,637 @@
+//! Optional capture rules. Match an exact local executable and only its
+//! foreground window. Never activate an unrelated display or an audio device.
+use super::{
+    mixing::MixState,
+    model::{Model, Preferences, Sound},
+};
+use crate::{
+    capture::{Source, Target},
+    convert::Crop,
+    replay::Options,
+    video::Video,
+    wasapi::catalog::process_image,
+};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+const LIMIT: u64 = 128 * 1024;
+const INTERVAL: Duration = Duration::from_millis(350);
+const MAX_RULES: usize = 32;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Choices {
+    pub name: String,
+    pub delay: u32,
+    pub away: u32,
+    pub audio: bool,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    id: u32,
+    image: String,
+    choices: Choices,
+    video: Video,
+    gpu: Option<crate::gpu::Card>,
+    crop: Option<Crop>,
+    cursor: bool,
+    replay: Option<Options>,
+}
+
+impl Rule {
+    fn validate(&self) -> Result<()> {
+        let c = &self.choices;
+        let path = Path::new(&self.image);
+        ensure!(
+            self.id > 0
+                && path.is_absolute()
+                && !self.image.starts_with(r"\\")
+                && self.image.len() <= 8192
+                && path.file_name().is_some()
+                && !self.image.contains('\0'),
+            "Choose an application on a local disk"
+        );
+        ensure!(
+            !c.name.trim().is_empty()
+                && c.name.chars().count() <= 80
+                && !c.name.chars().any(char::is_control),
+            "Invalid application name"
+        );
+        ensure!(
+            (1..=15).contains(&c.delay) && (c.away == 0 || (2..=120).contains(&c.away)),
+            "Invalid activation or stop delay"
+        );
+        self.video.validate()?;
+        if let Some(opt) = self.replay {
+            opt.validate(self.video, usize::from(c.audio))?;
+        }
+        Ok(())
+    }
+    fn view(&self) -> Value {
+        json!({"id":self.id,"app":Path::new(&self.image).file_name().and_then(|n|n.to_str()),
+            "choices":self.choices,"video":self.video,"replay":self.replay,"cursor":self.cursor,
+            "crop":self.crop,"gpu":self.gpu})
+    }
+}
+
+#[derive(Default, Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct Book {
+    rules: Vec<Rule>,
+}
+
+impl Book {
+    fn load(file: &Path) -> Result<Self> {
+        if !file.try_exists()? {
+            return Ok(Self::default());
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(file)?
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 <= LIMIT, "Rule file too large");
+        let s: Self = serde_json::from_slice(&bytes)?;
+        s.validate()?;
+        Ok(s)
+    }
+    fn validate(&self) -> Result<()> {
+        ensure!(self.rules.len() <= MAX_RULES, "Too many rules");
+        for (i, r) in self.rules.iter().enumerate() {
+            r.validate()?;
+            ensure!(
+                !self.rules[..i]
+                    .iter()
+                    .any(|a| a.id == r.id || a.image == r.image),
+                "Duplicate capture rule"
+            );
+        }
+        Ok(())
+    }
+    fn save(&self, file: &Path) -> Result<()> {
+        self.validate()?;
+        let data = serde_json::to_vec_pretty(self)?;
+        ensure!(data.len() as u64 <= LIMIT, "Too many application settings");
+        let dir = file.parent().context("Missing settings directory")?;
+        std::fs::create_dir_all(dir)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(&data)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(file)?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Instance {
+    pid: u32,
+    born: u64,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Match {
+    instance: Instance,
+    handle: usize,
+    id: u32,
+}
+impl Match {
+    fn target(self) -> Target {
+        Target::Window {
+            handle: self.handle,
+            pid: self.instance.pid,
+        }
+    }
+    fn still_same(self) -> bool {
+        self.target().check().is_ok()
+            && process_image(self.instance.pid).is_ok_and(|(_, time)| time == self.instance.born)
+    }
+}
+
+fn selected(target: Target) -> Result<(String, Instance, usize)> {
+    let Target::Window { pid, handle } = target else {
+        anyhow::bail!("Select a single application window first")
+    };
+    ensure!(pid != std::process::id(), "Use an external application");
+    target.check()?;
+    let (path, born) = process_image(pid)?;
+    target.check()?;
+    Ok((path, Instance { pid, born }, handle))
+}
+
+fn foreground(book: &Book) -> Option<Match> {
+    // SAFETY: this copies IDs of a visible foreground HWND. It neither
+    // activates the window nor reads its title, contents or input stream.
+    let target = unsafe {
+        let w = GetForegroundWindow();
+        let mut pid = 0;
+        if w.0.is_null()
+            || !IsWindowVisible(w).as_bool()
+            || IsIconic(w).as_bool()
+            || GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TOOLWINDOW.0 as i32 != 0
+            || GetWindowThreadProcessId(w, Some(&mut pid)) == 0
+        {
+            return None;
+        }
+        Target::Window {
+            pid,
+            handle: w.0 as _,
+        }
+    };
+    matched_window(book, target)
+}
+fn matched_window(book: &Book, target: Target) -> Option<Match> {
+    let (path, instance, handle) = selected(target).ok()?;
+    let id = book
+        .rules
+        .iter()
+        .find(|r| r.choices.enabled && r.image == path)?
+        .id;
+    Some(Match {
+        instance,
+        handle,
+        id,
+    })
+}
+
+// Monotonic time is injected so rapid focus reversals and process reuse
+// are deterministic in the tests.
+#[derive(Default)]
+struct Schedule {
+    candidate: Option<(Match, Instant)>,
+    blocked: Vec<Instance>,
+    lost: Option<Instant>,
+}
+impl Schedule {
+    fn reset(&mut self) {
+        self.candidate = None;
+        self.lost = None;
+        self.blocked.clear();
+    }
+    fn suppress(&mut self, instance: Instance) {
+        if !self.blocked.contains(&instance) {
+            if self.blocked.len() >= MAX_RULES {
+                self.blocked.remove(0);
+            }
+            self.blocked.push(instance);
+        }
+        self.candidate = None;
+    }
+    fn ready(&mut self, next: Option<Match>, delay: u32, now: Instant) -> bool {
+        let Some(m) = next.filter(|m| !self.blocked.contains(&m.instance)) else {
+            self.candidate = None;
+            return false;
+        };
+        match self.candidate {
+            Some((old, since)) if old == m => {
+                if now.saturating_duration_since(since) >= Duration::from_secs(delay.into()) {
+                    self.candidate = None;
+                    return true;
+                }
+            }
+            _ => self.candidate = Some((m, now)),
+        }
+        false
+    }
+    fn stop(&mut self, active: Match, front: Option<Match>, away: u32, now: Instant) -> bool {
+        if away == 0 || front.is_some_and(|m| m.instance == active.instance) {
+            self.lost = None;
+            return false;
+        }
+        let since = *self.lost.get_or_insert(now);
+        now.saturating_duration_since(since) >= Duration::from_secs(away.into())
+    }
+}
+
+// Temporary quality and source choices are never written over the user's
+// manual setup. A rule cannot inherit a microphone, additional apps or a monitor.
+struct Previous {
+    hit: Match,
+    prefs: Preferences,
+    source: Option<Source>,
+    crop: Option<Crop>,
+    size: Option<(u32, u32)>,
+    sound: Sound,
+    mic: bool,
+    mix: MixState,
+    stopping: bool,
+}
+
+impl Previous {
+    fn take(hit: Match, model: &mut Model, size: Option<(u32, u32)>) -> Self {
+        Self {
+            hit,
+            prefs: model.prefs.clone(),
+            source: model.source.take(),
+            crop: model.crop.take(),
+            size,
+            sound: std::mem::take(&mut model.sound),
+            mic: std::mem::take(&mut model.mic),
+            mix: std::mem::take(&mut model.mix),
+            stopping: false,
+        }
+    }
+    fn restore(self, model: &mut Model, size: &mut Option<(u32, u32)>) {
+        *size = self.size;
+        model.source = self.source;
+        model.prefs = self.prefs;
+        model.crop = self.crop;
+        model.sound = self.sound;
+        model.mic = self.mic;
+        model.mix = self.mix;
+        model.game = None;
+    }
+}
+
+pub(super) struct Watch {
+    book: Book,
+    path: PathBuf,
+    valid: bool,
+    schedule: Schedule,
+    next: Instant,
+    previous: Option<Previous>,
+    initialized: bool,
+}
+impl Watch {
+    pub fn new(dir: &Path) -> Self {
+        let path = dir.join("recording-rules-v1.json");
+        let book = Book::load(&path);
+        Self {
+            path,
+            valid: book.is_ok(),
+            book: book.unwrap_or_default(),
+            schedule: Schedule::default(),
+            previous: None,
+            next: Instant::now(),
+            initialized: false,
+        }
+    }
+    pub fn initialize(&mut self) {
+        self.initialized = true;
+    }
+    pub fn view(&self) -> Value {
+        let pending = self.schedule.candidate.map(|(m, _)| m.id);
+        json!({"items":self.book.rules.iter().map(Rule::view).collect::<Vec<_>>(),
+            "active":self.previous.as_ref().map(|p|p.hit.id),"pending":pending,
+            "suppressed":!self.schedule.blocked.is_empty(),"valid":self.valid})
+    }
+    pub fn delay(&self) -> Option<Duration> {
+        (self.initialized && self.book.rules.iter().any(|r| r.choices.enabled)).then(|| {
+            self.next
+                .saturating_duration_since(Instant::now())
+                .min(INTERVAL)
+        })
+    }
+    fn update(&mut self, mutate: impl FnOnce(&mut Vec<Rule>) -> Result<()>) -> Result<()> {
+        ensure!(self.valid, "Existing capture rules could not be read");
+        let mut book = self.book.clone();
+        mutate(&mut book.rules)?;
+        book.save(&self.path)?;
+        self.book = book;
+        self.schedule.candidate = None;
+        self.next = Instant::now();
+        Ok(())
+    }
+    pub fn save(&mut self, model: &Model, choices: Choices) -> Result<()> {
+        let (image, _, _) = selected(
+            model
+                .source
+                .as_ref()
+                .context("Select a window first")?
+                .target,
+        )?;
+        self.update(|items| {
+            let id = items
+                .iter()
+                .map(|p| p.id)
+                .max()
+                .unwrap_or(0)
+                .checked_add(1)
+                .context("ID overflow")?;
+            ensure!(
+                !items.iter().any(|r| r.image == image),
+                "A rule for this application already exists"
+            );
+            items.push(Rule {
+                id,
+                image,
+                choices,
+                video: model.prefs.video,
+                gpu: model.prefs.gpu,
+                crop: model.crop,
+                cursor: model.prefs.cursor,
+                replay: model.prefs.replay,
+            });
+            Ok(())
+        })
+    }
+    pub fn edit(&mut self, id: u32, choices: Option<Choices>) -> Result<()> {
+        self.update(|items| {
+            let i = items
+                .iter()
+                .position(|r| r.id == id)
+                .context("Capture rule unavailable")?;
+            if let Some(value) = choices {
+                items[i].choices = value;
+            } else {
+                items.remove(i);
+            }
+            Ok(())
+        })
+    }
+    pub fn rearm(&mut self) {
+        self.schedule.reset();
+        self.next = Instant::now();
+    }
+    pub fn manual_stop(&mut self) {
+        if let Some(p) = &mut self.previous {
+            p.stopping = true;
+            self.schedule.suppress(p.hit.instance);
+        }
+    }
+    pub fn active(&self) -> bool {
+        self.previous.is_some()
+    }
+    pub fn tick(
+        &mut self,
+        model: &mut Model,
+        size: &mut Option<(u32, u32)>,
+        learning: bool,
+    ) -> Result<bool> {
+        self.tick_with(model, size, learning, foreground)
+    }
+    fn tick_with(
+        &mut self,
+        model: &mut Model,
+        size: &mut Option<(u32, u32)>,
+        learning: bool,
+        front: impl Fn(&Book) -> Option<Match>,
+    ) -> Result<bool> {
+        if self.previous.is_some() && !model.active() {
+            self.restore(model, size);
+            return Ok(true);
+        }
+        let now = Instant::now();
+        if self.delay().is_none() || now < self.next {
+            return Ok(false);
+        }
+        self.next = now + INTERVAL;
+        if let Some(p) = &mut self.previous {
+            if p.stopping || model.pending {
+                return Ok(false);
+            }
+            let away = self
+                .book
+                .rules
+                .iter()
+                .find(|r| r.id == p.hit.id)
+                .context("Active capture rule missing")?
+                .choices
+                .away;
+            let lost = !p.hit.still_same();
+            if lost || away > 0 && self.schedule.stop(p.hit, front(&self.book), away, now) {
+                model.stop()?;
+                p.stopping = true;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if learning || model.busy() || !model.valid_settings {
+            return Ok(self.schedule.candidate.take().is_some());
+        }
+        let hit = front(&self.book);
+        let rule = hit.and_then(|m| self.book.rules.iter().find(|r| r.id == m.id));
+        let old = self.schedule.candidate;
+        if !self
+            .schedule
+            .ready(hit, rule.map_or(1, |r| r.choices.delay), now)
+        {
+            return Ok(old != self.schedule.candidate);
+        }
+        let Some((hit, rule)) = hit.zip(rule) else {
+            return Ok(false);
+        };
+        // A disappearing window or a stale crop must not degrade to a
+        // different source. One error per process until explicitly retried.
+        self.previous = Some(Previous::take(hit, model, *size));
+        let start = (|| {
+            let target = hit.target();
+            let dims = target.dimensions()?;
+            if let Some(crop) = rule.crop {
+                crop.checked(dims.0, dims.1)?;
+            }
+            ensure!(
+                hit.still_same() && front(&self.book) == Some(hit),
+                "Application changed"
+            );
+            *size = Some(dims);
+            model.source = Some(Source {
+                label: rule.choices.name.clone(),
+                target,
+            });
+            model.game = Some(rule.choices.name.clone());
+            model.prefs.video = rule.video;
+            model.prefs.gpu = rule.gpu;
+            model.prefs.cursor = rule.cursor;
+            model.prefs.replay = rule.replay;
+            model.crop = rule.crop;
+            model.sound = if rule.choices.audio {
+                Sound::App
+            } else {
+                Sound::Off
+            };
+            model.start(false)
+        })();
+        if let Err(e) = start {
+            self.schedule.suppress(hit.instance);
+            self.restore(model, size);
+            return Err(e);
+        }
+        Ok(true)
+    }
+    fn restore(&mut self, m: &mut Model, size: &mut Option<(u32, u32)>) {
+        if let Some(p) = self.previous.take() {
+            if !p.stopping {
+                self.schedule.suppress(p.hit.instance);
+            }
+            p.restore(m, size);
+        }
+        self.schedule.candidate = None;
+        self.schedule.lost = None;
+        self.next = Instant::now() + INTERVAL;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn hit() -> Match {
+        Match {
+            instance: Instance { pid: 31, born: 42 },
+            handle: 255,
+            id: 2,
+        }
+    }
+    fn rule() -> Rule {
+        Rule {
+            id: 2,
+            image: r"C:\Games\Demo.exe".into(),
+            choices: Choices {
+                name: "Demo".into(),
+                delay: 2,
+                away: 4,
+                audio: false,
+                enabled: true,
+            },
+            video: Video::default(),
+            gpu: None,
+            crop: None,
+            cursor: false,
+            replay: None,
+        }
+    }
+    #[test]
+    fn focus_bounces_never_start_duplicate_sessions_and_manual_stop_latches() {
+        let mut s = Schedule::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let a = hit();
+        let b = Match { handle: 333, ..a };
+        assert!(!s.ready(Some(a), 2, at(0)));
+        assert!(!s.ready(None, 2, at(1900)));
+        assert!(!s.ready(Some(a), 2, at(2100)));
+        assert!(!s.ready(Some(b), 2, at(4000)));
+        assert!(!s.ready(Some(b), 2, at(5999)));
+        assert!(s.ready(Some(b), 2, at(6000)));
+        assert!(!s.stop(b, None, 2, at(6001)));
+        assert!(!s.stop(b, Some(a), 2, at(8000)));
+        assert!(!s.stop(b, None, 2, at(9000)));
+        assert!(s.stop(b, None, 2, at(11000)));
+        assert!(!s.stop(b, None, 0, at(20000)));
+        s.suppress(a.instance);
+        assert!(!s.ready(Some(b), 1, at(21000)));
+        assert!(!s.ready(Some(a), 1, at(24000)));
+        let next = Match {
+            instance: Instance {
+                born: 45,
+                ..a.instance
+            },
+            ..a
+        };
+        assert!(!s.ready(Some(next), 1, at(24100)));
+        assert!(s.ready(Some(next), 1, at(25100)));
+        s.reset();
+        assert!(!s.ready(Some(a), 1, at(25101)));
+        assert!(s.ready(Some(a), 1, at(26101)));
+    }
+    #[test]
+    fn opt_in_survives_restart_and_a_bad_file_is_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut watch = Watch::new(dir.path());
+        assert!(watch.delay().is_none());
+        watch
+            .update(|v| {
+                v.push(rule());
+                Ok(())
+            })
+            .unwrap();
+        assert!(watch
+            .update(|v| {
+                v.push(rule());
+                Ok(())
+            })
+            .is_err());
+        let mut reload = Watch::new(dir.path());
+        assert!(reload.delay().is_none());
+        reload.initialize();
+        assert!(reload.delay().is_some());
+        assert!(!reload.view().to_string().contains("Games"));
+        let mut bad = rule().choices;
+        bad.delay = 0;
+        assert!(reload.edit(2, Some(bad)).is_err());
+        assert_eq!(reload.book.rules[0].choices.delay, 2);
+        reload.edit(2, None).unwrap();
+        assert!(reload.delay().is_none());
+        std::fs::write(&reload.path, "{broken").unwrap();
+        let mut invalid = Watch::new(dir.path());
+        invalid.initialize();
+        assert!(invalid.delay().is_none());
+        assert!(invalid
+            .update(|v| {
+                v.push(rule());
+                Ok(())
+            })
+            .is_err());
+        assert_eq!(std::fs::read_to_string(invalid.path).unwrap(), "{broken");
+    }
+    #[test]
+    fn rule_does_not_inherit_manual_inputs_and_restore_keeps_prior_options() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut model = Model::new(dir.path(), false).unwrap();
+        model.mic = true;
+        model.sound = Sound::Output;
+        model.mix.headphones = Some(("private".into(), "test".into()));
+        let mut size = None;
+        let s = Previous::take(hit(), &mut model, Some((640, 480)));
+        assert!(!model.mic && model.sound == Sound::Off && model.mix.headphones.is_none());
+        model.game = Some("test".into());
+        model.prefs.cursor = true;
+        model.persist().unwrap();
+        assert!(!dir.path().join("capture-v1.json").exists());
+        s.restore(&mut model, &mut size);
+        assert!(model.mic && model.sound == Sound::Output && model.mix.headphones.is_some());
+        assert!(!model.prefs.cursor);
+        assert_eq!(size, Some((640, 480)));
+        assert!(model.game.is_none());
+    }
+}
+
+#[cfg(test)]
+mod fixture;

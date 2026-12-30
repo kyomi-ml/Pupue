@@ -9,6 +9,10 @@ pub(crate) struct Recorder {
     pub sources: Value,
     pub gpus: Value,
     pub audio: Value,
+    pub cameras: Value,
+    pub layers: Value,
+    pub rule: super::rules::RuleForm,
+    pub confirm_rule: Option<u64>,
     pub voice: bool,
     pub gpu: Value,
     pub encoder: String,
@@ -30,6 +34,7 @@ impl Recorder {
     pub fn switch_source(&self) -> bool {
         !self.busy()
             || (self.active()
+                && self.state["rules"]["active"].is_null()
                 && self.state["stats"]["paused"] == true
                 && self.state["pending"] != true)
     }
@@ -182,6 +187,14 @@ impl App {
             "sources" => self.media.sources = data["items"].clone(),
             "gpus" => self.media.gpus = data["items"].clone(),
             "audio_list" => self.media.audio = data["items"].clone(),
+            "cameras" if p.page == self.page => {
+                self.media.cameras = data["items"].clone();
+                self.media.layers["camera"] = rows(&self.media.cameras)
+                    .iter()
+                    .find(|it| it["selected"] == true)
+                    .map_or(Value::Null, |it| it["token"].clone());
+            }
+            "cameras" => {}
             "preview" => {
                 if data["key"] == self.media.state["source"]["key"]
                     && self.tab == Tab::Home
@@ -193,6 +206,15 @@ impl App {
             }
             _ => {
                 self.accept_media(data);
+                if p.op == "delete_rule" {
+                    self.media.confirm_rule = None;
+                }
+                if p.page == self.page
+                    && self.panel() == Some(Panel::Rule)
+                    && matches!(p.op.as_str(), "add_rule" | "edit_rule")
+                {
+                    self.leave_panel();
+                }
                 if p.page == self.page
                     && matches!(
                         p.op.as_str(),
@@ -202,6 +224,8 @@ impl App {
                             | "folder"
                             | "replay"
                             | "bindings"
+                            | "setup_cs2"
+                            | "overlay"
                             | "sound"
                             | "headphones"
                             | "add_audio"
@@ -210,6 +234,9 @@ impl App {
                     )
                 {
                     self.leave_panel();
+                    if p.op == "select" && self.panel() == Some(Panel::Overlays) {
+                        self.media_panel(Panel::Overlays);
+                    }
                 }
             }
         }
@@ -218,6 +245,22 @@ impl App {
         let m = &mut self.media;
         let d = &m.state;
         match panel {
+            Panel::Overlays => {
+                m.cameras = Value::Null;
+                m.layers = json!({"source":d["source"]["key"],"keys":d["overlay"]["keys"]==true,"left":d["overlay"]["left"]==true,"camera":null});
+                if !s(&d["overlay"]["camera"]).is_empty() && !m.busy() {
+                    self.recording(json!({"op":"cameras"}));
+                }
+            }
+            Panel::Moments => {
+                self.fields.entry("voice.phrase".into()).or_insert_with(|| {
+                    if self.tr.ru() {
+                        "сохранить момент".into()
+                    } else {
+                        "save my clip".into()
+                    }
+                });
+            }
             Panel::Sources => {
                 self.fields.remove("window");
                 self.recording(json!({"op":"sources"}));
@@ -394,6 +437,17 @@ impl App {
     }
     pub(super) fn media_do(&mut self, k: &str, v: Value) {
         match k {
+            "rec.camera" => self.media.layers["camera"] = v,
+            "rec.left" => self.media.layers["left"] = v,
+            "rec.pad" => self.media.layers["keys"] = json!(self.media.layers["keys"] != true),
+            "rec.layers"
+                if !self.media.busy()
+                    && self.media.layers["source"] == self.media.state["source"]["key"] =>
+            {
+                let mut payload = self.media.layers.clone();
+                payload["op"] = json!("overlay");
+                self.recording(payload);
+            }
             "rec.preview" => {
                 if self.media.state["source"].is_object() {
                     self.recording(json!({"op":"preview","key":self.media.state["source"]["key"]}));

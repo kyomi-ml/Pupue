@@ -295,7 +295,46 @@ impl View<'_> {
             true,
         );
         self.gap(12.);
-        self.card(rect(self.x, self.y, self.w, 88.), 19.);
+        self.card(rect(self.x, self.y, self.w, 220.), 19.);
+        let r = self.take(44.).inset(14., 0.);
+        self.row_at(
+            "rules",
+            r,
+            "rec.rules",
+            "AppWindow",
+            &rows(&d["rules"]["items"]).len().to_string(),
+            Command::Show(Panel::Rules),
+            true,
+        );
+        self.rule(r);
+        let r = self.take(44.).inset(14., 0.);
+        self.row_at(
+            "moments",
+            r,
+            "rec.moments",
+            "Bookmark",
+            if d["moments"]["voice"] == true {
+                a.t("rec.speech")
+            } else if d["moments"]["listening"] == true {
+                "CS2"
+            } else {
+                ""
+            },
+            Command::Show(Panel::Moments),
+            true,
+        );
+        self.rule(r);
+        let r = self.take(44.).inset(14., 0.);
+        self.row_at(
+            "layers",
+            r,
+            "rec.layers",
+            "Layers",
+            s(&d["overlay"]["camera"]),
+            Command::Show(Panel::Overlays),
+            !busy,
+        );
+        self.rule(r);
         let r = self.take(44.).inset(14., 0.);
         self.row_at(
             "dir",
@@ -321,6 +360,25 @@ impl View<'_> {
     pub(super) fn status(&mut self) {
         let a = self.a;
         let d = &a.media.state;
+        let rules = &d["rules"];
+        if d["moments"]["voice"] == true {
+            self.pill(
+                "voice.stop",
+                "rec.speech",
+                "MicOff",
+                Command::Rec(json!({"op":"speech","phrase":null})),
+                Warn,
+                !a.pending("recording", "speech"),
+            );
+        }
+        for (key, label) in [("active", "rec.autoActive"), ("pending", "rec.waitingRule")] {
+            if let Some(rule) = rows(&rules["items"])
+                .iter()
+                .find(|r| r["id"].is_u64() && r["id"] == rules[key])
+            {
+                self.detail(&format!("{} · {}", a.t(label), s(&rule["choices"]["name"])));
+            }
+        }
         for key in ["status", "detail", "note"] {
             if let Some(value) = d[key].as_str().filter(|s| !s.trim().is_empty()) {
                 let r = self.take(29.);
@@ -333,6 +391,27 @@ impl View<'_> {
             }
         }
         let stats = &d["stats"];
+        if stats["camera_lost"] == true {
+            self.detail(if a.media.active() {
+                "rec.cameraFail"
+            } else {
+                "rec.cameraMissing"
+            });
+        }
+        if stats["overlay_lost"] == true {
+            self.detail(if a.media.active() {
+                "rec.layerFail"
+            } else {
+                "rec.layersMissing"
+            });
+        }
+        if a.media.active() && stats["camera"] == true {
+            self.detail(&format!(
+                "{} · {}",
+                a.t("rec.camera"),
+                s(&d["overlay"]["camera"])
+            ));
+        }
         if n(&stats["missed"]) > 0 {
             self.detail(&format!("{} · {}", a.t("rec.missed"), stats["missed"]));
         }

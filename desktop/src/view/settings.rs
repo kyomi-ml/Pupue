@@ -161,6 +161,17 @@ impl View<'_> {
             Panel::Headphones => "rec.headphones",
             Panel::Replay => "rec.replay",
             Panel::Keys => "rec.keys",
+            Panel::Rules => "rec.rules",
+            Panel::Moments => "rec.moments",
+            Panel::Overlays => "rec.layers",
+            Panel::GameSetup => "Counter-Strike 2",
+            Panel::Rule => {
+                if a.media.rule.id.is_some() {
+                    "rec.changeRule"
+                } else {
+                    "rec.newRule"
+                }
+            }
             Panel::Languages => "studio.language",
             Panel::Scale => "Масштаб интерфейса",
             Panel::Quit => "rec.finish",
@@ -356,6 +367,9 @@ impl View<'_> {
                 );
             }
             Panel::Custom("updates") => self.updates(),
+            Panel::Rule | Panel::Rules => self.rule_sheet(p),
+            Panel::Moments | Panel::GameSetup => self.moments(p),
+            Panel::Overlays => self.layers(),
             Panel::Sources
             | Panel::Quality
             | Panel::Folder

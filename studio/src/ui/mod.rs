@@ -1,8 +1,11 @@
 //! Recording controls for the main Silune menu. Own the worker and optional
 //! thread hotkeys here so switching pages never restarts capture.
+mod gsi;
 mod keys;
 mod mixing;
 mod model;
+mod moments;
+mod rules;
 use crate::{
     capture::{self, Source, Target},
     convert::Crop,
@@ -42,6 +45,37 @@ enum Request {
     },
     Gpus,
     GpuTest,
+    Cameras,
+    Overlay {
+        source: u64,
+        keys: bool,
+        left: bool,
+        camera: Option<u64>,
+    },
+    Speech {
+        phrase: Option<String>,
+    },
+    SetupCs2 {
+        directory: PathBuf,
+    },
+    Cs2 {
+        enabled: bool,
+    },
+    ClipMarkers {
+        enabled: bool,
+    },
+    AddRule {
+        source: u64,
+        choices: rules::Choices,
+    },
+    EditRule {
+        id: u32,
+        choices: rules::Choices,
+    },
+    DeleteRule {
+        id: u32,
+    },
+    RetryRules,
     Cursor {
         enabled: bool,
     },
@@ -97,12 +131,15 @@ enum FrameRequest {
 
 struct Menu {
     model: Model,
+    watch: rules::Watch,
+    moments: moments::Moments,
     keys: Keys,
     holding: Option<Binding>,
     conflict: bool,
     learning: Option<Instant>,
     list: Vec<(u64, Source)>,
     audio_list: Vec<(u64, crate::wasapi::catalog::Choice)>,
+    cameras: Vec<(u64, crate::camera::Id, String)>,
     counter: u64,
     revision: u64,
     preview_key: u64,
@@ -119,12 +156,15 @@ impl Menu {
             .is_err();
         Ok(Self {
             model,
+            watch: rules::Watch::new(dir),
+            moments: Default::default(),
             keys,
             conflict,
             learning: None,
             holding: None,
             list: vec![],
             audio_list: Vec::new(),
+            cameras: Vec::new(),
             counter: 0,
             revision: 0,
             preview_key: 0,
@@ -140,6 +180,8 @@ impl Menu {
             .as_ref()
             .map(|s| (s.target, m.crop, m.prefs.cursor));
         if self.preview_target != selected {
+            // Camera choices belong to the exact source shown in the sheet.
+            self.cameras.clear();
             self.preview_target = selected;
             self.preview_key += 1;
         }
@@ -151,7 +193,12 @@ impl Menu {
             })
         });
         let audio = m.sources().unwrap_or_default();
-        json!({"mixer":m.mixer_view(&audio),"revision":self.revision,"source":source,
+        let overlay = if m.game.is_some() {
+            json!({})
+        } else {
+            json!({"keys":m.overlay.keys,"left":m.overlay.left,"camera":m.camera_name})
+        };
+        json!({"overlay":overlay,"moments":self.moments.view(m),"rules":self.watch.view(),"mixer":m.mixer_view(&audio),"revision":self.revision,"source":source,
             "folder":m.folder(),"defaultFolder":m.prefs.directory.is_none(),
             "sound":m.sound,"mic":m.mic,"video":m.prefs.video,"gpu":m.prefs.gpu,"cursor":m.prefs.cursor,
             "replay":m.prefs.replay, "bindingConflict":self.conflict, "learning":self.learning.is_some(), "savedClips":m.saved_clips,
@@ -227,9 +274,11 @@ impl Menu {
                         | Request::Snapshot
                         | Request::Channel { .. }
                         | Request::Mark
+                        | Request::Speech { .. }
                         | Request::Clip { .. }
                 )
                 || (m.active()
+                    && !self.watch.active()
                     && m.stats.paused
                     && !m.pending
                     && matches!(
@@ -249,7 +298,17 @@ impl Menu {
         let old = m.prefs.clone();
         let mut save = false;
         match r {
-            Request::Inspect { ru } => m.ru = ru,
+            Request::Inspect { ru } => {
+                m.ru = ru;
+                self.watch.initialize();
+            }
+            Request::AddRule { source, choices } => {
+                ensure!(source == self.preview_key, "The selected window changed");
+                self.watch.save(m, choices)?
+            }
+            Request::EditRule { id, choices } => self.watch.edit(id, Some(choices))?,
+            Request::DeleteRule { id } => self.watch.edit(id, None)?,
+            Request::RetryRules => self.watch.rearm(),
             Request::Sources => return self.sources(),
             Request::Select { token } => {
                 let (_, source) = self
@@ -286,6 +345,63 @@ impl Menu {
                 return Ok(json!({"items":items}));
             }
             Request::GpuTest => m.gpu_test()?,
+            Request::Cameras => {
+                self.cameras.clear();
+                let mut items = Vec::new();
+                for (key, name) in crate::camera::list()? {
+                    self.counter += 1;
+                    items.push(json!({"token":self.counter,"name":name,"selected":m.overlay.camera==Some(key)}));
+                    self.cameras.push((self.counter, key, name));
+                }
+                return Ok(json!({"items":items}));
+            }
+            Request::Overlay {
+                source,
+                keys,
+                camera,
+                left,
+            } => {
+                ensure!(self.preview_key == source, "The selected source changed");
+                let target = m.source.as_ref().context("Select a source first")?.target;
+                ensure!(
+                    !keys || matches!(target, Target::Window { .. }),
+                    "Choose a window for the directional keys"
+                );
+                let cam = camera
+                    .map(|t| {
+                        self.cameras
+                            .iter()
+                            .find(|r| r.0 == t)
+                            .context("Choose an available camera")
+                    })
+                    .transpose()?;
+                m.overlay = crate::overlay::Options {
+                    keys,
+                    left,
+                    camera: cam.map(|r| r.1),
+                };
+                m.camera_name = cam.map(|r| r.2.clone()).unwrap_or_default();
+                self.cameras.clear();
+            }
+            Request::Speech { phrase } => self.moments.voice(m, phrase.as_deref())?,
+            Request::SetupCs2 { directory } => {
+                ensure!(m.valid_settings, "Recording settings are unavailable");
+                m.prefs.cs2_key = Some(gsi::export(&directory)?);
+                m.prefs.cs2 = false;
+                save = true;
+            }
+            Request::Cs2 { enabled } => {
+                ensure!(
+                    !enabled || m.prefs.cs2_key.is_some(),
+                    "Export a CS2 configuration first"
+                );
+                m.prefs.cs2 = enabled;
+                save = true;
+            }
+            Request::ClipMarkers { enabled } => {
+                m.prefs.clip_markers = enabled;
+                save = true;
+            }
             Request::Video { video, gpu } => {
                 if let Some(selected) = gpu {
                     if video.encoder == crate::video::Acceleration::Hardware {
@@ -347,7 +463,7 @@ impl Menu {
                 save = true;
             }
             Request::Clip { short } => m.clip(short.then_some(15))?,
-            Request::Mark => m.mark()?,
+            Request::Mark => self.moments.mark(m, false)?,
             Request::Sound { sound } => {
                 ensure!(
                     m.app_pid().is_some() || !matches!(sound, Sound::App | Sound::Split),
@@ -411,6 +527,7 @@ impl Menu {
             Request::Stop => {
                 ensure!(m.active() && !m.pending, "No active recording");
                 m.stop()?;
+                self.watch.manual_stop();
                 self.holding = None;
             }
             Request::Pause => {
@@ -494,12 +611,13 @@ impl Menu {
                 }
                 Command::Record if m.active() && m.available(Control::Primary) => {
                     m.stop()?;
+                    self.watch.manual_stop();
                     self.holding = None;
                 }
                 Command::Record if !m.busy() => m.start(false)?,
                 Command::Pause if m.available(Control::Pause) => m.pause()?,
                 Command::Snapshot if m.available(Control::Snapshot) => m.snapshot()?,
-                Command::Mark if m.active() && m.started => m.mark()?,
+                Command::Mark if m.active() && m.started => self.moments.mark(m, false)?,
                 Command::Clip if m.active() && m.started && m.prefs.replay.is_some() => {
                     m.clip(b.seconds)?
                 }
@@ -507,6 +625,10 @@ impl Menu {
             }
             changed = true;
         }
+        changed |= self
+            .watch
+            .tick(m, &mut self.size, self.learning.is_some())?;
+        changed |= self.moments.tick(m)?;
         Ok(changed)
     }
     fn delay(&self) -> Option<Duration> {
@@ -517,6 +639,7 @@ impl Menu {
             .delay()
             .map(Duration::from_millis)
             .or_else(|| self.model.busy().then_some(Duration::from_millis(60)))
+            .or_else(|| self.watch.delay())
     }
     fn shutdown(&mut self) {
         if self.model.active() {
@@ -610,6 +733,85 @@ pub fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn layers_require_current_window_and_one_time_camera_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut menu = Menu::new(dir.path()).unwrap();
+        let apply = |source, keys, camera| Request::Overlay {
+            source,
+            keys,
+            camera,
+            left: false,
+        };
+        assert!(menu.request(apply(0, false, None)).is_err());
+        let select = |target| Source {
+            label: "Demo".into(),
+            target,
+        };
+        menu.model
+            .select_source(select(Target::Monitor { handle: 42 }));
+        menu.view();
+        let screen = menu.preview_key;
+        assert!(menu.request(apply(screen, true, None)).is_err());
+        let window = |pid| select(Target::Window { handle: 14, pid });
+        menu.model.select_source(window(81));
+        menu.view();
+        let app = menu.preview_key;
+        menu.cameras.push((12, [42; 32], "Fixture".into()));
+        assert!(menu.request(apply(screen, false, Some(12))).is_err());
+        assert!(menu.request(apply(app, true, Some(2))).is_err());
+        assert!(menu.model.overlay.camera.is_none() && !menu.model.overlay.keys);
+        let ready = menu.request(apply(app, true, Some(12))).unwrap();
+        assert_eq!(
+            ready["overlay"],
+            json!({"keys":true,"camera":"Fixture","left":false})
+        );
+        assert!(menu.request(apply(app, true, Some(12))).is_err());
+        menu.cameras.push((13, [42; 32], "Stale".into()));
+        menu.model.persist().unwrap();
+        menu.model.select_source(window(82));
+        menu.view();
+        assert!(menu.model.overlay.camera.is_none() && !menu.model.overlay.keys);
+        assert!(menu
+            .request(apply(menu.preview_key, false, Some(13)))
+            .is_err());
+        let restored = Menu::new(dir.path()).unwrap();
+        assert!(restored.model.source.is_none() && restored.model.overlay.camera.is_none());
+        assert!(!restored.model.overlay.keys && restored.model.camera_name.is_empty());
+        let raw = std::fs::read_to_string(dir.path().join("capture-v1.json")).unwrap();
+        assert!(!raw.contains("Fixture") && !raw.contains("camera") && !raw.contains("overlay"));
+    }
+    #[test]
+    fn highlight_rights_are_local_and_recording_is_required_for_speech() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut menu = Menu::new(dir.path()).unwrap();
+        let initial = menu.request(Request::Inspect { ru: true }).unwrap();
+        assert_eq!(
+            initial["moments"],
+            json!({"auto":false,"configured":false,"gsi":false,"listening":false,"voice":false,"ready":false})
+        );
+        assert!(menu
+            .request(Request::Speech {
+                phrase: Some("save clip".into())
+            })
+            .is_err());
+        assert!(menu.request(Request::Cs2 { enabled: true }).is_err());
+        let setup: Request =
+            serde_json::from_value(json!({"op":"setup_cs2","directory":dir.path()})).unwrap();
+        let state = menu.request(setup).unwrap();
+        assert_eq!(state["moments"]["configured"], true);
+        assert_eq!(state["moments"]["gsi"], false);
+        menu.request(Request::Cs2 { enabled: true }).unwrap();
+        menu.request(Request::ClipMarkers { enabled: true })
+            .unwrap();
+        let mut restored = Menu::new(dir.path()).unwrap();
+        let report = restored.request(Request::Inspect { ru: true }).unwrap();
+        assert_eq!(
+            report["moments"],
+            json!({"auto":true,"configured":true,"gsi":true,"listening":false,"voice":false,"ready":false})
+        );
+        assert!(restored.delay().is_none());
+    }
     #[test]
     fn rejects_raw_handles_unbound_sources_and_duplicate_starts() {
         let dir = tempfile::tempdir().unwrap();

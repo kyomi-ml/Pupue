@@ -6,6 +6,7 @@ mod clips;
 mod home;
 mod lab;
 mod recording;
+mod rules;
 mod settings;
 mod tools;
 
@@ -405,8 +406,10 @@ impl<'a> View<'a> {
             x += 26.;
         }
         let area = rect(x, r.y, r.right() - x - 61., r.h);
-        let fmt = fitted(&title, 14, area.w).strong();
-        self.f.text(area, &title, fmt, WHITE.alpha(alpha));
+        if area.w > 0. {
+            let fmt = fitted(&title, 14, area.w).strong();
+            self.f.text(area, &title, fmt, WHITE.alpha(alpha));
+        }
         let track = rect(r.right() - 48., r.cy() - 11.5, 42., 23.);
         self.f.pill(
             track,

@@ -21,7 +21,7 @@ try {
     cargo test --locked -p pupue --lib export_ui_fixture -- --ignored
     if (!(Test-Path -LiteralPath $env:SILUNE_TEST_SCHEMA -PathType Leaf)) { throw 'Missing Rust test fixture.' }
     cargo run --locked -p silune-desktop --example preview -- $dir ru 888 all
-    foreach ($view in 'home','record','active','settings','developer','optional','library','lab','Keys','Mixer') {
+    foreach ($view in 'home','record','active','settings','developer','optional','library','lab','Keys','Mixer','Rules','Rule','Moments','Overlays') {
         $frame = Get-Item -LiteralPath (Join-Path $dir "$view-ru-888.bgra")
         if ($frame.Length -ne 888*576*4) { throw "Incomplete frame $view" }
     }

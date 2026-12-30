@@ -3,7 +3,7 @@
 <p align="center"><strong>Screen recording, instant replay and separate audio tracks</strong></p>
 
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.3/Silune-0.8.3-windows-x64.msi"><strong>Download MSI 0.8.3 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.4/Silune-0.8.4-windows-x64.msi"><strong>Download MSI 0.8.4 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
 
 <p align="center"><a href="#quick-start">Quick start</a>　·　<a href="docs/STUDIO.md#en">Recording guide</a>　·　<a href="https://kyomi-ml.github.io/Silune/en/">Website</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
 
@@ -11,14 +11,14 @@
 
 <p align="center"><a href="docs/STUDIO.md#en"><img src="media/studio-en.png" width="832" alt="Silune overview with source, timer, recent clips and audio"></a></p>
 
-**Studio Preview** · Pre-release builds for Windows x64. The screenshots show the native Rust 0.8.4 interface with sample data. The verified installer below may be for an earlier build. This version uses a single Rust window with Direct2D and DirectWrite. Earlier previews require WebView2. Local recording works offline without an account.
+**Studio Preview** · Pre-release builds for Windows x64. Screenshots show 0.8.4 with sample data. From 0.8.4, Silune runs in one native Rust window with Direct2D and DirectWrite. Local recording works offline without an account. Download links are updated after release verification.
 
 [Silune 1.0.0 roadmap (in Russian)](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Release and installer versions](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
 <!-- downloads -->
-## Download MSI 0.8.3
+## Download MSI 0.8.4
 
-[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.3/Silune-0.8.3-windows-x64.msi) to install or upgrade Silune. Open Silune from Start.
+[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.4/Silune-0.8.4-windows-x64.msi) to install or upgrade Silune. Open Silune from Start.
 
 **Upgrading from Pupue?** Save your changes, quit through **STOP и выход** in the tray menu and make a private backup of `%LOCALAPPDATA%\Pupue`. Keep your previous installer. [Upgrade and recovery](#upgrade-and-recovery)
 
@@ -29,14 +29,14 @@
 The MSI has no Authenticode publisher signature. Open PowerShell in your download folder and check the file before running it.
 
 ```powershell
-$file = ".\Silune-0.8.3-windows-x64.msi"
-$expected = '1d6b32ca394017a34c093ca87117827658de95eefdf5a65c5049ec74b946396b'
+$file = ".\Silune-0.8.4-windows-x64.msi"
+$expected = '75446437140e504af94adac03db024e33b85e9863c1abed69c89228c12c9bcb9'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Checksum mismatch. Do not run this file." }
 "SHA-256 matches"
 ```
 
-To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.3`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.3) include the signed build manifest, dependency inventory and MSI checksum.
+To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.4`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.4) include the signed build manifest, dependency inventory and MSI checksum.
 
 </details>
 <!-- /downloads -->
@@ -55,6 +55,8 @@ To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyo
 | Keep game audio and chat separate | Under **Recording → Mixer**, choose application audio and add chat and an optional microphone. Automatic routing keeps up to five inputs and a full mix. |
 | Save the last 30 seconds | Set **Instant replay** to 30 seconds and start capture. Press **Save clip** after the event. The buffer supports 15 seconds to 20 minutes. |
 | Use one key for two lengths | In **Shortcuts**, assign a tap to one clip length and a 600 ms hold to the other. The threshold is adjustable. |
+| Record a chosen game from 0.8.5 | Choose its window in **Recording**, then set a delay in **App rules** and enable automatic recording. Choose app audio separately. |
+| Save clips from markers in 0.8.5 | Enable **Instant replay**, then opt in under **Highlights and clips**. Use **Recording overlays** to add a camera to the next manual session. |
 | Find a clip in a large collection | From 0.8.4, paste a folder path in **Clips → Add**. Add games, tags and albums in the clip details. Search by title and filter by date. |
 
 <p align="center"><img src="media/clips-en.png" width="832" alt="Clip library with search and sample videos"></p>

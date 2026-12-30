@@ -1,5 +1,33 @@
 # Studio verification on Windows
 
+## 0.8.5 app rules and optional highlights
+
+The Windows fixture launches its own silent, non-activating 320 × 180 window in two different processes. It exercises real process identity checks, file persistence, Windows Graphics Capture, the packaged worker protocol, software H.264 at 640 × 360 and 30 fps, SSD replay and final MP4 publication. The test substitutes the foreground choice so the user can keep working. No user window, microphone or game was recorded.
+
+| Scenario | Observed on Windows |
+| --- | --- |
+| First process, manual stop, keep foreground for another 2.1 s | 66 frames, zero missed, one recording, two markers, one clip, no restart |
+| New instance of the same executable, simulated focus loss for two seconds | 137 frames, zero missed, one recording, two markers, one clip |
+| Profile and files | Manual settings matched byte for byte after both runs. FFmpeg decoded all four outputs with errors treated as failures. |
+| Missing camera during test-window capture | 122 frames, zero missed, playable MP4, camera unavailable in final stats |
+| Camera and directional key rendering | D3D11 test sampled active and untouched areas. Media Foundation converter read a silent synthetic movie. No physical video device was available. |
+| CS2 counter and loopback transport | Three expected counter increases from nine synthetic snapshots, three detections, zero duplicates and zero missed increases. Three authenticated local HTTP requests including a retry produced one signal. Spectator and stale samples were rejected. |
+| Speech | Invalid phrase lengths and the session permission gate were tested. No compatible local recognizer was found on the test PC. No microphone was opened. |
+
+For a repeatable Windows check, run the following from the repository root in PowerShell. Use a new private folder. The small test window remains behind other applications. The test process owns its source and drops its profile after success unless `SILUNE_KEEP_FIXTURE_OUTPUT` is set.
+
+```powershell
+cargo build --locked -p silune-studio --example host
+cargo build --locked -p pupue --bin pupue
+$env:SILUNE_RULE_FIXTURE = Join-Path (Resolve-Path target) ('rule-qa-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $env:SILUNE_RULE_FIXTURE | Out-Null
+Copy-Item target/debug/pupue.exe (Join-Path $env:SILUNE_RULE_FIXTURE Silune.exe)
+Copy-Item target/debug/examples/host.exe (Join-Path $env:SILUNE_RULE_FIXTURE fixture.exe)
+cargo test --locked -p silune-studio --lib two_recordings_survive -- --ignored --nocapture
+```
+
+Open evidence gaps include a live CS2 match, physical camera and speech input, exclusive fullscreen games and vendor-specific testing on NVIDIA and Intel. The foreground injection does not test desktop activation itself.
+
 ## 0.8.4 recording overview, library and adapters
 
 The normal launcher opens the recorder without starting a device session. The controller requires two saved choices, visibility and launch. The gesture tests count ten separate activations, reset on interruption and check both time limits. Tests cover the threshold, unlock, saved choices, restart and removal in addition to catalog and layout checks for ten languages. The restricted profile test checks the original file bytes, read-only navigation and refusal of device commands. The Windows package test starts the regular entry point on a disposable runner with a malformed controller file, exercises shortcuts, creates a Lab movie, opens the result in Clips and compares the controller file digest. The upgrade fixture separately tests access to a previously saved draft.

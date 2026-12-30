@@ -215,6 +215,8 @@ impl Frames {
 }
 
 pub struct VideoInput {
+    layers: Option<crate::overlay::Layers>,
+    layers_failed: bool,
     frames: Frames,
     converter: Option<Converter>,
     graphics: Option<Hardware>,
@@ -240,6 +242,8 @@ impl VideoInput {
             .context("Graphics device missing")?;
         let frames = Frames::start(&hw.device, target, cursor, p.config().fps)?;
         Ok(Self {
+            layers: None,
+            layers_failed: false,
             frames,
             converter: None,
             graphics,
@@ -251,12 +255,35 @@ impl VideoInput {
         self.frames.received()
     }
 
+    pub(crate) fn decorate(&mut self, options: crate::overlay::Options, target: Target) {
+        if options.enabled() {
+            self.layers = Some(crate::overlay::Layers::start(options, target));
+        }
+    }
+    pub(crate) fn overlay_status(&self) -> (bool, bool, bool) {
+        let camera = self.layers.as_ref().is_some_and(|l| l.live());
+        let lost = self.layers.as_ref().is_some_and(|l| l.lost());
+        (camera, lost, self.layers_failed)
+    }
+
     pub fn frame(&mut self, p: &Pipeline) -> Result<IMFSample> {
         let hw = p
             .hardware()
             .or(self.graphics.as_ref())
             .context("Graphics device missing")?;
         let (source, texture) = self.frames.next(&hw.device)?;
+        let texture = if let Some(layers) = &mut self.layers {
+            match layers.compose(&hw.device, source, self.crop, &texture) {
+                Ok(frame) => frame,
+                Err(_) => {
+                    self.layers = None;
+                    self.layers_failed = true;
+                    texture
+                }
+            }
+        } else {
+            texture
+        };
         if self.converter.as_ref().is_none_or(|c| c.size() != source) {
             self.converter = Some(Converter::new(&hw.device, source, self.crop, p.config())?);
         }

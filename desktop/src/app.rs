@@ -9,6 +9,7 @@ mod events;
 pub(crate) mod extra;
 mod lab;
 pub(crate) mod recording;
+mod rules;
 #[cfg(test)]
 mod tests;
 use clips::Clips;
@@ -409,6 +410,8 @@ impl App {
             match prev.panel {
                 Panel::Player => self.close_player(),
                 Panel::Keys => self.end_learn(),
+                Panel::Rules => self.media.confirm_rule = None,
+                Panel::Rule => self.media.rule = Default::default(),
                 Panel::Display | Panel::Pixel => self.close_display(),
                 _ => {}
             }
@@ -483,6 +486,8 @@ impl App {
             | Panel::AudioDevices
             | Panel::Headphones
             | Panel::Keys
+            | Panel::Moments
+            | Panel::Overlays
             | Panel::Replay => self.media_panel(panel),
             Panel::Filters
             | Panel::Library
@@ -560,6 +565,7 @@ impl App {
                 self.leave_panel();
                 self.command_from_search(n(&v) as usize);
             }
+            Command::Do(k, v) if k.starts_with("rule.") => self.rule_do(k, v),
             Command::Do(k, v) if k.starts_with("rec.") => self.media_do(k, v),
             Command::Do(k, v) if k.starts_with("clip.") => self.clip_do(k, v),
             Command::Do(k, v) => self.tool_do(k, v),

@@ -310,6 +310,22 @@ try {
        }
        Invoke-SiluneClick 'Запись'
        [void](Find-SiluneControl 'Показывать курсор')
+       if ($appVersion -ge [version]'8.0.5') {
+         foreach ($sheet in @('Правила приложений','Слои записи','Моменты и клипы')) {
+           Invoke-SiluneClick $sheet
+           if ($sheet -eq 'Моменты и клипы') {
+             [void](Find-SiluneControl 'Сохранять клип при добавлении метки')
+           } else {
+             [void](Find-SiluneControl 'Выбрать источник')
+           }
+           [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+           Invoke-SiluneClick 'Назад'
+         }
+         if (Test-Path -LiteralPath (Join-Path $work 'recording-rules-v1.json')) {
+           throw 'Viewing capture rules must not create one.'
+         }
+         Write-Host 'PASS installed app rules, layers and highlight options in the same window'
+       }
        if ($appVersion -ge [version]'8.0.2') {
          Invoke-SiluneClick 'Горячие клавиши'
          Invoke-SiluneClick 'Добавить сочетание'

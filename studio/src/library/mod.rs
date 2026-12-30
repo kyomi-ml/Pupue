@@ -38,6 +38,7 @@ pub enum Job {
     Saved {
         path: PathBuf,
         kind: Kind,
+        game: Option<String>,
         duration: u64,
     },
     Shutdown,
@@ -137,10 +138,10 @@ impl Library {
             }
         }
     }
-    fn saved(&mut self, path: &Path, kind: Kind, duration: u64) -> Result<()> {
+    fn saved(&mut self, path: &Path, kind: Kind, game: Option<&str>, duration: u64) -> Result<()> {
         let mut entry = files::single(path)?;
         entry.duration = duration.try_into().context("Unsupported clip duration")?;
-        self.catalog.ingest(entry, kind.name())?;
+        self.catalog.ingest_game(entry, kind.name(), game)?;
         Ok(())
     }
     fn request(&mut self, r: Request) -> Result<Value> {
@@ -291,9 +292,10 @@ pub fn serve(
             Job::Saved {
                 path,
                 kind,
+                game,
                 duration,
             } => {
-                let saved = l.saved(&path, kind, duration).is_ok();
+                let saved = l.saved(&path, kind, game.as_deref(), duration).is_ok();
                 reply(0, Ok(json!({"library":{"saved":saved}})));
             }
             Job::Shutdown => break,

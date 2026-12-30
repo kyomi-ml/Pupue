@@ -345,7 +345,7 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
                 | Action::Snapshot { .. } => Err(anyhow::anyhow!("Recording already started")),
                 Action::Mark => {
                     let at = recorder.endpoint();
-                    recorder.sink().mark(at)
+                    recorder.sink().mark_once(at)
                 }
                 Action::Clip { seconds, path } => {
                     let at = recorder.endpoint();

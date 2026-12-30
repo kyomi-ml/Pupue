@@ -70,8 +70,42 @@ impl View<'_> {
             }
             self.register(&id, r, a.t(name), Kind::Button, Command::Window(op), true);
         }
-        self.f
-            .text(rect(92., 8., 65., 43.), "Silune", font(16).strong(), WHITE);
+        let session = a.media.active().then(|| {
+            let d = &a.media.state;
+            let paused = d["stats"]["paused"] == true;
+            let buffer = d["replay"]["also_record"] == false;
+            let label = if d["pending"] == true || d["started"] != true {
+                "rec.working"
+            } else if paused {
+                "rec.pause"
+            } else if buffer {
+                "rec.buffering"
+            } else {
+                "rec.recording"
+            };
+            let timer = a.media.time();
+            self.f.fill(rect(85., 17., 77., 25.), 12.5, Ink(0x70000000));
+            if paused {
+                for x in [92., 97.] {
+                    self.f.fill(rect(x, 25., 3., 10.), 1., WHITE);
+                }
+            } else if buffer {
+                self.f.edge(rect(92., 25.5, 8., 8.), 4.5, WHITE, 1.8);
+            } else {
+                self.f.fill(rect(92., 25.5, 8., 8.), 4.5, RED);
+            }
+            self.f.text(
+                rect(104., 8., 55., 43.),
+                &timer,
+                fitted(&timer, 12, 55.).strong(),
+                WHITE,
+            );
+            format!("{} · {timer}", a.t(label))
+        });
+        if session.is_none() {
+            self.f
+                .text(rect(92., 8., 65., 43.), "Silune", font(16).strong(), WHITE);
+        }
         let pages = [
             (Tab::Home, "Обзор", "House"),
             (Tab::Record, "rec.title", "Video"),
@@ -85,18 +119,13 @@ impl View<'_> {
             .filter(|(t, _, _)| *t != Tab::Extra || a.trigger_visible())
             .map(|(tab, key, icon)| {
                 let text = a.t(key);
-                let width = (width(text, 14.) + 41.).clamp(72., 145.)
-                    + if tab == Tab::Record && a.media.active() {
-                        12.
-                    } else {
-                        0.
-                    };
+                let width = (width(text, 14.) + 41.).clamp(72., 145.);
                 (tab, text, icon, width)
             })
             .collect();
         let want = pages.iter().map(|p| p.3).sum::<f32>();
-        let cap = (w - 225.).min(want);
-        let nav = rect(((w - cap - 8.) / 2.).max(157.), 8., cap + 8., 43.);
+        let cap = (w - 238.).min(want);
+        let nav = rect(((w - cap - 8.) / 2.).max(169.), 8., cap + 8., 43.);
         self.f.pane(nav, 21.5);
         self.f.fill(nav.inset(1., 1.), 20., Ink(0x60000000));
         let mut x = nav.x + 4.;
@@ -131,14 +160,12 @@ impl View<'_> {
             if self.hot(&id) && !active {
                 self.f.fill(r, 17.5, Ink(0x13ffffff));
             }
-            let dot = tab == Tab::Record && a.media.active();
-            let dx = if dot { 12. } else { 0. };
-            let show_icon = (r.w - width(label, 11.) - dx) > 26.;
+            let show_icon = (r.w - width(label, 11.)) > 26.;
             let space = if show_icon { 22. } else { 0. };
-            let cap = (r.w - 12. - space - dx).max(0.);
+            let cap = (r.w - 12. - space).max(0.);
             let style = fitted(label, 14, cap);
             let tw = (width(label, style.size as f32) + 5.).min(cap);
-            let left = r.cx() - (tw + space + dx) * 0.5;
+            let left = r.cx() - (tw + space) * 0.5;
             let ink = if active { WHITE } else { MILK };
             if show_icon {
                 self.f.icon(rect(left, r.cy() - 7.5, 15., 15.), icon, ink);
@@ -153,11 +180,12 @@ impl View<'_> {
                 },
                 ink,
             );
-            if dot {
-                self.f
-                    .fill(rect(r.right() - 13., r.cy() - 3., 6., 6.), 3., RED);
-            }
-            self.register(&id, r, label, Kind::Tab(active), Command::Page(tab), true);
+            let status = if tab == Tab::Record {
+                session.as_deref().unwrap_or(label)
+            } else {
+                label
+            };
+            self.register(&id, r, status, Kind::Tab(active), Command::Page(tab), true);
         }
         self.button(
             "header.search",

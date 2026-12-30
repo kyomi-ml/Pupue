@@ -45,6 +45,10 @@ pub struct Preferences {
     pub audio: std::collections::BTreeMap<String, crate::audio::Strip>,
     pub directory: Option<PathBuf>,
     pub cursor: bool,
+    pub clip_markers: bool,
+    pub cs2: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cs2_key: Option<super::gsi::Fingerprint>,
     pub adapter: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu: Option<crate::gpu::Card>,
@@ -127,6 +131,10 @@ pub(super) fn recording_dir(dir: &Path) -> Result<PathBuf> {
     }
 }
 pub struct Model {
+    #[cfg(test)]
+    pub fixture_worker: Option<PathBuf>,
+    pub overlay: crate::overlay::Options,
+    pub camera_name: String,
     pub(super) library: Option<crate::library::Sender>,
     pub ru: bool,
     pub source: Option<Source>,
@@ -149,7 +157,8 @@ pub struct Model {
     pub saved_clips: usize,
     clip_number: u64,
     settings_file: PathBuf,
-    valid_settings: bool,
+    pub(super) valid_settings: bool,
+    pub(super) game: Option<String>,
     default_folder: PathBuf,
     pub(super) ack: Option<u64>,
     pub(super) selection: Option<(u64, Source, Option<Crop>)>,
@@ -161,6 +170,10 @@ impl Model {
         let options = Preferences::load(&settings_file);
         let valid_settings = options.is_ok();
         let mut model = Self {
+            #[cfg(test)]
+            fixture_worker: None,
+            overlay: Default::default(),
+            camera_name: String::new(),
             library: None,
             ru,
             source: None,
@@ -184,6 +197,7 @@ impl Model {
             clip_number: 0,
             settings_file,
             valid_settings,
+            game: None,
             default_folder: videos()?,
             ack: None,
             selection: None,
@@ -211,6 +225,10 @@ impl Model {
         Ok(())
     }
     pub fn persist(&self) -> Result<()> {
+        // Runtime presets must never replace the manual profile.
+        if self.game.is_some() {
+            return Ok(());
+        }
         ensure!(
             self.valid_settings,
             "Original capture settings could not be read and were left intact"
@@ -269,6 +287,7 @@ impl Model {
             .is_none_or(|old| old.target != source.target)
         {
             self.crop = None;
+            self.clear_layers();
         }
         // Changing the selected window never transfers audio permission.
         if self
@@ -349,6 +368,11 @@ impl Model {
             let sources = self.sources()?;
             super::mixing::check_chords(&sources, &self.prefs.bindings())?;
             let settings = Settings {
+                overlay: if self.game.is_some() {
+                    Default::default()
+                } else {
+                    self.overlay
+                },
                 video: self.prefs.video,
                 target,
                 crop: self.crop,
@@ -371,7 +395,10 @@ impl Model {
             }
         };
         self.ensure_dir()?;
-        let client = Client::spawn(&std::env::current_exe()?, action)?;
+        let executable = std::env::current_exe()?;
+        #[cfg(test)]
+        let executable = self.fixture_worker.clone().unwrap_or(executable);
+        let client = Client::spawn(&executable, action)?;
         self.client = Some(client);
         self.lab = lab;
         self.pending = true;
@@ -536,6 +563,13 @@ impl Model {
             }
             if let Some((seq, source, crop)) = self.selection.take() {
                 if seq == msg.seq && matches!(msg.body, Event::State { .. }) {
+                    if self
+                        .source
+                        .as_ref()
+                        .is_none_or(|old| old.target != source.target)
+                    {
+                        self.clear_layers();
+                    }
                     self.source = Some(source);
                     self.crop = crop;
                 }
@@ -662,11 +696,19 @@ impl Model {
             let _ = tx.try_send(crate::library::Job::Saved {
                 path: path.to_owned(),
                 kind,
+                game: self.game.clone(),
                 duration,
             });
         }
     }
+    pub fn clear_layers(&mut self) {
+        self.overlay = Default::default();
+        self.camera_name.clear();
+    }
     fn reset(&mut self) {
+        if !self.lab && self.game.is_none() {
+            self.clear_layers();
+        }
         self.selection = None;
         self.pending_channel = None;
         self.stats.paused = false;

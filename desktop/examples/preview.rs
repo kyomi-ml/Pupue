@@ -93,6 +93,7 @@ fn run() -> Result<()> {
     for p in [
         Panel::Quality,
         Panel::Keys,
+        Panel::Moments,
         Panel::Replay,
         Panel::Languages,
         Panel::Mixer,
@@ -104,6 +105,26 @@ fn run() -> Result<()> {
         }
         show(&mut ui, &mut renderer, &format!("{p:?}"))?;
         ui.command(Command::Back);
+    }
+    if matches!(selected, "Rules" | "Rule" | "Overlays" | "all") {
+        let mut sample = rec.clone();
+        sample["revision"] = json!(7);
+        sample["source"] = json!({"label":"Silune Lab · Motion test","key":10,"window":true});
+        sample["rules"] = json!({"valid":true,"items":[
+            {"id":1,"app":"Motion.exe","video":sample["video"],"choices":{"name":"Motion test","audio":false,"enabled":true,"delay":3,"away":10}},
+            {"id":2,"app":"Arena.exe","video":sample["video"],"choices":{"name":"Arena","audio":true,"enabled":false,"delay":2,"away":0}}]});
+        ui.reply(0, Ok(json!({"recording":sample})));
+        ui.command(Command::Show(Panel::Overlays));
+        show(&mut ui, &mut renderer, "Overlays")?;
+        ui.command(Command::Back);
+        ui.command(Command::Show(Panel::Rules));
+        show(&mut ui, &mut renderer, "Rules")?;
+        ui.command(choose("rule.open", 1));
+        show(&mut ui, &mut renderer, "Rule")?;
+        ui.command(Command::Back);
+        ui.command(Command::Back);
+        rec["revision"] = json!(8);
+        ui.reply(0, Ok(json!({"recording":rec})));
     }
     for i in 0..10 {
         ui.advance(2000 + 100 * i);

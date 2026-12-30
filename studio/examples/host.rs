@@ -146,6 +146,10 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
         w = Some(win);
         let sources = vec![Source::new("Test process", Endpoint::Application { pid })];
         let settings = Settings {
+            overlay: silune_studio::overlay::Options {
+                camera: (mode == "camera-lost").then_some([255; 32]),
+                ..Default::default()
+            },
             target,
             sources,
             video,
@@ -189,6 +193,7 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
     let mut paused = 0;
     let mut expected = 0;
     let mut completed = 0;
+    let mut missing_camera = false;
     let mut requests = std::collections::BTreeMap::new();
     loop {
         let msg = next(&mut client)?;
@@ -216,6 +221,12 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
                     path == actual && path.is_file() && stats.frames > 0,
                     "Invalid output"
                 );
+                if mode == "camera-lost" {
+                    ensure!(
+                        stats.camera_lost && !stats.camera,
+                        "Missing camera failure after finalization"
+                    );
+                }
                 if mode == "combined" {
                     ensure!(warning.is_none() && stats.disconnected.is_empty());
                     ensure!(completed == 2 && msg.seq == expected && stats.markers == 1);
@@ -239,6 +250,10 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
                 break;
             }
             Event::State { stats } => {
+                if mode == "camera-lost" {
+                    ensure!(!stats.camera, "Unexpected camera activation");
+                    missing_camera |= stats.camera_lost;
+                }
                 if replay {
                     match stage {
                         0 if stats.elapsed_ms >= ms - 6_000 => {
@@ -317,6 +332,9 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
                         stage = 3;
                     }
                     3 if stats.elapsed_ms >= 4000 => {
+                        if mode == "camera-lost" {
+                            ensure!(missing_camera, "No camera failure was reported");
+                        }
                         expected = client.command(Action::Stop)?;
                         stage = 4;
                     }
@@ -336,6 +354,14 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--source")) {
+        use std::io::{Read, Write};
+        let window = Window::new()?;
+        println!("{}", window.handle);
+        std::io::stdout().flush()?;
+        let _ = std::io::stdin().read_exact(&mut [0]);
+        return Ok(());
+    }
     let mut args = std::env::args_os().skip(1);
     let exe = PathBuf::from(args.next().context("Silune.exe")?).canonicalize()?;
     let path = std::path::absolute(PathBuf::from(args.next().context("Movie path")?))?;
@@ -355,6 +381,7 @@ fn main() -> Result<()> {
                 | "crop"
                 | "switch"
                 | "combined"
+                | "camera-lost"
                 | "replay"
         ),
         "Unknown mode"

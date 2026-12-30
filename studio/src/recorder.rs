@@ -17,6 +17,8 @@ use std::time::Duration;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    #[serde(default)]
+    pub overlay: crate::overlay::Options,
     pub video: Video,
     pub target: Target,
     #[serde(default)]
@@ -50,6 +52,12 @@ impl Settings {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Stats {
+    #[serde(default)]
+    pub camera: bool,
+    #[serde(default)]
+    pub camera_lost: bool,
+    #[serde(default)]
+    pub overlay_lost: bool,
     pub frames: u64,
     pub missed: u64,
     pub received: u64,
@@ -98,6 +106,7 @@ impl<S: Sink> Recorder<S> {
         let p = Pipeline::selected(settings.video, settings.adapter, settings.gpu)?;
         let mut inputs = Inputs::open(&settings.sources)?;
         let mut video = VideoInput::start(&p, settings.target, settings.crop, settings.cursor)?;
+        video.decorate(settings.overlay, settings.target);
         let mut session = Session::new(p, mixer, sink)?;
         let first = video.frame(&session.pipeline).context("No first frame")?;
         let epoch = timestamp()?;
@@ -155,6 +164,9 @@ impl<S: Sink> Recorder<S> {
     }
     pub fn stats(&self) -> Stats {
         let mut stats = self.stats.clone();
+        if let Some(video) = &self.video {
+            (stats.camera, stats.camera_lost, stats.overlay_lost) = video.overlay_status();
+        }
         stats.levels = self.session.mixer.levels().to_vec();
         if stats.paused {
             stats.levels.fill(0.0);
@@ -200,9 +212,17 @@ impl<S: Sink> Recorder<S> {
         Ok(())
     }
 
+    fn release_video(&mut self) {
+        if let Some(video) = self.video.take() {
+            let (_, camera, overlay) = video.overlay_status();
+            self.stats.camera_lost |= camera;
+            self.stats.overlay_lost |= overlay;
+        }
+    }
+
     pub fn pause(&mut self) -> Result<()> {
         ensure!(!self.stats.paused, "Already paused");
-        self.video.take();
+        self.release_video();
         self.inputs.poll(timestamp()?);
         self.inputs.pause()?;
         self.flush_audio(ticks(self.next, self.settings.video.fps), true)?;
@@ -222,6 +242,7 @@ impl<S: Sink> Recorder<S> {
             self.settings.crop,
             self.settings.cursor,
         )?;
+        video.decorate(self.settings.overlay, self.settings.target);
         let first = video.frame(p)?;
         let offset = ticks(self.next, self.settings.video.fps);
         self.epoch = timestamp()? - offset;
@@ -250,6 +271,9 @@ impl<S: Sink> Recorder<S> {
         let (width, height) = target.dimensions()?;
         if let Some(region) = crop {
             region.checked(width, height)?;
+        }
+        if self.settings.target != target {
+            self.settings.overlay = Default::default();
         }
         self.settings.target = target;
         self.settings.crop = crop;
@@ -292,7 +316,7 @@ impl<S: Sink> Recorder<S> {
     }
 
     pub fn finish(mut self) -> Result<(S, Stats)> {
-        self.video.take();
+        self.release_video();
         if !self.stats.paused {
             self.inputs.poll(timestamp()?);
         }

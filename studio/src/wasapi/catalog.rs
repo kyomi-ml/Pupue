@@ -12,6 +12,17 @@ pub struct Choice {
 }
 
 pub fn process(pid: u32) -> Result<(String, u64)> {
+    let (path, stamp) = process_image(pid)?;
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .context("Application name unavailable")?
+        .to_string_lossy()
+        .into_owned();
+    Ok((name, stamp))
+}
+
+/// An exact executable path and process creation time for local matching only.
+pub(crate) fn process_image(pid: u32) -> Result<(String, u64)> {
     ensure!(pid > 4, "Invalid audio application");
     // SAFETY: this read-only handle lives for the two queries, including all
     // error paths. Only the file name is exposed as a temporary UI label.
@@ -32,13 +43,7 @@ pub fn process(pid: u32) -> Result<(String, u64)> {
                 windows::core::PWSTR(path.as_mut_ptr()),
                 &mut n,
             )?;
-            let path = String::from_utf16_lossy(&path[..n as usize]);
-            let title = std::path::Path::new(&path)
-                .file_name()
-                .context("Application name unavailable")?
-                .to_string_lossy()
-                .to_string();
-            Ok((title, stamp))
+            Ok((String::from_utf16(&path[..n as usize])?, stamp))
         })();
         CloseHandle(handle)?;
         result

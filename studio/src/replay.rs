@@ -423,6 +423,14 @@ impl Outputs {
         self.active += 1;
         Ok(())
     }
+    // Independent inputs (e.g. a hotkey and a game event) can reference the
+    // same captured frame. Acknowledge both without adding an invalid cue.
+    pub fn mark_once(&mut self, at: u64) -> Result<()> {
+        if self.marks.last() == Some(&at.saturating_sub(1)) {
+            return Ok(());
+        }
+        self.mark(at)
+    }
     pub fn mark(&mut self, at: u64) -> Result<()> {
         ensure!(self.marks.len() < MAX_MARKS, "Session marker limit reached");
         let p = at.saturating_sub(1);
@@ -534,6 +542,16 @@ mod tests {
         assert!(o.validate(v, 6).is_ok());
         o.seconds = 60;
         assert!(o.validate(v, 0).is_err());
+    }
+    #[test]
+    fn simultaneous_inputs_share_a_cue_but_do_not_accept_older_frames() {
+        let (_dir, mut out) = setup();
+        out.mark_once(TICK).unwrap();
+        out.mark_once(TICK).unwrap();
+        assert_eq!(out.markers(), 1);
+        assert!(out.mark_once(TICK - 1).is_err());
+        out.mark_once(TICK + 1).unwrap();
+        assert_eq!(out.markers(), 2);
     }
     #[test]
     fn collision_does_not_overwrite_or_interrupt_the_recording() {

@@ -3,7 +3,7 @@
 <p align="center"><strong>Запись экрана, мгновенные повторы и отдельные дорожки звука</strong></p>
 
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.3/Silune-0.8.3-windows-x64.msi"><strong>Скачать MSI 0.8.3 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.4/Silune-0.8.4-windows-x64.msi"><strong>Скачать MSI 0.8.4 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
 
 <p align="center"><a href="#первый-запуск">Быстрый старт</a>　·　<a href="docs/STUDIO.md#ru">Руководство</a>　·　<a href="https://kyomi-ml.github.io/Silune/ru/">Сайт</a>　·　<a href="CHANGELOG.md">История версий</a></p>
 
@@ -11,14 +11,14 @@
 
 <p align="center"><a href="docs/STUDIO.md#ru"><img src="media/studio-ru.png" width="832" alt="Обзор Silune с источником, таймером, последними клипами и звуком"></a></p>
 
-**Studio Preview** · Предварительные версии для Windows x64. На снимках показана нативный интерфейс 0.8.4 на Rust с демонстрационными данными. Проверенный установщик ниже может относиться к предыдущей версии. С этой версии приложение открывает одно окно на Rust через Direct2D и DirectWrite. Для более ранних сборок нужен WebView2. Для локальной записи не нужны сеть и аккаунт.
+**Studio Preview** · Предварительные версии для Windows x64. На снимках показан интерфейс 0.8.4 с демонстрационными данными. Начиная с 0.8.4 всё приложение работает в одном нативном окне на Rust через Direct2D и DirectWrite. Для локальной записи достаточно Windows без аккаунта и подключения к сети. Ссылку на установщик обновляем после проверки выпуска.
 
 [План Silune 1.0.0](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Архив и версии установщиков](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
 <!-- downloads -->
-## Скачать MSI 0.8.3
+## Скачать MSI 0.8.4
 
-[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.3/Silune-0.8.3-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск».
+[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.4/Silune-0.8.4-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск».
 
 **Обновляетесь с Pupue?** Сохраните изменения и завершите сеанс через «STOP и выход» в трее. Сделайте приватную копию `%LOCALAPPDATA%\Pupue` и сохраните старый установщик. [Как обновиться и вернуться к прежней версии](#обновление-и-возврат)
 
@@ -29,14 +29,14 @@
 У MSI нет подписи издателя Authenticode. Откройте PowerShell в папке загрузки и проверьте файл перед запуском.
 
 ```powershell
-$file = ".\Silune-0.8.3-windows-x64.msi"
-$expected = '1d6b32ca394017a34c093ca87117827658de95eefdf5a65c5049ec74b946396b'
+$file = ".\Silune-0.8.4-windows-x64.msi"
+$expected = '75446437140e504af94adac03db024e33b85e9863c1abed69c89228c12c9bcb9'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Сумма не совпала. Не запускайте файл." }
 "SHA-256 совпадает"
 ```
 
-Проверьте происхождение сборки через GitHub CLI командой `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.3`. В [репозитории](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.3) сохранены подписанный манифест сборки, список зависимостей и контрольная сумма MSI.
+Проверьте происхождение сборки через GitHub CLI командой `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.4`. В [репозитории](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.4) сохранены подписанный манифест сборки, список зависимостей и контрольная сумма MSI.
 
 </details>
 <!-- /downloads -->
@@ -55,6 +55,8 @@ if ($actual -ne $expected) { throw "Сумма не совпала. Не зап�
 | Записать игру и голосовой чат отдельно | В **Запись → Микшер** выберите звук приложения, добавьте голосовой чат и при желании микрофон. Автоматическая раскладка сохраняет до пяти входов и общий микс. |
 | Оставить последние 30 секунд | Включите **Мгновенный повтор**, выберите 30 секунд и запустите захват. Нажмите **Сохранить клип** после нужного события. Диапазон буфера от 15 секунд до 20 минут. |
 | Сохранить короткий или длинный повтор одной клавишей | В **Горячих клавишах** назначьте короткое нажатие для одного клипа, удержание от 600 мс для другого. Порог настраивается. |
+| Записывать выбранную игру с 0.8.5 | В разделе **Запись** выберите окно и откройте **Правила приложений**. Установите задержку и включите автозапись. Звук приложения включается отдельно. |
+| Сохранять клип по метке с 0.8.5 | Включите **Мгновенный повтор** и сохранение по метке в **Моменты и клипы**. Для следующей ручной записи выберите камеру в разделе **Слои записи**. |
 | Найти ролик в большой коллекции | С 0.8.4 откройте **Клипы → Добавить**, вставьте путь к папке. В **Сведениях** укажите игру, теги и альбомы. Ищите по названию и дате. |
 
 <p align="center"><img src="media/clips-ru.png" width="832" alt="Библиотека клипов с поиском и демонстрационными видео"></p>

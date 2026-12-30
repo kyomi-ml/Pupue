@@ -204,6 +204,9 @@ impl Catalog {
     }
 
     pub fn ingest(&mut self, entry: Entry, origin: &str) -> Result<i64> {
+        self.ingest_game(entry, origin, None)
+    }
+    pub fn ingest_game(&mut self, entry: Entry, origin: &str, game: Option<&str>) -> Result<i64> {
         let root = self.folder(&entry.root)?;
         let generation =
             self.db
@@ -212,6 +215,14 @@ impl Catalog {
                 })?;
         let tx = self.db.transaction()?;
         let id = put(&tx, root, generation, &entry, origin)?;
+        if let Some(game) = game {
+            let name = clean(game, 80)?;
+            tx.execute(
+                "UPDATE clips SET game=?1,game_key=?2,search=search||' '||?2,revision=revision+1
+                WHERE id=?3 AND game='' AND origin IN ('recording','replay')",
+                params![name, name.to_lowercase(), id],
+            )?;
+        }
         if origin == "replay" {
             super::quota::apply(&tx, root)?;
         }

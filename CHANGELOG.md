@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.5 · Studio Preview
+
+- Save app rules with separate consent for recording and app audio. Set a focus delay and optional stop timer. Manual stop suppresses that process until rearmed or restarted.
+- Keep the elapsed time and pause or replay state visible on every tab. Add markers manually, by an optional local phrase or from experimental CS2 events. Save highlights automatically with replay on.
+- Choose a camera and a directional key and mouse indicator for the next manual recording. The main video survives a missing camera and warns after saving.
+- Changing sources invalidates previous camera choices. Automatic sessions restore the manual recording profile.
+
 ## 0.8.4 · Studio Preview
 
 - The main window, preferences, Lab, keyboard shortcuts, mixer, clip library and player use native Rust controls. No WebView2 runtime is required. The website has a separate build.

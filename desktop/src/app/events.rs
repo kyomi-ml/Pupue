@@ -87,7 +87,7 @@ impl App {
                 "portable" => 65536,
                 "query" | "clips.text" => 160,
                 "meta.title" => 160,
-                "meta.game" => 80,
+                "meta.game" | "rule.name" => 80,
                 "directory" | "new.folder" | "import" => 2048,
                 _ => 1024,
             },
@@ -476,6 +476,9 @@ impl App {
             ("rec.quality", Command::Show(Panel::Quality)),
             ("rec.replay", Command::Show(Panel::Replay)),
             ("rec.keys", Command::Show(Panel::Keys)),
+            ("rec.rules", Command::Show(Panel::Rules)),
+            ("rec.moments", Command::Show(Panel::Moments)),
+            ("rec.layers", Command::Show(Panel::Overlays)),
             ("rec.mixer", Command::Show(Panel::Mixer)),
             ("rec.folder", Command::Show(Panel::Folder)),
             ("clip.import", Command::Show(Panel::Import)),
@@ -491,7 +494,14 @@ impl App {
         let needle = self.search.trim().to_lowercase();
         keys.into_iter()
             .enumerate()
-            .filter(|(i, _)| *i < 15 || self.trigger_visible())
+            .filter(|(_, (_, cmd))| {
+                self.trigger_visible()
+                    || !matches!(
+                        cmd,
+                        Command::Page(Tab::Extra)
+                            | Command::Show(Panel::Profiles | Panel::Diagnostics)
+                    )
+            })
             .map(|(i, (key, c))| (i, self.t(key), c))
             .filter(|(_, name, _)| name.to_lowercase().contains(&needle))
             .collect()
