@@ -92,6 +92,8 @@ fn multitrack_copy_checks_revision_and_preserves_markers_and_encoded_samples() -
         })?;
     assert!(source(&db, id, revision + 1).is_err());
     // Use the same command, resolver, temporary file and worker as the UI.
+    // Windows may return the on-disk spelling even if the preference uses another case.
+    std::fs::create_dir(dir.path().join("EXPORTS"))?;
     let target = dir.path().join("Exports");
     std::fs::write(
         dir.path().join("capture-v1.json"),
@@ -110,7 +112,8 @@ fn multitrack_copy_checks_revision_and_preserves_markers_and_encoded_samples() -
         assert_eq!(seq, 92);
         let reply = reply.map_err(anyhow::Error::msg)?;
         let file = PathBuf::from(reply["path"].as_str().context("Saved path")?);
-        assert!(file.starts_with(&target));
+        let expected = target.canonicalize()?;
+        assert_eq!(file.canonicalize()?.parent(), Some(expected.as_path()));
         assert_eq!(file.extension().unwrap(), format);
         Ok(file)
     };

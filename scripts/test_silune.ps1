@@ -357,8 +357,10 @@ try {
          do {
            Start-Sleep -Milliseconds 100
            $editor=Get-Content -LiteralPath (Join-Path $work 'capture-v1.json') -Raw | ConvertFrom-Json
-         } while ($null -eq $editor.bindings -and $watch.Elapsed.TotalSeconds -lt 8)
-         if ($null -eq $editor.bindings -or $editor.bindings.Count -ne 0 -or $editor.directory -cne $work) {
+           $bindings=$editor.PSObject.Properties['bindings']
+         } while ($null -eq $bindings -and $watch.Elapsed.TotalSeconds -lt 8)
+         if ($null -eq $bindings -or $bindings.Value -isnot [array] -or $bindings.Value.Count -ne 0 -or
+             $editor.directory -ine $work) {
            throw 'Shortcut settings were not saved or the video folder changed.'
          }
          Write-Host 'PASS installed shortcut editor and retained video folder'

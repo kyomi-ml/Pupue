@@ -17,7 +17,8 @@ jobs:
   package:
     name: build and test
     runs-on: windows-latest
-    timeout-minutes: 45
+    # The forward upgrade test also builds an uncached patch version in a fresh directory.
+    timeout-minutes: 65
     outputs:
       sources: ${{ steps.candidate.outputs.sources }}
       msi: ${{ steps.candidate.outputs.msi }}

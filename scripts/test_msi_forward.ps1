@@ -76,7 +76,10 @@ try {
     $newHash = (Get-FileHash -LiteralPath $newExe).Hash
     if ($newHash -eq $originalHash -or $newHash -ne (Get-FileHash -LiteralPath $expected).Hash) { throw 'Wrong EXE after upgrade.' }
     $active = Join-Path (Get-ItemPropertyValue -LiteralPath $owner -Name MsiInstallFolder) 'Silune.exe'
-    if ((Get-ItemPropertyValue -LiteralPath $runPath -Name Silune) -ne ('"'+$active+'"')) { throw 'Startup command was lost.' }
+    if ($active -ine $newExe -or (Get-ItemPropertyValue -LiteralPath $runPath -Name Silune) -ine ('"'+$newExe+'"')) {
+        throw 'Startup command or installation ownership did not follow the relocated EXE.'
+    }
+    if ((Get-FileHash -LiteralPath $profileFile).Hash -ne $profileHash) { throw 'Updated profile changed before launch.' }
     $process = Start-Process -FilePath $newExe -ArgumentList '--selftest' -WindowStyle Hidden -Wait -PassThru
     if ($process.ExitCode -or $profileHash -ne (Get-FileHash -LiteralPath $profileFile).Hash) { throw 'Updated profile mismatch.' }
     Invoke-InstallerTest '/x' $future ''
