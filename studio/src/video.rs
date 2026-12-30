@@ -19,8 +19,26 @@ pub enum Acceleration {
     #[default]
     Hardware,
     Software,
+    Hevc,
+    HevcHdr,
+    Av1,
 }
 
+impl Acceleration {
+    pub fn hdr(self) -> bool {
+        self == Self::HevcHdr
+    }
+    pub fn h264(self) -> bool {
+        matches!(self, Self::Hardware | Self::Software)
+    }
+    pub fn stream(self) -> Self {
+        if self.h264() {
+            self
+        } else {
+            Self::Hardware
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Video {
@@ -61,6 +79,16 @@ impl Video {
         Ok(self)
     }
 
+    pub fn stride(self) -> u32 {
+        if self.encoder.hdr() {
+            self.width * 2
+        } else {
+            self.width
+        }
+    }
+    pub fn surface_size(self) -> usize {
+        self.stride() as usize * self.height as usize * 3 / 2
+    }
     pub fn nv12_size(self) -> usize {
         self.width as usize * self.height as usize * 3 / 2
     }

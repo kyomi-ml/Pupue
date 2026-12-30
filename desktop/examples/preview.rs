@@ -1,5 +1,6 @@
 //! Render the same frame used by WM_PAINT against synthetic state only.
-//! Arguments: output directory, language, physical width, optional view.
+//! Arguments: output directory, language, physical width, view, optional DPI and height.
+//! The audit view renders all synthetic states in memory and checks hit targets.
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use silune_desktop::{scene::*, App, Effect, Renderer};
@@ -21,9 +22,21 @@ fn run() -> Result<()> {
         .and_then(|v| v.parse::<i32>().ok())
         .unwrap_or(888)
         .clamp(600, 3840);
-    let h = (w as f32 * 576. / 888.).round() as i32;
-    let dpi = (w as f32 * 96. / 888.).round() as u32;
+    let h = args
+        .get(5)
+        .map(|s| s.parse::<i32>())
+        .transpose()?
+        .unwrap_or_else(|| (w as f32 * 576. / 888.).round() as i32)
+        .clamp(400, 3840);
+    let dpi = args
+        .get(4)
+        .map(|s| s.parse::<u32>())
+        .transpose()?
+        .unwrap_or_else(|| (w as f32 * 96. / 888.).round() as u32)
+        .clamp(72, 480);
     let selected = args.get(3).map_or("all", String::as_str);
+    let audit = selected == "audit";
+    let selected = if audit { "all" } else { selected };
     std::fs::create_dir_all(&path)?;
     let mut renderer = Renderer::new(w, h)?;
     let mut ui = App::new(false, lang);
@@ -53,21 +66,72 @@ fn run() -> Result<()> {
     if selected == "motion" {
         return motion(&mut ui, &mut renderer, w, h, dpi);
     }
-    let show = |ui: &mut App, r: &mut Renderer, name: &str| -> Result<()> {
-        if selected != "all" && selected != name {
+    let mut views = std::collections::BTreeMap::new();
+    let mut targets = 0;
+    let mut scrolled = 0;
+    let mut problems = Vec::new();
+    let clock = std::cell::Cell::new(0);
+    let mut show = |ui: &mut App, r: &mut Renderer, name: &str| -> Result<()> {
+        if selected != "all"
+            && selected != name
+            && !(selected == "Cast" && name.starts_with("Cast"))
+        {
             return Ok(());
         }
         let mut frame = ui.layout(w, h, dpi);
-        for tick in 1..=60 {
+        for _ in 1..=60 {
             if ui.next_delay().is_none() {
                 break;
             }
-            ui.advance(tick * 16);
+            clock.set(clock.get() + 16);
+            ui.advance(clock.get());
             frame = ui.layout(w, h, dpi);
         }
         let start = std::time::Instant::now();
         r.render(&frame)?;
         let elapsed = start.elapsed();
+        if audit {
+            targets += frame.controls.len();
+            let ids = frame
+                .controls
+                .iter()
+                .map(|c| c.id.clone())
+                .collect::<Vec<_>>();
+            anyhow::ensure!(
+                views.insert(name.to_owned(), ids).is_none(),
+                "Repeated view {name}"
+            );
+            inspect(&frame, name, &mut problems);
+            for c in frame.controls.iter().filter(|c| {
+                c.scrollable
+                    && c.enabled
+                    && c.kind != Kind::Note
+                    && !row_visible(frame.content, c.rect)
+            }) {
+                ui.make_visible(&frame, c);
+                let moved = ui.layout(w, h, dpi);
+                let success = moved
+                    .find(&c.id)
+                    .filter(|b| row_visible(moved.content, b.rect))
+                    .and_then(|b| moved.hit(b.rect.cx(), b.rect.cy()));
+                if success.is_none_or(|b| b.id != c.id) {
+                    problems.push(format!("{name}/{}: unreachable after ScrollIntoView", c.id));
+                }
+                scrolled += 1;
+                ui.wheel(&moved, 0., 0., i16::MAX, false);
+            }
+            let pixels = r.pixels();
+            anyhow::ensure!(
+                pixels.len() == (w * h * 4) as usize,
+                "Incomplete {name} surface"
+            );
+            let first = &pixels[..4];
+            anyhow::ensure!(
+                pixels.chunks_exact(4).step_by(97).any(|p| p != first),
+                "Blank {name} surface"
+            );
+            return Ok(());
+        }
         std::fs::write(path.join(format!("{name}-{lang}-{w}.bgra")), r.pixels())?;
         println!(
             "{name} {w}x{h} {:?} {} controls",
@@ -88,7 +152,35 @@ fn run() -> Result<()> {
         ui.command(Command::Page(tab));
         populate(&mut ui, &mut rec, lang)?;
         show(&mut ui, &mut renderer, name)?;
+        if tab == Tab::Clips && matches!(selected, "ClipCopy" | "all") {
+            ui.command(choose("clip.detail", 1));
+            show(&mut ui, &mut renderer, "ClipCopy")?;
+            ui.command(Command::Back);
+        }
     }
+    ui.command(Command::Page(Tab::Scenes));
+    populate(&mut ui, &mut rec, lang)?;
+    show(&mut ui, &mut renderer, "SceneIdle")?;
+    ui.command(do_it("scene.preview"));
+    populate(&mut ui, &mut rec, lang)?;
+    show(&mut ui, &mut renderer, "scenes")?;
+    ui.command(Command::Show(Panel::Custom("scene.grid")));
+    ui.command(choose("scene.grid", 0));
+    populate(&mut ui, &mut rec, lang)?;
+    show(&mut ui, &mut renderer, "SceneGrid")?;
+    ui.command(Command::Back);
+    ui.command(Command::Show(Panel::Custom("scene.add")));
+    show(&mut ui, &mut renderer, "SceneAdd")?;
+    ui.command(Command::Back);
+    ui.command(Command::Show(Panel::Custom("scene.allLayers")));
+    show(&mut ui, &mut renderer, "SceneLayers")?;
+    ui.command(Command::Back);
+    ui.command(choose("scene.layer", 9u32));
+    show(&mut ui, &mut renderer, "SceneLayer")?;
+    ui.command(do_it("scene.effects"));
+    show(&mut ui, &mut renderer, "SceneEffects")?;
+    ui.command(Command::Back);
+    ui.command(Command::Back);
     ui.command(Command::Page(Tab::Clips));
     populate(&mut ui, &mut rec, lang)?;
     ui.command(choose("edit.open", 1u64));
@@ -149,8 +241,9 @@ fn run() -> Result<()> {
         rec["revision"] = json!(8);
         ui.reply(0, Ok(json!({"recording":rec})));
     }
-    for i in 0..10 {
-        ui.advance(2000 + 100 * i);
+    for _ in 0..10 {
+        clock.set(clock.get() + 100);
+        ui.advance(clock.get());
         ui.command(Command::Page(Tab::Settings));
     }
     show(&mut ui, &mut renderer, "developer")?;
@@ -173,18 +266,170 @@ fn run() -> Result<()> {
     ui.reply(0, Ok(json!({"recording":rec})));
     ui.command(Command::Page(Tab::Record));
     show(&mut ui, &mut renderer, "active")?;
+    if selected.starts_with("Live") || selected == "all" {
+        rec["revision"] = json!(13);
+        rec["liveGuard"] = json!([1, 1, 1, 1, 1]);
+        rec["tracks"] = if lang == "ru" {
+            json!(["Игра", "Общение", "Микрофон"])
+        } else {
+            json!(["Game", "Voice chat", "Microphone"])
+        };
+        ui.reply(0, Ok(json!({"recording":rec})));
+        ui.command(Command::Show(Panel::Custom("live.setup")));
+        let frame = ui.layout(w, h, dpi);
+        ui.field_set(
+            frame.find("live.key").context("Stream key")?,
+            "test-only-preset",
+        );
+        show(&mut ui, &mut renderer, "Live")?;
+        ui.command(Command::Show(Panel::Custom("live.options")));
+        ui.command(do_it("live.separate"));
+        ui.command(do_it("live.adapt"));
+        show(&mut ui, &mut renderer, "LiveOptions")?;
+        ui.command(Command::Back);
+        ui.command(do_it("live.review"));
+        show(&mut ui, &mut renderer, "LiveReview")?;
+        ui.command(Command::Page(Tab::Record));
+        rec["revision"] = json!(14);
+        rec["stats"]["broadcast"] = json!({"state":"live","sent":5244,"frames":2878,
+            "kbps":5764,"target_kbps":6000,"adaptive":true,"audio":true,"encrypted":true,"total_bytes":35710228});
+        ui.reply(0, Ok(json!({"recording":rec})));
+        show(&mut ui, &mut renderer, "LiveBar")?;
+        ui.command(Command::Show(Panel::Custom("live.setup")));
+        show(&mut ui, &mut renderer, "LiveStatus")?;
+    }
+    if selected.starts_with("Cast") || selected == "all" {
+        ui.command(Command::Page(Tab::Record));
+        rec["liveGuard"] = json!([1, 1, 1, 0, 1]);
+        rec["revision"] = json!(15);
+        rec["active"] = json!(false);
+        rec["started"] = json!(false);
+        rec["stats"]["broadcast"] = Value::Null;
+        rec["status"] = json!("");
+        ui.reply(0, Ok(json!({"recording":rec})));
+        for installed in [false, true] {
+            ui.command(Command::Show(Panel::Custom("cast.panel")));
+            while let Some(effect) = ui.effect() {
+                if let Effect::Request { seq, data } = effect {
+                    if data["request"]["op"] == "camera_component" {
+                        ui.reply(seq, Ok(json!({"component":{"supported":true,"bundled":true,"installed":installed}})));
+                    }
+                }
+            }
+            show(
+                &mut ui,
+                &mut renderer,
+                if installed { "CastPanel" } else { "CastSetup" },
+            )?;
+            ui.command(do_it(if installed { "cast.on" } else { "cast.install" }));
+            show(
+                &mut ui,
+                &mut renderer,
+                if installed {
+                    "CastReview"
+                } else {
+                    "CastInstall"
+                },
+            )?;
+            ui.command(Command::Page(Tab::Record));
+        }
+        rec["revision"] = json!(16);
+        rec["active"] = json!(true);
+        rec["started"] = json!(true);
+        rec["cameraOnly"] = json!(true);
+        rec["stats"]["virtual_camera"] = json!("ready");
+        ui.reply(0, Ok(json!({"recording":rec})));
+        show(&mut ui, &mut renderer, "CastOnly")?;
+        rec["revision"] = json!(17);
+        rec["remote"] = json!({"connected":true});
+        rec["cameraOnly"] = json!(false);
+        rec["stats"]["virtual_camera"] = json!("sending");
+        rec["stats"]["broadcast"] = json!({"state":"live","kbps":5764});
+        ui.reply(0, Ok(json!({"recording":rec})));
+        show(&mut ui, &mut renderer, "CastBar")?;
+        ui.command(Command::Show(Panel::Custom("cast.panel")));
+        show(&mut ui, &mut renderer, "CastStop")?;
+    }
+    if audit {
+        std::fs::write(
+            path.join(format!("controls-{lang}-{w}x{h}-{dpi}.json")),
+            serde_json::to_vec_pretty(&views)?,
+        )?;
+        println!(
+            "audit lang={lang} size={w}x{h} dpi={dpi} views={} controls={targets} scrolled={scrolled} issues={}",
+            views.len(),
+            problems.len()
+        );
+        for issue in &problems {
+            println!("{issue}");
+        }
+        anyhow::ensure!(problems.is_empty(), "Invalid controls in the frame set");
+    }
     Ok(())
+}
+
+fn row_visible(viewport: Rect, row: Rect) -> bool {
+    row.y >= viewport.y - 0.5 && row.bottom() <= viewport.bottom() + 0.5
+}
+
+fn inspect(frame: &Frame, name: &str, problems: &mut Vec<String>) {
+    let mut ids = std::collections::HashSet::new();
+    let window = rect(0., 0., frame.w, frame.h);
+    for c in &frame.controls {
+        let bounds = if c.scrollable { frame.content } else { window };
+        let r = c.rect;
+        if !ids.insert(&c.id) || c.title.trim().is_empty() {
+            problems.push(format!("{name}/{}: duplicate ID or missing label", c.id));
+        }
+        if !(r.w > 0.
+            && r.h > 0.
+            && r.x.is_finite()
+            && r.y.is_finite()
+            && r.right().is_finite()
+            && r.bottom().is_finite())
+        {
+            problems.push(format!("{name}/{}: invalid rectangle {r:?}", c.id));
+            continue;
+        }
+        // Offscreen rows are expected. Check their scroll extent and detect
+        // visible targets whose centre is obscured by another control.
+        let reach = if c.scrollable { frame.max_scroll } else { 0. };
+        if r.x < bounds.x - 0.5
+            || r.right() > bounds.right() + 0.5
+            || r.y + reach < bounds.y - 0.5
+            || r.bottom() > bounds.bottom() + reach + 0.5
+        {
+            problems.push(format!(
+                "{name}/{}: out of range {r:?} in {bounds:?} scroll={reach}",
+                c.id
+            ));
+        }
+        if c.enabled && c.kind != Kind::Note && bounds.contains(r.cx(), r.cy()) {
+            let hit = frame.hit(r.cx(), r.cy()).map(|b| b.id.as_str());
+            if hit != Some(c.id.as_str()) {
+                problems.push(format!("{name}/{}: centre hits {hit:?}", c.id));
+            }
+        }
+    }
 }
 
 /// Exercise actual event handlers and offscreen Direct2D presentation.
 /// No visible HWND, capture, speakers, file library, device or network.
 fn motion(app: &mut App, r: &mut Renderer, w: i32, h: i32, dpi: u32) -> Result<()> {
+    let cold = std::time::Instant::now();
     let mut frame = app.layout(w, h, dpi);
+    r.render(&frame)?;
+    println!(
+        "size={w}x{h} dpi={dpi} first_draw={}us",
+        cold.elapsed().as_micros()
+    );
     let home = frame.find("page.Home").context("Home tab")?.rect;
     let settings = frame.find("page.Settings").context("Settings tab")?.rect;
     let mut now = 0;
     for test in ["switch", "reverse", "drag", "settle"] {
         let mut frames = Vec::new();
+        let mut intervals = Vec::new();
+        let mut previous = None;
         for n in 0..180 {
             now += 8;
             let at = std::time::Instant::now();
@@ -214,18 +459,28 @@ fn motion(app: &mut App, r: &mut Renderer, w: i32, h: i32, dpi: u32) -> Result<(
             if app.is_dirty() {
                 frame = app.layout(w, h, dpi);
                 r.render(&frame)?;
-                frames.push(at.elapsed().as_micros());
+                let end = std::time::Instant::now();
+                frames.push(end.duration_since(at).as_micros());
+                if let Some(last) = previous {
+                    intervals.push(end.duration_since(last).as_micros());
+                }
+                previous = Some(end);
+            } else {
+                previous = None;
             }
         }
         frames.sort_unstable();
+        intervals.sort_unstable();
         let k = frames.len();
         if k > 0 {
             println!(
-                "{test} frames={k} p50={}us p95={}us max={}us over_16ms={}",
+                "{test} frames={k} p50={}us p95={}us max={}us over_8_33ms={} over_16_67ms={} interval_p95={}us",
                 frames[k / 2],
                 frames[k * 95 / 100],
                 frames[k - 1],
-                frames.iter().filter(|v| **v > 16_667).count()
+                frames.iter().filter(|v| **v > 8_333).count(),
+                frames.iter().filter(|v| **v > 16_667).count(),
+                intervals.get(intervals.len()*95/100).copied().unwrap_or_default()
             );
         }
     }
@@ -236,6 +491,18 @@ fn motion(app: &mut App, r: &mut Renderer, w: i32, h: i32, dpi: u32) -> Result<(
     anyhow::ensure!(
         !app.is_dirty() && app.next_delay().is_none(),
         "Idle frame loop"
+    );
+    app.accessibility(true, false, false);
+    app.command(Command::Page(Tab::Home));
+    let still = app.layout(w, h, dpi);
+    r.render(&still)?;
+    app.advance(now + 1000);
+    anyhow::ensure!(
+        !app.motion()
+            && still.reflection.is_none()
+            && !app.is_dirty()
+            && app.next_delay().is_none(),
+        "System reduced-motion override did not settle"
     );
     Ok(())
 }
@@ -297,6 +564,7 @@ fn populate(ui: &mut App, rec: &mut Value, lang: &str) -> Result<()> {
         let result = match req["op"].as_str() {
             Some("list") => {
                 let items=(1..=6).map(|id|json!({
+                   "file":format!("Silune Clip {id}.mp4"),"bytes":17624064,"revision":1,
                    "id":id,"available":true,"title":format!("{} {id}",if lang=="ru"{"Клип"}else{"Clip"}),
                    "game":(["Voyage","Canyon","Orbit"][id%3]),"duration":([13100,30200,18500,52000,83000,48000][id-1]),
                    "protected":id==2,"favorite":id==3,"changed":1700000000000u64
@@ -312,11 +580,21 @@ fn populate(ui: &mut App, rec: &mut Value, lang: &str) -> Result<()> {
                     "settings":{"start":1250,"end":13250,"speed":100,"zoom":120,"fit":false,"freeze":0,
                     "x":0,"y":0,"look":"contrast","join":"fade","blend":300,"title":"Silune","gain":[0,80,40,100,0,0]}
                 })).collect::<Vec<_>>();
-                json!({"id":1,"revision":3,"project":{"parts":parts,"captions":[{"start":3000,"end":11000,"text":"Voyage"},{"start":15800,"end":24100,"text":"Canyon"}],
+                json!({"id":1,"revision":3,"speech":[true,true,true],"caption_limit":1000,
+                    "project":{"parts":parts,"captions":[{"start":3000,"end":11000,"text":"Voyage"},{"start":15800,"end":24100,"text":"Canyon"}],
                     "output":{"shape":"landscape","side":1080,"fps":60,"encoder":"hardware"}},
                     "starts":[0,11700,23400],"duration":35400,"undo":true,"redo":false})
             }
             Some("edit_preview") => json!({"id":1,"revision":3,"at":req["at"],"image":poster(2)?}),
+            Some("scenes") => demo_scenes(lang, rec),
+            Some("scene_preview") if req["page"].is_number() => {
+                let mut frames = vec![];
+                for id in [2, 3, 12, 16, 19, 21, 24, 27] {
+                    frames.push(json!({"id":id,"image":poster(id)?}));
+                }
+                json!({"page":0,"revision":8,"frames":frames})
+            }
+            Some("scene_preview") => json!({"revision":8,"image":poster(2)?}),
             Some("inspect") => rec.clone(),
             _ if data["action"] == "labLoad" => json!([]),
             _ => json!({}),
@@ -324,4 +602,41 @@ fn populate(ui: &mut App, rec: &mut Value, lang: &str) -> Result<()> {
         ui.reply(seq, Ok(result));
     }
     Ok(())
+}
+
+fn demo_scenes(lang: &str, rec: &Value) -> Value {
+    let names = if lang == "ru" {
+        [
+            "Основная",
+            "Вступление",
+            "Перерыв",
+            "Окно игры",
+            "Заставка",
+            "Камера",
+            "Обложка",
+        ]
+    } else {
+        [
+            "Gameplay",
+            "Starting soon",
+            "On a break",
+            "Game window",
+            "Intro",
+            "Camera",
+            "Cover",
+        ]
+    };
+    let layers = (0..4)
+        .map(|i| {
+            json!({"id":8+i,"item":{"id":4+i,"kind":"source"},"locked":i==0,"hidden":i==1,
+        "pose":{"x":0,"y":0,"width":10000,"height":10000,"opacity":100,"angle":0}})
+        })
+        .collect::<Vec<_>>();
+    let sources=(0..4).map(|i|json!({"id":4+i,"name":names[3+i],"media":{"kind":(["capture","video","camera","image"][i])}})).collect::<Vec<_>>();
+    let active = json!({"name":"Silune","selected":2,"id":1,"sources":sources,"scenes":[
+        {"id":2,"name":names[0],"layers":layers},{"id":3,"name":names[1],"layers":[]},{"id":12,"name":names[2],"layers":[]},
+        {"id":16,"name":"Orbit","layers":[]},{"id":19,"name":"Voyage","layers":[]},
+        {"id":21,"name":"Canyon","layers":[]},{"id":24,"name":"Eclipse","layers":[]},{"id":27,"name":"Luna","layers":[]}
+    ]});
+    json!({"recording":rec,"stage":{"active":active,"bound":[],"collections":[{"name":"Silune","id":1}],"revision":8}})
 }

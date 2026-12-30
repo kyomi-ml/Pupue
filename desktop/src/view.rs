@@ -2,12 +2,16 @@
 //! same rectangles. All sheets are part of the one top-level client area.
 use crate::{app::*, scene::*};
 use serde_json::{json, Value};
+mod broadcast;
+mod cast;
 mod clips;
 mod editor;
 mod home;
 mod lab;
 mod recording;
+mod remote;
 mod rules;
+mod scenes;
 mod settings;
 mod tools;
 
@@ -90,6 +94,7 @@ pub fn draw(a: &App, w: i32, h: i32, dpi: u32) -> Frame {
     match a.tab {
         Tab::Home => v.home(area),
         Tab::Record => v.record_page(),
+        Tab::Scenes => v.scenes_page(),
         Tab::Clips => v.clips_page(),
         Tab::Settings => v.settings_page(),
         Tab::Lab => v.lab_page(),
@@ -532,6 +537,13 @@ impl<'a> View<'a> {
         enabled: bool,
     ) {
         let title = self.t(name);
+        let masked;
+        let text = if crate::app::broadcast::private(id) {
+            masked = "•".repeat(text.chars().count());
+            &masked
+        } else {
+            text
+        };
         let active = self.a.input.focus == id;
         self.f.fill(
             r,

@@ -4,20 +4,39 @@ use crate::{input::Interaction, locale::Locale, scene::*};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 
+pub(crate) mod broadcast;
+mod cast;
 pub(crate) mod clips;
 pub(crate) mod editor;
 mod events;
 pub(crate) mod extra;
 mod lab;
 pub(crate) mod recording;
+mod remote;
 mod rules;
+pub(crate) mod scenes;
 #[cfg(test)]
 mod tests;
 use clips::Clips;
 use extra::Tools;
 use recording::Recorder;
 
-#[derive(Debug)]
+impl std::fmt::Debug for Effect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Effect::Feedback(c, _) => f.debug_tuple("Feedback").field(c).finish(),
+            Effect::Request { seq, data } => f
+                .debug_struct("Request")
+                .field("seq", seq)
+                .field("action", &data["action"])
+                .finish(),
+            Effect::Window(op) => f.debug_tuple("Window").field(op).finish(),
+            Effect::Clipboard(_) => f.write_str("Clipboard"),
+            Effect::Paste => f.write_str("Paste"),
+            Effect::Player(_) => f.write_str("Player"),
+        }
+    }
+}
 pub enum Effect {
     Feedback(Cue, u8),
     Request { seq: u64, data: Value },
@@ -101,7 +120,7 @@ pub struct App {
     page: u64,
     pub(crate) input: Interaction,
     pub(crate) scroll: f32,
-    positions: [f32; 6],
+    positions: [f32; 7],
     pub(crate) notice: Option<(String, bool, u64)>,
     pub(crate) now: u64,
     last_cue: Option<u64>,
@@ -109,6 +128,7 @@ pub struct App {
     pub(crate) media: Recorder,
     pub(crate) clips: Clips,
     pub(crate) editor: editor::Edit,
+    pub(crate) scenes: scenes::Scenes,
     pub(crate) tools: Tools,
     pub(crate) fields: HashMap<String, String>,
     pub(crate) search: String,
@@ -147,6 +167,7 @@ impl App {
             media: Recorder::default(),
             clips: Clips::default(),
             editor: editor::Edit::default(),
+            scenes: Default::default(),
             tools: Tools::default(),
             fields: HashMap::new(),
             search: String::new(),
@@ -268,8 +289,12 @@ impl App {
             seq,
             Pending {
                 action,
+                request: if op == "broadcast" || op == "remote" {
+                    Value::Null
+                } else {
+                    request.clone()
+                },
                 op,
-                request: request.clone(),
                 page: self.page,
             },
         );
@@ -287,10 +312,11 @@ impl App {
                     if data["recording"].is_object() {
                         self.accept_media(data["recording"].clone());
                     }
-                    if data["library"]["saved"] == true || !data["library"]["saved"].is_null() {
+                    if data["library"]["saved"] == true {
                         self.refresh_clips();
-                    }
-                    if let Some(error) = data["library"]["error"].as_str() {
+                    } else if data["library"]["saved"] == false {
+                        self.index_warning(&data["library"]["path"], &data["library"]["error"]);
+                    } else if let Some(error) = data["library"]["error"].as_str() {
                         self.note(error, true);
                     }
                 }
@@ -304,8 +330,7 @@ impl App {
         let data = match result {
             Err(e) => {
                 if p.action == "preferences" && !self.pending("preferences", "") {
-                    self.prefs = self.prefs_disk.clone();
-                    self.tr.update(&self.prefs, self.first);
+                    self.apply_saved_preferences(self.prefs_disk.clone());
                 }
                 if p.action == "clips" && self.editor_error(&p, &e) {
                     return;
@@ -319,6 +344,12 @@ impl App {
                     if p.page != self.page {
                         return;
                     }
+                }
+                if matches!(p.op.as_str(), "scenes" | "scene_preview" | "build_filter") {
+                    if p.page != self.page {
+                        return;
+                    }
+                    self.scenes.error = e.clone();
                 }
                 if p.op == "learn" {
                     self.input.chord = None;
@@ -359,14 +390,62 @@ impl App {
             "preferences" => {
                 self.prefs_disk = data.clone();
                 if !self.pending("preferences", "") {
-                    self.prefs = data;
-                    self.tr.update(&self.prefs, self.first);
+                    self.apply_saved_preferences(data);
                 }
             }
             "recording" => self.media_reply(p, data),
             "clips" => self.clip_reply(p, data),
             _ => self.tool_reply(p, data),
         }
+    }
+    fn apply_saved_preferences(&mut self, prefs: Value) {
+        let visible = self.trigger_visible();
+        let ru = self.tr.ru();
+        self.prefs = prefs;
+        self.tr.update(&self.prefs, self.first);
+        if self.tr.ru() != ru {
+            self.inspect();
+        }
+        self.sync_trigger_visibility(visible);
+    }
+    fn trigger_panel(panel: Panel) -> bool {
+        matches!(
+            panel,
+            Panel::Draft
+                | Panel::Pixel
+                | Panel::Profiles
+                | Panel::Diagnostics
+                | Panel::Vault
+                | Panel::Custom(
+                    "archive" | "response" | "extraChoice" | "conflict" | "profile" | "info"
+                )
+        )
+    }
+    fn sync_trigger_visibility(&mut self, before: bool) {
+        if before == self.trigger_visible() {
+            return;
+        }
+        if !before {
+            self.start_tools();
+            return;
+        }
+        if self.tab == Tab::Extra {
+            self.navigate(Tab::Home);
+        } else if let Some(index) = self
+            .layers
+            .iter()
+            .position(|l| Self::trigger_panel(l.panel))
+        {
+            // A search result can open diagnostics above any page.
+            while self.layers.len() > index {
+                self.leave_panel();
+            }
+        }
+        if self.tools.confirm["action"] != "distribution" {
+            self.tools.confirm = Value::Null;
+        }
+        self.input.pressed.clear();
+        self.tools.hide();
     }
     fn preference(&mut self, key: &str, value: Value) {
         if self.initial.is_null() {
@@ -399,15 +478,7 @@ impl App {
             self.tr.update(&self.prefs, self.first);
             self.inspect();
         }
-        if !before && self.trigger_visible() {
-            self.start_tools()
-        }
-        if before && !self.trigger_visible() {
-            self.tools.hide();
-            if self.tab == Tab::Extra {
-                self.navigate(Tab::Home);
-            }
-        }
+        self.sync_trigger_visibility(before);
         self.request(json!({"action":"preferences","prefs":self.prefs}));
     }
     fn leave_panel(&mut self) {
@@ -417,6 +488,16 @@ impl App {
             self.input.focus = prev.return_focus;
             self.input.held = None;
             match prev.panel {
+                Panel::Custom("scene.obsReport") => self.scenes.import = Value::Null,
+                Panel::Custom("scene.obs") => {
+                    self.fields.remove("scene.obsFile");
+                }
+                Panel::Custom("remote.setup") => self.clear_grants(),
+                Panel::Custom("cast.review") => {
+                    self.media.camera.guard = Value::Null;
+                    self.media.camera.setup = None;
+                }
+                Panel::Custom("live.setup") => self.clear_live(),
                 Panel::Player => self.close_player(),
                 Panel::Editor => self.close_editor(),
                 Panel::Keys => self.end_learn(),
@@ -450,6 +531,7 @@ impl App {
             }
             match tab {
                 Tab::Clips | Tab::Home => self.refresh_clips(),
+                Tab::Scenes => self.load_scenes(),
                 Tab::Extra | Tab::Lab => self.enter_tools(),
                 _ => {}
             }
@@ -463,11 +545,7 @@ impl App {
         if self.panel() == Some(panel) || self.layers.len() >= 8 {
             return;
         }
-        if matches!(
-            panel,
-            Panel::Draft | Panel::Pixel | Panel::Profiles | Panel::Diagnostics | Panel::Vault
-        ) && !self.trigger_visible()
-        {
+        if Self::trigger_panel(panel) && !self.trigger_visible() {
             return;
         }
         if self.panel() == Some(Panel::Editor) {
@@ -483,6 +561,15 @@ impl App {
         self.notice = None;
         self.input.held = None;
         match panel {
+            Panel::Custom("remote.setup") => {
+                self.clear_grants();
+                self.fields
+                    .entry("remote.port".into())
+                    .or_insert_with(|| "4455".into());
+            }
+            Panel::Custom("cast.panel") => self.camera_sheet(),
+            Panel::Custom("live.setup") => self.setup_live(),
+            Panel::Custom("scene.keys") => self.load_scenes(),
             Panel::Search => {
                 self.search.clear();
                 self.input.focus = "query".into();
@@ -518,12 +605,31 @@ impl App {
             _ => self.tool_panel(panel),
         }
     }
+    pub(crate) fn live_exit(&self) -> bool {
+        self.media.sending() || self.media.uplink() || self.pending("recording", "broadcast")
+    }
+    pub(crate) fn can_finish(&self) -> bool {
+        !self.closing
+            && !self.pending("recording", "broadcast")
+            && !self.pending("recording", "start")
+            && !self.pending("recording", "stop")
+    }
     pub fn request_close(&mut self, force: bool) {
-        if !force && !self.live && self.editor.running() {
+        self.dirty = true;
+        // A tray-owned frame stays alive in the background. The explicit
+        // emergency STOP command still shuts down through the native host.
+        if !force && self.live {
+            self.effects.push_back(Effect::Window(WindowOp::Hide));
+            return;
+        }
+        if !force && self.closing {
+            return;
+        }
+        if !force && self.editor.running() {
             self.show(Panel::Custom("renderQuit"));
             return;
         }
-        if !force && self.media.busy() {
+        if !force && (self.media.busy() || self.live_exit() || self.pending("recording", "start")) {
             self.show(Panel::Quit);
             return;
         }
@@ -532,12 +638,7 @@ impl App {
             return;
         }
         self.dismiss();
-        self.effects
-            .push_back(Effect::Window(if self.live && !force {
-                WindowOp::Hide
-            } else {
-                WindowOp::Quit
-            }));
+        self.effects.push_back(Effect::Window(WindowOp::Quit));
     }
     pub fn command(&mut self, cmd: Command) {
         self.dirty = true;
@@ -578,10 +679,16 @@ impl App {
             Command::Do("dismiss", _) => self.dismiss(),
             Command::Do("notice", _) => self.notice = None,
             Command::Do("finish", _) => {
-                self.closing = true;
-                self.leave_panel();
-                if self.media.active() {
-                    self.recording(json!({"op":"stop"}));
+                if self.panel() == Some(Panel::Quit) && self.can_finish() {
+                    self.leave_panel();
+                    if self.media.active() {
+                        self.recording(json!({"op":"stop"}));
+                        self.closing = self.pending("recording", "stop");
+                    } else if self.media.busy() {
+                        self.closing = true;
+                    } else {
+                        self.request_close(false);
+                    }
                 }
             }
             Command::Do("action", v) => {
@@ -589,8 +696,12 @@ impl App {
                 self.command_from_search(n(&v) as usize);
             }
             Command::Do(k, v) if k.starts_with("rule.") => self.rule_do(k, v),
+            Command::Do(k, _) if k.starts_with("cast.") => self.camera_action(k),
+            Command::Do(k, _) if k.starts_with("remote.") => self.remote_do(k),
+            Command::Do(k, v) if k.starts_with("live.") => self.live_do(k, v),
             Command::Do(k, v) if k.starts_with("rec.") => self.media_do(k, v),
             Command::Do(k, v) if k.starts_with("edit.") => self.edit_do(k, v),
+            Command::Do(k, v) if k.starts_with("scene.") => self.scene_do(k, v),
             Command::Do(k, v) if k.starts_with("clip.") => self.clip_do(k, v),
             Command::Do(k, v) => self.tool_do(k, v),
         }

@@ -395,7 +395,14 @@ impl View<'_> {
             Panel::Custom("response") => self.response_sheet(),
             Panel::Diagnostics => {
                 let p = &t.performance;
-                self.section("Silune");
+                let version = t.doctor["pupue_version"]
+                    .as_str()
+                    .unwrap_or(s(&a.initial["version"]));
+                let title = match t.doctor["windows_version"].as_str() {
+                    Some(msi) => format!("Silune {version}  ·  MSI {msi}"),
+                    None => format!("Silune {version}"),
+                };
+                self.section(&title);
                 self.detail(&format!(
                     "Private  ·  {:.1} MiB          RAM  ·  {:.1} MiB",
                     p["privateMiB"].as_f64().unwrap_or_default(),

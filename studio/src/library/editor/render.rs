@@ -4,18 +4,94 @@ use super::super::store::Catalog;
 use super::{
     canvas,
     decode::{self, Input, Pictures, Sound},
+    files,
     project::*,
     titles::Stamp,
 };
 use crate::{
     audio::{AudioBlock, Mixer, Strip, BLOCK},
     mf::MediaRuntime,
-    mux::{self, Movie},
+    mp4::{Format, Fragment},
+    mux::{Movie, Sink},
     session::{Pipeline, Session},
     video::{ticks, Video, RATE},
 };
 use anyhow::{ensure, Context, Result};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+// Keep the volume, file ID and creation time. The last two words of the
+// library identity are the modification time, which changes during a render.
+pub(super) const ID_BYTES: usize = 20;
+pub(super) struct Partial {
+    pub path: PathBuf,
+    pub identity: Vec<u8>,
+}
+impl Partial {
+    pub fn clean(path: &Path, identity: &[u8]) -> Result<()> {
+        let parent = path.parent().context("Missing output folder")?;
+        ensure!(files::directory(parent)? == parent, "Export folder changed");
+        let partial = path.with_extension("mp4.partial");
+        let file = match files::open(&partial, true) {
+            Ok(file) => file,
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                return Ok(())
+            }
+            Err(error) => return Err(error),
+        };
+        let (current, links) = files::info(&file)?;
+        ensure!(
+            identity.len() == ID_BYTES && links == 1 && current.starts_with(identity),
+            "The temporary file changed. Nothing was deleted."
+        );
+        files::unlink(&file)
+    }
+}
+impl Drop for Partial {
+    fn drop(&mut self) {
+        let _ = Self::clean(&self.path, &self.identity);
+    }
+}
+
+pub(super) struct OutputFile {
+    // Drop the writer before trying to remove a canceled partial.
+    movie: Movie,
+    pub partial: Partial,
+}
+impl OutputFile {
+    pub fn create(path: &Path) -> Result<Self> {
+        let movie = Movie::create(path)?;
+        let (mut identity, links) = files::info(movie.file()?)?;
+        ensure!(links == 1, "Linked export files are not supported");
+        identity.truncate(ID_BYTES);
+        Ok(Self {
+            movie,
+            partial: Partial {
+                path: path.to_owned(),
+                identity,
+            },
+        })
+    }
+}
+impl Sink for OutputFile {
+    fn init(&mut self, format: &Format) -> Result<()> {
+        self.movie.init(format)
+    }
+    fn fragment(&mut self, part: Fragment) -> Result<()> {
+        self.movie.fragment(part)
+    }
+    fn finish(&mut self) -> Result<()> {
+        // Defer atomic publication until the frame count and cancel flag
+        // have been checked after the encoder drained.
+        Ok(())
+    }
+}
 
 pub struct Plan {
     inputs: BTreeMap<i64, Input>,
@@ -31,7 +107,7 @@ impl Plan {
     }
     fn open(db: &Catalog, project: &Project, at: Option<u64>) -> Result<Self> {
         let layout = project.layout()?;
-        let span = at.map(|t| layout.span(project, t.min(layout.duration - 1) * MS));
+        let span = at.map(|t| layout.span(project, t.min(layout.duration_ms() - 1) * MS));
         let mut inputs = BTreeMap::new();
         for (i, p) in project.parts.iter().enumerate() {
             if span
@@ -64,28 +140,26 @@ impl Plan {
         let _runtime = MediaRuntime::start()?;
         let v = self.project.output.format(true)?;
         let mut render = Canvas::new(v);
-        render.redraw(self, ms.min(self.layout.duration - 1) * MS)?;
+        render.redraw(self, ms.min(self.layout.duration_ms() - 1) * MS)?;
         let mut bgr = Vec::with_capacity((v.width * v.height * 3) as usize);
         for p in render.image.chunks_exact(4) {
             bgr.extend_from_slice(&p[..3]);
         }
         crate::preview::jpeg(v.width, v.height, &bgr)
     }
-    pub fn export(
+    #[cfg(test)]
+    pub fn export(&self, path: &Path, progress: impl FnMut(u64, u64) -> Result<()>) -> Result<u64> {
+        self.render(OutputFile::create(path)?, progress)
+    }
+    pub(super) fn render(
         &self,
-        path: &Path,
+        output: OutputFile,
         mut progress: impl FnMut(u64, u64) -> Result<()>,
     ) -> Result<u64> {
         let _runtime = MediaRuntime::start()?;
         let v = self.project.output.format(false)?;
-        let count = (self.layout.duration * u64::from(v.fps)).div_ceil(1000);
+        let count = self.layout.frames(v.fps);
         progress(0, count)?;
-        let destination = path.parent().context("Missing output folder")?;
-        ensure!(!path.try_exists()?, "Output already exists");
-        let temp = tempfile::Builder::new()
-            .prefix(".silune-render-")
-            .tempdir_in(destination)?;
-        let pending = temp.path().join("render.mp4");
         let pipeline = Pipeline::create(v, None)?;
         let has_audio = self.project.parts.iter().any(Part::audible);
         let mixer = Mixer::new(
@@ -96,7 +170,7 @@ impl Plan {
             },
             false,
         )?;
-        let mut session = Session::new(pipeline, mixer, Movie::create(&pending)?)?;
+        let mut session = Session::new(pipeline, mixer, output)?;
         let mut render = Canvas::new(v);
         let mut audio = Audio::default();
         let mut nv12 = vec![0; v.nv12_size()];
@@ -111,10 +185,10 @@ impl Plan {
             session.frame(frame, &session.pipeline.upload(&nv12)?)?;
             progress(frame + 1, count)?;
         }
-        let movie = session.finish()?;
-        ensure!(movie.frames() == count, "Incomplete export");
+        let mut output = session.finish()?;
+        ensure!(output.movie.frames() == count, "Incomplete export");
         progress(count, count)?;
-        mux::publish(&pending, path)?;
+        output.movie.finish()?;
         Ok(count)
     }
 }
@@ -228,7 +302,7 @@ impl Audio {
         let mut out = [0.; BLOCK];
         for (i, samples) in out.chunks_exact_mut(2).enumerate() {
             let time = ticks(position + i as u64, RATE) as u64;
-            if time >= plan.layout.duration * MS {
+            if time >= plan.layout.end_ticks {
                 break;
             }
             let span = plan.layout.span(&plan.project, time);
@@ -245,5 +319,141 @@ impl Audio {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{queue, Command, Editor};
+    use super::*;
+    use crate::library::{render_event, store::MAX_FOLDERS};
+    use serde_json::json;
+    use std::fs;
+
+    fn interrupted(profile: &Path) -> Result<(Catalog, Partial, Project)> {
+        let path = profile.join("exports");
+        fs::create_dir(&path)?;
+        let dir = files::directory(&path)?;
+        fs::write(
+            profile.join("capture-v1.json"),
+            serde_json::to_vec(&json!({"directory":dir}))?,
+        )?;
+        let db = Catalog::open(profile)?;
+        let project = Project::new(Source {
+            id: 1,
+            title: "Offline source".into(),
+            signature: [4; 32],
+            duration: 1001,
+            tracks: 0,
+            labels: vec![],
+        });
+        let (_, OutputFile { mut movie, partial }) = queue::enqueue(&db, &dir, 1, 7, &project)?;
+        let mut fragment = Fragment::empty(0);
+        fragment.video.add(0, 100, &[1, 2])?;
+        movie.fragment(fragment)?;
+        // Keep the cleanup guard out of the way, as after a process exit.
+        drop(movie);
+        Ok((db, partial, project))
+    }
+
+    #[test]
+    fn unavailable_source_preserves_snapshot_and_cleans_only_the_queued_partial() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let (mut db, guard, project) = interrupted(home)?;
+        let partial = guard.path.with_extension("mp4.partial");
+        let other = guard.path.with_file_name("Silune Edit other.mp4.partial");
+        fs::write(&other, b"private")?;
+        assert!(partial.is_file());
+        let mut editor = Editor::reopen(&mut db, home);
+        assert_eq!(editor.status()["pending"], true);
+        assert!(!partial.exists());
+        assert_eq!(fs::read(&other)?, b"private");
+        assert!(editor
+            .request(&mut db, home, Command::Export { id: 1, revision: 8 })
+            .is_err());
+        let token = editor.status()["token"].as_u64().unwrap();
+        assert!(editor
+            .request(&mut db, home, Command::Cancel { token: token ^ 1 })
+            .is_err());
+        editor.request(&mut db, home, Command::Retry { token })?;
+        drop(db);
+        let mut db = Catalog::open(home)?;
+        let mut editor = Editor::reopen(&mut db, home);
+        let row: (i64, i64, Vec<u8>) = db.db.query_row(
+            "SELECT attempts,revision,payload FROM edit_queue_v1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        assert_eq!(row, (0, 7, serde_json::to_vec(&project)?));
+        let token = editor.status()["token"].as_u64().unwrap();
+        editor.request(&mut db, home, Command::Cancel { token })?;
+        assert!(!Editor::pending(home));
+        Ok(())
+    }
+
+    #[test]
+    fn links_and_replaced_partial_files_survive_recovery() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let (mut db, guard, _) = interrupted(home)?;
+        let partial = guard.path.with_extension("mp4.partial");
+        let link = home.join("linked");
+        fs::hard_link(&partial, &link)?;
+        assert_eq!(Editor::reopen(&mut db, home).status()["pending"], true);
+        assert!(partial.exists());
+        fs::rename(&partial, home.join("moved"))?;
+        fs::write(&partial, b"another file")?;
+        assert_eq!(Editor::reopen(&mut db, home).status()["pending"], true);
+        drop(guard);
+        assert_eq!(fs::read(partial)?, b"another file");
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_never_treats_an_unrelated_destination_as_its_publication() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (mut db, guard, _) = interrupted(temp.path())?;
+        fs::write(&guard.path, b"private")?;
+        let editor = Editor::reopen(&mut db, temp.path());
+        assert_eq!(editor.status()["state"], "error");
+        assert_eq!(editor.status()["pending"], true);
+        assert_eq!(fs::read(&guard.path)?, b"private");
+        assert!(guard.path.with_extension("mp4.partial").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn completed_export_reports_folder_limit_and_retries_only_the_index() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let (mut db, guard, _) = interrupted(home)?;
+        for i in 0..MAX_FOLDERS {
+            db.folder(&home.join(format!("indexed-{i}")))?;
+        }
+        let partial = guard.path.with_extension("mp4.partial");
+        let header = b"\0\0\0\x18ftypisom\0\0\0\x02isommp42";
+        fs::write(&partial, header)?;
+        crate::mux::publish(&partial, &guard.path)?;
+        let mut editor = Editor::reopen(&mut db, home);
+        let result = render_event(editor.status());
+        assert_eq!(result["render"]["state"], "saved");
+        assert_eq!(result["library"]["saved"], false);
+        assert_eq!(result["library"]["path"], json!(guard.path));
+        assert!(result["library"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("folder limit"));
+        assert!(Editor::pending(home));
+        db.db.execute("DELETE FROM folders WHERE id=1", [])?;
+        let token = editor.status()["token"].as_u64().unwrap();
+        editor.request(&mut db, home, Command::Retry { token })?;
+        let result = render_event(editor.status());
+        assert_eq!(result["library"]["saved"], true);
+        assert!(result["render"]["id"].is_number());
+        assert!(!Editor::pending(home));
+        assert!(!partial.exists());
+        assert_eq!(fs::read(&guard.path)?, header);
+        Ok(())
     }
 }

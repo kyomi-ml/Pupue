@@ -310,6 +310,26 @@ try {
        }
        Invoke-SiluneClick 'Запись'
        [void](Find-SiluneControl 'Показывать курсор')
+       if ($appVersion -ge [version]'8.2.0') {
+         # Check navigation and persistence without granting camera access,
+         # selecting a personal source or starting an external stream.
+         [void](Find-SiluneControl 'Виртуальная камера')
+         Invoke-SiluneClick 'Прямой эфир'
+         [void](Find-SiluneControl 'Ключ трансляции')
+         [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+         Invoke-SiluneClick 'Назад'
+         Invoke-SiluneClick 'Сцены'
+         Invoke-SiluneClick 'Добавить слой'
+         Invoke-SiluneClick 'Сплошной цвет'
+         Invoke-SiluneClick 'Применить'
+         Invoke-SiluneClick 'Выбрать для записи'
+         Invoke-SiluneClick 'Снять выбор сцены'
+         [void](Find-SiluneControl 'Выбрать для записи')
+         [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+         Invoke-SiluneClick 'Запись'
+         [void](Find-SiluneControl 'Показывать курсор')
+         Write-Host 'PASS optional camera entry, broadcast settings, colour scene and source release in the installed app'
+       }
        if ($appVersion -ge [version]'8.0.5') {
          foreach ($sheet in @('Правила приложений','Слои записи','Моменты и клипы')) {
            Invoke-SiluneClick $sheet

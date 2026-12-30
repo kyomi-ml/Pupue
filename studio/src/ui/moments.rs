@@ -10,8 +10,33 @@ use std::time::{Duration, Instant};
 pub(super) struct Moments {
     speech: Option<crate::speech::Listener>,
     cs2: Option<gsi::Server>,
-    running: Option<Target>,
+    running: Option<Session>,
     recent: Option<Instant>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Session {
+    capture: u64,
+    target: Option<Target>,
+}
+
+impl Session {
+    fn current(m: &Model) -> Option<Self> {
+        if !m.active() || !m.started || m.stats.paused || m.uplink || m.camera_only {
+            return None;
+        }
+        // Standalone scenes can record without using the selected window.
+        // Only a captured CS2 window is eligible for game notifications.
+        let target = m
+            .source
+            .as_ref()
+            .filter(|_| m.game.is_some() || m.scene.as_ref().is_none_or(|s| s.requires_capture()))
+            .map(|s| s.target);
+        Some(Self {
+            capture: m.capture_id,
+            target,
+        })
+    }
 }
 
 fn is_cs2(target: Target) -> bool {
@@ -30,14 +55,13 @@ impl Moments {
         json!({"auto":m.prefs.clip_markers,"gsi":m.prefs.cs2,"configured":m.prefs.cs2_key.is_some(),"listening":self.cs2.is_some(),
             "voice":self.speech.is_some(),"ready":self.speech.as_ref().is_some_and(|s|s.ready)})
     }
+    fn can_listen(&self, model: &Model) -> bool {
+        !model.pending && self.running.is_some() && self.running == Session::current(model)
+    }
     pub fn voice(&mut self, model: &Model, phrase: Option<&str>) -> Result<()> {
         if let Some(phrase) = phrase {
             anyhow::ensure!(
-                model.active()
-                    && model.started
-                    && !model.stats.paused
-                    && !model.pending
-                    && self.running.is_some(),
+                self.can_listen(model),
                 "Start recording before enabling local voice control"
             );
             anyhow::ensure!(self.speech.is_none(), "Voice control is already running");
@@ -67,18 +91,19 @@ impl Moments {
         self.recent = Some(now);
         true
     }
+    pub fn release_if_ended(&mut self, m: &Model) {
+        if self.running.is_some() && self.running != Session::current(m) {
+            *self = Self::default();
+        }
+    }
     pub fn tick(&mut self, m: &mut Model) -> Result<bool> {
-        let target = m
-            .source
-            .as_ref()
-            .map(|s| s.target)
-            .filter(|_| m.active() && m.started && !m.stats.paused);
-        if self.running != target {
-            self.speech = None;
-            self.cs2 = None;
-            self.recent = None;
-            self.running = target;
-            if m.prefs.cs2 && target.is_some_and(is_cs2) {
+        let running = Session::current(m);
+        if self.running != running {
+            *self = Self {
+                running,
+                ..Self::default()
+            };
+            if m.prefs.cs2 && running.and_then(|s| s.target).is_some_and(is_cs2) {
                 if let Some(key) = m.prefs.cs2_key {
                     self.cs2 = Some(gsi::Server::new(key)?);
                 }
@@ -116,6 +141,66 @@ impl Moments {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::Menu;
+    #[test]
+    fn replay_worker_disconnect_releases_listeners_before_idle() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut menu = Menu::new(dir.path())?;
+        assert!(menu.delay().is_none());
+        menu.model.prefs.replay = Some(Default::default());
+        let writer = menu.model.simulated_capture();
+        menu.tick()?;
+        assert!(menu.moments.can_listen(&menu.model));
+        let (server, halted) = gsi::Server::simulated();
+        menu.moments.cs2 = Some(server);
+        drop(writer);
+        assert!(menu.tick().is_err());
+        assert!(menu.delay().is_none() && menu.model.recovery.is_none());
+        assert!(menu.moments.running.is_none());
+        assert!(halted.load(std::sync::atomic::Ordering::Acquire));
+        Ok(())
+    }
+
+    #[test]
+    fn speech_is_scoped_to_local_capture_even_without_an_input_window() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut menu = Menu::new(dir.path())?;
+        let _writer = menu.model.simulated_capture();
+        menu.model.source = Some(crate::capture::Source {
+            label: "Fixture".into(),
+            target: Target::Window {
+                pid: 321,
+                handle: 10,
+            },
+        });
+        menu.model.camera_only = true;
+        menu.tick()?;
+        assert!(menu.moments.running.is_none());
+        menu.model.camera_only = false;
+        menu.model.uplink = true;
+        menu.tick()?;
+        assert!(menu.moments.running.is_none());
+        menu.model.uplink = false;
+        let mut book = crate::scenes::Book::default();
+        book.change(crate::scenes::Edit::Add {
+            name: "Card".into(),
+            media: crate::scenes::Media::Color { rgb: 0x112233 },
+        })?;
+        menu.model.scene = Some(Box::new(book.program()?));
+        menu.tick()?;
+        assert!(menu.moments.running.is_some_and(|s| s.target.is_none()));
+        menu.model.source = None;
+        assert!(menu.moments.can_listen(&menu.model));
+        menu.model.capture_id += 1;
+        assert!(!menu.moments.can_listen(&menu.model));
+        menu.tick()?;
+        assert!(menu.moments.can_listen(&menu.model));
+        menu.model.stats.paused = true;
+        menu.tick()?;
+        assert!(menu.moments.running.is_none());
+        Ok(())
+    }
+
     #[test]
     fn closely_spaced_events_get_individual_marks_but_one_replay() {
         let mut moments = Moments::default();

@@ -78,7 +78,17 @@ impl Scan {
                     put(&tx, self.folder, self.generation, &item, "import")?;
                     next.indexed += 1;
                 }
-                Err(_) => {
+                Err(err) => {
+                    // A sharing violation during another application's write
+                    // does not establish that the previously indexed file vanished.
+                    if err.downcast_ref::<std::io::Error>().is_some_and(|e| {
+                        matches!(
+                            e.kind(),
+                            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock
+                        ) || matches!(e.raw_os_error(), Some(32 | 33))
+                    }) {
+                        tx.execute("UPDATE clips SET seen=?1 WHERE folder=?2 AND file_key=?3 AND available=1",rusqlite::params![self.generation,self.folder,file.to_lowercase()])?;
+                    }
                     next.skipped += 1;
                 }
             }

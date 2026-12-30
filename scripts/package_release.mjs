@@ -10,7 +10,7 @@ import path from 'node:path';
 
 import {
   EXE, EXE_SHA, SBOM, SCHEMA_VERSION, versionMetadata, artifactNames, assertSidecar, buildInputs,
-  assertDistributionBytes, loadSigningKey, readDistribution, readPackageVersion, repoRoot, sha256File, signManifest, writeManifest,
+  assertDistributionBytes, assertEmbeddedCamera, loadSigningKey, readDistribution, readPackageVersion, repoRoot, sha256File, signManifest, writeManifest,
 } from './release_manifest.mjs';
 
 const root = repoRoot(import.meta.url);
@@ -21,6 +21,7 @@ const names = artifactNames(version);
 const distribution = readDistribution(root);
 if (!fs.existsSync(path.join(release, 'pupue.exe'))) throw new Error('missing target/release/pupue.exe; run cargo build --release first');
 assertDistributionBytes(root, path.join(release, 'pupue.exe'), distribution);
+assertEmbeddedCamera(path.join(release, 'pupue.exe'), process.env.SILUNE_CAMERA_MSI);
 const key = loadSigningKey(root);
 
 // Only write the current release. Preserve older builds, profiles and

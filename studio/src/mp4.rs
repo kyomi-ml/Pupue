@@ -1,7 +1,7 @@
 //! Small fragmented ISO BMFF writer. Each fragment is independently decodable,
-//! with one H.264 GOP and zero or more raw AAC-LC audio tracks.
+//! with one video GOP and zero or more raw AAC-LC audio tracks.
 use crate::{
-    avc,
+    codec,
     video::{Video, AAC_FRAMES, RATE, SECOND},
 };
 use anyhow::{ensure, Result};
@@ -10,7 +10,7 @@ use std::io::Write;
 #[derive(Clone, Debug)]
 pub struct Format {
     pub video: Video,
-    pub avc: avc::Parameters,
+    pub decoder: codec::Config,
     pub audio: Vec<String>,
 }
 
@@ -46,7 +46,8 @@ impl Boxes {
         }
     }
     fn video_entry(&mut self, f: &Format) {
-        self.atom(b"avc1", |b| {
+        let (entry, tag, config) = f.decoder.mp4();
+        self.atom(entry, |b| {
             b.zeros(6);
             b.u16(1);
             b.zeros(16);
@@ -59,13 +60,17 @@ impl Boxes {
             b.zeros(32);
             b.u16(24);
             b.u16(0xffff);
-            b.atom(b"avcC", |c| c.push(&f.avc.config()));
-            // The converter outputs SDR Rec.709, limited range.
+            b.atom(tag, |c| c.push(&config));
+            // CICP primaries, transfer and matrix. Both paths use limited range.
             b.atom(b"colr", |c| {
                 c.push(b"nclx");
-                c.u16(1);
-                c.u16(1);
-                c.u16(1);
+                for tag in if f.video.encoder.hdr() {
+                    [9, 16, 9]
+                } else {
+                    [1, 1, 1]
+                } {
+                    c.u16(tag);
+                }
                 c.push(&[0]);
             });
         });
@@ -234,6 +239,13 @@ pub(crate) struct Timing {
     entries: Vec<(u64, u64)>,
 }
 impl Timing {
+    pub(crate) fn for_recovery(movie: u64, fragmented: u64) -> Self {
+        Self {
+            movie,
+            fragmented,
+            ..Self::default()
+        }
+    }
     pub(crate) fn keyframe(&mut self, sequence: u32, offset: u64, start: u64, end: u64) {
         self.duration = end.div_ceil((SECOND / 1000) as u64);
         // Keep the index below 1 MiB even for very long captures.

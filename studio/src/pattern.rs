@@ -14,6 +14,19 @@ pub fn pulse(start: u64, channel: u32, block: &mut crate::audio::AudioBlock) {
     }
 }
 
+// The same legal-range sample levels in the high bits of P010 words.
+pub fn reference_frame(video: Video, frame: u64, bytes: &mut [u8]) {
+    if !video.encoder.hdr() {
+        return nv12(video, frame, bytes);
+    }
+    let n = video.nv12_size();
+    nv12(video, frame, &mut bytes[..n]);
+    for i in (0..n).rev() {
+        bytes[2 * i + 1] = bytes[i];
+        bytes[2 * i] = 0;
+    }
+}
+
 /// Luma bands and an exact binary frame number, readable after lossy compression.
 pub fn nv12(video: Video, frame: u64, bytes: &mut [u8]) {
     let w = video.width as usize;

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <!-- This optional package is embedded in the EXE. The ordinary per-user
+       installation never runs it. No device driver, service or custom action. -->
+  <Product Id="8456E342-43C5-4242-84D5-3D9CAD149FFE"
+           Name="Silune Camera" Version="1.0.0" Language="1033"
+           Manufacturer="Kyomi-ml" UpgradeCode="0B7BA9AA-5890-4A9A-8957-1AC07F889D3A">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             InstallPrivileges="elevated" Platform="x64" Description="Silune Camera for Windows 11" />
+    <MediaTemplate EmbedCab="yes" />
+    <MajorUpgrade DowngradeErrorMessage="A newer Silune Camera component is installed." />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/kyomi-ml/Silune" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="CameraDirectory" Name="Silune Camera">
+          <Component Id="CameraServer" Guid="16F59424-4BD2-405A-BBAF-657B0023D1F8" Win64="yes">
+            <File Id="CameraFile" Source="$(var.CameraDll)" Name="silune_camera.dll" KeyPath="yes" />
+            <RegistryKey Root="HKLM" Key="SOFTWARE\Classes\CLSID\{5F69DA1D-132A-4ED9-8A70-981951D9CCC5}">
+              <RegistryValue Type="string" Value="Silune Camera" />
+              <RegistryKey Key="InprocServer32">
+                <RegistryValue Type="string" Value="[#CameraFile]" />
+                <RegistryValue Name="ThreadingModel" Type="string" Value="Both" />
+              </RegistryKey>
+            </RegistryKey>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Camera" Title="Silune Camera" Level="1"><ComponentRef Id="CameraServer" /></Feature>
+  </Product>
+</Wix>

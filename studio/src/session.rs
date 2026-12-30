@@ -51,22 +51,25 @@ impl Pipeline {
                 let pool = device.surfaces(v)?;
                 let mut probe =
                     Encoder::video(v, Some(&device.manager), Some(device.adapter.luid))?;
-                let mut frame = vec![0; v.nv12_size()];
-                let mut valid = false;
-                for i in 0..12 {
-                    pattern::nv12(v, i, &mut frame);
-                    let time = ticks(i, v.fps);
-                    let surface = pool.upload(&device, &frame)?;
-                    let packets = probe.push(&surface, time, ticks(i + 1, v.fps) - time)?;
-                    for packet in packets {
-                        valid |= crate::avc::sample(&packet.data)?.0;
+                if !v.encoder.h264() {
+                    crate::codec::verify(v, &device, &pool, probe)?;
+                } else {
+                    let mut frame = vec![0; v.surface_size()];
+                    let mut valid = false;
+                    for i in 0..12 {
+                        pattern::reference_frame(v, i, &mut frame);
+                        let time = ticks(i, v.fps);
+                        let surface = pool.upload(&device, &frame)?;
+                        for packet in probe.push(&surface, time, ticks(i + 1, v.fps) - time)? {
+                            valid |= crate::avc::sample(&packet.data)?.0;
+                        }
+                        if valid {
+                            break;
+                        }
                     }
-                    if valid {
-                        break;
-                    }
+                    ensure!(valid, "Encoder did not return a key frame");
+                    drop(probe);
                 }
-                ensure!(valid, "Encoder did not return a key frame");
-                drop(probe);
                 let encoder = Encoder::video(v, Some(&device.manager), Some(device.adapter.luid))?;
                 Ok(Self {
                     encoder,
@@ -98,7 +101,7 @@ impl Pipeline {
     }
     pub fn upload(&self, nv12: &[u8]) -> Result<IMFSample> {
         ensure!(
-            nv12.len() == self.config.nv12_size(),
+            nv12.len() == self.config.surface_size(),
             "Invalid source dimensions"
         );
         match &self.hardware {
@@ -173,6 +176,14 @@ impl<S: Sink> Session<S> {
             let _ = self.pipeline.encoder.key_frame();
         }
         let time = ticks(index, v.fps);
+        if let Some(live) = self.mux.live.as_mut() {
+            live.before_frame(
+                &self.pipeline.encoder,
+                sample,
+                time,
+                ticks(index + 1, v.fps) - time,
+            );
+        }
         for packet in self
             .pipeline
             .encoder
@@ -182,6 +193,34 @@ impl<S: Sink> Session<S> {
         }
         self.next_video = index + 1;
         Ok(())
+    }
+    pub fn broadcast(&mut self, d: Option<crate::live::Destination>) -> Result<()> {
+        self.broadcast_with(d, false)
+    }
+    pub(crate) fn broadcast_with(
+        &mut self,
+        d: Option<crate::live::Destination>,
+        only: bool,
+    ) -> Result<()> {
+        if let Some(destination) = d {
+            ensure!(self.mux.live.is_none(), "Already broadcasting");
+            let mut live = crate::live::Live::start(
+                destination,
+                self.pipeline.config,
+                !self.mixer.tracks().is_empty(),
+                self.pipeline.hardware.as_ref(),
+                self.mux.header.as_ref().and_then(crate::codec::Config::avc),
+                only,
+            )?;
+            live.first_tick = ticks(self.next_video, self.pipeline.config.fps) as u64;
+            self.mux.live = Some(Box::new(live));
+        } else {
+            self.mux.live.take();
+        }
+        Ok(())
+    }
+    pub fn broadcast_status(&self) -> Option<crate::live::Status> {
+        self.mux.live.as_ref().map(|l| l.status())
     }
     pub fn sink_mut(&mut self) -> &mut S {
         self.mux.sink_mut()
@@ -220,7 +259,7 @@ pub fn reference_with<S: Sink>(
         true,
     )?;
     let mut session = Session::new(pipeline, mixer, sink)?;
-    let mut frame = vec![0; v.nv12_size()];
+    let mut frame = vec![0; v.surface_size()];
     let mut signals = vec![[0.0; crate::audio::BLOCK]; count];
     for i in 0..u64::from(v.fps) * u64::from(seconds) {
         while count != 0 && ticks(session.position(), RATE) < ticks(i + 1, v.fps) {
@@ -229,7 +268,7 @@ pub fn reference_with<S: Sink>(
             }
             session.audio(&signals.iter().map(Some).collect::<Vec<_>>())?;
         }
-        pattern::nv12(v, i, &mut frame);
+        pattern::reference_frame(v, i, &mut frame);
         let sample = session.pipeline.upload(&frame)?;
         session
             .frame(i, &sample)

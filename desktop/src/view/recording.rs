@@ -1,6 +1,14 @@
 use super::*;
 use crate::app::recording::{chord, command_label};
 impl View<'_> {
+    pub(super) fn stop_action(&self) -> Command {
+        if self.a.media.camera_only() {
+            do_it("cast.off")
+        } else {
+            rec("stop")
+        }
+    }
+
     pub(super) fn record_page(&mut self) {
         let a = self.a;
         let m = &a.media;
@@ -12,7 +20,11 @@ impl View<'_> {
         let r = self.take(131.);
         self.card(r, 21.);
         let z = r.inset(20., 13.);
-        let title = if running {
+        let title = if m.camera_only() {
+            m.camera_title()
+        } else if m.uplink() {
+            m.stream_label()
+        } else if running {
             if paused {
                 "rec.pause"
             } else if d["replay"]["also_record"] == false {
@@ -26,7 +38,11 @@ impl View<'_> {
             "rec.title"
         };
         if running {
-            self.f.fill(rect(z.x, z.y + 8., 7., 7.), 4., RED);
+            self.f.fill(
+                rect(z.x, z.y + 8., 7., 7.),
+                4.,
+                if m.camera_only() { MILK } else { RED },
+            );
         }
         self.f.text(
             rect(z.x + if running { 15. } else { 0. }, z.y, 300., 22.),
@@ -43,7 +59,13 @@ impl View<'_> {
         let outputs = rows(&d["mixer"]["outputs"]).len();
         self.f.text(
             rect(z.x, z.bottom() - 26., z.w * 0.6, 24.),
-            format!("MP4 · H.264 · {} · {outputs}", a.t("rec.routes")),
+            if m.camera_only() {
+                "1280 × 720 · 30 FPS · NV12".to_owned()
+            } else if m.uplink() {
+                format!("H.264 · {} kbps", n(&m.broadcast()["kbps"]))
+            } else {
+                format!("{} · {} · {outputs}", m.movie_format(), a.t("rec.routes"))
+            },
             font(13),
             SOFT,
         );
@@ -54,30 +76,38 @@ impl View<'_> {
             m.label(),
             if running { "Square" } else { "Dot" },
             if running {
-                rec("stop")
+                self.stop_action()
             } else {
                 do_it("rec.quick")
             },
             Main,
             !waiting("start")
                 && !waiting("stop")
-                && if running {
+                && if m.camera_only() {
+                    a.camera_stoppable()
+                } else if running {
                     d["started"] == true
                 } else {
                     m.ready()
                 },
         );
-        if running {
+        if running && !m.camera_only() {
             self.button(
                 "rec.pause",
                 rect(primary.x - 51., z.cy() - 21., 42., 42.),
-                if paused { "rec.resume" } else { "rec.pause" },
+                if paused {
+                    "rec.resume"
+                } else if m.sending() {
+                    "live.pause"
+                } else {
+                    "rec.pause"
+                },
                 if paused { "Play" } else { "Pause" },
                 rec("pause"),
                 Glass,
-                d["started"] == true && !waiting("pause") && d["pending"] != true,
+                !m.uplink() && d["started"] == true && !waiting("pause") && d["pending"] != true,
             );
-        } else {
+        } else if !running {
             self.button(
                 "rec.keysShort",
                 rect(primary.x - 51., z.cy() - 21., 42., 42.),
@@ -90,7 +120,12 @@ impl View<'_> {
         }
         self.button(
             "rec.photo",
-            rect(primary.x - 102., z.cy() - 21., 42., 42.),
+            rect(
+                primary.x - if m.camera_only() { 51. } else { 102. },
+                z.cy() - 21.,
+                42.,
+                42.,
+            ),
             "rec.screenshot",
             "Camera",
             rec("snapshot"),
@@ -98,6 +133,7 @@ impl View<'_> {
             d["canSnapshot"] == true && !waiting("snapshot"),
         );
         self.gap(12.);
+        self.live_bar();
         if !m.failure.is_empty() {
             self.detail(&m.failure);
             self.pill(
@@ -169,10 +205,21 @@ impl View<'_> {
                     ok,
                 );
             }
+            if m.replay_shortfall() {
+                self.detail(&format!(
+                    "{}  ·  {} ↓ {}",
+                    a.t("rec.limit"),
+                    a.t("rec.quality"),
+                    a.t("rec.rate")
+                ));
+            }
             self.gap(11.);
         }
         self.status();
-        let source = d["source"]["label"].as_str().unwrap_or(a.t("rec.pick"));
+        let scene = d["scene"].as_str();
+        let source = scene
+            .or_else(|| d["source"]["label"].as_str())
+            .unwrap_or(a.t("rec.pick"));
         let crop = &d["source"]["crop"];
         let crop = if crop.is_object() {
             format!("{} × {}", crop["width"], crop["height"])
@@ -192,16 +239,20 @@ impl View<'_> {
                 }
             );
         }
-        let quality = format!(
-            "{} · {:.1} Mbps · {}",
-            m.quality(true),
-            n(&d["video"]["kbps"]) as f64 / 1000.,
-            if d["video"]["encoder"] == "software" {
-                "CPU"
-            } else {
-                "GPU"
-            }
-        );
+        let quality = if m.camera_only() {
+            m.quality(true)
+        } else {
+            format!(
+                "{} · {:.1} Mbps · {}",
+                m.quality(true),
+                n(&d["video"]["kbps"]) as f64 / 1000.,
+                if d["video"]["encoder"] == "software" {
+                    "CPU"
+                } else {
+                    "GPU"
+                }
+            )
+        };
         let block = rect(self.x, self.y, self.w, 220.);
         self.card(block, 19.);
         for (i, (label, ic, value, p, ok)) in [
@@ -268,7 +319,11 @@ impl View<'_> {
             r,
             "rec.sound",
             "Volume2",
-            a.t(m.sound_label()),
+            a.t(if m.camera_only() {
+                "rec.off"
+            } else {
+                m.sound_label()
+            }),
             Command::Show(Panel::Sound),
             !busy,
         );
@@ -279,7 +334,7 @@ impl View<'_> {
             r,
             "rec.microphone",
             "Mic",
-            d["mic"] == true,
+            d["mic"] == true && !m.camera_only(),
             Command::Rec(json!({"op":"microphone","enabled":d["mic"]!=true})),
             !busy,
         );
@@ -292,7 +347,7 @@ impl View<'_> {
             "SlidersVertical",
             &format!("{}  ·  {outputs}", a.t("rec.routes")),
             Command::Show(Panel::Mixer),
-            true,
+            !m.camera_only(),
         );
         self.gap(12.);
         self.card(rect(self.x, self.y, self.w, 220.), 19.);
@@ -328,10 +383,18 @@ impl View<'_> {
         self.row_at(
             "layers",
             r,
-            "rec.layers",
+            if scene.is_some() {
+                "scene.title"
+            } else {
+                "rec.layers"
+            },
             "Layers",
-            s(&d["overlay"]["camera"]),
-            Command::Show(Panel::Overlays),
+            scene.unwrap_or_else(|| s(&d["overlay"]["camera"])),
+            if scene.is_some() {
+                Command::Page(Tab::Scenes)
+            } else {
+                Command::Show(Panel::Overlays)
+            },
             !busy,
         );
         self.rule(r);
@@ -341,7 +404,17 @@ impl View<'_> {
             r,
             "rec.folder",
             "Folder",
-            s(&d["folder"]),
+            &d["freeBytes"]
+                .as_u64()
+                .map(|count| {
+                    format!(
+                        "{} {:.1} GiB · {}",
+                        a.t("rec.space"),
+                        count as f64 / 1073741824.,
+                        s(&d["folder"])
+                    )
+                })
+                .unwrap_or_else(|| s(&d["folder"]).into()),
             Command::Show(Panel::Folder),
             !busy,
         );
@@ -528,18 +601,36 @@ impl View<'_> {
                     "codec",
                     vec![
                         (
-                            "GPU",
+                            "H.264 · GPU",
                             choose("rec.encoder", "hardware"),
                             m.encoder == "hardware",
                         ),
                         (
-                            "CPU",
+                            "H.264 · CPU",
                             choose("rec.encoder", "software"),
                             m.encoder == "software",
                         ),
                     ],
                 );
-                if m.encoder == "hardware" {
+                self.choices(
+                    "codec.extra",
+                    vec![
+                        ("HEVC", choose("rec.encoder", "hevc"), m.encoder == "hevc"),
+                        (
+                            "HEVC HDR",
+                            choose("rec.encoder", "hevc_hdr"),
+                            m.encoder == "hevc_hdr",
+                        ),
+                        ("AV1", choose("rec.encoder", "av1"), m.encoder == "av1"),
+                    ],
+                );
+                if m.encoder != "software" {
+                    if m.encoder == "hevc_hdr" {
+                        self.detail("rec.hdrSingle");
+                    }
+                    if m.optional_codec() {
+                        self.detail("rec.codecTest");
+                    }
                     self.section("rec.card");
                     self.row(
                         "gpu.auto",
@@ -568,11 +659,15 @@ impl View<'_> {
                 self.gap(6.);
                 self.pill(
                     "video.save",
-                    "rec.apply",
+                    if ready("check_codec") {
+                        "rec.apply"
+                    } else {
+                        "rec.working"
+                    },
                     "Check",
                     do_it("rec.video"),
                     Main,
-                    ok && ready("video"),
+                    ok && ready("video") && ready("check_codec"),
                 );
             }
             Panel::Crop => {
@@ -617,6 +712,7 @@ impl View<'_> {
                 );
             }
             Panel::Replay => {
+                let mut valid = true;
                 self.toggle(
                     "history",
                     "rec.history",
@@ -651,15 +747,33 @@ impl View<'_> {
                         ],
                     );
                     let seconds = a.number("seconds").as_u64().unwrap_or_default();
-                    let size = (n(&d["video"]["kbps"])
-                        + 160 * rows(&d["mixer"]["outputs"]).len() as u64)
-                        as f64
-                        * 125.
-                        * (seconds as f64 + 2.)
-                        / 1048576.;
-                    self.detail(&format!("{} · {:.1} MiB", a.t("rec.storage"), size));
-                    if m.ram && size > 96. {
-                        self.detail("rec.limit");
+                    if !(15..=1200).contains(&seconds) {
+                        valid = false;
+                        self.detail("rec.invalid");
+                    } else {
+                        let estimate = m.replay_estimate(seconds);
+                        let size = estimate.bytes as f64 / 1048576.;
+                        if m.ram {
+                            self.detail(&format!(
+                                "{} ≈ {size:.1} / {} MiB  ·  RAM ≈ {}",
+                                a.t("rec.storage"),
+                                estimate.ram_bytes / 1048576,
+                                time(estimate.ram_seconds * 1000, false)
+                            ));
+                            if estimate.bytes > estimate.ram_bytes {
+                                valid = false;
+                                self.detail("rec.limit");
+                                if let Some(rate) = estimate.lower_kbps {
+                                    self.detail(&format!(
+                                        "{}  ·  ≤ {rate} {}",
+                                        a.t("rec.quality"),
+                                        a.t("rec.rate")
+                                    ));
+                                }
+                            }
+                        } else {
+                            self.detail(&format!("{} ≈ {size:.1} MiB", a.t("rec.storage")));
+                        }
                     }
                     self.toggle("full", "rec.full", m.full, do_it("rec.full"), true);
                     if !m.full {
@@ -673,7 +787,7 @@ impl View<'_> {
                     "Check",
                     do_it("rec.replay"),
                     Main,
-                    ok && ready("replay"),
+                    valid && ok && ready("replay"),
                 );
             }
             Panel::Keys => self.hotkeys(),
@@ -723,6 +837,22 @@ impl View<'_> {
                         )
                     })
                     .collect(),
+            );
+            let switch = b["command"] == "scene";
+            let name = rows(&a.scenes.doc["active"]["scenes"])
+                .iter()
+                .find(|t| t["id"] == b["scene"])
+                .map_or_else(
+                    || format!("#{}", n(&b["scene"])),
+                    |t| s(&t["name"]).to_string(),
+                );
+            self.row(
+                "key.scene",
+                "scene.keys",
+                if switch { "Check" } else { "Layers" },
+                if switch { &name } else { "" },
+                Command::Show(Panel::Custom("scene.keys")),
+                !locked && !m.busy(),
             );
             self.section("rec.gesture");
             let mut list = vec![
@@ -829,6 +959,9 @@ impl View<'_> {
                 _ => "rec.tap",
             });
             let mut label = format!("{} · {gesture}", a.t(command_label(s(&key["command"]))));
+            if key["command"] == "scene" {
+                label += &format!(" · #{}", n(&key["scene"]));
+            }
             if n(&key["seconds"]) > 0 {
                 label += &format!(" · {} s", key["seconds"]);
             }
@@ -877,14 +1010,18 @@ impl View<'_> {
                     "mix.source",
                     "rec.sound",
                     "Volume2",
-                    a.t(m.sound_label()),
+                    a.t(if m.camera_only() {
+                        "rec.off"
+                    } else {
+                        m.sound_label()
+                    }),
                     Command::Show(Panel::Sound),
                     ok,
                 );
                 self.toggle(
                     "mix.mic",
                     "rec.microphone",
-                    d["mic"] == true,
+                    d["mic"] == true && !m.camera_only(),
                     Command::Rec(json!({"op":"microphone","enabled":d["mic"]!=true})),
                     ok,
                 );
@@ -1027,6 +1164,18 @@ impl View<'_> {
                     Main,
                     m.route_mask() != 0 && !a.pending("recording", "channel") && !a.learning(),
                 );
+                self.choices(
+                    "bus.pages",
+                    ["rec.channelName", "dsp.effects", "dsp.duck"]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, k)| (k, choose("rec.busPage", i), m.bus_page == i))
+                        .collect(),
+                );
+                if m.bus_page != 0 {
+                    self.dynamics(list);
+                    return;
+                }
                 self.field("strip.name", "rec.channelName");
                 self.number("strip.gain", "rec.gain", 0., 400., 5.);
                 self.number("strip.delay", "rec.delay", 0., 2000., 5.);
@@ -1103,5 +1252,68 @@ impl View<'_> {
             }
             _ => {}
         }
+    }
+}
+
+impl View<'_> {
+    fn dynamics(&mut self, inputs: &[Value]) {
+        let m = &self.a.media;
+        let f = &m.strip["filters"];
+        if m.bus_page == 1 {
+            for k in ["high_pass", "denoise", "limit", "compress"] {
+                let id = format!("dsp.{k}");
+                self.toggle(&id, &id, f[k] == true, choose("rec.dsp", k), true);
+                if k == "denoise" && f[k] == true {
+                    self.number("dsp.cutoff_db", "dsp.floor", -80., -15., 1.);
+                }
+                if k == "limit" && f[k] == true {
+                    self.number("dsp.ceiling_db", "dsp.ceiling", -24., 0., 1.);
+                }
+            }
+            if f["compress"] != true {
+                return;
+            }
+            self.number("dsp.ratio", "dsp.ratio", 1., 20., 1.);
+        } else {
+            self.detail("dsp.tip");
+            let selected = f["sidechain"].as_str();
+            self.row(
+                "dsp.off",
+                "rec.off",
+                if selected.is_none() {
+                    "Check"
+                } else {
+                    "Volume2"
+                },
+                "",
+                choose("rec.duck", Value::Null),
+                true,
+            );
+            for (i, c) in inputs.iter().enumerate() {
+                if i == m.channel {
+                    continue;
+                }
+                let name = s(&c["settings"]["name"]);
+                self.row(
+                    &format!("dsp.source.{i}"),
+                    c["label"].as_str().unwrap_or(name),
+                    if Some(name) == selected {
+                        "Check"
+                    } else {
+                        "AudioLines"
+                    },
+                    name,
+                    choose("rec.duck", name),
+                    true,
+                );
+            }
+            if selected.is_none() {
+                return;
+            }
+            self.number("dsp.duck_db", "dsp.depth", 0., 48., 1.);
+        }
+        self.number("dsp.threshold_db", "dsp.threshold", -60., 0., 1.);
+        self.number("dsp.attack_ms", "dsp.attack", 1., 200., 1.);
+        self.number("dsp.release_ms", "dsp.release", 10., 3000., 10.);
     }
 }

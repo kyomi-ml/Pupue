@@ -79,18 +79,13 @@ pub fn min_resolution_ms() -> Option<f64> {
 /// consume another's signal. Each thread creates its own handle lazily.
 #[cfg(windows)]
 fn waitable_timer() -> Option<usize> {
-    use std::cell::Cell;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::Threading::{
         CreateWaitableTimerExW, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS,
     };
-    thread_local! {
-        static TIMER: Cell<usize> = const { Cell::new(0) };
-    }
-    TIMER.with(|slot| {
-        let current = slot.get();
-        if current != 0 {
-            return Some(current);
-        }
+    fn create() -> Option<OwnedHandle> {
+        // SAFETY: this creates a new, unnamed timer without borrowing
+        // any security attributes. Its only owner is the calling thread.
         let handle = unsafe {
             CreateWaitableTimerExW(
                 std::ptr::null(),
@@ -102,10 +97,17 @@ fn waitable_timer() -> Option<usize> {
         if handle.is_null() {
             return None;
         }
-        let address = handle as usize;
-        slot.set(address);
-        Some(address)
-    })
+        // SAFETY: CreateWaitableTimerExW returned a fresh, non-null handle
+        // whose matching destructor is CloseHandle.
+        Some(unsafe { OwnedHandle::from_raw_handle(handle) })
+    }
+    thread_local! {
+        static TIMER: Option<OwnedHandle> = create();
+    }
+    TIMER
+        .try_with(|timer| timer.as_ref().map(|t| t.as_raw_handle() as usize))
+        .ok()
+        .flatten()
 }
 
 /// Sleep for a fractional number of seconds with the best timer Windows
@@ -142,6 +144,25 @@ pub fn precision_now() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "Run alone to count process handles after joined threads"]
+    fn exiting_workers_release_their_waitable_timers() {
+        let run = || {
+            std::thread::spawn(|| super::wait_seconds(0.001))
+                .join()
+                .unwrap()
+        };
+        run();
+        let before = crate::performance::sample().unwrap().handles;
+        for _ in 0..64 {
+            run();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let after = crate::performance::sample().unwrap().handles;
+        eprintln!("process handles at baseline {before}, after 64 workers {after}");
+        assert!(after <= before + 2);
+    }
 
     #[test]
     fn min_resolution_is_reported_on_windows() {

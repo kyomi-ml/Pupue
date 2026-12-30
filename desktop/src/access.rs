@@ -46,6 +46,7 @@ fn node(c: &Control, scale: f32) -> Node {
     let mut item = Node::new(match c.kind {
         Kind::Note => Role::Label,
         Kind::Switch(_) => Role::Switch,
+        Kind::Input(_) if crate::app::broadcast::private(&c.id) => Role::PasswordInput,
         Kind::Input(_) => Role::TextInput,
         Kind::Number(..) => Role::SpinButton,
         Kind::Button | Kind::Tab(_) => Role::Button,
@@ -69,7 +70,9 @@ fn node(c: &Control, scale: f32) -> Node {
         item.add_action(Action::ScrollIntoView);
     }
     if let Some(value) = c.edit() {
-        item.set_value(value);
+        if !crate::app::broadcast::private(&c.id) {
+            item.set_value(value);
+        }
         item.add_action(Action::SetValue);
         if let Kind::Number(_, min, max, step) = c.kind {
             item.set_min_numeric_value(min);

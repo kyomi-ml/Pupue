@@ -147,7 +147,7 @@ impl Device {
             attrs.SetUINT32(&MF_SA_D3D11_USAGE, D3D11_USAGE_DEFAULT.0 as u32)?;
             let t = encode::video_type(v, false)?;
             pool.InitializeSampleAllocatorEx(3, 10, &attrs, &t)
-                .context("Create NV12 pool")?;
+                .context("Create encoder texture pool")?;
             Ok(Surfaces { pool, video: v })
         }
     }
@@ -165,7 +165,7 @@ pub struct Surface {
 impl Surfaces {
     pub fn next_surface(&self) -> Result<Surface> {
         // SAFETY: GetResource is requested as ID3D11Texture2D, returns an
-        // owned reference. Only single-subresource NV12 textures are accepted.
+        // owned reference. Only single-subresource NV12 or P010 textures are accepted.
         unsafe {
             let sample = self
                 .pool
@@ -182,7 +182,12 @@ impl Surfaces {
             ensure!(
                 desc.Width == self.video.width
                     && desc.Height == self.video.height
-                    && desc.Format == Common::DXGI_FORMAT_NV12,
+                    && desc.Format
+                        == if self.video.encoder.hdr() {
+                            Common::DXGI_FORMAT_P010
+                        } else {
+                            Common::DXGI_FORMAT_NV12
+                        },
                 "Unexpected encoder surface format"
             );
             Ok(Surface { sample, texture })
@@ -190,16 +195,19 @@ impl Surfaces {
     }
 
     pub fn upload(&self, device: &Device, bytes: &[u8]) -> Result<IMFSample> {
-        ensure!(bytes.len() == self.video.nv12_size(), "Invalid NV12 buffer");
+        ensure!(
+            bytes.len() == self.video.surface_size(),
+            "Invalid source buffer"
+        );
         let s = self.next_surface()?;
-        // SAFETY: geometry, plane size and pitch match the checked NV12 texture.
+        // SAFETY: geometry, plane size and pitch match the checked NV12 or P010 texture.
         unsafe {
             device.context.UpdateSubresource(
                 &s.texture,
                 0,
                 None,
                 bytes.as_ptr().cast(),
-                self.video.width,
+                self.video.stride(),
                 0,
             );
         }

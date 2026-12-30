@@ -40,7 +40,7 @@ Write-Host 'PASS publish triggers, version selection, reviewed SHA-256 inputs an
 $downloads = @{
     '4.0.0' = 'v0.4.0'; '5.0.0' = 'v0.5.0'; '6.0.0' = 'v0.6.0'
     '7.0.0' = 'v0.7.0'; '7.0.1' = 'v0.7.1'; '7.0.2' = 'v0.7.2'; '7.1.0' = 'v0.7.3'
-    '0.8.0' = 'v0.8.0'; '1.0.0' = 'v1.0.0'
+    '0.8.0' = 'v0.8.0'; '0.8.6' = 'v0.8.6'; '1.0.0' = 'v1.0.0'
 }
 foreach ($build in $downloads.Keys) {
     if ((Get-SiluneDownloadBase $build) -cne "https://github.com/kyomi-ml/Silune/releases/download/$($downloads[$build])") {
@@ -48,6 +48,12 @@ foreach ($build in $downloads.Keys) {
     }
 }
 Assert-Rejected { Get-SiluneDownloadBase '7.1.0/../invalid' }
+foreach ($version in '7.1.0', '0.8.6', '1.0.0') {
+    $assets = @(Get-SilunePublicNames $version)
+    if ($assets.Count -ne 1 -or $assets[0] -cne "Silune-$version-windows-x64.msi") {
+        throw 'A release must publish just its original MSI under its download tag.'
+    }
+}
 foreach ($key in @('0.8.0=8.0.0','0.8.6=8.0.6','0.9.9=8.1.9','1.0.0=8.2.0','1.0.1=8.2.1')) {
     $app,$msiVersion = $key.Split('=')
     if ((Get-SiluneWindowsVersion $app) -cne $msiVersion) { throw 'Incorrect MSI upgrade ordering.' }
@@ -88,6 +94,66 @@ $qa = Get-Content -LiteralPath (Join-Path $root '.github/workflows/clean-qa.yml'
 if ($qa -match 'secrets\.|contents: write|id-token: write|action-gh-release|upload-artifact|Assert-SiluneDistributionReview') {
     throw 'The independent QA build must run without a signing key, distribution approval or publication.'
 }
+$ci = Get-Content -LiteralPath (Join-Path $root '.github/workflows/ci.yml') -Raw
+& {
+    Set-StrictMode -Version Latest
+    . (Join-Path $PSScriptRoot 'msi_upgrade_sources.ps1')
+    $sources = @(Get-SiluneUpgradeSources -Target '1.0.0')
+    $expected = 'v0.4.0,v0.5.0,v0.6.0,v0.7.0,v0.7.1,v0.7.2,v0.7.3,v0.8.6'
+    if (($sources.Tag -join ',') -cne $expected) { throw 'Incomplete first stable upgrade matrix.' }
+    $rows = Get-Content -LiteralPath (Join-Path $root 'docs/RELEASE-ARCHIVE.md')
+    foreach ($case in $sources) {
+        $selected = @(Get-SiluneUpgradeSources -Target '1.0.0' -FromTag $case.Tag)
+        if ($selected.Count -ne 1 -or ($selected[0] | ConvertTo-Json) -cne ($case | ConvertTo-Json)) {
+            throw "A single-runner selection differs from the release fixture for $($case.Tag)."
+        }
+        if ($case.Tag -cne $downloads[$case.Version]) { throw "Incorrect archive alias for $($case.Version)." }
+        if ($case.Tag -ceq 'v0.8.6') {
+            $manifest = Get-Content -Raw -LiteralPath (Join-Path $root 'docs/releases/v0.8.6/pupue.release.json') | ConvertFrom-Json
+            $name = 'Silune-0.8.6-windows-x64.msi'
+            if ($case.Url -cne "$(Get-SiluneDownloadBase '0.8.6')/$name" -or
+                $case.MsiSha256 -cne $manifest.files.$name -or $case.ExeSha256 -cne $manifest.files.'Silune.exe') {
+                throw 'Expected both signed Studio digests.'
+            }
+        } else {
+            $matchesArchive = @($rows | Where-Object { $_.Contains("($($case.Url))") -and $_.Contains($case.MsiSha256) })
+            if ($matchesArchive.Count -ne 1) { throw "Unreviewed archive URL or checksum for $($case.Tag)." }
+        }
+    }
+    foreach ($invalid in 'v7.1.0','v0.8.5','v1.0.0','latest','v0.7.3/../v0.7.1') {
+        Assert-Rejected { Get-SiluneUpgradeSources -Target '1.0.0' -FromTag $invalid }
+    }
+    # Inspect the external script's parameter metadata without invoking it.
+    $sets = (Get-Command (Join-Path $PSScriptRoot 'test_msi_upgrade.ps1')).ParameterSets
+    $all = $sets | Where-Object IsDefault
+    $one = $sets | Where-Object Name -eq 'Single'
+    if ((($all.Parameters | Where-Object IsMandatory).Name -join ',') -cne 'MsiPath' -or
+        (($one.Parameters | Where-Object IsMandatory).Name -join ',') -cne 'MsiPath,FromTag,MsiSha256,ExeSha256') {
+        throw 'A selected upgrade requires both trusted candidate hashes. Release mode must run the full set.'
+    }
+    if ($ci -notmatch '(?ms)^  upgrade:\s+.+?runs-on: windows-latest.+?fail-fast: false.+?fromJSON\(needs.package.outputs.sources\).+?test_msi_upgrade\.ps1 -MsiPath \$msi -FromTag \$env:SOURCE_TAG -MsiSha256 \$env:MSI_SHA256 -ExeSha256 \$env:EXE_SHA256' -or
+        $ci -notmatch '(?m)^  test:\s+name: test\s+needs: \[package, upgrade\]\s+if: always\(\)' -or
+        $publish -notmatch '(?m)test_msi_upgrade\.ps1 -MsiPath \$msi\[0\]\.FullName\r?$') {
+        throw 'Require isolated upgrade jobs in CI and the entire signed candidate matrix before release.'
+    }
+    Write-Host "PASS independent MSI upgrade paths, signed Studio files, aliases and archive pins: $expected"
+}
+foreach ($build in @($ci, $qa, $publish)) {
+    $runs = [regex]::Matches($build, '(?m)^        run: \|\r?\n(?:          [^\r\n]*\r?\n)+')
+    $camera = @($runs.Value | Where-Object { $_ -match 'scripts/build_camera\.ps1' })
+    if ($camera.Count -ne 1 -or $camera[0] -notmatch '(?s)build_camera\.ps1.+cargo build --release.+check_distribution\.mjs') {
+        throw 'Build and verify the embedded camera in the same step as the release EXE.'
+    }
+}
+if ($ci -notmatch 'scripts/test_camera\.ps1' -or $ci -match 'secrets\.|contents: write' -or
+    ($qa + $publish + $workflow) -match 'scripts/test_camera\.ps1') {
+    throw 'Only the CI runner without release credentials may register the test camera.'
+}
+if ($publish -notmatch '(?m)^      require_authenticode: \$\{\{ inputs\.require_authenticode \|\| vars\.SILUNE_REQUIRE_AUTHENTICODE' -or
+    $workflow -notmatch '(?ms)workflow_call:.*?require_authenticode:\s+type: boolean\s+required: true.*?workflow_dispatch:') {
+    throw 'Forward the signing policy to the public download check.'
+}
+Write-Host 'PASS single MSI, embedded camera builds, isolated registration and signing policy propagation'
 Assert-SiluneDistributionReview @('# Review', 'Review status: approved')
 Assert-Rejected { Assert-SiluneDistributionReview @() }
 Assert-Rejected { Assert-SiluneDistributionReview @('Review status: pending') }
@@ -147,7 +213,10 @@ Write-Host 'PASS distribution review, independent QA, signing channels, publishe
         Set-Content packaging/distribution.txt 'desktop-only'
         Set-Content docs/engineering/DISTRIBUTION-REVIEW.md 'Review status: pending'
         Assert-Rejected { Assert-SiluneChannelReview $work }
-        Set-Content docs/engineering/DESKTOP-DISTRIBUTION-REVIEW.md 'Review status: approved'
+        Set-Content Cargo.toml 'version = "1.0.0"'
+        Set-Content docs/engineering/DESKTOP-DISTRIBUTION-REVIEW.md @('Review status: approved','Reviewed product: 0.8.6')
+        Assert-Rejected { Assert-SiluneChannelReview $work }
+        Set-Content docs/engineering/DESKTOP-DISTRIBUTION-REVIEW.md @('Review status: approved','Reviewed product: 1.0.0')
         if ((Assert-SiluneChannelReview $work) -cne 'desktop-only') { throw 'Incorrect distribution review selected.' }
         Set-Content packaging/distribution.txt 'bundled'
         Assert-Rejected { Assert-SiluneChannelReview $work }
@@ -267,6 +336,14 @@ Write-Host 'PASS distribution review, independent QA, signing channels, publishe
                 Complete-SilunePublication $id 0 $tag $fixture $true $commit
                 if (!$state.release.prerelease -or $state.latest -ne 0) { throw 'Preview became stable.' }
             } else {
+                $assetId = $state.release.assets[0].id
+                Complete-SilunePublication $id 0 $tag $fixture $false $commit
+                if (!$state.release.draft -or $state.latest -ne 0) { throw 'Failed public download remained published.' }
+                Assert-SiluneRemoteRevision $tag $commit
+                $null = Assert-SiluneServerAssets $state.release $tag $fixture $true $true
+                $reopened = Invoke-SiluneReleaseApi $id @{ draft = $false; prerelease = $true; make_latest = 'false' }
+                $null = Assert-SiluneServerAssets $reopened $tag $fixture $false $true
+                if ($state.latest -ne 0 -or $reopened.id -ne $id -or $reopened.assets[0].id -ne $assetId) { throw 'Recovery replaced the release.' }
                 $state.forceFail = $true
                 Assert-Rejected { Complete-SilunePublication $id 0 $tag $fixture $true $commit 6>$null }
                 if (!$state.release.prerelease -or $state.latest -ne 0) { throw 'Initial promotion was not rolled back.' }

@@ -870,6 +870,24 @@ fn install_panic_log() {
 
 fn main() -> ExitCode {
     if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(silune_studio::filter::ARG))
+    {
+        return if silune_studio::filter::serve().is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(silune_studio::camera::SCENE_ARG))
+    {
+        return if silune_studio::camera::serve_scene().is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new(silune_studio::camera::ARG))
     {
         return if silune_studio::camera::serve().is_ok() {

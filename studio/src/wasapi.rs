@@ -486,6 +486,103 @@ impl Drop for Stream {
     }
 }
 
+// Keep stable mixer indices. Dropping a failed stream also stops a client
+// whose pause failed. Other channels still need to complete the operation.
+fn visit_inputs<T>(
+    streams: &mut [Option<T>],
+    lost: &mut Vec<usize>,
+    mut visit: impl FnMut(&mut T) -> Result<()>,
+) {
+    for (index, input) in streams.iter_mut().enumerate() {
+        if input.as_mut().is_some_and(|s| visit(s).is_err()) {
+            *input = None;
+            lost.push(index);
+        }
+    }
+}
+
+#[test]
+fn disconnected_channel_does_not_skip_later_inputs_or_return() {
+    let mut streams = [Some(1), Some(2), Some(3)];
+    let mut lost = vec![];
+    for _ in 0..2 {
+        visit_inputs(&mut streams, &mut lost, |s| {
+            ensure!(*s != 2, "Unplugged");
+            *s += 10;
+            Ok(())
+        });
+    }
+    assert_eq!(streams, [Some(21), None, Some(23)]);
+    assert_eq!(lost, [1]);
+}
+
+fn resume_inputs<T>(
+    streams: &mut [Option<T>],
+    lost: &mut Vec<usize>,
+    mut start: impl FnMut(&mut T) -> Result<()>,
+    stop: impl FnMut(&mut T) -> Result<()>,
+) -> Result<()> {
+    for (index, slot) in streams.iter_mut().enumerate() {
+        let Some(stream) = slot else { continue };
+        if let Err(error) = start(stream) {
+            if error
+                .downcast_ref::<windows::core::Error>()
+                .is_some_and(|e| {
+                    matches!(
+                        e.code(),
+                        AUDCLNT_E_DEVICE_INVALIDATED | AUDCLNT_E_RESOURCES_INVALIDATED
+                    )
+                })
+            {
+                *slot = None;
+                lost.push(index);
+            } else {
+                visit_inputs(streams, lost, stop);
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_resume_rolls_back_except_for_invalidated_devices() {
+    let mut lost = vec![];
+    for disconnected in [false, true] {
+        let mut streams = [Some(0), Some(1), Some(2)];
+        let result = resume_inputs(
+            &mut streams,
+            &mut lost,
+            |i| {
+                if *i == 1 {
+                    if disconnected {
+                        return Err(windows::core::Error::from_hresult(
+                            AUDCLNT_E_DEVICE_INVALIDATED,
+                        )
+                        .into());
+                    }
+                    bail!("Other start failure");
+                }
+                *i += 10;
+                Ok(())
+            },
+            |i| {
+                *i %= 10;
+                Ok(())
+            },
+        );
+        if disconnected {
+            assert!(result.is_ok());
+            assert_eq!(streams, [Some(10), None, Some(12)]);
+            assert_eq!(lost, [1]);
+        } else {
+            assert!(result.is_err());
+            assert_eq!(streams, [Some(0), Some(1), Some(2)]);
+            assert!(lost.is_empty());
+        }
+    }
+}
+
 pub struct Inputs {
     streams: Vec<Option<Stream>>,
     blocks: Vec<Box<AudioBlock>>,
@@ -515,26 +612,38 @@ impl Inputs {
     pub fn start(&mut self, epoch: i64, cursor: u64) -> Result<()> {
         self.epoch = epoch;
         for stream in self.streams.iter_mut().flatten() {
-            stream.start(cursor as i64)?;
+            if let Err(error) = stream.start(cursor as i64) {
+                self.suspend();
+                return Err(error);
+            }
         }
         Ok(())
     }
     pub fn pause(&mut self) -> Result<()> {
-        for stream in self.streams.iter_mut().flatten() {
-            stream.pause()?;
-        }
+        let count = self.lost.len();
+        self.suspend();
+        ensure!(
+            count == self.lost.len(),
+            "Audio input disconnected while pausing"
+        );
         Ok(())
     }
+    pub(crate) fn suspend(&mut self) {
+        visit_inputs(&mut self.streams, &mut self.lost, Stream::pause);
+    }
+    pub(crate) fn resume(&mut self, epoch: i64, cursor: u64) -> Result<()> {
+        self.epoch = epoch;
+        resume_inputs(
+            &mut self.streams,
+            &mut self.lost,
+            |s| s.start(cursor as i64),
+            Stream::pause,
+        )
+    }
     pub fn poll(&mut self, now: i64) {
-        for (i, stream) in self.streams.iter_mut().enumerate() {
-            if stream
-                .as_mut()
-                .is_some_and(|s| s.poll(self.epoch, now).is_err())
-            {
-                *stream = None;
-                self.lost.push(i);
-            }
-        }
+        visit_inputs(&mut self.streams, &mut self.lost, |s| {
+            s.poll(self.epoch, now)
+        });
     }
     pub fn lost(&self) -> &[usize] {
         &self.lost

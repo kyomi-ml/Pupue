@@ -103,10 +103,48 @@ impl View<'_> {
                     "Plus",
                     do_it("edit.subtitle"),
                     Main,
-                    list.len() < 1000,
+                    e.caption_space() && !busy && !e.transcribing(),
                 );
+                self.section("edit.autoTitle");
+                if e.transcribing() {
+                    self.detail("edit.autoWorking");
+                    self.pill(
+                        "cut.auto.stop",
+                        "lab.cancel",
+                        "X",
+                        do_it("edit.cancel"),
+                        Glass,
+                        !busy && e.render["state"] != "canceling",
+                    );
+                } else if e.queued() {
+                    self.detail("edit.pending");
+                } else if e.speech_available() {
+                    if e.owns_output() && e.render["state"] == "transcribed" {
+                        self.detail(s(&e.render["notice"]));
+                    } else {
+                        self.detail("edit.autoTip");
+                    }
+                    for (i, label) in rows(&e.part()["source"]["labels"]).iter().enumerate() {
+                        self.row(
+                            &format!("cut.auto.{i}"),
+                            &format!("{} · {} · {}", a.t("edit.autoStart"), i + 1, s(label)),
+                            "AlignLeft",
+                            "",
+                            choose("edit.autoStart", i),
+                            !busy && !e.running(),
+                        );
+                    }
+                } else {
+                    self.detail(if !e.caption_space() {
+                        "edit.autoLimit"
+                    } else {
+                        "edit.autoNeed"
+                    });
+                }
                 if list.is_empty() {
                     self.detail("edit.captionTip");
+                } else {
+                    self.section("edit.captions");
                 }
                 for (i, c) in list.iter().enumerate() {
                     let stamp = format!(
@@ -120,7 +158,7 @@ impl View<'_> {
                         "AlignLeft",
                         &stamp,
                         choose("edit.subtitle", i),
-                        true,
+                        !busy && !e.transcribing(),
                     );
                 }
             }
@@ -160,7 +198,11 @@ impl View<'_> {
                 self.detail("edit.captionTip");
             }
             Panel::Custom("renderQuit") => {
-                self.detail("edit.exit");
+                self.detail(if e.transcribing() {
+                    "edit.autoWorking"
+                } else {
+                    "edit.exit"
+                });
                 self.pair(
                     ("cut.stay", "rec.back", Command::Back),
                     ("cut.abort", "lab.cancel", do_it("edit.cancelQuit")),
@@ -173,6 +215,29 @@ impl View<'_> {
     fn editor_workspace(&mut self) {
         let a = self.a;
         let e = &a.editor;
+        let busy = a.changing_edit();
+        if e.queued() {
+            if e.render["state"] == "saved" {
+                self.detail("clip.indexFailed");
+                self.detail(s(&e.render["index_error"]));
+                self.detail(s(&e.render["path"]));
+                self.pill(
+                    "cut.copyPath",
+                    "edit.path",
+                    "Copy",
+                    choose("copy", e.render["path"].clone()),
+                    Glass,
+                    true,
+                );
+            } else {
+                self.detail("edit.pending");
+                self.detail(s(&e.render["message"]));
+            }
+            self.edit_pair(
+                ("cut.resume", "clip.retry", do_it("edit.resume"), !busy),
+                ("cut.cancel", "lab.cancel", do_it("edit.cancel"), !busy),
+            );
+        }
         if e.doc.is_null() {
             if e.error.is_empty() {
                 self.detail("rec.working");
@@ -189,7 +254,6 @@ impl View<'_> {
             }
             return;
         }
-        let busy = a.changing_edit();
         let len = e.parts().len();
         let i = e.selected;
         let out = e.output();
@@ -218,7 +282,11 @@ impl View<'_> {
         );
         let export = rect(top.right() - 177., top.y, 177., 36.);
         if e.running() {
-            let status = format!("{}   {}%", a.t("lab.cancel"), n(&e.render["progress"]) / 10);
+            let status = if e.transcribing() {
+                a.t("lab.cancel").to_owned()
+            } else {
+                format!("{}   {}%", a.t("lab.cancel"), n(&e.render["progress"]) / 10)
+            };
             self.button(
                 "cut.cancel",
                 export,
@@ -236,7 +304,7 @@ impl View<'_> {
                 "Download",
                 do_it("edit.render"),
                 Main,
-                !busy,
+                !busy && !e.queued(),
             );
         }
         self.gap(5.);
@@ -315,7 +383,9 @@ impl View<'_> {
             self.rule(rb.inset(6., 0.));
         }
         let foot = rect(left, r.bottom() - 41., inner, 36.);
-        let status = if e.running() {
+        let status = if e.transcribing() {
+            self.t("edit.autoTitle")
+        } else if e.running() {
             format!("{}%", n(&e.render["progress"]) / 10)
         } else if busy {
             self.t("rec.working")
@@ -324,7 +394,7 @@ impl View<'_> {
         } else {
             self.t("edit.original")
         };
-        if e.owns_output() && e.render["state"] == "saved" {
+        if !e.queued() && e.owns_output() && e.render["state"] == "saved" {
             if e.render["id"].is_number() {
                 self.button(
                     "cut.result",
@@ -432,9 +502,9 @@ impl View<'_> {
             font(12).right(),
             SOFT,
         );
-        if e.owns_output() && e.render["state"] == "saved" {
+        if !e.queued() && e.owns_output() && e.render["state"] == "saved" {
             self.detail(s(&e.render["path"]));
-        } else if e.owns_output() && e.render["state"] == "error" {
+        } else if !e.queued() && e.owns_output() && e.render["state"] == "error" {
             self.detail(s(&e.render["message"]));
         }
     }

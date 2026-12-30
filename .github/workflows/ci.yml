@@ -14,16 +14,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: test
+  package:
+    name: build and test
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    outputs:
+      sources: ${{ steps.candidate.outputs.sources }}
+      msi: ${{ steps.candidate.outputs.msi }}
+      exe: ${{ steps.candidate.outputs.exe }}
+      artifact: ${{ steps.candidate.outputs.artifact }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Check published download event and version selection
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           ./scripts/test_published_workflow.ps1
           node --test scripts/release_manifest.test.mjs
 
@@ -66,12 +74,15 @@ jobs:
           cargo test --all-targets --locked --no-default-features
           cargo test --locked -p silune-studio --lib windows_shortcut_registration_and_message_queue -- --ignored
 
-      - name: Build release
+      - name: Build release and test the optional camera on the hosted runner
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          ./scripts/build_camera.ps1
+          "SILUNE_CAMERA_MSI=$env:SILUNE_CAMERA_MSI" >> $env:GITHUB_ENV
           cargo build --release --locked --features desktop-only
           node scripts/check_distribution.mjs
+          ./scripts/test_camera.ps1
           ./scripts/test_studio_exe.ps1 -Exe ./target/release/pupue.exe
           $clips = Join-Path $env:RUNNER_TEMP ("studio-replay-" + [guid]::NewGuid().ToString("N"))
           cargo run --locked -p silune-studio --example replay -- $clips ssd sw
@@ -148,12 +159,79 @@ jobs:
           Write-Host "MSI built: $($msi[0].Name) ($($msi[0].Length) bytes)"
 
       - name: Smoke test MSI installer
+        id: candidate
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $msi = @(Get-ChildItem -Path .\target\release\Silune-*-windows-x64.msi)
-          & .\scripts\test_msi.ps1 -MsiPath $msi[0].FullName
-          & .\scripts\test_msi_upgrade.ps1 -MsiPath $msi[0].FullName
+          . ./scripts/msi_upgrade_sources.ps1
+          $sources = @(Get-SiluneUpgradeSources | ForEach-Object Tag)
+          $msi = (Resolve-Path -LiteralPath "./target/release/Silune-$(Get-SiluneUpgradeTarget)-QA-windows-x64.msi").Path
+          "sources=$(ConvertTo-Json -InputObject $sources -Compress)" >> $env:GITHUB_OUTPUT
+          "msi=$((Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash)" >> $env:GITHUB_OUTPUT
+          "exe=$((Get-FileHash -LiteralPath ./target/release/pupue.exe -Algorithm SHA256).Hash)" >> $env:GITHUB_OUTPUT
+          "artifact=upgrade-qa-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+          ./scripts/test_msi.ps1 -MsiPath $msi
+          $actions = Join-Path $env:RUNNER_TEMP 'silune-msi-actions.exe'
+          rustc --edition 2021 --test packaging/msi/actions.rs -o $actions
+          if ($LASTEXITCODE) { throw 'MSI action test compilation failed.' }
+          & $actions
+          if ($LASTEXITCODE) { throw 'MSI action tests failed.' }
+          ./scripts/test_msi_forward.ps1 -MsiPath $msi
+
+      - name: Share the same QA installer with the upgrade runners
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidate.outputs.artifact }}
+          path: target/release/Silune-*-QA-windows-x64.msi
+          if-no-files-found: error
+          retention-days: 1
+
+  upgrade:
+    name: MSI from ${{ matrix.source }}
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        source: ${{ fromJSON(needs.package.outputs.sources) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.package.outputs.artifact }}
+          path: ${{ runner.temp }}/silune-candidate
+      - name: Upgrade, restart, verify profile retention and roll back
+        shell: pwsh
+        env:
+          SOURCE_TAG: ${{ matrix.source }}
+          MSI_SHA256: ${{ needs.package.outputs.msi }}
+          EXE_SHA256: ${{ needs.package.outputs.exe }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./scripts/msi_upgrade_sources.ps1
+          $msi = Join-Path $env:RUNNER_TEMP "silune-candidate/Silune-$(Get-SiluneUpgradeTarget)-QA-windows-x64.msi"
+          ./scripts/test_msi_upgrade.ps1 -MsiPath $msi -FromTag $env:SOURCE_TAG -MsiSha256 $env:MSI_SHA256 -ExeSha256 $env:EXE_SHA256
+
+  # Keep the existing required check. A skipped or failed upgrade cannot pass it.
+  test:
+    name: test
+    needs: [package, upgrade]
+    if: always()
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require a clean installation and every upgrade
+        shell: pwsh
+        env:
+          PACKAGE_RESULT: ${{ needs.package.result }}
+          UPGRADE_RESULT: ${{ needs.upgrade.result }}
+        run: |
+          if ($env:PACKAGE_RESULT -cne 'success' -or $env:UPGRADE_RESULT -cne 'success') {
+            throw 'The build, clean install and all upgrade paths must pass.'
+          }
 
   browser:
     name: website in Chrome

@@ -214,3 +214,221 @@ fn restarting_only_the_host_keeps_the_same_board_and_requires_a_fresh_sample() {
     assert_eq!(r.stop_confirmed, Some(true));
     assert!(!board.armed());
 }
+
+/// Sample aggregate CPU occupation only. No process names or window titles.
+fn system_time() -> (u64, u64) {
+    use windows_sys::Win32::{Foundation::FILETIME, System::Threading::GetSystemTimes};
+    let (mut idle, mut kernel, mut user) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    // SAFETY: all three FILETIMEs remain exclusively writable for this call.
+    assert_ne!(
+        unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) },
+        0
+    );
+    let ticks = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+    (ticks(idle), ticks(kernel) + ticks(user))
+}
+
+#[test]
+#[ignore = "45 minutes using the production wait loop on a private bitmap"]
+fn wall_time_with_real_deadlines() {
+    let mut cfg = config();
+    let mut source = ScreenCapture::new(&cfg).unwrap();
+    let (mut r, board) = simulated_session(&mut cfg);
+    board.held(true);
+    let start = Instant::now();
+    let mut last = start;
+    let mut current = system_time();
+    let mut last_time = start;
+    let mut report = 60u64;
+    let mut previous_edges = 0;
+    let mut edges = 0u64;
+    let mut rise_max_us = 0;
+    let mut expired = 0;
+    let mut hist = Vec::<u128>::with_capacity(4800);
+    let mut typical = [0u64; 4];
+    let mut worst = [0u128; 4];
+    let mut samples = [0u64; 4];
+    let mut gaps = 0;
+    let mut busy = [0f64; 4];
+    let mut count = 0u64;
+    let mut last_visible = false;
+    let mut per_second_gap = 0;
+    let _timer = wintimer::begin(1);
+    while start.elapsed().as_secs() < 2700 {
+        r.watchdog.beat();
+        let now = r.now();
+        r.note_loop_progress(now);
+        let due = r.pacer.take(now);
+        if due {
+            let time = Instant::now();
+            let at = time - start;
+            let gap = (time - last).as_micros();
+            last = time;
+            hist.push(gap);
+            per_second_gap = per_second_gap.max(gap);
+            let visible = at.subsec_millis() < 80;
+            let prior = r.presents;
+            let old_expired = r.timing.expired;
+            replay(&mut r, &mut source, visible, 0);
+            let fresh = old_expired == r.timing.expired;
+            if fresh && visible && !last_visible {
+                assert_eq!(r.presents, prior + 1);
+                edges += 1;
+                rise_max_us = rise_max_us
+                    .max((start.elapsed() - Duration::from_secs(at.as_secs())).as_micros());
+            }
+            if !fresh {
+                expired += 1;
+                assert_eq!(prior, r.presents);
+            }
+            last_visible = fresh && visible;
+            count += 1;
+            if time - last_time >= Duration::from_secs(1) {
+                let a = system_time();
+                let load = 1. - (a.0 - current.0) as f64 / ((a.1 - current.1).max(1) as f64);
+                let bin = if load < 0.25 {
+                    0
+                } else if load < 0.50 {
+                    1
+                } else if load < 0.75 {
+                    2
+                } else {
+                    3
+                };
+                samples[bin] += 1;
+                busy[bin] += load;
+                worst[bin] = worst[bin].max(per_second_gap);
+                if per_second_gap > 80_000 {
+                    gaps += 1;
+                    typical[bin] += 1;
+                }
+                current = a;
+                last_time = time;
+                per_second_gap = 0;
+                board.clear_fixture_log();
+            }
+            if at.as_secs() >= report || at.as_secs() >= 2699 && report == 2700 {
+                let process = crate::performance::sample().unwrap();
+                hist.sort_unstable();
+                let mut means = [0u32; 4];
+                for b in 0..4 {
+                    means[b] = (busy[b] * 100. / samples[b].max(1) as f64).round() as u32;
+                }
+                eprintln!("{}s frames={count} edges={edges} recent={} gap_p50_us={} gap_p99_us={} peak_us={} peak_onset_us={rise_max_us} expired={expired} slow_seconds={gaps} handles={} private_kib={} cpu_bins={means:?} seconds={samples:?} over80={typical:?} peak_by_cpu={worst:?}",
+                     at.as_secs(),edges-previous_edges,hist[hist.len()/2],hist[hist.len()*99/100],hist.last().unwrap(),process.handles,process.private_bytes/1024);
+                hist.clear();
+                previous_edges = edges;
+                report += 60;
+                rise_max_us = 0;
+            }
+        }
+        let now = r.now();
+        r.collect_stats(now);
+        r.send_noise(now);
+        assert!(r.connected && r.session.armed);
+        wintimer::wait_seconds(r.pacer.sleep_delay(r.now(), 0.002, due));
+    }
+    if _timer {
+        wintimer::end();
+    }
+    assert!(edges >= 2673, "missed more than 1 percent of appearances");
+    eprintln!("finished frames={count} edges={edges} expired={expired} slow_seconds={gaps}");
+}
+
+/// A second wall-clock pass isolates the cost of the timer, the status
+/// exchange and the capture. No file I/O or progress formatting in this loop.
+#[test]
+#[ignore = "15 minute isolated wall clock pass at the normal armed priority"]
+fn phase_probe_with_production_priority() {
+    let mut cfg = config();
+    let mut source = ScreenCapture::new(&cfg).unwrap();
+    let (mut r, board) = simulated_session(&mut cfg);
+    board.held(true);
+    let timer = wintimer::begin(1);
+    let priority = r.priority.raise_for_trigger();
+    let start = Instant::now();
+    let mut previous = start;
+    let mut phases = [0u128; 6];
+    let mut samples = Vec::with_capacity(128);
+    let mut edges = 0u32;
+    let mut overdue = 0;
+    let mut last = false;
+    let mut frames = 0u64;
+    let mut last_frame = start;
+    let mut worst = 0;
+    let mut check = |i: usize| {
+        let now = Instant::now();
+        let delta = (now - previous).as_micros();
+        previous = now;
+        phases[i] = phases[i].max(delta);
+        if delta > 65_000 && samples.len() < 128 {
+            samples.push(((now - start).as_millis(), i, delta));
+        }
+    };
+    let seconds = if std::env::var_os("SILUNE_QA_EXTENDED").is_some() {
+        2700
+    } else {
+        900
+    };
+    let mut checkpoints = [(0u64, 0u32, 0u128); 9];
+    let mut interval_peak = 0;
+    while start.elapsed().as_secs() < seconds {
+        r.watchdog.beat();
+        let now = r.now();
+        r.note_loop_progress(now);
+        let due = r.pacer.take(now);
+        check(0);
+        if due {
+            let at = Instant::now();
+            let gap = (at - last_frame).as_micros();
+            last_frame = at;
+            worst = worst.max(gap);
+            let period = (at - start).as_secs() as usize / 300;
+            if period != 0 && checkpoints[period.min(9) - 1].0 == 0 {
+                checkpoints[period.min(9) - 1] = (frames, edges, interval_peak);
+                interval_peak = 0;
+            }
+            interval_peak = interval_peak.max(gap);
+            frames += 1;
+            let visible = (at - start).subsec_millis() < 80;
+            let before = r.now();
+            r.capture
+                .grab_pattern(&mut source, visible, &mut r.frame_pixels)
+                .unwrap();
+            check(1);
+            let expired = r.timing.expired;
+            let old = r.presents;
+            r.process_frame(before, before, (r.now() - before) * 1000.0, false);
+            let fresh = r.timing.expired == expired;
+            if fresh && visible && !last {
+                assert_eq!(r.presents, old + 1);
+                edges += 1;
+            }
+            if !fresh {
+                assert_eq!(r.presents, old);
+                overdue += 1;
+            }
+            last = visible && fresh;
+            check(2);
+        }
+        let now = r.now();
+        r.collect_stats(now);
+        check(3);
+        r.send_noise(now);
+        check(4);
+        wintimer::wait_seconds(r.pacer.sleep_delay(r.now(), 0.002, due));
+        check(5);
+    }
+    r.priority.restore();
+    if timer {
+        wintimer::end();
+    }
+    eprintln!("high={priority} frames={frames} edges={edges} expired={overdue} peak_gap_us={worst} phases_us [loop,capture,process,stats,noise,wait]={phases:?} events={samples:?}");
+    checkpoints[(seconds / 300 - 1) as usize] = (frames, edges, interval_peak);
+    eprintln!("5 min (frames,edges,peak gap us) {checkpoints:?}");
+    assert!(u64::from(edges) * 100 >= seconds * 99);
+}

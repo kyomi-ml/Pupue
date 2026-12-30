@@ -1,7 +1,7 @@
 //! Interleave elementary streams without retaining raw frames. The first
 //! packet of every fragment is an IDR. A sink can store, replay or stream it.
 use crate::{
-    avc,
+    codec,
     mp4::{Format, Fragment},
     video::{Packet, Video, AAC_FRAMES, RATE, SECOND},
 };
@@ -21,10 +21,11 @@ pub trait Sink {
 }
 
 pub struct Mux<S> {
+    pub(crate) live: Option<Box<crate::live::Live>>,
     sink: S,
     config: Video,
     names: Vec<String>,
-    header: Option<avc::Parameters>,
+    pub(crate) header: Option<codec::Config>,
     current: Fragment,
     pending: VecDeque<Fragment>,
     streams: Vec<VecDeque<Packet>>,
@@ -43,10 +44,11 @@ impl<S: Sink> Mux<S> {
         let current = Fragment::empty(names.len());
         let next_audio = vec![0; names.len()];
         Ok(Self {
+            live: None,
             sink,
             config: config.validate()?,
             names,
-            header: header.and_then(|h| avc::Parameters::from_annex_b(h).ok()),
+            header: header.and_then(|h| codec::Config::from_packet(config.encoder, h).ok()),
             current,
             pending: VecDeque::new(),
             streams,
@@ -62,6 +64,14 @@ impl<S: Sink> Mux<S> {
             q.len() < 512 && p.data.len() <= 8192,
             "Encoder audio backlog exceeded"
         );
+        if i == 0 {
+            if let Some(live) = self.live.as_mut() {
+                live.audio(
+                    self.next_audio[0] + q.len() as u64 * u64::from(AAC_FRAMES),
+                    &p.data,
+                );
+            }
+        }
         q.push_back(p);
         self.emit(false)
     }
@@ -106,7 +116,7 @@ impl<S: Sink> Mux<S> {
     }
 
     pub fn video(&mut self, p: Packet) -> Result<()> {
-        let (key, sample) = avc::sample(&p.data)?;
+        let (key, sample) = codec::sample(self.config.encoder, &p)?;
         ensure!(
             p.time >= 0 && self.last_time.is_none_or(|t| t < p.time),
             "Unsupported reordered or negative video timestamps"
@@ -114,16 +124,25 @@ impl<S: Sink> Mux<S> {
         self.last_time = Some(p.time);
         if !self.initialized {
             ensure!(key, "The first video sample must be an IDR");
-            let avc = avc::Parameters::from_annex_b(&p.data)
+            let decoder = codec::Config::from_packet(self.config.encoder, &p.data)
                 .ok()
                 .or(self.header.take())
-                .context("Missing H.264 configuration")?;
+                .context("Missing video configuration")?;
+            self.header = Some(decoder.clone());
             self.sink.init(&Format {
                 video: self.config,
                 audio: self.names.clone(),
-                avc,
+                decoder,
             })?;
             self.initialized = true;
+        }
+        if let Some(live) = self.live.as_mut() {
+            live.shared(
+                &p,
+                &sample,
+                key,
+                self.header.as_ref().and_then(codec::Config::avc),
+            );
         }
         let run = &mut self.current.video;
         if !run.sizes.is_empty() {
@@ -157,6 +176,9 @@ impl<S: Sink> Mux<S> {
         ensure!(self.initialized, "No frames were recorded");
         self.flush(true)?;
         self.sink.finish()?;
+        if let Some(live) = self.live.take() {
+            live.finish();
+        }
         Ok(self.sink)
     }
 
@@ -209,6 +231,13 @@ impl Movie {
     }
     pub fn fragments(&self) -> u32 {
         self.fragments
+    }
+    pub(crate) fn file(&self) -> Result<&File> {
+        Ok(self
+            .file
+            .as_ref()
+            .context("Movie already closed")?
+            .get_ref())
     }
     /// MP4 fragments end with a contiguous mdat payload. The replay reader
     /// can borrow that byte range without a second write to the same drive.

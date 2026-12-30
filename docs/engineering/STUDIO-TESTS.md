@@ -1,5 +1,116 @@
 # Studio verification on Windows
 
+<a id="candidate-100"></a>
+## 1.0.0 candidate
+
+These are local Windows x64 development checks from the 0.9.x milestones. They describe the inputs and builds tested. Release MSI installation, upgrades and the downloadable artifact require separate evidence. See [the acceptance criteria](../SILUNE-1.0.md#qa), [user guide](../STUDIO.md#en) and [interoperability matrix](../STUDIO-INTEROP.md).
+
+### Final local checks before packaging
+
+The release configuration passed 585 tests. A second run without default features passed 592. The two suites overlap. Each left 39 opt-in cases for separate environments. A targeted run of 69 Studio tests included the GPU scene renderer, camera output, media export, recovery and local WebSocket clients. A cross-adapter test copied generated pixels between two GPUs. These checks do not imply that every GPU can encode video.
+
+- **Capture and replay.** During review, a release build recorded one synthetic moving 320 × 180 window with Windows Graphics Capture at 1920 × 1080, 60 fps, 20 Mbit/s using AMDh264Encoder and SSD replay. The 1,023.333-second recording contained 61,400 output frames from 36,263 updates, with zero reported missed output deadlines. FFmpeg checked the recording and two overlapping clips containing 61,231 and 61,246 frames. Each file had a silent AAC mix. After the first two minutes, 912 worker samples showed median, p95 and peak private bytes of 96.35, 97.59 and 97.62 MiB. The last minute grew by 2.62 MiB relative to the first measured minute. Median working set was 75.96 MiB. The main window and GPU allocations are outside this process measurement.
+- **Timing.** Packet timestamps from the one-hour file below were rechecked on a common clock, retaining the original timestamps. All 216,000 video packets and 168,750 packets per AAC track were monotonic. The three audio origins were aligned with video. The negative control with 100 ms of added video delay failed as expected. The separate mixer test verified isolation, timing and live level changes on six stereo AAC tracks. Twenty independent exports of the same replay matched byte for byte.
+- **Native window.** A private Windows desktop ran the release EXE with a synthetic profile. Recording, playback, undo and redo, portrait export, settings, source release and the optional controls stayed in one window. The local harness excluded OS input overlays. During 287 actual window paints in an instrumented test build, render time was 4.43 ms median and 7.19 ms p95. Intervals between paints were 10.56 ms median and 20.99 ms p95, including pauses between gestures. These timings do not establish presentation latency or high refresh rate performance.
+- **Recovery.** Two starts preserved a synthetic draft and an edited preference. The release EXE restored the original preference, SQLite project and export queue to a separate directory. Both databases passed `PRAGMA quick_check`. The external verification script needs SQLite 3.37 or newer to read the application's STRICT tables. Python 3.12 with SQLite 3.54.1 passed.
+
+### Scenes, sound and control
+
+| Check | Observation | Boundary |
+| --- | --- | --- |
+| Ten nested scenes using one shared window | The software encoder wrote 124 frames and integrated AMD wrote 247. Both reported zero missed frames. | Windows Graphics Capture read one synthetic 320 × 180 window. This does not measure ten independent capture devices. |
+| Draft and program | The 30 fps recording contained 105 frames and zero missed. The draft stayed out of the picture until the take at 1,566 ms. FFmpeg samples showed the red-to-blue fade. Pause at 2,566 ms retained the new program on resume. | Synthetic D3D11 cards and a real media worker. |
+| Switching and previews | Eight JPEG previews left the active output unchanged. A separate D3D11 test made 100 atomic scene transfers and checked that outgoing resources were released. | These are scene switches within a session. The 100 recording start/stop cycles are a separate target. |
+| Layer failures | Removing a required mask blacked out the composition. Stopping the colour-filter helper during a recording left the recording running. | A stressed media composition run wrote 90 frames and missed 56. A separate repeat wrote 90 with no misses. Load affects the result. |
+| Audio processing | Synthetic checks covered the 85 Hz high-pass filter, expander, compressor, limiter and sidechain ducking. Ducking reduced the main mix while preserving the separate input level. | Generated samples cannot establish microphone quality or device handoff. |
+| OBS imports | Checked local collection and profile parsing, missing references, invalid rates, stale edits and one-time confirmation. A 1280 × 720 profile at 29.97 fps mapped to 30 while retaining the encoder. | Only [documented types and settings](../STUDIO-INTEROP.md#obs) transfer. |
+| WebSocket | Tested invalid origin and password, status-only access, permission revocation, recording, pause, marker, scene change and stop. A local obsws-python 1.8.1 client queried status. | One authenticated loopback client. No provider account or full OBS plugin test. |
+
+### Optional local subtitles
+
+A generated MP4 with independent AAC tracks verified that selecting different tracks produced different mono PCM. A separate Windows SAPI stream check read back all 640 synthetic bytes and rejected empty and misaligned input. The debug build ran its speech helper on a synthetic clip after the first job was canceled and retried. This Windows installation had no local SAPI recognizer. The editor reported the missing engine and left the project unchanged. Recognizing spoken words with an installed language model remains unverified.
+
+Tests with supplied phrase results covered trim boundaries, segment speed and position, Unicode, the subtitle limit and overlaps with existing text. One undo restored the original manual line after inserting two generated captions. Stale revisions and an invalid cancellation token were rejected. The desktop test used a simulated reply to exercise selecting a track, canceling, retrying and refreshing the draft.
+
+```powershell
+cargo build --locked -p pupue --bin pupue
+$env:SILUNE_STAGE_FIXTURE = (Resolve-Path .\target\debug\pupue.exe).Path
+cargo test --locked -p silune-studio --lib library::editor::captions::tests -- --include-ignored --test-threads=1
+cargo test --locked -p silune-studio --lib speech::tests -- --test-threads=1
+cargo test --locked -p silune-desktop --lib editor_auto_captions
+```
+
+### Local streaming
+
+The [sender](../../studio/examples/broadcast.rs) uses numbered synthetic video and generated audio. The [loopback test](../../scripts/test_studio_live.py) runs an independent FFmpeg receiver and decodes the saved file and received streams. All frame ranges below are inclusive. The fixture starts the receiver first, then begins recording. It enables live output half a second into that recording.
+
+| Transport | Local MP4 | Received at loopback |
+| --- | --- | --- |
+| RTMP and SRT, eight seconds each | 240 ordered frames per file | RTMP frames 17–239 and SRT frames 19–239. One AAC mix each. |
+| RTMP, separate bitrate, 30 s outage | All 1,560 ordered frames and four AAC tracks | Frames 16–135, then 1,091–1,559. One AAC mix. |
+| Encrypted SRT, 30 s outage | All 1,560 ordered frames and four AAC tracks | Frames 16–135, then 1,214–1,559. One AAC mix. |
+| Integrated AMD, stop streaming early | Both files retained all 240 frames and four AAC tracks | Muted RTMP had frames 18–208 and no AAC. SRT had frames 16–208 and one AAC mix. |
+| RTMPS with test trust | [TLS fixture](../../scripts/test_studio_tls.py) used a temporary test issuer | Unknown issuer and wrong hostname rejected before RTMP. TLS 1.3 succeeded with the test issuer. FFmpeg read 90 ordered video frames. |
+
+Each outage file retained the mix and three isolated tracks, with 2,496,512 decoded samples per track. Maximum measured impulse onset error was 11.38 ms in each run. Reconnection resumes live video and leaves a gap at the receiver. Twitch and YouTube are address presets. No stream was sent to an account on either service.
+
+### Optional camera and device diagnostics
+
+- The [direct reader](../../camera/examples/reader.rs) loaded the local DLL through its COM class factory. With and without a provided allocator it read 30 NV12 frames at 1280 × 720 in 1.02 seconds per run. A second check against the 1.0.0 package DLL took 1.04 and 1.03 seconds. Timestamps increased, and frames were black before and after the feed.
+- A D3D11 transport test checked 60 synthetic frames, a scene change and disconnect. The timing regression test obtained 300 output slots over ten simulated seconds for input clocks of 30, 60, 120 and 240 Hz. Those input rates are simulated.
+- The optional package was built and inspected. No system camera registration or elevation was performed on the development PC. Exercise UAC acceptance and cancellation, system discovery, a receiving application, stop and uninstall separately on a disposable Windows 11 system.
+- A separate 45-minute timing probe used an in-memory controller and a private image at the same raised priority as an armed session. It detected 2,700 of 2,700 changes across 199,139 samples with zero expired samples and a maximum loop gap of 19.147 ms. Another regression check found the same 165 process handles before and after 64 workers exited. Physical input, firmware and USB response were outside these checks.
+
+### Reproduce a subset locally
+
+From the repository root in an isolated Windows x64 development environment, use the default Cargo target directory. The examples below use synthetic sources. The camera check loads a locally built DLL without registering it. The network tests need FFmpeg with RTMP and SRT, Python with `cryptography` and `obsws-python==1.8.1`, and available loopback ports. Put FFmpeg and that Python environment on PATH.
+
+```powershell
+cargo build --locked -p pupue --bin pupue
+$env:SILUNE_STAGE_FIXTURE = (Resolve-Path .\target\debug\pupue.exe).Path
+cargo test --locked -p silune-studio --lib ui::stage::tests -- --include-ignored --test-threads=1
+cargo test --locked -p silune-studio --lib ui::remote::tests -- --include-ignored --test-threads=1
+cargo test --locked -p silune-studio --lib scenes::tests -- --include-ignored --test-threads=1
+cargo test --locked -p silune-studio --lib virtual_camera::tests -- --include-ignored --test-threads=1
+cargo build --locked -p silune-camera --lib
+$dll = (Resolve-Path .\target\debug\silune_camera.dll).Path
+cargo run --locked -p silune-camera --example reader -- $dll
+cargo build --locked -p silune-studio --example broadcast
+$sender = (Resolve-Path .\target\debug\examples\broadcast.exe).Path
+python -X utf8 scripts/test_studio_live.py $sender rtmp --extra --outage
+python -X utf8 scripts/test_studio_live.py $sender srt --encrypted --outage
+$artifacts = cargo test --locked -p silune-studio --lib --no-run --message-format=json | ConvertFrom-Json
+$tests = $artifacts | Where-Object { $_.executable -and $_.target.name -eq 'silune_studio' }
+python -X utf8 scripts/test_studio_tls.py $tests.executable
+```
+
+### Scope of hardware and performance results
+
+The adapter table below records integrated AMD Radeon success and RX 580 encoder failure on the available drivers. The physical NVIDIA and Intel matrix, capture cards, camera hardware, exclusive fullscreen games, real speech recognition, multiple physical displays and high-refresh testing remain open. SDR remains the default. The HDR measurements below cover synthetic signals and the Windows encoder on the specified device. Worker-only memory figures exclude the main window, other processes and GPU allocations. Compare only measurements that include the same processes and workload with the [memory budgets](../SILUNE-1.0.md#budget).
+
+### Video formats, timing and load
+
+The codec check uses a private test movie on the selected adapter and reads the result with a Windows decoder. An unavailable format or a late response to an abandoned selection must leave the saved configuration alone. The Windows worker on integrated AMD Radeon Graphics accepted HEVC and rejected AV1. FFmpeg decoded all 90 frames of the 1280 × 720, 30 fps H.264 and HEVC files, with three AAC tracks and a maximum impulse error of 11.38 ms. No physical AV1 test passed on either local adapter.
+
+The synthetic HDR path uses an FP16 scRGB texture, a Rec.2020 PQ shader, D3D11 P010 conversion, the hardware HEVC Main 10 encoder and fragmented MP4. FFmpeg read 12 frames in limited-range 10-bit 4:2:0 and reported BT.2020 non-constant luminance, BT.2020 primaries and SMPTE ST 2084. At 0, 80, 200 and 1,000 cd/m², the center of each decoded grey patch measured 64, 490, 571 and 723 respectively, matching [the PQ reference curve](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.2100-2-201807-S%21%21PDF-E.pdf#page=7). Both chroma samples measured 512. The separate SDR path converted FP16 levels 1, 2.5 and 12.5 to 231, 247 and 254 on the RX 580. This shader check did not require a working encoder on that adapter. A live HDR desktop and physical display remain untested.
+
+The [endurance fixture](../../studio/examples/endurance.rs) also encoded three seconds per profile without pacing, during a concurrent long test on integrated AMD. These rates include CPU-generated frames and upload time. The [independent decoder](../../scripts/test_studio_media.py) checked all frame numbers in order and three audio tracks. The maximum measured audio offset was 11.38 ms.
+
+| Profile | Video bitrate in Mbit/s | Frames decoded | Measured frames/s |
+| --- | ---: | ---: | ---: |
+| 720p30 | 6 | 90 | 128.43 |
+| 1080p60 | 20 | 180 | 105.29 |
+| 1080p120 | 35 | 360 | 84.45 |
+| 1440p60 | 30 | 180 | 88.63 |
+| 1440p120 | 50 | 360 | 91.12 |
+| 2160p60 | 60 | 180 | 47.21 |
+
+A separate paced one-hour H.264 run at 1920 × 1080, 60 fps and 20 Mbit/s finished in 3,600.394 seconds on the same adapter. FFmpeg decoded 216,000 unique consecutive video IDs and 172,800,000 samples in each of the three AAC tracks. The mix and both isolated signals matched at the start, midpoint and end. Maximum onset error was 11.38 ms. The synthetic pattern compressed to 271,803,646 bytes. Do not use this file size to estimate game footage.
+
+This fixture generates **every frame** in CPU memory, uploads it and catches up after stalls. Concurrent builds and tests ran during the measurement. 18,275 submissions were more than one frame late, with a worst delay of 11.714 seconds. A capture clock would miss those deadlines. This result measures file integrity, not uninterrupted real-time capture. From minute 2 to the end, 3,491 samples of the generator process showed 282.96 MiB median private bytes, 283.03 MiB p95 and 283.14 MiB peak. Median private bytes in the last minute exceeded the first measured minute by 12.64 MiB, above the 10 MiB growth target. The five-minute median stabilized near 283 MiB after the first ten minutes. The test process included CPU uploads and excluded the application UI.
+
+Under this load the fixture fell below real time at 1080p120, 1440p120 and 2160p60. Prefer 1080p60 on this configuration. Actual game capture, game performance and driver overhead require separate measurements.
+
 ## 0.8.6 timeline and session timing
 
 The editor fixtures generate their own MP4 and PCM on Windows. Run the tests from the repository root in an isolated profile.
@@ -187,3 +298,83 @@ cargo run --locked -p silune-studio --example host -- ./target/release/pupue.exe
 ```
 
 The window and host examples explicitly create and capture only their own generated window. Run in an interactive session. The hosted release workflow independently decodes the synthetic test generated by the installed EXE. The MSI checks use fresh, disposable hosted machines and preserve the original installer family.
+
+## 1.0.0 candidate · recording start and stop
+
+The [cycle fixture](../../studio/examples/cycles.rs) keeps one Rust host alive and starts a fresh Windows media worker for each clip. Each recording uses a single red, green or blue scene, software H.264 at 320 × 180 and 30 fps, and zero audio inputs. It waits for the start acknowledgement and at least three reported frames before sending Stop. The next cycle starts only after the matching save acknowledgement and confirmed worker exit. There is a five-second exit deadline.
+
+The [independent verifier](../../scripts/test_studio_cycles.py) copies the worker into a temporary directory, redirects profile paths, then checks the exact set of output files. FFmpeg decodes every movie and checks the single video stream, frame count and colour of every decoded frame. Extra files such as unfinished partials fail the check. Separate negative tests rejected a truncated file, the wrong colour and an incorrect frame count.
+
+| Windows x64 development run | Saved and decoded | Workers exited | Frames decoded | Missed recording slots |
+| --- | ---: | ---: | ---: | ---: |
+| Initial run during concurrent builds | 100/100 | 100/100 | 809 | 5 in cycle 5 |
+| Repeat with the Cargo-built example | 100/100 | 100/100 | 824 | 0 |
+
+Both runs used the same debug worker, SHA-256 `f0620bccf3592c9cc0b8939b175513a67aaab14ca8c4aa3ce5a9918c374d25c1`. Each file decoded to exactly the number of frames reported as written. The missed counter measures skipped recording deadlines, independent of file integrity.
+
+On the repeat, the host had 134 handles after the first cycle, 135 after the last and a maximum of 135 across the post-exit samples. Private Bytes at the same points were 1,921,024, 2,088,960 and 2,117,632, respectively. These are snapshots of the test host after releasing the worker. They exclude the desktop UI, running workers and GPU memory. The test exercises process lifetime and MP4 finalization. It does not measure continuous recording performance or hardware capture.
+
+To repeat, use Windows x64 from the repository root with FFmpeg on PATH or set `FFMPEG` to the executable. The last argument must be a new folder. It retains the recordings, per-cycle events and summary for inspection.
+
+```powershell
+cargo build --locked -p pupue --bin pupue
+cargo build --locked -p silune-studio --example cycles
+$qa = Join-Path (Resolve-Path target) ('cycles-' + [guid]::NewGuid().ToString('N'))
+python -X utf8 scripts/test_studio_cycles.py target/debug/examples/cycles.exe target/debug/pupue.exe $qa
+```
+
+## 1.0.0 candidate · MKV export and interrupted recordings
+
+The [library tests](../../studio/src/library/copy/tests.rs) used a copy of the hardware encoder probe's 1280×720 HEVC Main video at 30 fps. It contained 90 synthetic frames and three 48 kHz stereo AAC tracks. The test reset the MP4 duration fields and interrupted the final index after the last complete fragment. Recovery preserved the partial and rebuilt an MP4 identical to the original, byte for byte.
+
+Silune then exported the recovered recording to MKV. FFmpeg decoded the result without errors. The encoded stream hashes matched for the video and all three audio tracks. The timestamps and checksums from FFmpeg’s frame MD5 output matched for all 90 decoded frames. Separate three-frame HEVC and AV1 fixtures made with software encoders passed the same checks. This covers AV1 recovery and remuxing only. Hardware AV1 encoding remains unverified.
+
+The H.264 test also compared five encoded streams and verified the four marker timestamps as MKV chapters. Negative tests rejected damaged configuration records for both recovery and export.
+
+To repeat on Windows, set `FFMPEG` to an FFmpeg executable. Set `SILUNE_TEST_HEVC` to a copy of the three-second `Hevc.mp4` from the hardware codec probe to include that additional case. The built-in fixtures run without that file.
+
+```powershell
+cargo test --locked -p silune-studio --lib library::copy::tests -- --test-threads=1 --show-output
+```
+
+## 1.0.0 candidate · native desktop, DPI and input
+
+From the repository root in PowerShell 7 on Windows, run one of these commands.
+
+```powershell
+# Synthetic layouts, keyboard, accessibility and offscreen Direct2D timings
+./scripts/test_native_desktop.ps1 -Audit
+
+# The same checks plus synthetic editor jobs and a complete Russian BGRA frame set
+./scripts/test_native_desktop.ps1 -Preview
+```
+
+The [test script](../../scripts/test_native_desktop.ps1) uses the [native renderer](../../desktop/examples/preview.rs) with generated data. The full local run before the two compact layout adjustments below included 17 passing editor tests and covered 46 views per configuration, from the home screen and scene layers through the editor, stream review and virtual camera controls. Each language was paired with one physical window size and DPI.
+
+| DPI | Language and physical size |
+| ---: | --- |
+| 96 | ru 710 × 460, en 888 × 576, tr 832 × 520 |
+| 120 | de 1110 × 720, ko 1366 × 768 |
+| 144 | es 1332 × 864, zh 1200 × 800 |
+| 168 | fr 1554 × 1008 |
+| 192 | pt 1776 × 1152, ja 1920 × 1080 |
+
+All 460 surfaces contained nonuniform pixels and had the expected byte length. Across 7,334 control instances there were no duplicate IDs within a view, empty accessible names, invalid rectangles or failed centre hit tests. The audit scrolled 798 partially or fully hidden enabled targets into view and verified their entire height and centre. At 832 × 520 the compact scene sidebar showed three of four layers. The full layer list exposed all four. The per-view JSON files contain the IDs for inspection.
+
+[Input tests](../../desktop/src/app/tests.rs) covered all ten languages at each of five DPI settings with app zoom from 90 to 110%. They exercised keyboard navigation, forward and reverse focus wrapping, search, Cyrillic and Japanese input, a surrogate pair, Backspace, selection, filtered paste, Enter, Escape and focus restoration. Injecting the system reduced-motion flag during a reversal removed the reflection, snapped the lens to its destination and left no pending frames after a simulated second. The saved app preference still worked when the system flag cleared. A separate [AccessKit test](../../desktop/src/access.rs) checked stable node IDs, switch state and click support.
+
+### Offscreen frame timing
+
+One local Windows x64 development run used an 8 ms simulated input step. The first draw includes layout and rendering after creating the renderer. The four interaction columns show p95 elapsed milliseconds per rendered frame. The interval column is the highest p95 between consecutive completed paints in any phase, excluding idle gaps.
+
+| Language, size and DPI | First draw | Switch | Reverse | Drag | Settle | Interval | Frames above 8.33 / 16.67 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ru 888 × 576 at 96 | 30.455 | 2.893 | 7.144 | 3.978 | 2.797 | 7.144 | 0 / 0 |
+| de 1332 × 864 at 144 | 33.802 | 4.379 | 7.584 | 5.310 | 4.407 | 7.584 | 7 / 0 |
+| ru 1776 × 1152 at 192 | 39.393 | 5.455 | 8.245 | 5.897 | 5.340 | 8.245 | 9 / 0 |
+
+Across 1,597 interaction frames, 16 exceeded 8.33 ms and 0 exceeded 16.67 ms. First draws are excluded from those counts. The fixture checks that the renderer goes idle after settling. These timings vary with system load. The tests use no visible window, playback, screen capture or device registration. Actual monitor presentation, Narrator speech, OS input method composition and the readability of every translated string remain outside this check.
+
+### Compact layout follow-up
+
+Inspection of the Russian renders found two actions that required a small scroll to reveal their labels. At 888 × 576 the stream form showed only the upper edge of Review. At 832 × 520 the rule form exposed about 14 pixels of Cancel and Apply. The stream form now reserves extra height for the key preference and privacy message. The rule editor keeps both buttons outside the scrolling fields. The counts above refer to the earlier full run. A second full pass with the revised layouts rendered 460 views in ten locales, checked 7,334 controls and exercised 782 scroll targets. It reported no layout errors. During 1,597 interaction frames, nine exceeded 8.33 ms and none exceeded 16.67 ms. First paint took 31.75–37.67 ms. A new offscreen rendering at the original dimensions showed the full Review button, the full rule actions and the automatic recording toggle before scrolling. Reading the explanation below that toggle still requires a small scroll at 832 × 520. Both action areas also fit at 710 × 460, and the 888 × 576 quality panel exposed all five encoder choices on two rows.

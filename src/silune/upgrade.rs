@@ -6,6 +6,7 @@ use crate::{
     config::{Config, ProfileLock},
     integrity, privacy, profiles, profiles_transfer, safeio,
 };
+use silune_studio::ui::checkpoint;
 use std::{fs, io::Write, path::Path};
 
 pub(super) const ROOT: &str = "upgrade-backups";
@@ -64,13 +65,69 @@ fn copy_optional(cfg: &Config, stage: &Path, name: &str) -> Result<(), String> {
     write_verified(stage, name, &bytes)
 }
 
-pub(super) const FILES: [&str; 6] = [
+fn copy_studio(source: &Path, stage: &Path, restoring: bool) -> Result<(), String> {
+    for (name, limit) in checkpoint::SETTINGS {
+        let path = source.join(name);
+        if path.try_exists().map_err(|e| e.to_string())? {
+            write_verified(stage, name, &safeio::read_limited(&path, limit, false)?)?;
+        }
+    }
+    checkpoint::check_settings(stage).map_err(|e| e.to_string())?;
+    let db = source.join(checkpoint::DATABASE);
+    if !db.try_exists().map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    let destination = stage.join(checkpoint::DATABASE);
+    if restoring {
+        let mut copy = fs::File::create_new(&destination).map_err(|e| e.to_string())?;
+        privacy::restrict_acl(&destination)?;
+        stream_database(&db, &mut copy)?;
+        copy.sync_all().map_err(|e| e.to_string())?;
+        drop(copy);
+        // Only the staged bytes will be interpreted, after manifest verification.
+    } else {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let path = source.join(format!("{}{suffix}", checkpoint::DATABASE));
+            if path.try_exists().map_err(|e| e.to_string())? {
+                safeio::regular_file(&path, false)?;
+            }
+        }
+        checkpoint::copy_catalog(&db, &destination).map_err(|e| e.to_string())?;
+        privacy::restrict_acl(&destination)?;
+    }
+    Ok(())
+}
+
+fn stream_database(path: &Path, out: &mut impl Write) -> Result<(), String> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    let input = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let size = safeio::regular_file(path, false)?.len();
+    if size == 0 || size > checkpoint::MAX_DB_BYTES {
+        return Err("Invalid media catalog backup size".into());
+    }
+    let bytes = std::io::copy(&mut input.take(size + 1), out).map_err(|e| e.to_string())?;
+    if bytes != size {
+        return Err("Media catalog changed while reading".into());
+    }
+    Ok(())
+}
+
+pub(super) const FILES: [&str; 10] = [
     profiles_transfer::FILENAME,
     UI,
     WINDOW,
     LIBRARY,
     DRAFT,
     PRESETS,
+    checkpoint::SETTINGS[0].0,
+    checkpoint::SETTINGS[1].0,
+    checkpoint::SETTINGS[2].0,
+    checkpoint::DATABASE,
 ];
 pub(super) const PRESETS: &str = "presets.json";
 pub(super) const SUMS: &str = "SHA256SUMS.txt";
@@ -84,12 +141,19 @@ fn inventory(dir: &Path) -> Result<String, String> {
         if name != profiles_transfer::FILENAME && !path.try_exists().map_err(|e| e.to_string())? {
             continue;
         }
-        let bytes =
-            safeio::read_limited(&path, if name == PRESETS { 65536 } else { 32768 }, false)?;
-        sums.push_str(&format!(
-            "{}  {name}\n",
-            hex::encode(Sha256::digest(&bytes))
-        ));
+        let mut sha = Sha256::new();
+        if name == checkpoint::DATABASE {
+            stream_database(&path, &mut sha)?;
+        } else {
+            let limit = checkpoint::SETTINGS
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map_or(if name == PRESETS { 65536 } else { 32768 }, |(_, limit)| {
+                    *limit
+                });
+            sha.update(safeio::read_limited(&path, limit, false)?);
+        }
+        sums.push_str(&format!("{}  {name}\n", hex::encode(sha.finalize())));
     }
     Ok(sums)
 }
@@ -168,6 +232,11 @@ pub(super) fn publish(
             let clean = profiles::portable_presets(&raw).map_err(|e| e.to_string())?;
             write_verified(stage.path(), PRESETS, &clean)?;
         }
+        copy_studio(
+            cfg.path.parent().ok_or("Missing profile path")?,
+            stage.path(),
+            false,
+        )?;
         let sums = inventory(stage.path())?;
         write_verified(stage.path(), SUMS, sums.as_bytes())?;
         verified(stage.path())?;
@@ -209,7 +278,12 @@ pub fn restore(source: &Path, destination: &Path) -> Result<(), String> {
             write_verified(stage.path(), name, &bytes)?;
         }
     }
+    copy_studio(source, stage.path(), true)?;
     verified(stage.path())?;
+    let db = stage.path().join(checkpoint::DATABASE);
+    if db.try_exists().map_err(|e| e.to_string())? {
+        checkpoint::validate_catalog(&db).map_err(|e| e.to_string())?;
+    }
     let path = stage.path().join("config.json");
     let mut settings = config::defaults();
     settings.extend(profiles_transfer::read(&path)?);
@@ -254,6 +328,32 @@ mod tests {
         cfg.set("auth_key", json!("private-local-key"));
         fs::write(&cfg.path, serde_json::to_vec(&cfg.data).unwrap()).unwrap();
         cfg
+    }
+
+    #[test]
+    fn restore_keeps_studio_but_excludes_live_credentials() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let cfg = fixture(dir);
+        fs::write(dir.join("capture-v1.json"), br#"{"cursor":true}"#).unwrap();
+        fs::write(dir.join("recording-rules-v1.json"), br#"{"rules":[]}"#).unwrap();
+        fs::write(dir.join("youtube-v1.dpapi"), "excluded").unwrap();
+        fs::write(dir.join("twitch-v1.dpapi"), "excluded").unwrap();
+        snapshot(&cfg).unwrap();
+        let src = dir.join(ROOT).join(CHECKPOINT);
+        let copy = dir.join("restored");
+        restore(&src, &copy).unwrap();
+        for name in ["capture-v1.json", "recording-rules-v1.json"] {
+            assert_eq!(
+                fs::read(dir.join(name)).unwrap(),
+                fs::read(copy.join(name)).unwrap()
+            );
+        }
+        for name in ["youtube-v1.dpapi", "twitch-v1.dpapi"] {
+            assert!(!copy.join(name).exists() && !src.join(name).exists());
+        }
+        fs::write(src.join("capture-v1.json"), "{}").unwrap();
+        assert!(restore(&src, &dir.join("corrupted")).is_err());
     }
 
     #[test]

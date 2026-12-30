@@ -1,6 +1,6 @@
 [package]
 name = "pupue"
-version = "0.8.6"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Silune - native Windows screen recording, audio tracks and device diagnostics"
@@ -13,8 +13,8 @@ categories = ["command-line-utilities", "hardware-support"]
 publish = false
 
 [workspace]
-members = ["studio", "desktop"]
-default-members = [".", "studio", "desktop"]
+members = ["studio", "desktop", "camera", "camera/wire"]
+default-members = [".", "studio", "desktop", "camera", "camera/wire"]
 resolver = "2"
 
 [features]

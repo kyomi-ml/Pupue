@@ -1,10 +1,27 @@
 //! Single owner for the clip index, separate from the capture clock and
 //! the window thread. Disk scans are cancellable and yield after each batch.
 mod editor;
+pub(crate) use editor::{decode as scene_video, titles::raster as scene_title};
+
+pub(crate) fn scene_file(path: &std::path::Path) -> anyhow::Result<std::fs::File> {
+    let parent = files::directory(
+        path.parent()
+            .ok_or_else(|| anyhow::anyhow!("Missing parent"))?,
+    )?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("Missing file"))?;
+    files::open(&parent.join(name), false)
+}
+mod copy;
 mod files;
+pub(crate) use files::{
+    directory as local_directory, info as file_info, local_parent, open as open_file, unlink,
+};
 pub mod player;
 mod poster;
 mod quota;
+pub(crate) mod recover;
 mod scan;
 mod store;
 pub mod stream;
@@ -116,9 +133,10 @@ struct Library {
 }
 impl Library {
     fn open(dir: &Path, media: MediaGate) -> Result<Self> {
+        let mut catalog = Catalog::open(dir)?;
         Ok(Self {
-            editor: editor::Editor::default(),
-            catalog: Catalog::open(dir)?,
+            editor: editor::Editor::reopen(&mut catalog, dir),
+            catalog,
             dir: dir.to_owned(),
             media,
             scan: None,
@@ -238,6 +256,25 @@ impl Library {
     }
 }
 
+fn render_event(outcome: Value) -> Value {
+    let mut result = json!({"render":outcome});
+    if outcome["state"] == "saved" {
+        result["library"] = if outcome["id"].is_i64() {
+            json!({"saved":true})
+        } else {
+            json!({"saved":false,"path":outcome["path"],"error":outcome["index_error"]})
+        };
+    }
+    result
+}
+
+fn index_event(path: &Path, result: Result<()>) -> Value {
+    match result {
+        Ok(()) => json!({"library":{"saved":true}}),
+        Err(error) => json!({"library":{"saved":false,"path":path,"error":error.to_string()}}),
+    }
+}
+
 /// Idle windows own no SQLite connection until a clip or request arrives.
 pub fn serve(
     dir: &Path,
@@ -246,18 +283,18 @@ pub fn serve(
     mut reply: impl FnMut(u64, Result<Value, String>) + Send + Clone + 'static,
 ) {
     let images = poster::start(reply.clone());
-    let mut lib: Option<Library> = None;
+    let mut copies = copy::Worker::default();
+    let mut lib = editor::Editor::pending(dir)
+        .then(|| Library::open(dir, media.clone()).ok())
+        .flatten();
+    if let Some(recovered) = &lib {
+        reply(0, Ok(render_event(recovered.editor.status())));
+    }
     let mut next_progress = std::time::Instant::now();
     loop {
         if let Some(l) = lib.as_mut() {
             if let Some(outcome) = l.editor.finish(&mut l.catalog) {
-                let saved = outcome["state"] == "saved";
-                reply(
-                    0,
-                    Ok(
-                        json!({"render":outcome,"library":if saved{json!({"saved":true})}else{Value::Null}}),
-                    ),
-                );
+                reply(0, Ok(render_event(outcome)));
             } else if l.editor.active() && std::time::Instant::now() >= next_progress {
                 reply(0, Ok(json!({"render":l.editor.status()})));
                 next_progress = std::time::Instant::now() + std::time::Duration::from_millis(250);
@@ -283,18 +320,16 @@ pub fn serve(
         if matches!(job, Job::Shutdown) {
             break;
         }
-        let seq = match &job {
-            Job::Request(n, _) => *n,
-            _ => 0,
-        };
         if lib.is_none() {
             match Library::open(dir, media.clone()) {
                 Ok(db) => lib = Some(db),
-                Err(_) => {
-                    if seq != 0 {
-                        reply(seq, Err("Unable to open local clip index".into()));
-                    } else {
-                        reply(0, Ok(json!({"library":{"saved":false}})));
+                Err(error) => {
+                    match &job {
+                        Job::Request(seq, _) => {
+                            reply(*seq, Err("Unable to open local clip index".into()))
+                        }
+                        Job::Saved { path, .. } => reply(0, Ok(index_event(path, Err(error)))),
+                        Job::Shutdown => break,
                     }
                     continue;
                 }
@@ -303,6 +338,12 @@ pub fn serve(
         let Some(l) = &mut lib else { continue };
         match job {
             Job::Request(n, v) => {
+                if let Ok(command) = copy::Command::deserialize(&v) {
+                    if let Err(e) = copies.submit(&l.catalog, dir, command, n, reply.clone()) {
+                        reply(n, Err(e.to_string()));
+                    }
+                    continue;
+                }
                 if let Ok(command) = ImageRequest::deserialize(&v) {
                     let request = match command {
                         ImageRequest::Thumbnail { id } => {
@@ -343,11 +384,57 @@ pub fn serve(
                 game,
                 duration,
             } => {
-                let saved = l.saved(&path, kind, game.as_deref(), duration).is_ok();
-                reply(0, Ok(json!({"library":{"saved":saved}})));
+                let result = l.saved(&path, kind, game.as_deref(), duration);
+                reply(0, Ok(index_event(&path, result)));
             }
             Job::Shutdown => break,
         }
     }
     media.revoke(None);
+}
+
+#[cfg(test)]
+mod saved_tests {
+    use super::*;
+    use std::{fs, sync::mpsc::channel};
+
+    #[test]
+    fn saved_event_returns_path_on_sqlite_failure_and_acknowledges_only_a_commit() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        let path = home.join("saved.mp4");
+        fs::write(&path, b"\0\0\0\x18ftypisom\0\0\0\x02isommp42")?;
+        let submit = || -> Result<Value> {
+            let (send, jobs) = channel();
+            let (reply, events) = channel();
+            send.send(Job::Saved {
+                path: path.clone(),
+                kind: Kind::Recording,
+                game: None,
+                duration: 123,
+            })?;
+            send.send(Job::Shutdown)?;
+            serve(home, MediaGate::default(), jobs, move |n, data| {
+                reply.send((n, data)).unwrap();
+            });
+            let (seq, event) = events.try_recv()?;
+            assert_eq!(seq, 0);
+            event.map_err(anyhow::Error::msg)
+        };
+        let db = Catalog::open(home)?;
+        db.db.execute_batch(
+            "CREATE TRIGGER reject_clip BEFORE INSERT ON clips
+            BEGIN SELECT RAISE(FAIL,'Index write failed'); END;",
+        )?;
+        let failed = submit()?;
+        assert_eq!(failed["library"]["saved"], false);
+        assert_eq!(failed["library"]["path"], json!(path));
+        assert_eq!(failed["library"]["error"], "Index write failed");
+        assert_eq!(db.query(Query::default())?["total"], 0);
+        assert!(path.exists());
+        db.db.execute_batch("DROP TRIGGER reject_clip;")?;
+        assert_eq!(submit()?["library"]["saved"], true);
+        assert_eq!(db.query(Query::default())?["total"], 1);
+        Ok(())
+    }
 }

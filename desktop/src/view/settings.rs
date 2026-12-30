@@ -11,7 +11,7 @@ impl View<'_> {
                 "clip.reveal",
                 a.trigger_visible(),
                 Command::TogglePref("showTrigger"),
-                !a.live && !a.tools.dirty(),
+                !a.live && (!a.trigger_visible() || !a.tools.dirty()),
             );
             if a.trigger_visible() {
                 self.toggle(
@@ -133,6 +133,18 @@ impl View<'_> {
         self.w = all;
         self.x = left;
         self.y = first_card.bottom() + 14.;
+        let integration = self.take(51.);
+        self.card(integration, 18.);
+        self.row_at(
+            "pref.remote",
+            integration.inset(13., 3.),
+            "remote.setup",
+            "Cable",
+            a.t(a.remote_label()),
+            Command::Show(Panel::Custom("remote.setup")),
+            true,
+        );
+        self.gap(12.);
         self.f.text(
             rect(self.x + 6., self.y, self.w - 12., 31.),
             format!(
@@ -174,6 +186,7 @@ impl View<'_> {
             }
             Panel::Languages => "studio.language",
             Panel::Scale => "Масштаб интерфейса",
+            Panel::Quit if a.live_exit() => "live.exit",
             Panel::Quit => "rec.finish",
             Panel::Import => "clip.import",
             Panel::Filters => "clip.filters",
@@ -196,6 +209,13 @@ impl View<'_> {
             Panel::Pixel => "pixel.title",
             Panel::Confirm => "Применить изменения",
             Panel::Custom(key) => match key {
+                k if k.starts_with("scene.")
+                    || k.starts_with("live.")
+                    || k.starts_with("cast.") =>
+                {
+                    k
+                }
+                "remote.setup" => "remote.setup",
                 "renderQuit" => "edit.export",
                 "tour" => "studio.welcome",
                 "appearance" => "studio.personalise",
@@ -220,6 +240,51 @@ impl View<'_> {
         let desired = match p {
             Panel::Player => (w - 70., h - 62.),
             Panel::Editor => (1190., 826.),
+            Panel::Custom("live.setup") if !a.media.sending() => (
+                572.,
+                match a.media.stream.preset {
+                    3 => 515.,
+                    2 => 446.,
+                    // The save-key switch and wrapped privacy hint precede Review.
+                    i if a.media.state["savedKeys"][i as usize] == true => 528.,
+                    _ => 448.,
+                } + if a.media.can_publish() { 0. } else { 58. },
+            ),
+            Panel::Custom("live.options") if a.media.active() && a.media.stream.preset != 3 => (
+                572.,
+                if a.media.stream.manual_rate {
+                    472.
+                } else {
+                    362.
+                },
+            ),
+            Panel::Custom("live.review") => (572., 508.),
+            Panel::Custom("cast.panel") => {
+                let show_hint = a.media.camera.info["installed"] == true
+                    && !a.media.sharing()
+                    && !a.media.can_publish();
+                (574., if show_hint { 338. } else { 286. })
+            }
+            Panel::Custom("cast.review") => {
+                let height = if a.media.camera.setup.is_some() {
+                    254.
+                } else {
+                    276.
+                };
+                (
+                    574.,
+                    height
+                        + if a.media.camera_review_current() {
+                            0.
+                        } else {
+                            52.
+                        },
+                )
+            }
+            Panel::Custom("scene.grid") => (1060., 656.),
+            Panel::Custom("scene.effects") => (640., 640.),
+            Panel::Custom("scene.obs") => (568., 355.),
+            Panel::Custom("scene.obsReport") => (590., 520.),
             Panel::Detail
             | Panel::Keys
             | Panel::Mixer
@@ -268,7 +333,13 @@ impl View<'_> {
             WHITE,
         );
         self.rule(rect(header.x, r.y + 57., header.w, 3.));
-        self.begin(rect(r.x + 23., r.y + 69., r.w - 46., r.h - 86.));
+        let rule_actions = p == Panel::Rule && a.media.state["rules"]["valid"] == true;
+        let mut body = rect(r.x + 23., r.y + 69., r.w - 46., r.h - 86.);
+        if rule_actions {
+            // Keep both actions outside the scrolling fields at minimum height.
+            body.h -= 38. + 12.;
+        }
+        self.begin(body);
         match p {
             Panel::Search => {
                 let r = self.take(42.);
@@ -323,12 +394,25 @@ impl View<'_> {
                 }
             }
             Panel::Quit => {
-                self.detail("rec.finishHint");
+                let live = a.live_exit();
+                self.detail(if live {
+                    "live.exitHint"
+                } else {
+                    "rec.finishHint"
+                });
                 self.gap(14.);
                 self.pair(
                     ("cancel", "Отмена", Command::Back),
-                    ("ok", "Завершить и выйти", do_it("finish")),
-                    true,
+                    (
+                        "ok",
+                        if live {
+                            "live.exitConfirm"
+                        } else {
+                            "Завершить и выйти"
+                        },
+                        do_it("finish"),
+                    ),
+                    a.can_finish(),
                 );
             }
             Panel::Custom("appearance") => {
@@ -412,9 +496,21 @@ impl View<'_> {
             | Panel::EditOutput
             | Panel::EditSources
             | Panel::Custom("renderQuit" | "segments") => self.editor_sheet(p),
+            Panel::Custom("remote.setup") => self.remote_sheet(),
+            Panel::Custom(k) if k.starts_with("cast.") => self.camera_sheet(k),
+            Panel::Custom(k) if k.starts_with("live.") => self.live_sheet(k),
+            Panel::Custom(k) if k.starts_with("scene.") => self.scene_sheet(k),
             _ => self.tool_sheet(p),
         }
         self.finish();
+        if rule_actions {
+            self.y = body.bottom() + 12.;
+            self.pair(
+                ("rule.cancel", "clip.cancel", Command::Back),
+                ("rule.apply", "rec.apply", do_it("rule.apply")),
+                a.rule_payload().is_some(),
+            );
+        }
     }
     fn updates(&mut self) {
         let a = self.a;
@@ -451,7 +547,7 @@ impl View<'_> {
                 s(&d["version"])
             ));
             if d["status"] == "verified" {
-                self.pill("stage","updates.prepare","Package",choose("confirm",json!({"action":"distribution","channel":"offline","op":"stage","version":d["version"],"confirmed":true})),Main,true);
+                self.pill("stage","updates.prepare","Package",choose("confirm",json!({"action":"distribution","channel":"offline","op":"stage","version":d["version"],"token":d["token"],"confirmed":true})),Main,true);
             }
             if d["status"] == "ready" {
                 self.detail("updates.prepared");

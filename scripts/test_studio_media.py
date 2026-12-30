@@ -7,6 +7,7 @@ import os
 import struct
 import subprocess
 import tempfile
+from threading import Timer
 from array import array
 from pathlib import Path
 
@@ -41,7 +42,8 @@ def test_worker(executable):
         assert not movie.with_suffix(".mp4.partial").exists()
         assert not (Path(work) / "config.json").exists(), "Lab wrote the device profile"
         test_pattern(movie, 6, 30)
-        test_audio(movie, 6, 3)
+        test_audio(movie, 6, 3, 30)
+        shifted_timeline(movie)
 
 
 def decode(video, args, seek=0):
@@ -56,6 +58,72 @@ def decode(video, args, seek=0):
 def spectrum(samples, hz):
     return abs(sum(value * cmath.exp(-2j * math.pi * hz * i / 48000)
                    for i, value in enumerate(samples))) / len(samples)
+
+
+def timeline(movie, duration, fps, inputs):
+    # Packet timestamps on one clock, with no reset of stream origins.
+    # The reference encoder emits one access unit per picture and 1024
+    # samples per AAC packet. Bound the total drift, not only adjacent gaps.
+    tracks = inputs + 1 if inputs > 1 else inputs
+    command = [os.environ.get("FFMPEG", "ffmpeg"), "-nostdin", "-hide_banner",
+               "-loglevel", "error", "-xerror", "-copyts", "-i", str(movie),
+               "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-f", "framecrc", "-"]
+    clocks = {}
+    counts = [0] * (1 + tracks)
+    origins = [0.] * len(counts)
+    previous = [None] * len(counts)
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as child:
+        timer = Timer(240, child.kill)
+        timer.start()
+        try:
+            for line in child.stdout:
+                if line.startswith(b"#tb "):
+                    stream, unit = line[4:].split(b":")
+                    num, den = map(int, unit.split(b"/"))
+                    clocks[int(stream)] = num / den
+                elif not line.startswith(b"#") and line.strip():
+                    stream, dts, pts = map(int, line.split(b",", 3)[:3])
+                    assert stream < len(counts), "Unexpected media track"
+                    stamp = pts * clocks[stream]
+                    if previous[stream] is None:
+                        origins[stream] = stamp
+                    else:
+                        old_dts, old_pts = previous[stream]
+                        assert dts > old_dts and pts > old_pts, (stream, counts[stream], dts, pts)
+                    expected = counts[stream] * (1024 / 48000 if stream else 1 / fps)
+                    drift = stamp - origins[stream] - expected
+                    assert abs(drift) <= clocks[stream] + 1e-8, (stream, counts[stream], drift)
+                    previous[stream] = (dts, pts)
+                    counts[stream] += 1
+            assert child.wait() == 0, "Timestamp inspection failed or timed out"
+        finally:
+            timer.cancel()
+            if child.poll() is None:
+                child.kill()
+    assert counts[0] == fps * duration, counts
+    for packets in counts[1:]:
+        assert packets > 0 and abs(packets * 1024 - 48000 * duration) <= 1024, counts
+    offsets = [(start - origins[0]) * 48000 for start in origins[1:]]
+    assert all(abs(offset) <= 1920 for offset in offsets), ("A/V origin offset", offsets)
+    print(f"PASS monotonic packet clocks {counts}, A/V origins in samples {offsets}")
+    return offsets
+
+
+def shifted_timeline(movie):
+    # Same packets, different video PTS. A raw frame/PCM check alone misses this.
+    shifted = movie.with_name("Offset test.mp4")
+    subprocess.run([os.environ.get("FFMPEG", "ffmpeg"), "-nostdin", "-v", "error",
+                    "-xerror", "-itsoffset", "0.100", "-i", str(movie), "-i", str(movie),
+                    "-map", "0:v:0", "-map", "1:a", "-c", "copy", str(shifted)],
+                   check=True, timeout=30)
+    try:
+        timeline(shifted, 6, 30, 3)
+    except AssertionError as error:
+        if error.args[0][0] != "A/V origin offset":
+            raise
+        print("PASS rejected video delayed by 100 ms")
+    else:
+        raise AssertionError("Undetected video delay")
 
 
 def test_pattern(movie, duration, fps):
@@ -94,27 +162,57 @@ def test_window(movie, duration, fps):
     print(f"PASS {duration*fps} frames, colour bars, motion, two seek positions")
 
 
-def test_audio(movie, duration, inputs):
+def audio_windows(movie, track, duration):
+    # Decode the entire stream to verify duration. Retain only the three
+    # windows used for synchronisation and frequency checks, even for an hour.
+    seconds = sorted({0, duration // 2, duration-1})
+    windows = {s: bytearray() for s in seconds}
+    command = [os.environ.get("FFMPEG", "ffmpeg"), "-nostdin", "-hide_banner",
+               "-loglevel", "error", "-xerror", "-i", str(movie),
+               "-map", f"0:a:{track}", "-f", "s16le", "-ac", "1", "-"]
+    pos = 0
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as child:
+        timer = Timer(600, child.kill)
+        timer.start()
+        try:
+            while chunk := child.stdout.read(65536):
+                for second in seconds:
+                    center = second * 96000
+                    left = max(pos, center - 3840)
+                    right = min(pos + len(chunk), center + 3842)
+                    if left < right:
+                        windows[second].extend(chunk[left-pos:right-pos])
+                pos += len(chunk)
+            assert child.wait() == 0, "Audio decode failed or timed out"
+        finally:
+            timer.cancel()
+            if child.poll() is None:
+                child.kill()
+    assert pos % 2 == 0 and abs(pos // 2 - 48000*duration) <= 1024, (track, pos // 2)
+    return pos // 2, windows
+
+
+def test_audio(movie, duration, inputs, fps=None):
+    offsets = timeline(movie, duration, fps, inputs) if fps else None
     if not inputs:
         return
     frequencies = [400 + index * 200 for index in range(inputs)]
     tracks = inputs + 1 if inputs > 1 else 1
     max_error = 0
     for track in range(tracks):
-        pcm = array("h", decode(movie, ["-map", f"0:a:{track}", "-f", "s16le", "-ac", "1"]))
-        assert abs(len(pcm) - 48000*duration) <= 1024
-        for second in sorted({0, duration // 2, duration-1}):
-            start = second * 48000
-            window = max(0, start - 1920)
-            onset = next(index for index in range(window, start + 1921)
-                         if abs(pcm[index]) > 700)
-            max_error = max(max_error, abs(onset - start))
+        count, windows = audio_windows(movie, track, duration)
+        for second, raw in windows.items():
+            pcm = array("h", raw)
+            start = 1920 if second else 0
+            assert len(pcm) == start + 1921
+            onset = next(index for index, value in enumerate(pcm) if abs(value) > 700)
+            max_error = max(max_error, abs(onset - start + (offsets[track] if offsets else 0)))
             if second > 0:
                 bins = [spectrum(pcm[start:start + 960], hz) for hz in frequencies]
                 for i, energy in enumerate(bins):
                     active = (track in (0, i+1))
                     assert (energy > 400 if active else energy < 100), (track, second, i, energy)
-        print(f"PASS track {track}: {len(pcm)} samples, isolated impulses")
+        print(f"PASS track {track}: {count} samples, isolated impulses")
     print(f"PASS maximum onset error {max_error / 48:.2f} ms")
     assert max_error <= 1920
 
@@ -134,4 +232,4 @@ if __name__ == "__main__":
     if args.movie is None:
         parser.error("Provide a movie or --worker Silune.exe")
     (test_window if args.window else test_pattern)(args.movie, args.duration, args.fps)
-    test_audio(args.movie, args.duration, args.inputs)
+    test_audio(args.movie, args.duration, args.inputs, args.fps)

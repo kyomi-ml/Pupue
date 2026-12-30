@@ -64,6 +64,12 @@ fn edit(item: &Value) -> Value {
 }
 impl App {
     pub(super) fn library(&mut self, req: Value) {
+        let copy = self.pending("clips", "copy");
+        if (req["op"] == "copy" && copy)
+            || (req["op"] == "cancel_copy" && (!copy || self.pending("clips", "cancel_copy")))
+        {
+            return;
+        }
         self.request(json!({"action":"clips","request":req}))
     }
     pub(super) fn refresh_clips(&mut self) {
@@ -93,6 +99,15 @@ impl App {
     }
     pub(super) fn clip_reply(&mut self, p: Pending, mut data: Value) {
         match p.op.as_str() {
+            "copy" => {
+                let text = if data["canceled"] == true {
+                    self.t("clip.mkvCanceled").to_owned()
+                } else {
+                    format!("{} · {}", self.t("clip.mkvSaved"), s(&data["path"]))
+                };
+                self.note(text, false);
+            }
+            "cancel_copy" => {}
             "editor" | "edit_preview" | "edit_sources" => self.edit_reply(p, data),
             "list" => {
                 if p.request["query"] != self.clips.last_request {

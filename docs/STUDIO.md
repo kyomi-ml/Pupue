@@ -1,11 +1,13 @@
-# Запись в Silune · Recording in Silune
+# Silune 1.0.0 · Запись и эфир / Recording and streaming
 
-[Русский](#ru) · [English](#en)
+[Русский](#ru) · [Кодеки и HDR](#formats-ru) · [Клавиши](#keys-ru) · [Микшер](#mixer-ru) · [Монтаж](#edit-ru) · [Сцены](#scenes-ru) · [Камера](#camera-ru) · [Эфир](#stream-ru)
+
+[English](#en) · [Codecs and HDR](#formats-en) · [Shortcuts](#keys-en) · [Mixer](#mixer-en) · [Editor](#edit-en) · [Scenes](#scenes-en) · [Camera](#camera-en) · [Streaming](#stream-en)
 
 <a id="ru"></a>
 ## Запись экрана и звука
 
-Откройте **Silune** в меню «Пуск» и выберите **Запись** в главном меню. Начиная с 0.8.1 все настройки, запись и проверки находятся в одном окне. Для записи не нужны плата, учётная запись или сеть.
+Откройте **Silune** в меню «Пуск» и выберите **Запись**. Все настройки, запись и проверки находятся в одном окне. Для локальной записи не нужны плата, учётная запись или сеть.
 
 <p align="center"><img src="../media/studio-ru.png" width="832" alt="Главное окно с выбором источника и кнопками записи"></p>
 
@@ -29,6 +31,22 @@
 
 В меню **Качество** можно задать разрешение, частоту в кадрах в секунду и битрейт в кбит/с. Например, для 20 Мбит/с укажите 20000. Оба размера должны быть чётными. Возможности конкретного кодировщика могут быть ниже предельных значений полей.
 
+<a id="formats-ru"></a>
+### Кодеки и HDR
+
+В **Запись → Качество** выберите кодировщик и видеокарту. MP4 задаёт формат файла, а кодек определяет, как Silune сжимает видео.
+
+| Задача | Параметры |
+| --- | --- |
+| Записать ролик для обычного проигрывателя, монтажа или эфира | Начните с **H.264 · GPU**. Если кодировщик недоступен, выберите **H.264 · CPU** и 720p30. |
+| Записать в HEVC или AV1 | Выберите **HEVC** или **AV1** и примените настройки. Silune проверит кодирование и воспроизведение короткого тестового ролика. Профиль сохранится только после успешной проверки. Если проверка не прошла, попробуйте другой GPU или H.264. Для воспроизведения на другом ПК нужен соответствующий декодер. |
+| Сохранить HDR | Включите HDR в Windows, выберите **одно окно или один дисплей** через стандартный захват Windows Graphics Capture и примените профиль **HEVC HDR**. Он проходит отдельную проверку и сохраняет HEVC Main 10, 4:2:0, BT.2020 и PQ. Поддержка обычного HEVC на этой карте ещё не гарантирует работу HDR. |
+
+Обычные профили преобразуют HDR в SDR. Для **HEVC HDR** отключите сцены, наложения, эфир и виртуальную камеру. Захват всех дисплеев и вариант DXGI не подходят. Проверьте короткую запись на HDR-дисплее. На тестовом ПК проверены кодирование и сохранение синтетического HDR-ролика, но физического HDR-дисплея не было. Для аппаратной проверки AV1 не было подходящей видеокарты.
+
+Чтобы сохранить исходный кодек и все дорожки готовой записи, откройте **Клипы → Сведения → Сохранить MKV**. Монтаж с экспортом MP4 создаёт новое видео H.264.
+
+<a id="keys-ru"></a>
 ### Горячие клавиши
 
 В разделе **Запись → Горячие клавиши** нажмите **Добавить сочетание**. Выберите действие и способ срабатывания. Задайте клавишу и модификаторы в списке или нажмите **Назначить** и введите сочетание. **Esc** отменяет ввод. Сохраните изменения кнопкой **Применить**.
@@ -39,14 +57,16 @@
 
 Например, включите 90-секундный буфер. Добавьте два действия **Сохранить клип** на **Ctrl + Alt + F5**. Для нажатия выключите **По длине буфера** и введите **15** в поле **Длина клипа, с**. Для удержания оставьте **По длине буфера** и укажите **600** мс. При коротком нажатии получите последние 15 секунд, при долгом — до 90. Пока буфер наполняется, сохранится доступная часть.
 
-Можно настроить до 24 сочетаний. В готовых наборах **Ctrl + Alt** и **Ctrl + Shift** клавиша **F8** запускает или останавливает запись, **F9** управляет паузой, **F10** сохраняет снимок. Клавиши действуют и при свёрнутом окне. При первой установке они выключены. Если другое приложение заняло сочетание, измените его. Боковые кнопки мыши по-прежнему действуют в других программах. Оставьте кнопку триггера свободной. После выхода из Silune все сочетания освобождаются.
+Можно назначить до 24 действий. Для букв и цифр добавьте Ctrl или Alt. Боковые кнопки мыши продолжают работать и в других программах. При конфликте выберите другое сочетание. Длительность клипа задаётся отдельно от порога удержания, от 15 до 1200 секунд в пределах буфера.
+
+На новом профиле сочетания выключены. Например, назначьте **Ctrl + Alt + F8** для записи, **Ctrl + Alt + F9** для паузы и **Ctrl + Alt + F10** для снимка. Сочетания действуют при свёрнутом окне и освобождаются при выходе из Silune.
 
 ### Повторы и метки
 
 1. Выберите источник и нужный звук. В разделе **Запись → Мгновенный повтор** включите **Хранить последние кадры**. Выберите SSD или RAM.
 2. Укажите длительность от 15 секунд до 20 минут. При необходимости включите **Сохранять весь сеанс**. Нажмите **Применить**. Без этой опции Silune сохраняет только запрошенные клипы. Остановка очищает несохранённый буфер.
 3. Нажмите **Запустить буфер** или **Начать запись**. В игре используйте горячие клавиши или выберите **Сохранить клип** под таймером. Пока буфер наполняется, доступна более короткая запись.
-4. В готовых наборах горячих клавиш **F5** с выбранными модификаторами сохраняет 15 секунд, **F6** использует длину буфера, **F7** добавляет метку. Метки сохраняются рядом с видео в `.mp4.silune.json` относительно начала конкретного файла. Переносите оба файла вместе.
+4. В [горячих клавишах](#keys-ru) можно назначить сохранение короткого клипа, всего доступного буфера и добавление метки. Метки сохраняются рядом с видео в `.mp4.silune.json` относительно начала конкретного файла. Переносите оба файла вместе.
 
 Клип копирует готовые кадры и все звуковые дорожки без повторного сжатия. Начало сдвигается к предыдущему ключевому кадру. После сохранения под таймером показаны фактическое начало и конец клипа в секундах от начала записи. При сохранении на паузе завершение экспорта может ждать продолжения или остановки. Не закрывайте процесс принудительно, пока сохраняются клипы.
 
@@ -88,28 +108,29 @@
 
 ![Запись с меткой и буфером повтора](../media/recording-active-ru.png)
 
-После выхода сохраняются громкость, моно, задержка и выключение звука стандартных каналов. Разрешения, привязки процессов и устройств, раскладка дорожек и прослушивание действуют в текущем сеансе. Скрытие чата из микса не удаляет его из файла. Перед отправкой удалите лишние дорожки при экспорте.
+После выхода сохраняются громкость, моно, задержка, выключение звука и параметры обработки стандартных каналов. Разрешения, привязки процессов и устройств, настройка приглушения по другому каналу, раскладка дорожек и прослушивание действуют в текущем сеансе. Скрытие чата из микса не удаляет его из файла. Перед отправкой удалите лишние дорожки при экспорте.
 
-### Источник и видеокарта в 0.8.4
+### Источник и видеокарта
 
-Начиная с 0.8.4, главное окно Silune работает на Rust через Direct2D и DirectWrite. Браузерный движок для приложения больше не нужен. При обновлении сохраняются локальные настройки и записи. Прозрачность и движение настраиваются в **Настройках**, а Ctrl+K открывает поиск команд.
+Главное окно Silune работает на Rust через Direct2D и DirectWrite. Браузерный движок для приложения больше не нужен. При обновлении сохраняются локальные настройки и записи. Прозрачность и движение настраиваются в **Настройках**, а Ctrl+K открывает поиск команд.
 
 Выберите окно или дисплей. В обзоре нажмите **Показать кадр**, чтобы проверить границы. Один кадр берётся только по запросу. После смены источника или области обновите его. Показ кадра не начинает запись и не сохраняет снимок на диск.
 
 В **Запись → Качество** доступен автоматический выбор GPU или выбор конкретной карты. Проверьте её в **Silune Lab → Проверить GPU**. Тест создаёт двухсекундный ролик с синтетическим изображением. В автоматическом режиме Silune может использовать другой совместимый адаптер. При ручном выборе ошибка карты не переключит запись на другой GPU или CPU. Если кодировщик недоступен, проверьте автоматический режим или профиль 720p30 на CPU.
 
-### Библиотека клипов в 0.8.4
+### Библиотека клипов
 
 <p align="center"><img src="../media/clips-ru.png" width="832" alt="Клипы, поиск и избранное на демонстрационных данных"></p>
 
 - Откройте результат с главной или в **Клипах**. Проигрыватель открывается в этом окне, звук изначально выключен. Для выхода нажмите **Назад** или Escape. Воспроизведение импортированных файлов зависит от формата и доступных в Windows кодеков.
 - В **Добавить** вставьте абсолютный путь к локальному файлу или папке. Обрабатывается один уровень папки. Поддерживаются MP4, MOV и M4V. Сетевые папки и ссылки на другое расположение пропускаются. **Найти записи** проверяет папку вывода. Незавершённый поиск можно остановить и повторить.
 - В **Сведениях** укажите название, игру, теги и альбомы. Разделяйте теги и альбомы запятыми. Поиск и фильтры работают вместе. Дата использует местное время изменения файла. Избранное отмечается сердцем.
+- Для готового MP4 откройте **Клипы → Сведения**. **Сохранить MP4** создаёт точную копию файла и сохраняет метки рядом. **Сохранить MKV** копирует видео Silune в H.264, HEVC, HEVC HDR или AV1 и все дорожки AAC без перекодирования. Метки становятся главами MKV. Обе команды сохраняют весь ролик в папку записей. Для обрезки откройте редактор.
 - Лимит в МиБ применяется к выбранной папке. Ноль оставляет его выключенным. При сохранении или применении лимита в корзину Silune могут попасть старые повторы без защиты и отметки «Избранное». **Корзина** скрывает их из обычного списка и позволяет восстановить. Фактический размер папки не уменьшается, пока файл не удалён.
 - Удаление файла доступно после отдельного подтверждения для собственного незащищённого повтора Silune в корзине. Внешние файлы защищены. Соседний файл меток может остаться на диске. При нехватке места проверьте свободный объём перед новой записью.
 - Если папка перенесена, выберите старый путь в **Добавить → Папки и место** и нажмите **Найти перенесённую папку**. Укажите новую папку с исходными видео. Silune проверяет совпадение файлов и защищает их как внешние. Резервную копию делайте после выхода, включая файлы `clips-v1.sqlite3*` в `%LOCALAPPDATA%\Pupue` и сами видеоролики.
 
-### Правила приложений, моменты и слои в 0.8.5
+### Правила приложений, моменты и слои
 
 **Автозапись.** В разделе **Запись** выберите окно приложения, качество, границы, курсор и при необходимости **Мгновенный повтор**. Откройте **Правила приложений → Создать по выбранному окну**. Укажите понятное название. Включите **Автозапись** и при необходимости **Разрешить звук приложения**. Нажмите **Применить**. По умолчанию оба разрешения выключены. Правило запоминает путь к программе и настройки видео на момент создания. Оно действует при следующих запусках Silune. При переносе программы или смене области создайте новое правило.
 
@@ -127,7 +148,7 @@
 **Слои записи.** Перед ручной записью выберите источник и откройте **Слои записи**. Разрешите стрелки и кнопки мыши для выбранного окна или нажмите **Найти камеры**, выберите камеру и угол изображения. Нажмите **Применить**. Слои попадают в видео и повторы. Проверяйте их перед публикацией. Отображение ввода ограничено четырьмя стрелками и левой и правой кнопками мыши в активном окне. Буквы и цифры не читаются. Пауза освобождает камеру до продолжения, смена источника или окончание ручной записи сбрасывает выбор. При недоступной камере основная запись продолжается. Если речевой компонент не установлен, используйте обычную метку.
 
 <a id="edit-ru"></a>
-### Монтаж в 0.8.6
+### Монтаж
 
 1. Откройте **Клипы**, выберите MP4 и нажмите **Монтаж**. Для проверки на знакомом примере создайте клип через **Silune Lab → Проверить запись**. Ещё один вариант входа в редактор — кнопка с ножницами на карточке.
 2. Нажмите пробел для просмотра. Стрелки ← и → перемещают курсор на один кадр выбранной частоты экспорта. Предпросмотр уменьшен и отключает звук. Нажмите **Разделить** на границе нужного эпизода и удалите лишний фрагмент. Меняйте порядок стрелками под шкалой или выберите **Добавить клип**.
@@ -137,20 +158,80 @@
 6. В разделе **Субтитры** задайте интервалы от начала всего проекта. Разрешено до 1000 непересекающихся субтитров. В каждом до трёх строк и 240 символов. Надписи видны в самих кадрах. При сокращении проекта сначала поправьте субтитры, выходящие за новую границу.
 7. В **Формате** выберите 16:9, 9:16 или 1:1, короткую сторону 360, 720 или 1080 пикселей и частоту 24, 25, 30, 50 или 60 кадров/с. CPU подходит для программного кодирования. При выборе GPU необходим доступный аппаратный кодировщик H.264. Нажмите **Экспорт MP4**, затем **Открыть результат**. Проверьте звук в самой копии.
 
+**Автосубтитры.** Выберите фрагмент на шкале, откройте **Субтитры** и нажмите **Распознать** у нужной дорожки. Обрабатывается до трёх минут исходного звука в границах фрагмента, даже если его громкость в проекте равна нулю. Длинный фрагмент сначала разделите. Стоп-кадр не содержит речи. Silune использует локальный распознаватель речи Windows SAPI. Программа не включает микрофон и не загружает модели. Если для нужного языка нет совместимого распознавателя, добавьте текст вручную. На тестовом ПК такого распознавателя не было, поэтому преобразование речи в текст на реальной записи не проверялось.
+
+При отмене или изменении проекта текущие субтитры сохраняются. Чтобы повторить попытку, выберите дорожку ещё раз. Готовые строки учитывают скорость и положение фрагмента. Строки, которые пересекаются с уже добавленными, пропускаются. Проверьте текст и время. Весь результат можно отменить одним нажатием Ctrl+Z. В проекте помещается до 1000 строк субтитров.
+
 Один проект привязан к первому клипу, из которого вы открыли редактор. В нём может быть до 128 фрагментов общей длительностью до суток. Повторно откройте **Монтаж** у того же клипа. Подтверждённые правки сохраняются в локальной базе. Ctrl+Z и Ctrl+Y отменяют и возвращают недавние правки в текущем сеансе. Если последняя сохранённая версия повреждена, Silune попробует открыть предыдущую. Не переносите и не заменяйте исходные файлы во время работы.
 
-Экспорт можно отменить без удаления исходников. Для второго варианта измените формат и экспортируйте заново. Готовые копии хранятся в папке записи и видны в **Клипах**. Начните с короткого ролика, если на диске мало места. Для экспорта нужно место и под временный файл.
+**Если экспорт прервался.** В локальной базе остаётся версия проекта на момент запуска. Silune проверит исходники и попробует собрать ролик заново. Если диск недоступен, подключите его и повторите задание. После двух прерванных попыток повтор запускается вручную. Отмените ожидающее задание перед новым экспортом. Если файл уже сохранён и не появился в **Клипах**, скопируйте его путь из редактора или повторите добавление. Заново обрабатывать видео не потребуется.
+
+Экспорт можно отменить без удаления исходников. Отменённое задание не запустится снова. Для второго варианта измените формат и экспортируйте заново. Готовые копии хранятся в папке записи и видны в **Клипах**. Начните с короткого ролика, если на диске мало места. Для экспорта нужно место и под временный файл.
+
+<a id="live-ru"></a>
+<a id="scenes-ru"></a>
+### Сцены и переходы
+
+<p align="center"><img src="../media/studio-scenes-ru.png" width="832" alt="Сборка сцены из слоёв в главном окне Silune"></p>
+
+1. Откройте **Сцены**. Кнопка с названием коллекции открывает список и импорт. Соберите композицию через «Добавить слой». Источники можно использовать в нескольких сценах одной коллекции. Изменение общего источника отразится во всех этих сценах. Положение, размер, обрезка, видимость и фильтры относятся к отдельному слою.
+2. Для игры или приложения подойдёт окно из «Записи». Второй экран или окно можно выбрать отдельно. Для слоя браузера выберите **уже открытое** окно браузера. Будет видно само окно, включая панели и переключение вкладок. Silune не запускает браузер, не открывает ссылки и не хранит привязку к окну между запусками. Камеру или карту захвата выбирайте из устройств, доступных Windows как видеоисточники.
+3. Для изображений доступны PNG, JPEG, BMP, GIF и WebP. Для видео используйте локальный MP4. Звук ролика в слой не входит. Добавьте нужные аудиоисточники в микшере. Сцена хранит ссылки на файлы, так что при переносе коллекции сохраните и медиафайлы.
+4. В параметрах слоя настройте положение, поворот, кадрирование, отражение и прозрачность. Заблокируйте готовые слои. «Фильтры слоя» включают коррекцию цвета, хромакей, маски, LUT и [цветовые фильтры Silune](STUDIO-INTEROP.md#filters). Добавляйте маску из файла и LUT непосредственно на исходный слой.
+5. Обновите предпросмотр. «Мультипросмотр» делает до восьми снимков за раз. При этом ненадолго включаются выбранные камеры и захват. Нажатие на миниатюру выбирает черновик. Прежде чем начать, нажмите **Выбрать для записи**. Для возврата к обычному окну нажмите «Снять выбор сцены».
+6. Во время ручной записи со сценами можно редактировать черновик. **Показать в записи** открывает выбор перехода. После подтверждения смена попадёт в запись и подключённый эфир. Для заставки можно выбрать MP4 или встроенный переход, указать длительность и момент смены сцены. Для мгновенной смены назначьте горячую клавишу действия «Переключить сцену». Она работает с выбранной сценой по идентификатору, даже если изменилось её имя.
+
+При пропаже слоя во время воспроизведения композиции Silune может закрыть холст чёрным, чтобы исчезнувшая маска не открыла нижние слои. Проверьте подключения, доступность файлов и черновик перед повторным переключением.
+
+### Обработка звука
+
+Откройте канал в микшере. В **Обработке** можно убрать низкий гул, ослабить тихий фоновый шум, сжать динамический диапазон и ограничить пики. Если слышен гул микрофона, включите «Убрать гул ниже 85 Гц» и послушайте результат на короткой записи. В **Приглушении** выберите канал, от которого зависит громкость. Например, у игры выберите микрофон, чтобы речь оставалась разборчивой. Приглушение меняет общий микс и сохраняет исходную громкость отдельной дорожки. После переподключения канала проверьте его назначение.
+
+### Переход из OBS
+
+Откройте **Сцены → название коллекции → Импорт из OBS**. Вставьте путь к экспортированной коллекции JSON или к `basic.ini` профиля. Нажмите «Проверить файл», просмотрите пропуски и ссылки на файлы и подтвердите импорт. Коллекция добавится отдельно. Импорт профиля меняет настройки качества ручной записи. Ключи эфира, подключение окон, аудиоустройства, скрипты и плагины в коллекцию не переносятся.
+
+В настройках доступно **Локальное управление · WebSocket**. По умолчанию оно выключено. Для подключения одного клиента на этом ПК выберите порт и задайте временный пароль. Для управления записью и для переключения сцен выдаются отдельные разрешения. [Список команд, ограничения импорта и примеры фильтров](STUDIO-INTEROP.md).
+
+<a id="camera-ru"></a>
+### Виртуальная камера
+
+Вы можете передать сцену или выбранный источник другой программе на этом компьютере. Камера выдаёт видео 1280 × 720 при 30 кадрах/с. Звук и микрофон выберите отдельно в приложении для звонков.
+
+1. В Windows 11 x64 завершите текущий захват и откройте **Запись → Виртуальная камера**. Нажмите **Установить компонент** и подтвердите действие. Windows запросит права администратора для установки **Silune Camera** на компьютере. Основная программа работает без компонента и без повышения прав.
+2. Выберите источник или подготовьте сцену для записи. Проверьте кадр, особенно уведомления и вкладки браузера. Вернитесь в **Виртуальную камеру**, нажмите **Включить камеру** и подтвердите выбор. Установка сама по себе передачу не запускает.
+3. Выберите **Silune** в списке камер приложения для звонков. Пока идёт передача, приложения с доступом к камере в текущем сеансе Windows могут получать кадры. Если список пуст, проверьте разрешения Windows и заново откройте список после запуска камеры.
+4. Нажмите **Выключить камеру** в Silune. При отдельном запуске камеры файл и повторы не создаются. Если подключить её к ручной записи, отключение камеры оставит запись активной. Пауза записи прерывает передачу. Перед повторным включением проверьте кадр.
+5. Для удаления завершите захват и нажмите **Удалить компонент** либо удалите **Silune Camera** в списке установленных приложений Windows. Компонент удаляется отдельно от Silune.
+
+В локальном тесте проверили выдачу кадров напрямую из компонента через COM. Системная регистрация и видеозвонок через стороннее приложение в этот тест не входили.
+
+<a id="stream-ru"></a>
+### Прямой эфир
+
+1. В «Записи» выберите источник и проверьте микшер. Для нескольких слоёв откройте «Сцены» и выберите нужную сцену для записи.
+2. Нажмите «Прямой эфир». Выберите Twitch, YouTube, свой RTMP(S) или SRT. Профили Twitch и YouTube подставляют адрес сервера. Для этой версии проверены только протоколы на локальных приёмниках. Эфиры на аккаунтах Twitch и YouTube не проводились.
+3. Для RTMPS укажите адрес приложения, например `rtmps://host.example/live`, и отдельно ключ. Для SRT укажите `srt://host.example:9000`, при необходимости Stream ID и пароль длиной 10–79 байт. Silune подключается к принимающему серверу как SRT Caller. RTMP и SRT без пароля передают данные без шифрования.
+4. В «Параметрах эфира» выберите, нужен ли звук. Сервер получает только общий микс или только видео. Включите «Только эфир» до старта, если не нужны файл и повторы. При обычном запуске работают текущие настройки записи и буфера. Во время ручной записи можно подключить эфир к тому же источнику. Автоматическое правило для игры не запускает эфир.
+5. Нажмите «Проверить перед эфиром». Сверьте изображение, адрес, дорожки и приватность на самой площадке. Только «Начать эфир» разрешает передачу. После смены источника требуется новая проверка. Экранные поля с ключом и паролем очищаются при закрытии. Silune держит данные соединения в памяти до завершения эфира для повторного подключения. Для собственных серверов и SRT вводите данные при каждом запуске.
+6. В заголовке окна нажмите на значок эфира рядом с таймером. Здесь видны скорость отправки, объём данных, отброшенные пакеты, размер очереди и повторные подключения. «Завершить эфир» оставляет уже запущенную запись на диске. Остановка записи завершает оба выхода. Пауза завершает эфир, после возобновления записи нужно включить его заново.
+
+**Сохранение ключа по желанию.** По умолчанию Silune не записывает ключ на диск. В профилях Twitch и YouTube можно включить «Сохранить ключ в Windows при запуске эфира». После подтверждения запуска Silune сохранит ключ с защитой DPAPI текущего пользователя Windows, даже если сервер не ответит. При следующем запуске эфира выберите «Использовать сохранённый ключ». Кнопка «Удалить сохранённый ключ» удаляет локальную копию. Чтобы отозвать ключ, замените его в настройках площадки.
+
+Эфир использует H.264. При записи в H.264 файл и эфир по умолчанию используют один кодировщик. Отдельный битрейт позволяет уменьшить нагрузку на исходящий канал без снижения качества файла. Для записи HEVC или AV1 одновременно с эфиром нужно задать отдельный битрейт эфира. Если карта не поддерживает два кодировщика одновременно, выберите H.264 и общий битрейт. При записи в HEVC HDR эфир недоступен. Адаптация при перегрузке сети регулирует только эфир. Выход из строя сети не останавливает местный файл. После восстановления передача продолжается с нового ключевого кадра. Пропущенный фрагмент на сервер не досылается.
 
 ### Совместимость и восстановление
 
-Рекомендуется Windows 11 x64 с поддержкой Direct3D 11, Windows Graphics Capture и Media Foundation. Для [аудио приложения](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/) нужна сборка Windows от 20348. Используются системные H.264 и AAC, SDR и 48 кГц. Защищённые или свёрнутые окна могут не выдавать кадры. Если GPU не проходит проверку, выберите меньший профиль или CPU. Если запись без звука работает, проверьте выбранное устройство и разрешения Windows на микрофон.
+Рекомендуется Windows 11 x64 с поддержкой Direct3D 11, Windows Graphics Capture и Media Foundation. Для [аудио приложения](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/) нужна сборка Windows от 20348. По умолчанию используются H.264 и AAC, SDR и 48 кГц. Для записи HEVC или AV1 нужен совместимый аппаратный кодировщик. Защищённые или свёрнутые окна могут не выдавать кадры. Если GPU не проходит проверку, выберите меньший профиль или CPU. Если запись без звука работает, проверьте выбранное устройство и разрешения Windows на микрофон.
 
-Во время записи создаётся `.mp4.partial`. Нормальное завершение публикует файл с расширением `.mp4` только после записи хвоста. Приложение не заменяет уже существующий ролик. При аварийном завершении сохраните копию исходного partial. В нём могут остаться целые фрагменты. Не удаляйте оригинал до проверки восстановленного видео. Если повреждение случилось до первой ключевой картинки, восстановить видео может быть невозможно.
+Пока идёт запись, у файла расширение `.mp4.partial`. После сбоя оставьте его в выбранной папке и подключите диск. Silune проверяет незавершённые записи текущей папки при обрыве сеанса и следующем запуске. Найдите в **Клипах** отдельные файлы с окончанием `recovered.mp4`. Проверьте копии перед удалением оригиналов. При достижении резерва в 512 МиБ запись остановится. Длительность и метки учитывают только сохранённые фрагменты.
+
+Восстановление сохраняет целые фрагменты MP4 с H.264, HEVC, HEVC HDR или AV1. Незавершённый хвост записи может потеряться. Если не успел сохраниться ни один целый фрагмент, создать копию невозможно. Несохранённые повторы из буфера этим способом не восстановить.
 
 <a id="en"></a>
 ## Recording on Windows
 
-Open **Silune** from Start and select **Recording** on the main menu. Starting with 0.8.1, recording, preferences and Lab share one window. The recorder works offline with no device or account.
+Open **Silune** from Start and select **Recording** on the main menu. Recording, preferences and Lab share one window. Local recording works offline without an account or a separate device.
 
 <p align="center"><img src="../media/studio-en.png" width="832" alt="Home screen with source selection and recording controls"></p>
 
@@ -160,24 +241,42 @@ Open **Silune** from Start and select **Recording** on the main menu. Starting w
 4. Choose a local folder, then **Start recording**. Minimize to keep recording. Pause and resume exclude the paused interval. Stop and wait for confirmation. The recording status stays visible while capture is active. Switching pages keeps it running.
 5. **Silune Lab → Test recording** writes six seconds of synthetic video and audio without accessing the screen, microphone or speakers. The file itself contains audible reference signals.
 
-<a id="mixer-en"></a>
+<a id="source-en"></a>
 
-### Source frame, GPU and Clips in 0.8.4
+### Source frame, GPU and Clips
 
-From 0.8.4 the Rust desktop draws the main window with Direct2D and DirectWrite. No browser runtime is required. Updates retain recording settings and local media. Open **Settings** for reduced motion and transparency, or press Ctrl+K for command search.
+The Rust desktop draws the main window with Direct2D and DirectWrite. No browser runtime is required. Updates retain recording settings and local media. Open **Settings** for reduced motion and transparency, or press Ctrl+K for command search.
 
 Choose a source and request one preview frame on the overview. Check the crop and request a new frame if the selection changes. The preview does not save a screenshot or start a recording. Choose a GPU under **Recording → Quality**. **Silune Lab** can run a two-second synthetic video test on the selected adapter. Automatic selection can try another GPU. A specific selection never silently switches adapters or enables software encoding.
+
+<a id="formats-en"></a>
+### Codecs and HDR
+
+Choose an encoder and an adapter in **Recording → Quality**. MP4 is the file container. The selected codec determines how Silune compresses the video inside it.
+
+| Goal | Settings |
+| --- | --- |
+| Play, edit or stream a recording on common devices | Start with **H.264 · GPU**. If the encoder is unavailable, try **H.264 · CPU** at 720p30. |
+| Record in HEVC or AV1 | Choose **HEVC** or **AV1** and apply the settings. Silune saves the profile only after a short encode and playback test succeeds. If it fails, try another GPU or H.264. A different playback device also needs a compatible decoder. |
+| Preserve HDR | Enable HDR in Windows, select **one window or one display** using standard Windows Graphics Capture, then apply **HEVC HDR**. This option tests HEVC Main 10 separately and records 10-bit 4:2:0 video with BT.2020 primaries and the PQ transfer function. An adapter that passes the regular HEVC test may still lack HDR support. |
+
+Standard profiles convert HDR input to SDR. For **HEVC HDR**, turn off scenes, overlays, live streaming and the virtual camera. Use a single source without DXGI Desktop Duplication. Review a short test on an HDR display. Testing covered synthetic HDR encoding and file output. A physical HDR display and an AV1 hardware encoder were unavailable.
+
+To keep the original codec and all audio tracks, choose **Clips → Details → Save MKV**. The video editor creates a new H.264 MP4.
+
+### Clip library
 
 <p align="center"><img src="../media/clips-en.png" width="832" alt="Clip search and favourites with sample data"></p>
 
 - Open a recent file on the overview or select it in **Clips**. The player opens muted. Return with **Back** or Escape. Playback depends on the container and available Windows codecs.
 - In **Add**, paste a full local file or folder path. Import reads one level of MP4, MOV and M4V video. Network paths and reparse points are excluded. Scan the recording folder, cancel a scan or refresh it later.
 - Edit the title, game and comma-separated tags and albums. Combine search with filters. The date uses local file modification time. Use the heart to mark a favourite.
+- For a finished MP4, open **Clips → Details**. **Save MP4** makes a byte-for-byte copy and keeps any markers in a separate file. **Save MKV** copies H.264, HEVC, HEVC HDR or AV1 video and all AAC tracks from a Silune recording without re-encoding. Markers become MKV chapters. Both actions save the full clip in the recording folder. Open the editor to trim it.
 - A folder budget in MiB defaults to zero, which disables it. Applying it or saving a new file can move older unprotected replays to Silune's trash. Favourites are excluded. Trash entries can be restored. They still occupy disk space.
 - Deletion from disk needs a separate confirmation for an eligible replay created by Silune. Imported files are protected. A marker sidecar may remain. Check free disk space before starting a new session.
 - If the original folder has moved, select the old location in **Add**, locate its replacement and rescan. The app checks for matching clips and protects the relocated files. Before a backup, close Silune. Copy `clips-v1.sqlite3*` from `%LOCALAPPDATA%\Pupue` and the video files.
 
-### App rules, highlights and overlays in 0.8.5
+### App rules, highlights and overlays
 
 1. In **Recording**, select a window. Set quality, crop, cursor and replay options, then choose **App rules → Use selected window**. Name the rule. **Auto-record** and **Include app audio** are separate opt-ins. The rule remembers the exact local program path and those video choices. Any foreground window from that program may match. Use care with browsers and document editors. Recreate a rule to change its saved video options.
 2. While Silune is running, focus a matching window for the configured 1–15 seconds. The rule records just that window. Choose to end on close or after 2–120 seconds away. Returning cancels the countdown. A manual stop suppresses that process until you restart it, restart Silune or select **Allow stopped apps again**. Disable or remove a rule for a lasting change. The manual setup returns afterwards. Rules never inherit microphone, other apps, monitoring or overlays.
@@ -187,7 +286,7 @@ Choose a source and request one preview frame on the overview. Check the crop an
 6. For the next manual capture, select a source and open **Recording overlays**. Choose directional keys and mouse buttons for a window, or use **Find cameras** to choose a camera and corner. Apply before starting. Overlays become part of the recording and replays. Only the four arrows and primary mouse buttons are sampled while the window has focus. Pause releases the camera until resume. Changing the source or ending the manual session clears the choices. Losing a camera leaves the base recording running.
 
 <a id="edit-en"></a>
-### Video editor in 0.8.6
+### Video editor
 
 1. In **Clips**, choose an MP4 and open **Video editor** or use the scissors on its card. Silune Lab can generate a test recording if you want to try the workflow offline.
 2. Press Space for a silent, reduced-resolution preview. Step by an output frame with ← and →. **Split** at a cut, remove the extra segment, reorder segments with the arrows below the timeline or **Add a clip**.
@@ -197,10 +296,69 @@ Choose a source and request one preview frame on the overview. Check the crop an
 6. Under **Subtitles**, enter project times for up to 1,000 non-overlapping captions of up to three lines and 240 characters each. Text is burned into the video. Shorten any subtitles that would run past a new end before trimming the project.
 7. Under **Format**, choose 16:9, 9:16 or 1:1, a short side of 360, 720 or 1080 pixels and 24, 25, 30, 50 or 60 fps. Use CPU for software encoding. GPU needs an available hardware H.264 encoder. Click **Export MP4**. Review the sound in the exported copy.
 
+**Automatic subtitles.** Select a timeline segment, open **Subtitles** and choose **Transcribe** on the desired track. Silune reads up to three minutes of the original audio inside the trim points, even if you muted that track in the project. Split longer segments first. Frozen frames contain no speech. Silune uses a local Windows SAPI speech recognizer without microphone access or model downloads. If your language has no compatible recognizer, add captions manually. A compatible recognizer was unavailable on the test PC, so transcription of an actual recording remains untested.
+
+Canceling or editing the draft preserves your existing subtitles. Select the track again to retry. New captions follow the position and speed of the segment. Lines overlapping existing captions are skipped. Review the text and timing or use Ctrl+Z to undo the entire batch. Each project can contain up to 1,000 subtitle lines.
+
 Reopen the editor on the original starting clip to resume its project. It holds up to 128 segments and 24 hours. Applied changes are saved in the local library. Ctrl+Z and Ctrl+Y undo and redo recent changes in this session. Silune can recover the previous valid revision if the last save is damaged. Keep the source files in place.
 
-Canceling an export leaves your originals intact. Switch the format and export again to create another version. Find finished copies in the recording folder and in **Clips**. Allow room for the temporary output file.
+**Interrupted exports.** The editor preserves the project revision and output folder of the pending export. Reconnect any missing drives and retry the queued job. Two interrupted retries stop automatic processing. Cancel the pending job before starting a new export. If the file exists but indexing failed, copy the path from the editor or retry adding the file to **Clips** without rendering it again.
 
+Canceling an export leaves your originals intact and removes the job from the queue. Switch the format and export again to create another version. Find finished copies in the recording folder and in **Clips**. Allow room for the temporary output file.
+
+<a id="live-en"></a>
+<a id="scenes-en"></a>
+### Scenes and transitions
+
+<p align="center"><img src="../media/studio-scenes-en.png" width="832" alt="Building a scene from layers in the Silune main window"></p>
+
+1. Open **Scenes**. The collection name opens the list and the OBS import tool. Use **Add layer** to create a composition. You can reuse sources across scenes in a collection. Editing a shared source affects every reference. Position, scale, crop, visibility and filters are per layer.
+2. Use the window from Recording or bind an additional display or window. A browser layer captures an **existing browser window**, including its toolbar and tab changes. Silune does not start a browser, open URLs or save window bindings across launches. A camera or capture card must be available as a Windows video source.
+3. Add local PNG, JPEG, BMP, GIF or WebP images, a slideshow or MP4 video. The video layer is silent. Configure audio in the mixer. Keep the media files in place or update the paths when moving a collection.
+4. Set the position, rotation, crop, flip and opacity of each layer. Lock finished layers. Use **Layer filters** to adjust colours, key out a background or apply a mask, LUT or [Silune filter](STUDIO-INTEROP.md#filters). File masks and LUTs attach directly to sources.
+5. Refresh the preview. **Multiview** takes up to eight snapshots at a time and briefly opens their sources, including cameras. Choosing a thumbnail switches your draft. Select **Use for recording** before you start. Select **Deselect scene** to return to a single source.
+6. While recording a scene manually, changes stay in your draft. Use **Take to program** and confirm the transition to put it in the recording and any connected stream. Use a straight cut, fade, slide or stinger. For a stinger, set the length, cut point and an optional local MP4. A scene shortcut makes a direct cut to a specific scene even after you rename it.
+
+If a layer fails during playback, Silune can black out the canvas so a missing mask does not reveal other layers. Review the draft, files and bindings before taking another scene.
+
+### Channel processing
+
+Open a channel in the mixer. **Processing** includes a rumble filter, noise reduction, compressor and limiter. Check the effect on a short recording. Under **Ducking**, choose a sidechain. For example, select the microphone on the game channel to lower the game while you speak. Ducking affects the mix and leaves the separate track at its original level. Review the sidechain after reconnecting a source.
+
+### Moving from OBS
+
+Open **Scenes → collection name → Import from OBS**. Enter the path to the exported collection JSON or your profile’s `basic.ini`. Choose **Review file**. Check any omissions and file references before applying. You get a separate collection. A profile import changes manual recording quality. Stream keys, window bindings, audio devices, scripts and plugins stay in OBS.
+
+In Settings, **Local control · WebSocket** is off by default. Choose a port and a session password to connect one client on this PC. Recording and scenes have independent permissions. See [supported requests, import limitations and filter examples](STUDIO-INTEROP.md).
+
+<a id="camera-en"></a>
+### Virtual camera
+
+Send a scene or selected source to another app on this PC. The camera outputs 1280 × 720 video at 30 fps. Select audio and microphone separately in your calling app.
+
+1. On Windows 11 x64, stop any active capture. Open **Recording → Virtual camera**, choose **Install component** and confirm. Windows requests administrator approval to install **Silune Camera** for the computer. The main app works without the component and without elevation.
+2. Select a source or arm a scene. Check the picture, including notifications and browser tabs. Return to **Virtual camera**, choose **Start camera** and confirm your choice. Installing the component alone does not share video.
+3. In your calling app, select **Silune** from the camera list. While sharing is active, camera-enabled apps in your Windows session may receive frames. If the device is missing, check Windows camera access and reopen the device list after starting the camera.
+4. Choose **Stop camera** in Silune. Running the camera by itself creates no file or replay. If you add it to a manual recording, stopping the camera leaves that recording running. Pausing the recording interrupts sharing. Check your picture again before restarting it.
+5. To uninstall, stop capture and choose **Remove component** or remove **Silune Camera** in Windows Installed apps. Uninstall this component separately from Silune.
+
+Local tests read frames directly from the component through COM. System registration and a third-party video call were outside that test.
+
+<a id="stream-en"></a>
+### Live streaming
+
+1. Choose a capture source under Recording or arm a scene. Check the mix before sharing.
+2. Open **Live stream**. Twitch and YouTube presets fill in the ingest URL. This release was tested with local RTMP, RTMPS and SRT receivers only. No stream was sent to a Twitch or YouTube account.
+3. For RTMPS enter the application address, for example `rtmps://host.example/live`, and the stream key separately. For SRT use `srt://host.example:9000`, an optional stream ID and an optional 10–79 byte passphrase. Silune acts as an SRT caller. Plain RTMP and SRT without a passphrase are unencrypted.
+4. **Stream settings** lets you send the main mix or just the video. Individual stems stay local. Select **Stream only** before starting to skip both the file and replay buffer. Otherwise the current recording and replay preferences apply. You can also add a stream to an active manual recording. Automatic recording rules never start a broadcast.
+5. Choose **Review stream** and check the destination, sources and visibility on the service. **Go live** authorizes sending. Changing the source requires a fresh review. The form clears credentials on close. The active connection retains them in memory for retries until the stream ends. Enter custom credentials and SRT passphrases each time.
+6. Click the broadcast symbol next to the window timer to inspect bitrate, queue size, dropped packets and retries. **End stream** lets a local recording continue. Stopping recording ends both. Pausing ends the stream and resuming requires a new broadcast confirmation.
+
+**Optional key storage.** By default the key stays in memory. For Twitch and YouTube you can enable **Save key in Windows when going live**. Silune saves the key when you confirm, even if the server then fails to respond. Windows DPAPI protects the saved copy for the current Windows user and the selected service. Select **Use saved key** on the next broadcast or **Remove saved key** to delete the local copy. To revoke the key, replace it at the service.
+
+Streaming uses H.264. When recording in H.264, both outputs share one encoder by default. A separate bitrate allows a lower upload rate without reducing file quality. Recording in HEVC or AV1 during a broadcast requires a separate H.264 stream bitrate. If the adapter cannot run two encoders at once, choose H.264 and share the bitrate. HEVC HDR recording cannot run alongside a broadcast. Adaptive bitrate changes only the outgoing stream. After an interruption Silune resumes at a new keyframe without retransmitting the missing interval.
+
+<a id="mixer-en"></a>
 ### Set up the mixer
 
 1. Select the game window and choose **Application only**. Enable **Microphone** to include the default input. For a different input, select it separately in the mixer.
@@ -217,17 +375,17 @@ During capture the timer and session controls stay within reach on other pages. 
 
 ![Recording and instant replay](../media/recording-active-en.png)
 
-Standard channel gain, mute, delay and mono survive a restart. Process and device selections, audio permissions, monitoring, microphone keys and manual routes apply only to the current session.
+Standard channel gain, mute, delay, mono and processing settings survive a restart. Process and device selections, audio permissions, monitoring, sidechain assignments, microphone keys and manual routes apply only to the current session.
 
 ### Instant replay and markers
 
 Select the capture source and audio, then open **Recording → Instant replay**. Enable **Keep recent footage** and select SSD or RAM. Choose a duration from 15 seconds to 20 minutes and optionally enable **Save full session**. Select **Apply**, then **Start buffer** or **Start recording**. The menu shows available time and lets you save a clip or add a marker. Stopping clears unsaved history.
 
-Choose **Ctrl + Alt** or **Ctrl + Shift** under **Shortcuts** to enable **F5** for 15 seconds, **F6** for the selected duration and **F7** for a marker. All shortcuts start disabled. A clip includes every audio track. It starts at the preceding keyframe, so check the actual range under the timer. Early clips use available history. A request on pause may complete after resuming or stopping. Keep the adjacent `.mp4.silune.json` file with your video to preserve relative marker times.
+Use [Shortcuts](#keys-en) to assign a short clip, the entire available buffer and a marker to individual keys. A clip includes every audio track. It starts at the preceding keyframe, so check the actual range under the timer. Early clips use available history. A request on pause may complete after resuming or stopping. Keep the adjacent `.mp4.silune.json` file with your video to preserve relative marker times.
 
 Disk mode shares the session file when possible, otherwise using temporary segments. Allow about 3 GB for 20 minutes at 20 Mbps, plus audio, saved clips and a 512 MiB reserve. Estimates include two seconds of headroom. The optional 96 MiB compressed RAM buffer is separate from application and codec memory. High bitrate peaks can shorten available RAM history. Choose a shorter window, a lower bitrate or SSD for longer clips.
 
-### Regions, displays and shortcuts
+### Regions and displays
 
 After choosing a window or display, select **Capture region**. Enter the left and top offsets, width and height in physical pixels relative to the source. **Entire source** resets the crop. If a smaller window no longer contains your entire crop, recording stops. The camera button saves a native-resolution PNG of the selected area with no audio, before or during a recording.
 
@@ -235,8 +393,25 @@ Pause to switch windows within the same recording. With per-application audio, c
 
 **All displays** combines two to eight screens in their Windows layout. Uncovered gaps stay black. Review the selection after display changes. For a single unrotated display you can explicitly select [DXGI Desktop Duplication](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/desktop-dup-api). The display driver determines pointer visibility in this mode. Use the standard capture option to control the pointer.
 
-In **Quality**, choose even dimensions, frame rate and bitrate in kbit/s. A value of 20000 means 20 Mbps. Hardware limits vary by encoder. In **Shortcuts**, opt into **Ctrl + Alt** or **Ctrl + Shift** with **F8** to start or stop recording, **F9** to pause or resume and **F10** for a screenshot. Shortcuts stay active while minimized and are released when Silune exits. Choose a different group if another app already uses a key.
+In **Quality**, choose even dimensions, frame rate and bitrate in kbit/s. A value of 20000 means 20 Mbps. Hardware limits vary by encoder.
+
+<a id="keys-en"></a>
+### Shortcuts
+
+In **Recording → Shortcuts**, choose **Add shortcut**, select the action and activation type, then click **Assign** and press the keys. Escape cancels assignment. You can also choose the key and modifiers from the list. Select **Apply** to save.
+
+- **Press** runs once. When paired with a hold action on the same keys, release before the threshold for a short press.
+- **Hold** runs once after 100–5000 ms. Set the delay in **Hold for, ms**.
+- **While held** starts a recording immediately at 0 ms or after a delay of up to 5000 ms. Releasing stops only the session started by this shortcut. Use a nonzero delay when pairing it with a short press.
+
+For example, set the replay buffer to 90 seconds and assign **Save clip** twice to **Ctrl + Alt + F5**. For **Press**, turn off **Use buffer length** and set **Clip length, s** to 15. For **Hold**, use the buffer length and set a 600 ms threshold. A short press saves 15 seconds and a hold saves up to 90. Clip lengths range from 15 to 1,200 seconds within the configured buffer.
+
+A new profile starts with shortcuts disabled. Assign up to 24 actions. Letters and digits require Ctrl or Alt. Side buttons still reach other applications. Try **Ctrl + Alt + F8** for recording, **Ctrl + Alt + F9** for pause and **Ctrl + Alt + F10** for a screenshot. Choose another combination if it is in use. Shortcuts stay active while minimized and are released when Silune exits.
+
+### Storage and recovery
 
 The default location is Silune under Videos. Plan for about 9 GB per hour of video at 20 Mbps, plus audio. Every enabled input is recorded as stereo AAC at 48 kHz. With two or more inputs, track one is the playback mix, followed by isolated inputs. In an editor mute the mix when using the individual tracks. Disconnected devices leave silence in their original track. Restart recording to reconnect them. Source and audio selection reset on restart. The folder and quality preset persist separately from device settings.
 
-Use Windows 11 x64 with Direct3D 11, Windows Graphics Capture and Media Foundation. The current profiles use SDR H.264. Protected and minimized windows may stop delivering frames. A recording in progress has a `.mp4.partial` suffix. After a crash, keep the original and attempt recovery from a copy. Fragments completed before an interruption can survive. An interruption before the first keyframe can leave nothing recoverable.
+Use Windows 11 x64 with Direct3D 11, Windows Graphics Capture and Media Foundation. [Per-application audio](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/) requires Windows build 20348 or later. The default profiles use SDR H.264. Recording in HEVC or AV1 requires a compatible hardware encoder. Protected and minimized windows may stop delivering frames. A recording in progress has a `.mp4.partial` suffix. Leave that file in the recording folder after a crash. Silune checks the selected folder for unfinished recordings from this profile after a failure or on restart. Reconnect the original drive before opening Silune. Reaching the 512 MiB disk reserve stops recording. Only saved fragments contribute to duration and markers. Look in **Clips** for a separate file ending in `recovered.mp4` and check it before deleting the original.
+
+Recovery keeps complete MP4 fragments with H.264, HEVC, HEVC HDR or AV1 video. An incomplete final fragment may be lost. If no fragment finished, recovery cannot create a playable copy. Unsaved replay history cannot be recovered this way.

@@ -1,4 +1,4 @@
-//! Optional camera and speech workers own their native device handles.
+//! Camera, speech and filter workers own their resources.
 //! The parent assigns the job before sending a device or phrase to the child.
 use anyhow::{Context, Result};
 use std::{
@@ -31,6 +31,12 @@ pub(crate) struct Companion {
 }
 impl Companion {
     pub fn spawn(argument: &str) -> Result<(Self, ChildStdin, ChildStdout)> {
+        Self::at(&std::env::current_exe()?, argument)
+    }
+    pub(crate) fn at(
+        exe: &std::path::Path,
+        argument: &str,
+    ) -> Result<(Self, ChildStdin, ChildStdout)> {
         // SAFETY: Windows copies the fixed-size limit block during this call.
         // No child inherits the job handle. A crash closes the last handle.
         let job = unsafe {
@@ -49,7 +55,7 @@ impl Companion {
             )?;
             job
         };
-        let mut child = Command::new(std::env::current_exe()?)
+        let mut child = Command::new(exe)
             .arg(argument)
             .creation_flags(CREATE_NO_WINDOW.0)
             .stdin(Stdio::piped())
@@ -65,6 +71,12 @@ impl Companion {
         let input = child.stdin.take().context("No command pipe")?;
         let output = child.stdout.take().context("No response pipe")?;
         Ok((Self { child, _job: job }, input, output))
+    }
+    #[cfg(test)]
+    pub(crate) fn terminate_test_worker(&mut self) -> Result<()> {
+        self.child.kill()?;
+        self.child.wait()?;
+        Ok(())
     }
     pub fn finished(&mut self) -> bool {
         !matches!(self.child.try_wait(), Ok(None))

@@ -17,7 +17,7 @@ if __name__ == "__main__":
         assert card["file"] == f"card-{i}.mp4"
         path = args.folder / card["file"]
         test_pattern(path, 3, card["video"]["fps"])
-        test_audio(path, 3, 3)
+        test_audio(path, 3, 3, card["video"]["fps"])
         print("PASS", card["brand"], card["name"])
         passed.add(card["brand"])
     assert passed, "A hardware-encoded file is required"

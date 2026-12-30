@@ -18,7 +18,17 @@ function Get-SiluneDistribution([string]$Root) {
 function Assert-SiluneChannelReview([string]$Root) {
     $mode = Get-SiluneDistribution $Root
     $record = if ($mode -ceq 'desktop-only') { 'DESKTOP-DISTRIBUTION-REVIEW.md' } else { 'DISTRIBUTION-REVIEW.md' }
-    Assert-SiluneDistributionReview (Get-Content -LiteralPath (Join-Path $Root "docs/engineering/$record") -ErrorAction Stop)
+    $review = Get-Content -LiteralPath (Join-Path $Root "docs/engineering/$record") -ErrorAction Stop
+    Assert-SiluneDistributionReview $review
+    if ($mode -ceq 'desktop-only') {
+        $cargo = Get-Content -LiteralPath (Join-Path $Root 'Cargo.toml') -Raw -ErrorAction Stop
+        if ($cargo -cnotmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"') { throw 'Missing package version' }
+        $version = $Matches[1]
+        $records = @($review | Where-Object { $_ -match '^Reviewed product:' })
+        if ($records.Count -ne 1 -or $records[0] -cne "Reviewed product: $version") {
+            throw 'Recheck the desktop payload and its notices for this version.'
+        }
+    }
     return $mode
 }
 

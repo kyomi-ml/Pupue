@@ -1,24 +1,24 @@
 <p align="center"><img src="assets/branding/silune.svg" width="72" alt=""></p>
 <h1 align="center">Silune</h1>
-<p align="center"><strong>Screen recording, instant replay and separate audio tracks</strong></p>
+<p align="center"><strong>Game recording, instant replay and live streaming for Windows</strong></p>
 
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.5/Silune-0.8.5-windows-x64.msi"><strong>Download MSI 0.8.5 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v0.8.6/Silune-0.8.6-windows-x64.msi"><strong>Download MSI 0.8.6 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
 
 <p align="center"><a href="#quick-start">Quick start</a>　·　<a href="docs/STUDIO.md#en">Recording guide</a>　·　<a href="https://kyomi-ml.github.io/Silune/en/">Website</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
 
-**Silune** records a game or an application window to a local MP4. Keep the whole session or press a shortcut to save the last few seconds. Pick a source, check the frame, split your audio and watch the clip in one window.
+**Silune** captures a game, an app window or your full screen to MP4. Record the whole match or save the last 30 seconds with one key. Build a scene, separate game audio from chat, edit a clip and start a live stream in the same window.
 
 <p align="center"><a href="docs/STUDIO.md#en"><img src="media/studio-en.png" width="832" alt="Silune overview with source, timer, recent clips and audio"></a></p>
 
-**Studio Preview** · Pre-release builds for Windows x64. Screenshots show 0.8.4 and the 0.8.6 editor with sample data. From 0.8.4, Silune runs in one native Rust window with Direct2D and DirectWrite. Local recording works offline without an account. Download links are updated after release verification.
+Local recording works offline without an account. The native Rust interface uses Direct2D and DirectWrite. This guide covers **Silune 1.0.0**. Check the version next to the MSI link if you use a preview build. Screenshots use sample data.
 
-[Silune 1.0.0 roadmap (in Russian)](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Release and installer versions](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
+[Test results and limits](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/STUDIO-TESTS.md#candidate-100) · [Silune 1.0.0 roadmap (in Russian)](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Release and installer versions](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
 <!-- downloads -->
-## Download MSI 0.8.5
+## Download MSI 0.8.6
 
-[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.5/Silune-0.8.5-windows-x64.msi) to install or upgrade Silune. Open Silune from Start.
+[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v0.8.6/Silune-0.8.6-windows-x64.msi) to install or upgrade Silune. Open Silune from Start.
 
 **Upgrading from Pupue?** Save your changes, quit through **STOP и выход** in the tray menu and make a private backup of `%LOCALAPPDATA%\Pupue`. Keep your previous installer. [Upgrade and recovery](#upgrade-and-recovery)
 
@@ -29,14 +29,14 @@
 The MSI has no Authenticode publisher signature. Open PowerShell in your download folder and check the file before running it.
 
 ```powershell
-$file = ".\Silune-0.8.5-windows-x64.msi"
-$expected = 'f132a0951a51971bd03db0c93567bb9ad939bf8afad9f2fdc5b626e4419efc5b'
+$file = ".\Silune-0.8.6-windows-x64.msi"
+$expected = '4220845c35c1dac4bcc572f983af4ca90907b7fcda8e2a87796dc397efc53850'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Checksum mismatch. Do not run this file." }
 "SHA-256 matches"
 ```
 
-To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.5`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.5) include the signed build manifest, dependency inventory and MSI checksum.
+To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v0.8.6`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v0.8.6) include the signed build manifest, dependency inventory and MSI checksum.
 
 </details>
 <!-- /downloads -->
@@ -45,8 +45,10 @@ To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyo
 
 1. Open **Silune** from Start. Choose **Silune Lab → Test recording** to make a six-second video without capturing your desktop or microphone. The file contains test sounds. They stay silent during creation.
 2. Choose a source. Select an application window for a single program or a display for the whole desktop. Check for private notifications before starting.
-3. Choose a profile in **Recording → Quality**. Start with GPU 1080p60. If the encoder fails, try another adapter or select the CPU 720p30 profile.
-4. Enable only the audio you want. Click **Start recording**. After stopping, wait for the MP4 to finish. From 0.8.4 it appears in **Clips**.
+3. Choose a profile in **Recording → Quality**. Start with GPU 1080p60 and test the encoder in Lab. If it fails, try another adapter or select the CPU 720p30 profile.
+4. Enable only the audio you want. Click **Start recording**. After stopping, wait for the MP4 to appear in **Clips**.
+
+**[Codecs and HDR](docs/STUDIO.md#formats-en)**. Start with H.264. HEVC and AV1 require a successful encode and playback test on the selected GPU. Standard profiles convert HDR input to SDR. To preserve HDR, enable it in Windows and select **Recording → Quality → HEVC HDR**. Use one display or one window with Windows Graphics Capture. Turn off scenes, overlays, live streaming and the virtual camera.
 
 ## Capture the right moment
 
@@ -54,10 +56,11 @@ To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyo
 | --- | --- |
 | Keep game audio and chat separate | Under **Recording → Mixer**, choose application audio and add chat and an optional microphone. Automatic routing keeps up to five inputs and a full mix. |
 | Save the last 30 seconds | Set **Instant replay** to 30 seconds and start capture. Press **Save clip** after the event. The buffer supports 15 seconds to 20 minutes. |
-| Use one key for two lengths | In **Shortcuts**, assign a tap to one clip length and a 600 ms hold to the other. The threshold is adjustable. |
-| Record a chosen game from 0.8.5 | Choose its window in **Recording**, then set a delay in **App rules** and enable automatic recording. Choose app audio separately. |
-| Save clips from markers in 0.8.5 | Enable **Instant replay**, then opt in under **Highlights and clips**. Use **Recording overlays** to add a camera to the next manual session. |
-| Find a clip in a large collection | From 0.8.4, paste a folder path in **Clips → Add**. Add games, tags and albums in the clip details. Search by title and filter by date. |
+| Use one key for two lengths | In [Shortcuts](docs/STUDIO.md#keys-en), assign two actions to one combination. With a 90-second buffer, try a press for 15 seconds and a 600 ms hold for the full buffer. |
+| Record a chosen game | Choose its window in **Recording**, then set a delay in **App rules** and enable automatic recording. Choose app audio separately. |
+| Save clips from markers | Enable **Instant replay**, then opt in under **Highlights and clips**. |
+| Find a clip in a large collection | Paste a folder path in **Clips → Add**. Add games, tags and albums in the clip details. Search by title and filter by date. |
+| Make a lossless copy | In **Clips → Details**, choose **Save MP4** or **Save MKV**. MKV keeps the original Silune video and all AAC tracks without re-encoding. Markers become chapters. |
 
 <p align="center"><img src="media/clips-en.png" width="832" alt="Clip library with search and sample videos"></p>
 
@@ -65,9 +68,21 @@ Originals stay on disk. Moving a clip to Silune's **Trash** hides it from the li
 
 ## Make a video from your clips
 
-From 0.8.6, choose a clip and open **Video editor**. Use ← and → to find a cut, press **Split** and remove the part you don't need. Add another clip, adjust the audio mix and choose 9:16 under **Format** for a vertical video. **Export MP4** creates a separate video in your recording folder. [Follow the walkthrough](docs/STUDIO.md#edit-en).
+Choose a clip and open **Video editor**. Use ← and → to find a cut, press **Split** and remove the part you don't need. Add another clip, adjust the audio mix and choose 9:16 under **Format** for a vertical video. **Export MP4** creates a separate video in your recording folder. [Follow the walkthrough](docs/STUDIO.md#edit-en).
+
+- **Subtitles**. Choose an audio track in a segment of up to three minutes and select **Transcribe**. You need a local Windows SAPI speech recognizer. The test PC lacked one, so transcription of an actual recording remains untested. You can also type captions manually.
+- **Export**. The editor keeps one job in a local SQLite queue. After a crash, Silune can restart the export from the saved project snapshot. Canceling removes the job.
 
 <p align="center"><img src="media/studio-editor-en.png" width="832" alt="Silune editor with three segments, subtitles and a timeline"></p>
+
+## Scenes, streaming and virtual camera
+
+<p align="center"><a href="docs/STUDIO.md#scenes-en"><img src="media/studio-scenes-en.png" width="832" alt="Silune scene preview and layers"></a></p>
+
+- **[Scenes](docs/STUDIO.md#scenes-en)**. Add a game window, camera and caption. Prepare a break screen in the draft. During recording, choose **Take to program** and select a transition.
+- **[Live streaming](docs/STUDIO.md#stream-en)**. Choose Twitch, YouTube, RTMP(S) or SRT. Review the picture and main mix before going live. By default, stream keys stay in memory. Twitch and YouTube presets offer optional per-user storage with Windows DPAPI. Protocol tests used local receivers. Twitch and YouTube account broadcasts remain untested.
+- **[Virtual camera](docs/STUDIO.md#camera-en)**. Requires Windows 11 build 22000 or newer. The component passed direct frame delivery tests. Compatibility with individual calling apps is still unverified. The main MSI installs without administrator access. Installing the bundled camera component requires a separate UAC confirmation. Start sharing manually.
+- **[Moving from OBS](docs/STUDIO-INTEROP.md#obs)**. Review the report before importing a collection or profile. To control Silune on this computer, enable [local WebSocket control](docs/STUDIO-INTEROP.md#ws) and choose the client permissions.
 
 ## Upgrade and recovery
 
@@ -75,8 +90,20 @@ From 0.8.6, choose a clip and open **Video editor**. Use ← and → to find a c
 2. Run the verified MSI. The default installation folder is `%LOCALAPPDATA%\Programs\Silune`. Open Silune and check your output folder, shortcuts and a Lab test recording.
 3. To roll back, exit Silune and keep a separate copy of the newer data. Uninstall the current version, install the older MSI and restore the original data under the same Windows account.
 
+To inspect the automatic checkpoint, quit Silune and run the following in PowerShell. Use a new destination folder. This restores a copy of preferences, scenes, recording rules, shortcuts and the clip database with edits and queued exports when present. The database limit is 512 MiB. Keep a separate private backup of the full profile, video files and scene assets. The checkpoint omits connection and streaming keys.
+
+```powershell
+$profileDir = "$env:LOCALAPPDATA\Pupue"
+$copy = "$env:USERPROFILE\Silune-restore-1.0"
+Start-Process "$env:LOCALAPPDATA\Programs\Silune\Silune.exe" -Wait -ArgumentList @(
+    '--restore-desktop', "`"$profileDir\upgrade-backups\before-v1.0`"", "`"$copy`""
+)
+```
+
 ## Troubleshooting
 
+- **Interrupted recording**. Leave the `.mp4.partial` file in the recording folder. Silune automatically tries to recover complete fragments of your last recording. Look in **Clips** for a separate file ending in `recovered.mp4`. Unsaved replay history cannot be recovered.
+- **Choosing a GPU**. The integrated AMD Radeon passed the H.264 test. The encoder failed to start on the RX 580. HEVC and HEVC HDR tests used synthetic video. Hardware AV1 encoding, a physical NVIDIA adapter and capture from an HDR display remain untested.
 - **Black frame**. Try a different source and a Lab recording. Protected windows may restrict capture.
 - **Recording will not start**. Check free space in your output folder, test the encoder in Lab and choose another quality profile.
 - If **the main window does not open**, exit the current session completely and run `Silune.exe --silune`. Include the Windows version and application build when contacting support.
@@ -92,11 +119,12 @@ The Windows app requires Windows x64, stable Rust MSVC, Visual Studio C++ Build 
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
+.\scripts\build_camera.ps1
 cargo build --locked --release --bin pupue
 .\target\release\pupue.exe --version | Out-String
 ```
 
-Cargo builds `pupue.exe`. Packaging renames it to `Silune.exe`. The separate site requires Node.js and npm. Run `npm ci --prefix site`, `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`.
+Run `build_camera.ps1` in the same PowerShell session as `cargo build`. It prepares the embedded camera component without installing it. Cargo builds `pupue.exe`. Packaging renames it to `Silune.exe`. The separate site requires Node.js and npm. Run `npm ci --prefix site`, `node site/build.mjs`, then `node --test site/test.mjs` and open `site/dist/index.html`.
 
 Read the [contribution guide](CONTRIBUTING.md) before your first change. Include a regression test with a fix and a screenshot with sample data for visual changes. Remove serial numbers, profiles and private paths from examples.
 

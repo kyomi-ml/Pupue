@@ -108,6 +108,19 @@ export function assertDistributionBytes(root, exe, channel = readDistribution(ro
   }
 }
 
+// Check the exact component compiled by build_camera.ps1 before signing the
+// outer application. The embedded installer is not a public release asset.
+export function assertEmbeddedCamera(exe, camera) {
+  if (!camera || !path.isAbsolute(camera) || path.basename(camera) !== 'SiluneCamera.msi')
+    throw new Error('Run scripts/build_camera.ps1 in the release build step');
+  const component = fs.readFileSync(camera);
+  if (component.length < 32768 || component.length > 16 * 1024 * 1024 ||
+      !component.subarray(0, 8).equals(Buffer.from('d0cf11e0a1b11ae1', 'hex')) ||
+      !fs.readFileSync(exe).includes(component)) {
+    throw new Error('Missing or inconsistent embedded camera installer');
+  }
+}
+
 // Assets embedded in the executable, all covered by the signed manifest.
 export function buildInputs(root, channel = readDistribution(root)) {
   const assets = path.join(root, 'assets');

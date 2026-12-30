@@ -1,7 +1,15 @@
 use super::*;
 use std::sync::Arc;
+pub(crate) struct ReplayEstimate {
+    pub bytes: u64,
+    pub ram_bytes: u64,
+    pub ram_seconds: u64,
+    pub lower_kbps: Option<u64>,
+}
 #[derive(Default)]
 pub(crate) struct Recorder {
+    pub stream: super::broadcast::Publish,
+    pub grants: super::remote::Grants,
     pub state: Value,
     pub failure: String,
     pub preview: Option<Arc<str>>,
@@ -10,6 +18,7 @@ pub(crate) struct Recorder {
     pub gpus: Value,
     pub audio: Value,
     pub cameras: Value,
+    pub camera: super::cast::CameraPanel,
     pub layers: Value,
     pub rule: super::rules::RuleForm,
     pub confirm_rule: Option<u64>,
@@ -21,6 +30,7 @@ pub(crate) struct Recorder {
     pub ram: bool,
     pub channel: usize,
     pub strip: Value,
+    pub bus_page: usize,
     pub shortcuts: Vec<Value>,
     pub selected: usize,
 }
@@ -32,6 +42,9 @@ impl Recorder {
         self.active() || self.state["lab"] == true || self.state["photo"] == true
     }
     pub fn switch_source(&self) -> bool {
+        if self.state["scene"].is_string() {
+            return false;
+        }
         !self.busy()
             || (self.active()
                 && self.state["rules"]["active"].is_null()
@@ -39,7 +52,7 @@ impl Recorder {
                 && self.state["pending"] != true)
     }
     pub fn ready(&self) -> bool {
-        self.state["source"].is_object() && !self.busy()
+        (self.state["source"].is_object() || self.state["scene"].is_string()) && !self.busy()
     }
     pub fn sound_label(&self) -> &'static str {
         match s(&self.state["sound"]) {
@@ -50,7 +63,47 @@ impl Recorder {
         }
     }
     pub fn length(&self) -> u64 {
-        n(&self.state["replay"]["seconds"])
+        if self.uplink() || self.camera_only() {
+            0
+        } else {
+            n(&self.state["replay"]["seconds"])
+        }
+    }
+    pub fn replay_estimate(&self, seconds: u64) -> ReplayEstimate {
+        let budget = &self.state["replayBudget"];
+        let ram_bytes = n(&budget["ram_bytes"]);
+        let rate = n(&budget["bytes_per_second"]);
+        let padding = n(&budget["padding_seconds"]);
+        let span = seconds.saturating_add(padding);
+        let bytes = rate.saturating_mul(span);
+        let ram_seconds = ram_bytes
+            .checked_div(rate)
+            .unwrap_or_default()
+            .saturating_sub(padding)
+            .min(1200);
+        let lower_kbps = if bytes > ram_bytes {
+            let excess = rate - ram_bytes / span;
+            n(&self.state["video"]["kbps"])
+                .checked_sub(excess.div_ceil(125))
+                .filter(|&v| v >= 128)
+        } else {
+            None
+        };
+        ReplayEstimate {
+            bytes,
+            ram_bytes,
+            ram_seconds,
+            lower_kbps,
+        }
+    }
+    pub fn replay_shortfall(&self) -> bool {
+        let stats = &self.state["stats"];
+        let ms = n(&stats["replay_ms"]);
+        // Only completed GOPs can be counted. Allow for the current video
+        // keyframe and delayed audio before suggesting a smaller buffer.
+        let delay = n(&self.state["replayBudget"]["padding_seconds"]) * 1000;
+        let settled = n(&stats["elapsed_ms"]).saturating_sub(delay);
+        self.state["replay"]["storage"] == "ram" && ms > 0 && ms < settled.min(self.length() * 1000)
     }
     pub fn time(&self) -> String {
         time(n(&self.state["stats"]["elapsed_ms"]), true)
@@ -59,7 +112,11 @@ impl Recorder {
         if self.state["lab"] == true {
             return "rec.working";
         }
-        if self.active() {
+        if self.camera_only() {
+            "cast.off"
+        } else if self.uplink() {
+            "live.end"
+        } else if self.active() {
             "rec.stop"
         } else if self.state["replay"]["also_record"] == false {
             "rec.buffer"
@@ -67,7 +124,32 @@ impl Recorder {
             "rec.start"
         }
     }
+    pub fn movie_format(&self) -> &'static str {
+        if self.uplink() {
+            return "H.264";
+        }
+        if self.state["lab"] == true && self.state["labGpu"] != true {
+            return "MP4 · H.264";
+        }
+        match s(&self.state["video"]["encoder"]) {
+            "hevc" => "MP4 · HEVC",
+            "hevc_hdr" => "MP4 · HEVC HDR",
+            "av1" => "MP4 · AV1",
+            _ => "MP4 · H.264",
+        }
+    }
+    pub fn optional_codec(&self) -> bool {
+        matches!(self.encoder.as_str(), "hevc" | "av1" | "hevc_hdr")
+    }
     pub fn quality(&self, full: bool) -> String {
+        if self.camera_only() {
+            return if full {
+                "1280 × 720 · 30 FPS"
+            } else {
+                "720p · 30 FPS"
+            }
+            .into();
+        }
         let v = &self.state["video"];
         let (w, h, f) = (n(&v["width"]), n(&v["height"]), n(&v["fps"]));
         let (w, h, f) = if w == 0 { (1920, 1080, 60) } else { (w, h, f) };
@@ -102,6 +184,7 @@ pub(crate) fn chord(key: u64, mods: u64) -> String {
 }
 pub(crate) fn command_label(key: &str) -> &'static str {
     match key {
+        "scene" => "scene.keys",
         "clip" => "rec.clip",
         "mark" => "rec.marker",
         "snapshot" => "rec.screenshot",
@@ -130,6 +213,9 @@ pub(crate) fn shortcuts_problem(list: &[Value], gate: &str, limit: u64) -> Optio
             "hold" if (100..=5000).contains(&hold) => {}
             "while_held" if b["command"] == "record" && hold <= 5000 => {}
             _ => return Some("rec.invalid"),
+        }
+        if (b["command"] == "scene") != (n(&b["scene"]) != 0) {
+            return Some("rec.invalid");
         }
         if !b["seconds"].is_null() {
             let len = n(&b["seconds"]);
@@ -182,9 +268,30 @@ impl App {
             self.request_close(false)
         }
     }
+    fn proposed_video(&self) -> Value {
+        json!({"width":self.number("width"),"height":self.number("height"),"fps":self.number("fps"),"kbps":self.number("kbps"),"encoder":self.media.encoder})
+    }
     pub(super) fn media_reply(&mut self, p: Pending, data: Value) {
         match p.op.as_str() {
+            "camera_component" | "camera_setup" | "camera_output" => self.camera_reply(p, data),
+            "scenes" | "scene_preview" | "build_filter" => self.scene_reply(p, data),
             "sources" => self.media.sources = data["items"].clone(),
+            "check_codec" => {
+                if p.page == self.page
+                    && self.panel() == Some(Panel::Quality)
+                    && p.request["video"] == self.proposed_video()
+                    && p.request["gpu"] == self.media.gpu
+                    && !self.media.busy()
+                {
+                    if data["ok"] == true {
+                        self.recording(
+                            json!({"op":"video","video":p.request["video"],"gpu":p.request["gpu"]}),
+                        );
+                    } else {
+                        self.note(self.t("rec.testFailed").to_string(), true);
+                    }
+                }
+            }
             "gpus" => self.media.gpus = data["items"].clone(),
             "audio_list" => self.media.audio = data["items"].clone(),
             "cameras" if p.page == self.page => {
@@ -206,6 +313,18 @@ impl App {
             }
             _ => {
                 self.accept_media(data);
+                if p.op == "remote" {
+                    self.clear_grants();
+                    self.scroll = 0.;
+                }
+                if p.op == "broadcast" && p.page == self.page {
+                    while matches!(
+                        self.panel(),
+                        Some(Panel::Custom("live.review" | "live.setup"))
+                    ) {
+                        self.leave_panel();
+                    }
+                }
                 if p.op == "delete_rule" {
                     self.media.confirm_rule = None;
                 }
@@ -305,6 +424,17 @@ impl App {
             }
             Panel::Channel => {
                 m.strip = d["mixer"]["channels"][m.channel]["settings"].clone();
+                m.bus_page = 0;
+                let f = &mut m.strip["filters"];
+                if !f.is_object() {
+                    *f = json!({});
+                }
+                for (id, default) in DYNAMICS {
+                    self.fields.insert(
+                        format!("dsp.{id}"),
+                        f[id].as_i64().unwrap_or(default).to_string(),
+                    );
+                }
                 self.fields
                     .insert("strip.name".into(), s(&m.strip["name"]).to_string());
                 self.fields
@@ -389,6 +519,23 @@ impl App {
                 m.shortcuts.push(json!({"command":"clip","key":free,"modifiers":3,"gesture":"press","hold_ms":0,"seconds":null}));
                 m.selected = m.shortcuts.len() - 1;
             }
+            "rec.sceneKey"
+                if i < m.shortcuts.len()
+                    && n(&v) > 0
+                    && rows(&self.scenes.doc["active"]["scenes"])
+                        .iter()
+                        .any(|entry| entry["id"] == v) =>
+            {
+                let b = &mut m.shortcuts[i];
+                b["command"] = json!("scene");
+                b["scene"] = v;
+                b["seconds"] = Value::Null;
+                if b["gesture"] == "while_held" {
+                    b["gesture"] = json!("press");
+                    b["hold_ms"] = json!(0);
+                }
+                self.leave_panel();
+            }
             "rec.keyIndex" => m.selected = n(&v) as usize,
             "rec.keyLearn" | "rec.pttLearn" => {
                 self.input.chord = Some(if op == "rec.pttLearn" { usize::MAX } else { i });
@@ -412,6 +559,7 @@ impl App {
                 match op {
                     "rec.keyCommand" => {
                         b["command"] = v;
+                        b["scene"] = Value::Null;
                         b["seconds"] = Value::Null;
                         if b["gesture"] == "while_held" {
                             b["gesture"] = json!("press");
@@ -479,8 +627,12 @@ impl App {
             "rec.gpu" => self.media.gpu = v,
             "rec.encoder" => self.media.encoder = s(&v).into(),
             "rec.video" => {
-                let video = json!({"width":self.number("width"),"height":self.number("height"),"fps":self.number("fps"),"kbps":self.number("kbps"),"encoder":self.media.encoder});
-                self.recording(json!({"op":"video","video":video,"gpu":self.media.gpu}));
+                let op = if self.media.optional_codec() {
+                    "check_codec"
+                } else {
+                    "video"
+                };
+                self.recording(json!({"op":op,"video":self.proposed_video(),"gpu":self.media.gpu}));
             }
             "rec.directory" => {
                 self.recording(json!({"op":"folder","path":self.field("directory").trim()}))
@@ -501,6 +653,16 @@ impl App {
                 self.media.channel = n(&v) as usize;
                 self.show(Panel::Channel);
             }
+            "rec.busPage" => {
+                self.media.bus_page = n(&v) as usize;
+                self.scroll = 0.;
+            }
+            "rec.dsp" => {
+                let f = &mut self.media.strip["filters"];
+                let key = s(&v);
+                f[key] = json!(f[key] != true);
+            }
+            "rec.duck" => self.media.strip["filters"]["sidechain"] = v,
             "rec.channelSwitch" => {
                 let key = s(&v);
                 self.media.strip[key] = json!(self.media.strip[key] != true);
@@ -525,15 +687,53 @@ impl App {
                 strip["name"] = json!(self.field("strip.name").trim());
                 strip["volume"] = json!(self.number("strip.gain").as_f64().unwrap_or(-1.) / 100.);
                 strip["delay_ms"] = self.number("strip.delay");
+                for (key, _) in DYNAMICS {
+                    strip["filters"][key] = self.number(&format!("dsp.{key}"));
+                }
                 self.recording(json!({"op":"channel","index":self.media.channel,"settings":strip}));
             }
             _ => self.key_do(k, v),
         }
     }
 }
+const DYNAMICS: [(&str, i64); 7] = [
+    ("cutoff_db", -45),
+    ("threshold_db", -18),
+    ("ratio", 4),
+    ("attack_ms", 8),
+    ("release_ms", 150),
+    ("ceiling_db", -1),
+    ("duck_db", 12),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replay_ram_capacity_includes_audio_and_allows_gop_delay() {
+        let mut m = Recorder {
+            state: json!({"video":{"kbps":20000},
+                "replay":{"seconds":30,"storage":"ram"},
+                "replayBudget":{"bytes_per_second":2620000,"padding_seconds":2,"ram_bytes":100663296},
+                "stats":{"elapsed_ms":28000,"replay_ms":26000}}),
+            ..Default::default()
+        };
+        let estimate = m.replay_estimate(60);
+        assert_eq!(estimate.ram_seconds, 36);
+        assert_eq!(estimate.bytes, 62 * 2620000);
+        let kbps = estimate.lower_kbps.unwrap();
+        assert!((kbps + 960) * 125 * 62 <= estimate.ram_bytes);
+        assert!((kbps + 961) * 125 * 62 > estimate.ram_bytes);
+        assert!(m.replay_estimate(1200).lower_kbps.is_none());
+        assert!(!m.replay_shortfall());
+        m.state["stats"]["elapsed_ms"] = json!(36000);
+        assert!(m.replay_shortfall());
+        m.state["stats"]["replay_ms"] = json!(30000);
+        assert!(!m.replay_shortfall());
+        m.state["replay"]["storage"] = json!("ssd");
+        m.state["stats"]["replay_ms"] = json!(10000);
+        assert!(!m.replay_shortfall());
+    }
     #[test]
     fn paired_shortcuts_follow_clip_bounds() {
         let press = json!({"command":"clip","key":6,"modifiers":0,"gesture":"press","hold_ms":0,"seconds":15});

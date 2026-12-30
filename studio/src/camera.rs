@@ -1,5 +1,6 @@
 //! Optional camera isolation. Only a selected device is activated, in a
-//! separate process. The recorder consumes the latest 320×180 frame only.
+//! separate process. The recorder consumes the latest frame only. Small overlays and 720p
+//! scene inputs use separate worker arguments and fixed frame sizes.
 use crate::{companion::Companion, mf};
 use anyhow::{ensure, Context, Result};
 use sha2::{Digest, Sha256};
@@ -16,6 +17,8 @@ use windows::{
 };
 
 pub const ARG: &str = "--studio-camera-v1";
+pub const SCENE_ARG: &str = "--studio-camera-scene-v1";
+pub(crate) const SCENE_SIZE: (usize, usize) = (1280, 720);
 pub type Id = [u8; 32];
 pub(crate) const W: usize = 320;
 pub(crate) const H: usize = 180;
@@ -32,6 +35,12 @@ fn property(device: &IMFActivate, key: &GUID) -> Result<String> {
     }
 }
 fn devices() -> Result<Vec<(IMFActivate, Id, String)>> {
+    let mut list = enumerate()?;
+    // Avoid feeding the program output back into a capture source.
+    list.retain(|(_, _, name)| name != "Silune" && !name.starts_with("Silune ("));
+    Ok(list)
+}
+pub(crate) fn enumerate() -> Result<Vec<(IMFActivate, Id, String)>> {
     // SAFETY: take each Activate COM reference before freeing the array
     // allocated by MFEnumDeviceSources. Enumeration does not open cameras.
     let mut list = vec![];
@@ -89,35 +98,47 @@ impl Drop for OpenCamera {
         }
     }
 }
-fn frame_shape(w: u32, h: u32) -> Result<(u32, u32)> {
+fn frame_shape(w: u32, h: u32, size: (usize, usize)) -> Result<(u32, u32)> {
     ensure!(
         (2..=8192).contains(&w) && (2..=8192).contains(&h),
         "Camera resolution unsupported"
     );
-    let scale = (W as f64 / w as f64).min(H as f64 / h as f64);
+    let scale = (size.0 as f64 / w as f64).min(size.1 as f64 / h as f64);
     let even = |v: u32| ((v as f64 * scale).round() as u32 & !1).max(2);
     Ok((even(w), even(h)))
 }
-fn pack(out: &mut [u8], w: usize, h: usize, stride: i32, data: &[u8]) -> Result<()> {
+fn pack(
+    size: (usize, usize),
+    out: &mut [u8],
+    w: usize,
+    h: usize,
+    stride: i32,
+    data: &[u8],
+) -> Result<()> {
     let pitch = stride.unsigned_abs() as usize;
     ensure!(
-        (2..=W).contains(&w)
-            && (2..=H).contains(&h)
+        (2..=size.0).contains(&w)
+            && (2..=size.1).contains(&h)
             && pitch >= w * 4
-            && pitch <= W * 8
+            && pitch <= size.0 * 8
             && data.len() >= (h - 1) * pitch + w * 4
-            && out.len() == W * H * 4,
+            && out.len() == size.0 * size.1 * 4,
         "Invalid camera buffer"
     );
-    let offset = (W - w) / 2 + (H - h) / 2 * W;
+    let offset = (size.0 - w) / 2 + (size.1 - h) / 2 * size.0;
     for y in 0..h {
         let source = (if stride < 0 { h - y - 1 } else { y }) * pitch;
-        let dest = (offset + y * W) * 4;
+        let dest = (offset + y * size.0) * 4;
         out[dest..dest + w * 4].copy_from_slice(&data[source..source + w * 4]);
     }
     Ok(())
 }
-fn pump(reader: &IMFSourceReader, mut output: impl Write, run: impl Fn() -> bool) -> Result<()> {
+fn pump(
+    bounds: (usize, usize),
+    reader: &IMFSourceReader,
+    mut output: impl Write,
+    run: impl Fn() -> bool,
+) -> Result<()> {
     // SAFETY: Media Foundation is active on this thread. Limit the converted
     // output dimensions, validate media changes, and never request audio.
     unsafe {
@@ -125,14 +146,14 @@ fn pump(reader: &IMFSourceReader, mut output: impl Write, run: impl Fn() -> bool
         reader.SetStreamSelection(STREAM, true)?;
         let native = reader.GetNativeMediaType(STREAM, 0)?;
         let size = native.GetUINT64(&MF_MT_FRAME_SIZE)?;
-        let (w, h) = frame_shape((size >> 32) as u32, size as u32)?;
+        let (w, h) = frame_shape((size >> 32) as u32, size as u32, bounds)?;
         let shape = (u64::from(w) << 32) | u64::from(h);
         let ty = MFCreateMediaType()?;
         ty.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         ty.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
         ty.SetUINT64(&MF_MT_FRAME_SIZE, shape)?;
         reader.SetCurrentMediaType(STREAM, None, &ty)?;
-        let mut buffer = vec![0; W * H * 4];
+        let mut buffer = vec![0; bounds.0 * bounds.1 * 4];
         let mut next = Instant::now();
         while run() {
             let mut flags = 0;
@@ -156,7 +177,7 @@ fn pump(reader: &IMFSourceReader, mut output: impl Write, run: impl Fn() -> bool
                 "Camera changed resolution"
             );
             let (data, stride) = mf::read_rgb32(&frame, &current, w, h)?;
-            pack(&mut buffer, w as usize, h as usize, stride, &data)?;
+            pack(bounds, &mut buffer, w as usize, h as usize, stride, &data)?;
             output.write_all(&buffer)?;
             output.flush()?;
             next = Instant::now() + Duration::from_millis(28);
@@ -165,6 +186,12 @@ fn pump(reader: &IMFSourceReader, mut output: impl Write, run: impl Fn() -> bool
     Ok(())
 }
 pub fn serve() -> Result<()> {
+    serve_size((W, H))
+}
+pub fn serve_scene() -> Result<()> {
+    serve_size(SCENE_SIZE)
+}
+fn serve_size(bounds: (usize, usize)) -> Result<()> {
     let mut key = Id::default();
     std::io::stdin().read_exact(&mut key)?;
     let _runtime = mf::MediaRuntime::start()?;
@@ -189,7 +216,7 @@ pub fn serve() -> Result<()> {
         attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
         attrs.SetUINT32(&MF_SOURCE_READER_DISABLE_DXVA, 1)?;
         let reader = MFCreateSourceReaderFromMediaSource(&source, &attrs)?;
-        pump(&reader, std::io::stdout().lock(), || {
+        pump(bounds, &reader, std::io::stdout().lock(), || {
             matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty))
         })
     }
@@ -205,13 +232,19 @@ pub(crate) struct Camera {
 }
 impl Camera {
     pub fn spawn(id: Id) -> Result<Self> {
-        let (child, mut input, mut output) = Companion::spawn(ARG)?;
-        let shared = Arc::new(Mutex::new((vec![0; W * H * 4], false)));
+        Self::open(id, ARG, (W, H))
+    }
+    pub fn scene(id: Id) -> Result<Self> {
+        Self::open(id, SCENE_ARG, SCENE_SIZE)
+    }
+    fn open(id: Id, argument: &str, size: (usize, usize)) -> Result<Self> {
+        let (child, mut input, mut output) = Companion::spawn(argument)?;
+        let shared = Arc::new(Mutex::new((vec![0; size.0 * size.1 * 4], false)));
         let next = shared.clone();
         thread::Builder::new()
             .name("silune-camera-reader".into())
             .spawn(move || {
-                let mut buffer = vec![0; W * H * 4];
+                let mut buffer = vec![0; size.0 * size.1 * 4];
                 while output.read_exact(&mut buffer).is_ok() {
                     let Ok(mut lock) = next.lock() else { break };
                     std::mem::swap(&mut lock.0, &mut buffer);
@@ -225,7 +258,7 @@ impl Camera {
             shared,
             start: Instant::now(),
             last: None,
-            pixels: vec![0; W * H * 4],
+            pixels: vec![0; size.0 * size.1 * 4],
         })
     }
     pub fn update(&mut self) -> Result<bool> {
@@ -278,7 +311,7 @@ mod tests {
             MFCreateSourceReaderFromURL(&windows::core::HSTRING::from(path.as_os_str()), &attrs)?
         };
         let mut frames = vec![];
-        pump(&reader, &mut frames, || true)?;
+        pump((W, H), &reader, &mut frames, || true)?;
         assert!(frames.len() >= W * H * 4);
         assert_eq!(frames.len() % (W * H * 4), 0);
         // Reference frame zero has a black counter, white pulse, and
@@ -309,17 +342,18 @@ mod tests {
     }
     #[test]
     fn stride_crop_and_aspect_ratio_are_bounded() {
-        assert_eq!(frame_shape(1280, 720).unwrap(), (320, 180));
-        assert_eq!(frame_shape(640, 480).unwrap(), (240, 180));
-        assert!(frame_shape(0, 480).is_err());
+        assert_eq!(frame_shape(1920, 1080, SCENE_SIZE).unwrap(), (1280, 720));
+        assert_eq!(frame_shape(1280, 720, (W, H)).unwrap(), (320, 180));
+        assert_eq!(frame_shape(640, 480, (W, H)).unwrap(), (240, 180));
+        assert!(frame_shape(0, 480, (W, H)).is_err());
         let mut frame = vec![0; W * H * 4];
         let mut data = [1; 20];
         data[12..20].fill(7);
-        pack(&mut frame, 2, 2, -12, &data).unwrap();
+        pack((W, H), &mut frame, 2, 2, -12, &data).unwrap();
         let start = 4 * ((H / 2 - 1) * W + W / 2 - 1);
         assert_eq!(&frame[start..start + 8], &[7; 8]);
         assert_eq!(&frame[start + W * 4..start + W * 4 + 8], &[1; 8]);
-        assert!(pack(&mut frame, 2, 2, 12, &data[..19]).is_err());
-        assert!(pack(&mut frame, 300, 120, i32::MIN, &data).is_err());
+        assert!(pack((W, H), &mut frame, 2, 2, 12, &data[..19]).is_err());
+        assert!(pack((W, H), &mut frame, 300, 120, i32::MIN, &data).is_err());
     }
 }

@@ -87,6 +87,8 @@ $sourceHash = Get-SiluneQaHash $sourceExe
 $binary = Join-Path $payload 'Silune.exe'
 Copy-SiluneQaFile $sourceExe $binary
 Assert-SiluneQaExecutable $binary $isolated
+& node (Join-Path $PSScriptRoot 'check_distribution.mjs') $binary
+if ($LASTEXITCODE -ne 0) { throw 'QA executable is missing required resources.' }
 if ((Get-SiluneQaHash $binary) -ne $sourceHash) { throw 'The release executable changed while packaging.' }
 
 & (Join-Path $PSScriptRoot 'write_sha256.ps1') -Path $binary

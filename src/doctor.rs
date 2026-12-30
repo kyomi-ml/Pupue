@@ -38,7 +38,12 @@ fn collect(profile: &Path, live: Option<&Value>, human: bool) -> Snapshot {
     rows.push((
         "Silune".to_string(),
         if human {
-            format!("{} · {}", crate::VERSION, crate::paths::describe())
+            format!(
+                "{} · MSI {} · {}",
+                crate::VERSION,
+                env!("SILUNE_MSI_VERSION"),
+                crate::paths::describe()
+            )
         } else {
             crate::VERSION.into()
         },
@@ -313,13 +318,49 @@ fn collect(profile: &Path, live: Option<&Value>, human: bool) -> Snapshot {
             .unwrap_or_else(|| "Нет данных".into()),
         Some("muted"),
     ));
-    let document = json!({
+    let source = if live.is_some() {
+        "live"
+    } else if session.is_some() {
+        "journal"
+    } else {
+        "none"
+    };
+    let document = report_document(
+        code,
+        source,
+        saved_at.as_deref(),
+        age,
+        &readings,
+        &issues,
+        &rows,
+    );
+    let aggregate = session.map(|s| support::aggregate(s, &readings));
+    Snapshot {
+        rows,
+        code,
+        document,
+        config: cfg,
+        session: aggregate,
+    }
+}
+
+fn report_document(
+    code: i32,
+    source: &str,
+    saved_at: Option<&str>,
+    age: Option<f64>,
+    readings: &Value,
+    issues: &[Value],
+    rows: &[Row],
+) -> Value {
+    json!({
         "kind": "pupue.doctor",
         "schema_version": 2,
         "pupue_version": crate::VERSION,
+        "windows_version": env!("SILUNE_MSI_VERSION"),
         "ok": code == 0,
         "exit_code": code,
-        "source": if live.is_some() { "live" } else if session.is_some() { "journal" } else { "none" },
+        "source": source,
         "session_saved_at": saved_at,
         "last_reply_age_s": age,
         "frame_health": readings["frame_health"],
@@ -330,15 +371,7 @@ fn collect(profile: &Path, live: Option<&Value>, human: bool) -> Snapshot {
             "value": value,
             "tone": tone,
         })).collect::<Vec<_>>(),
-    });
-    let aggregate = session.map(|s| support::aggregate(s, &readings));
-    Snapshot {
-        rows,
-        code,
-        document,
-        config: cfg,
-        session: aggregate,
-    }
+    })
 }
 
 /// Human-readable local output retains detailed configuration warnings.
@@ -376,4 +409,17 @@ pub fn report_from_snapshot(profile: &Path, snapshot: &Value) -> Value {
 /// and save that same object after approval.
 pub fn write_support_bundle(profile: &Path) -> Result<PathBuf, String> {
     preview_support_bundle(profile).save()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostics_include_product_and_windows_versions_without_a_session() {
+        let report = report_document(0, "none", None, None, &Value::Null, &[], &[]);
+        assert_eq!(report["pupue_version"], crate::VERSION);
+        assert_eq!(report["windows_version"], env!("SILUNE_MSI_VERSION"));
+        assert_eq!(report["schema_version"], 2);
+    }
 }

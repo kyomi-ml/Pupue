@@ -25,8 +25,22 @@ pub(crate) struct Edit {
     desired_offset: u64,
 }
 impl Edit {
+    pub fn transcribing(&self) -> bool {
+        self.running() && self.render["auto"] == true
+    }
+    pub fn caption_space(&self) -> bool {
+        (rows(&self.doc["project"]["captions"]).len() as u64) < n(&self.doc["caption_limit"])
+    }
+    pub fn speech_available(&self) -> bool {
+        self.doc["speech"][self.selected] == true
+            && n(&self.part()["settings"]["freeze"]) == 0
+            && self.caption_space()
+    }
     pub fn running(&self) -> bool {
         matches!(s(&self.render["state"]), "running" | "canceling")
+    }
+    pub fn queued(&self) -> bool {
+        self.render["pending"] == true
     }
     pub fn owns_output(&self) -> bool {
         self.render["owner"] == self.id && self.render["revision"] == self.doc["revision"]
@@ -54,11 +68,15 @@ impl Edit {
     }
     pub fn source_time(&self) -> u64 {
         let opt = &self.part()["settings"];
-        let rel = self.position.saturating_sub(self.start(self.selected));
+        const MS: u64 = 10_000;
+        let start = self.doc["start_ticks"][self.selected]
+            .as_u64()
+            .unwrap_or_else(|| self.start(self.selected).saturating_mul(MS));
+        let rel = self.position.saturating_mul(MS).saturating_sub(start);
         let advance = if n(&opt["freeze"]) > 0 {
             0
         } else {
-            rel.saturating_mul(n(&opt["speed"])) / 100
+            rel.saturating_mul(n(&opt["speed"])) / (100 * MS)
         };
         n(&opt["start"])
             .saturating_add(advance)
@@ -259,6 +277,14 @@ impl App {
 }
 
 impl App {
+    pub(super) fn index_warning(&mut self, path: &Value, error: &Value) {
+        let mut text = self.t("clip.indexFailed").to_string();
+        for detail in [s(path), s(error)].into_iter().filter(|v| !v.is_empty()) {
+            text.push_str(" · ");
+            text.push_str(detail);
+        }
+        self.note(text, true);
+    }
     pub(super) fn accept_render(&mut self, out: &Value, notify: bool) {
         if !out.is_object() {
             return;
@@ -283,7 +309,21 @@ impl App {
             return;
         }
         if notify {
+            if out["state"] == "transcribed" && self.in_editor() && self.editor.owns_output() {
+                let key = s(&out["notice"]);
+                if key == "edit.autoDone" {
+                    self.edit_request(json!({"kind":"open","id":self.editor.id}));
+                }
+                self.note(
+                    self.t(key).to_owned(),
+                    !matches!(key, "edit.autoDone" | "edit.autoCanceled"),
+                );
+                return;
+            }
             match s(&out["state"]) {
+                "saved" if out["index_error"].is_string() => {
+                    self.index_warning(&out["path"], &out["index_error"]);
+                }
                 "saved" => self.note(self.t("edit.saved").to_string(), false),
                 "canceled" => self.note(self.t("edit.canceled").to_string(), false),
                 "error" => self.note(s(&out["message"]), true),
@@ -312,7 +352,11 @@ impl App {
             }
             return;
         }
-        self.accept_render(&data["render"], false);
+        let retry = p.request["command"]["kind"] == "retry";
+        self.accept_render(&data["render"], retry);
+        if retry && data["render"]["id"].is_number() {
+            self.refresh_clips();
+        }
         if !self.in_editor() || data["id"] != self.editor.id || !data["project"].is_object() {
             return;
         }
@@ -507,7 +551,20 @@ impl App {
             "edit.saveOutput" => {
                 self.edit_change(json!({"kind":"output","output":self.editor.draft}))
             }
-            "edit.subtitle" => {
+            "edit.autoStart"
+                if self.panel() == Some(Panel::EditCaptions)
+                    && !self.editor.running()
+                    && !self.editor.queued()
+                    && !self.changing_edit()
+                    && self.editor.speech_available()
+                    && v.as_u64().is_some_and(|track| {
+                        track < n(&self.editor.part()["source"]["tracks"])
+                    }) =>
+            {
+                self.edit_request(json!({"kind":"transcribe","id":self.editor.id,
+                    "revision":self.editor.doc["revision"],"index":i,"track":v}));
+            }
+            "edit.subtitle" if !self.editor.transcribing() => {
                 self.editor.captions = v.as_u64().map(|n| n as usize);
                 self.show(Panel::EditCaption);
             }
@@ -520,13 +577,28 @@ impl App {
                 self.edit_sources(n(&v));
             }
             "edit.add" => self.edit_change(json!({"kind":"add","id":v})),
-            "edit.render" if !self.editor.running() && !self.changing_edit() => {
+            "edit.render"
+                if !self.editor.running() && !self.editor.queued() && !self.changing_edit() =>
+            {
                 self.editor.playing = None;
                 self.edit_request(json!({"kind":"export","id":self.editor.id,"revision":self.editor.doc["revision"]}));
             }
+            "edit.resume" | "edit.cancel" if self.editor.queued() && !self.changing_edit() => {
+                let kind = if k == "edit.resume" {
+                    "retry"
+                } else {
+                    "cancel"
+                };
+                self.edit_request(json!({"kind":kind,"token":self.editor.render["token"]}));
+            }
             "edit.cancel" | "edit.cancelQuit" if self.editor.running() && !self.changing_edit() => {
                 self.editor.exit_after = k == "edit.cancelQuit";
-                self.edit_request(json!({"kind":"cancel","token":self.editor.render["token"]}));
+                let command = if self.editor.transcribing() {
+                    "cancel_transcription"
+                } else {
+                    "cancel"
+                };
+                self.edit_request(json!({"kind":command,"token":self.editor.render["token"]}));
             }
             "edit.playOutput" if self.editor.render["id"].is_number() => {
                 self.editor.original_item = Some(self.clips.item.take());
@@ -537,5 +609,66 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_uses_media_ticks_and_speech_eligibility_from_the_document() {
+        let mut edit = Edit {
+            doc: json!({"start_ticks":[0,5_005_000],"starts":[0,501],"speech":[false,true],
+                "caption_limit":1,"duration":1001,"project":{"parts":[{},{
+                    "settings":{"start":100,"end":1101,"speed":200,"freeze":0}
+                }],"captions":[]}}),
+            ..Default::default()
+        };
+        assert!(!edit.speech_available());
+        edit.select_at(501);
+        assert_eq!(edit.source_time(), 101);
+        assert!(edit.speech_available());
+        edit.doc["project"]["captions"] = json!([{}]);
+        assert!(!edit.speech_available());
+    }
+
+    #[test]
+    fn editor_preserves_copyable_path_and_retries_the_queued_version() {
+        let mut a = App::new(false, "en");
+        let path = r"D:\Videos\Silune Edit 01.mp4";
+        a.reply(
+            0,
+            Ok(json!({
+                "render":{"token":88,"state":"saved","owner":1,"revision":7,
+                    "index_error":"Folder limit","path":path,"pending":true},
+                "library":{"saved":false,"path":path,"error":"Folder limit"}
+            })),
+        );
+        let (text, warn, _) = a.notice.as_ref().unwrap();
+        assert!(*warn && text.contains(path) && text.contains("Folder limit"));
+        a.command(choose("edit.open", 2));
+        a.reply(a.seq, Err("offline".into()));
+        let frame = a.layout(888, 576, 96);
+        a.activate(frame.find("cut.copyPath").unwrap());
+        assert!(a
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Clipboard(p) if p == path)));
+        a.activate(frame.find("cut.resume").unwrap());
+        assert_eq!(
+            a.waiting[&a.seq].request["command"],
+            json!({"kind":"retry","token":88})
+        );
+        a.reply(
+            a.seq,
+            Ok(json!({"render":{"token":89,"state":"error","pending":true}})),
+        );
+        let frame = a.layout(888, 576, 96);
+        a.activate(frame.find("cut.cancel").unwrap());
+        assert_eq!(
+            a.waiting[&a.seq].request["command"],
+            json!({"kind":"cancel","token":89})
+        );
     }
 }

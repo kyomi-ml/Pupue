@@ -2345,6 +2345,9 @@ pub(crate) mod tests {
         pub(crate) fn new_host(&self) -> RawHidLink {
             built(self.0.clone())
         }
+        pub(crate) fn clear_fixture_log(&self) {
+            self.0.state.lock().unwrap().writes.clear();
+        }
 
         pub(crate) fn fail_next_write(&self) {
             self.0.state.lock().unwrap().fail_next = 1;

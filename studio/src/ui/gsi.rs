@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     io::{Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
@@ -22,7 +22,32 @@ const NAME: &str = "gamestate_integration_silune.cfg";
 const MAX: usize = 32768;
 pub(super) type Fingerprint = [u8; 32];
 
-pub(super) fn export(directory: &Path) -> Result<Fingerprint> {
+pub(super) struct Export {
+    pub key: Fingerprint,
+    path: PathBuf,
+    identity: Vec<u8>,
+    digest: Fingerprint,
+}
+
+impl Export {
+    pub fn rollback(self) -> Result<()> {
+        // Hold the original file against writes and renames from verification
+        // through deletion. Even a byte-identical replacement belongs to its owner.
+        let file = crate::library::open_file(&self.path, true)?;
+        let (identity, links) = crate::library::file_info(&file)?;
+        let mut bytes = Vec::new();
+        (&file).take(4097).read_to_end(&mut bytes)?;
+        ensure!(
+            links == 1
+                && identity == self.identity
+                && Fingerprint::from(Sha256::digest(&bytes)) == self.digest,
+            "The CS2 configuration changed and was left untouched"
+        );
+        crate::library::unlink(&file)
+    }
+}
+
+pub(super) fn export(directory: &Path) -> Result<Export> {
     ensure!(
         directory.is_absolute()
             && matches!(directory.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)))
@@ -39,9 +64,9 @@ pub(super) fn export(directory: &Path) -> Result<Fingerprint> {
         .try_fill_bytes(&mut random)
         .map_err(|_| anyhow::anyhow!("Could not generate local credentials"))?;
     let token: String = random.iter().map(|b| format!("{b:02x}")).collect();
-    let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+    let mut bytes = Vec::new();
     writeln!(
-        tmp,
+        bytes,
         r#""Silune"
 {{
     "uri" "http://127.0.0.1:{PORT}/silune"
@@ -63,10 +88,21 @@ pub(super) fn export(directory: &Path) -> Result<Fingerprint> {
     }}
 }}"#
     )?;
+    let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+    tmp.write_all(&bytes)?;
     tmp.as_file().sync_all()?;
-    tmp.persist_noclobber(dir.join(NAME))
+    // Close the writer before sampling the Windows last-write timestamp.
+    let tmp = tmp.into_temp_path();
+    let (identity, _) = crate::library::file_info(&crate::library::open_file(&tmp, false)?)?;
+    let path = dir.join(NAME);
+    tmp.persist_noclobber(&path)
         .context("Could not export a new configuration. Existing files are never replaced")?;
-    Ok(Sha256::digest(token.as_bytes()).into())
+    Ok(Export {
+        key: Sha256::digest(token.as_bytes()).into(),
+        path,
+        identity,
+        digest: Sha256::digest(bytes).into(),
+    })
 }
 
 #[derive(Default)]
@@ -202,6 +238,18 @@ pub(super) struct Server {
     worker: Option<JoinHandle<()>>,
 }
 impl Server {
+    #[cfg(test)]
+    pub fn simulated() -> (Self, Arc<AtomicBool>) {
+        let halt = Arc::new(AtomicBool::new(false));
+        (
+            Self {
+                signals: mpsc::sync_channel(1).1,
+                halt: halt.clone(),
+                worker: None,
+            },
+            halt,
+        )
+    }
     pub fn new(key: Fingerprint) -> Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, PORT))
             .context("CS2 notifications port is busy")?;
@@ -349,9 +397,28 @@ mod tests {
         assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_err());
     }
     #[test]
+    fn rollback_never_erases_an_edited_or_replaced_config() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(NAME);
+        let config = export(dir.path())?;
+        std::fs::write(&path, "edited")?;
+        assert!(config.rollback().is_err());
+        assert_eq!(std::fs::read_to_string(&path)?, "edited");
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(NAME);
+        let config = export(dir.path())?;
+        let backup = dir.path().join("moved.cfg");
+        std::fs::rename(&path, &backup)?;
+        std::fs::copy(&backup, &path)?;
+        assert!(config.rollback().is_err());
+        assert!(path.exists() && backup.exists());
+        Ok(())
+    }
+    #[test]
     fn config_export_is_new_only_and_silune_only_keeps_the_fingerprint() {
         let dir = tempfile::tempdir().unwrap();
-        let key = export(dir.path()).unwrap();
+        let key = export(dir.path()).unwrap().key;
         let bytes = std::fs::read_to_string(dir.path().join(NAME)).unwrap();
         assert!(export(dir.path()).is_err());
         let sample = bytes

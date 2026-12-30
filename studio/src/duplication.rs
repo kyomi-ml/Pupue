@@ -117,22 +117,18 @@ impl Display {
         bail!("Selected display no longer available")
     }
 
-    pub fn next(&mut self, gpu: &Device) -> Result<ID3D11Texture2D> {
+    pub fn poll(&mut self, gpu: &Device) -> Result<Option<ID3D11Texture2D>> {
         Target::Duplicate {
             handle: self.handle,
         }
         .check()?;
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource = None;
-        let timeout = if self.received == 0 { 1500 } else { 0 };
         // SAFETY: both out parameters live through the synchronous call.
-        let result = unsafe {
-            self.session
-                .AcquireNextFrame(timeout, &mut info, &mut resource)
-        };
+        let result = unsafe { self.session.AcquireNextFrame(0, &mut info, &mut resource) };
         match result {
-            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT && self.received != 0 => {
-                return Ok(self.image.clone())
+            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
+                return Ok((self.received != 0).then(|| self.image.clone()))
             }
             Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => {
                 bail!("Display mode changed. Select the display again.")
@@ -166,7 +162,7 @@ impl Display {
         }
         result?;
         self.received += 1;
-        Ok(self.image.clone())
+        Ok(Some(self.image.clone()))
     }
 }
 

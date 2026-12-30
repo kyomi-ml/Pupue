@@ -30,6 +30,28 @@ fn edit() -> Changes {
     }
 }
 #[test]
+fn temporarily_locked_file_retains_available_state() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("media");
+    fs::create_dir(&folder).unwrap();
+    let path = sample(&folder, "visible.mp4", 1);
+    let mut lib = Library::open(home.path(), MediaGate::default()).unwrap();
+    scan(&mut lib, &folder);
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    scan(&mut lib, &folder);
+    assert_eq!(lib.progress.skipped, 1);
+    drop(lock);
+    assert_eq!(
+        lib.catalog.query(Query::default()).unwrap()["items"][0]["available"],
+        true
+    );
+}
+#[test]
 fn import_edit_find_restore_and_relocate_without_losing_metadata() {
     let home = tempfile::tempdir().unwrap();
     let old = home.path().join("Видео");

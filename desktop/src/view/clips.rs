@@ -72,13 +72,20 @@ impl View<'_> {
             !c.progress(),
         );
         self.gap(15.);
+        if a.pending("clips", "copy") {
+            self.cancel_copy();
+        }
         if a.editor.running() {
-            let status = format!(
-                "{}   {}%    ·    {}",
-                a.t("edit.export"),
-                n(&a.editor.render["progress"]) / 10,
-                a.t("lab.cancel")
-            );
+            let status = if a.editor.transcribing() {
+                format!("{} · {}", a.t("edit.autoTitle"), a.t("lab.cancel"))
+            } else {
+                format!(
+                    "{}   {}%    ·    {}",
+                    a.t("edit.export"),
+                    n(&a.editor.render["progress"]) / 10,
+                    a.t("lab.cancel")
+                )
+            };
             self.pill(
                 "clips.cancelRender",
                 &status,
@@ -324,6 +331,40 @@ impl View<'_> {
             );
         }
     }
+    fn cancel_copy(&mut self) {
+        self.pill(
+            "clip.cancelCopy",
+            "clip.mkvCancel",
+            "X",
+            Command::Lib(json!({"op":"cancel_copy"})),
+            Glass,
+            !self.a.pending("clips", "cancel_copy"),
+        );
+    }
+
+    fn copy_clip(&mut self, item: &Value) {
+        if self.a.pending("clips", "copy") {
+            self.cancel_copy();
+            return;
+        }
+        if !s(&item["file"]).to_ascii_lowercase().ends_with(".mp4") {
+            return;
+        }
+        self.detail("clip.mkvInfo");
+        let row = self.take(38.);
+        let width = (row.w - 10.) / 2.;
+        for (index, (id, format)) in [("clip.mkvMp4", "mp4"), ("clip.mkvSave", "mkv")]
+            .into_iter()
+            .enumerate()
+        {
+            self.button(
+                id, rect(row.x + (width + 10.) * index as f32, row.y, width, row.h),
+                id, "Download", Command::Lib(json!({"op":"copy","id":item["id"],"revision":item["revision"],"format":format})),
+                Glass, item["available"] == true && item["trash"] != true,
+            );
+        }
+        self.gap(7.);
+    }
     fn scan(&mut self) {
         let p = &self.a.clips.progress;
         self.detail(&format!(
@@ -500,6 +541,7 @@ impl View<'_> {
                     Glass,
                     i["available"] == true && i["trash"] != true,
                 );
+                self.copy_clip(i);
                 self.field("meta.title", "clip.name");
                 self.field("meta.game", "clip.game");
                 self.field("meta.tags", "clip.tags");
@@ -517,8 +559,11 @@ impl View<'_> {
                     "clip.protected",
                     i["protected"] == true,
                     choose("clip.toggle", "protected"),
-                    true,
+                    i["origin"] != "import",
                 );
+                if i["origin"] == "import" {
+                    self.detail("clip.fixedProtection");
+                }
                 self.gap(8.);
                 self.pill(
                     "meta.save",

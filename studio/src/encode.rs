@@ -1,4 +1,4 @@
-//! H.264 and AAC Media Foundation transforms. Both asynchronous hardware
+//! H.264, HEVC, AV1 and AAC Media Foundation transforms. Both asynchronous hardware
 //! and synchronous software paths emit the same elementary stream packets.
 use crate::mf;
 use crate::video::{Acceleration, Packet, Video, RATE};
@@ -33,15 +33,26 @@ pub struct Encoder {
     instance: Instance,
 }
 
+fn profile(encoder: Acceleration) -> (windows::core::GUID, u32) {
+    match encoder {
+        Acceleration::HevcHdr => (MFVideoFormat_HEVC, eAVEncH265VProfile_Main_420_10.0 as u32),
+        Acceleration::Hevc => (MFVideoFormat_HEVC, eAVEncH265VProfile_Main_420_8.0 as u32),
+        Acceleration::Av1 => (MFVideoFormat_AV1, eAVEncAV1VProfile_Main_420_8.0 as u32),
+        _ => (MFVideoFormat_H264, eAVEncH264VProfile_Main.0 as u32),
+    }
+}
 pub(crate) fn video_type(v: Video, output: bool) -> Result<IMFMediaType> {
     // SAFETY: attributes and GUIDs describe a newly allocated video type.
     unsafe {
         let t = MFCreateMediaType()?;
         t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        let (codec, level) = profile(v.encoder);
         t.SetGUID(
             &MF_MT_SUBTYPE,
             if output {
-                &MFVideoFormat_H264
+                &codec
+            } else if v.encoder.hdr() {
+                &MFVideoFormat_P010
             } else {
                 &MFVideoFormat_NV12
             },
@@ -53,12 +64,18 @@ pub(crate) fn video_type(v: Video, output: bool) -> Result<IMFMediaType> {
         t.SetUINT64(&MF_MT_FRAME_RATE, ((v.fps as u64) << 32) | 1)?;
         t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1 << 32) | 1)?;
         t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+        if v.encoder.hdr() {
+            t.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT2020.0 as u32)?;
+            t.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_2084.0 as u32)?;
+            t.SetUINT32(&MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT2020_10.0 as u32)?;
+            t.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235.0 as u32)?;
+        }
         if output {
             t.SetUINT32(&MF_MT_AVG_BITRATE, v.kbps * 1000)?;
-            t.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Main.0 as u32)?;
+            t.SetUINT32(&MF_MT_MPEG2_PROFILE, level)?;
         } else {
-            t.SetUINT32(&MF_MT_DEFAULT_STRIDE, v.width)?;
-            t.SetUINT32(&MF_MT_SAMPLE_SIZE, v.nv12_size() as u32)?;
+            t.SetUINT32(&MF_MT_DEFAULT_STRIDE, v.stride())?;
+            t.SetUINT32(&MF_MT_SAMPLE_SIZE, v.surface_size() as u32)?;
             t.SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1)?;
         }
         Ok(t)
@@ -121,9 +138,10 @@ impl Encoder {
         device: Option<&IMFDXGIDeviceManager>,
         luid: Option<u64>,
     ) -> Result<Self> {
-        let hw = video.is_some_and(|v| v.encoder == Acceleration::Hardware);
+        let hw = video.is_some_and(|v| v.encoder != Acceleration::Software);
         let mut failures = vec![];
-        let candidates = mf::encoders_for(video.is_some(), hw, luid)?;
+        let codec = video.map_or(MFVideoFormat_H264, |v| profile(v.encoder).0);
+        let candidates = mf::encoders_by_type(video.is_some(), hw, luid, codec)?;
         for activation in candidates {
             let name = mf::name(&activation);
             match Self::activate(video, activation, device) {
@@ -134,7 +152,7 @@ impl Encoder {
         let kind = if video.is_none() {
             "AAC"
         } else if hw {
-            "hardware H.264"
+            "hardware video"
         } else {
             "software H.264"
         };
@@ -189,9 +207,9 @@ impl Encoder {
                     let _ = codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(v.fps * 2));
                 }
                 t.SetOutputType(0, &video_type(v, true)?, 0)
-                    .context("H.264 output")?;
+                    .context("compressed video output")?;
                 t.SetInputType(0, &video_type(v, false)?, 0)
-                    .context("NV12 input")?;
+                    .context("Encoder input type")?;
             } else {
                 t.SetInputType(0, &audio_type(false)?, 0)
                     .context("PCM input")?;
@@ -224,6 +242,19 @@ impl Encoder {
                 },
             )
         }
+    }
+
+    pub(crate) fn bitrate(&self, kbps: u32) -> Result<()> {
+        ensure!((128..=200000).contains(&kbps), "Invalid streaming bitrate");
+        // SAFETY: this live-only encoder remains on the thread which created it.
+        // SetValue borrows a VT_UI4 value in bits/s for the duration of this call.
+        unsafe {
+            self.instance.transform.cast::<ICodecAPI>()?.SetValue(
+                &CODECAPI_AVEncCommonMeanBitRate,
+                &VARIANT::from(kbps * 1000),
+            )?;
+        }
+        Ok(())
     }
 
     pub fn key_frame(&self) -> Result<()> {

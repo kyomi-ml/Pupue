@@ -1,4 +1,4 @@
-//! Session-owned audio permissions. Only gain, mute, delay and mono for
+//! Session-owned audio permissions. Only mix levels, delay, mono and DSP for
 //! standard roles survive restart. Device IDs, process choices, routing,
 //! monitoring and microphone permissions do not enter the preferences file.
 use super::{keys::Binding, model::Model};
@@ -28,7 +28,8 @@ pub(super) fn validate_saved(saved: &BTreeMap<String, Strip>) -> Result<()> {
                 && &strip.name == name
                 && !strip.monitor
                 && strip.ptt.is_none()
-                && strip.routes.is_none(),
+                && strip.routes.is_none()
+                && strip.filters.sidechain.is_none(),
             "Invalid saved audio controls"
         );
     }
@@ -77,18 +78,15 @@ impl Model {
     }
     pub(super) fn mixer_view(&self, inputs: &[Source]) -> Value {
         let start = inputs.len().saturating_sub(self.mix.extra.len());
-        let routes = Mixer::routes(
-            &inputs.iter().map(|s| s.strip.clone()).collect::<Vec<_>>(),
-            true,
-        )
-        .unwrap_or_default();
+        let strips = inputs.iter().map(|s| s.strip.clone()).collect::<Vec<_>>();
+        let routes = Mixer::routes(&strips, true).unwrap_or_default();
         let channels=inputs.iter().enumerate().map(|(i,s)|{
             let kind=match s.endpoint {Endpoint::Input{..}=>"input",Endpoint::Output{..}=>"output",
                 Endpoint::Application{..}=>"application",Endpoint::OtherApplications{..}=>"other"};
             let extra=i.checked_sub(start).and_then(|n|self.mix.extra.get(n));
             json!({"input":kind,"label":extra.map(|(label,_)|label),"settings":s.strip,"extra":extra.is_some(),"assigned":routes.get(i)})
         }).collect::<Vec<_>>();
-        json!({"channels":channels,"outputs":layout(inputs).unwrap_or_default(),"headphones":self.mix.headphones.as_ref().map(|(label,_)|label)})
+        json!({"channels":channels,"outputs":Mixer::layout(&strips, true).unwrap_or_default(),"headphones":self.mix.headphones.as_ref().map(|(label,_)|label)})
     }
     pub(super) fn monitor_device(&self, inputs: &[Source]) -> Option<String> {
         if inputs.iter().any(|s| s.strip.monitor) {
@@ -153,6 +151,12 @@ impl Model {
             .context("Use the sound or microphone control")?;
         let (_, input) = self.mix.extra.remove(k);
         self.mix.adjustments.remove(&input.strip.name);
+        // Reusing the same automatic display name must not transfer a detector.
+        for strip in self.mix.adjustments.values_mut() {
+            if strip.filters.sidechain.as_ref() == Some(&input.strip.name) {
+                strip.filters.sidechain = None;
+            }
+        }
         Ok(())
     }
     pub(super) fn change_output(&mut self, choice: Option<Choice>) -> Result<()> {
@@ -216,6 +220,10 @@ impl Model {
         let mut result = Ok(());
         if ROLES.contains(&settings.name.as_str()) {
             let saved = Strip {
+                filters: crate::audio::Dynamics {
+                    sidechain: None,
+                    ..settings.filters.clone()
+                },
                 monitor: false,
                 ptt: None,
                 routes: None,

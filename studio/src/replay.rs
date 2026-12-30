@@ -15,7 +15,7 @@ use std::{
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
         Arc,
     },
@@ -51,9 +51,29 @@ impl Default for Options {
         }
     }
 }
+/// Shared by the settings panel and the writer. Two extra seconds cover
+/// the GOP that straddles the cut and the one currently being assembled.
+#[derive(Serialize)]
+pub(crate) struct Budget {
+    bytes_per_second: u64,
+    padding_seconds: u64,
+    ram_bytes: u64,
+}
+impl Budget {
+    pub(crate) fn new(video: Video, tracks: usize) -> Self {
+        Self {
+            bytes_per_second: (u64::from(video.kbps) + 160 * tracks.min(6) as u64) * 125,
+            padding_seconds: 2,
+            ram_bytes: RAM_LIMIT as u64,
+        }
+    }
+}
 impl Options {
     pub fn estimate(&self, video: Video, tracks: usize) -> u64 {
-        (u64::from(video.kbps) + 160 * tracks.min(6) as u64) * 125 * (u64::from(self.seconds) + 2)
+        let budget = Budget::new(video, tracks);
+        budget
+            .bytes_per_second
+            .saturating_mul(u64::from(self.seconds) + budget.padding_seconds)
     }
     pub fn validate(&self, video: Video, tracks: usize) -> Result<()> {
         video.validate()?;
@@ -68,7 +88,7 @@ impl Options {
         Ok(())
     }
 }
-fn check_space(dir: &Path, bytes: u64) -> Result<()> {
+pub(crate) fn free_bytes(dir: &Path) -> Result<u64> {
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let wide: Vec<_> = dir.as_os_str().encode_wide().chain([0]).collect();
@@ -81,9 +101,12 @@ fn check_space(dir: &Path, bytes: u64) -> Result<()> {
     unsafe {
         GetDiskFreeSpaceExW(PCWSTR(wide.as_ptr()), Some(&mut free), None, None)?;
     }
+    Ok(free)
+}
+pub(crate) fn check_space(dir: &Path, bytes: u64) -> Result<()> {
     ensure!(
-        free >= bytes.saturating_add(DISK_RESERVE),
-        "Not enough free space for replay and a 512 MiB reserve"
+        free_bytes(dir)? >= bytes.saturating_add(DISK_RESERVE),
+        "Not enough free space for recording and a 512 MiB reserve"
     );
     Ok(())
 }
@@ -179,9 +202,11 @@ impl Export {
 }
 #[derive(Default)]
 struct Progress {
-    first: AtomicU64,
-    last: AtomicU64,
+    bytes: AtomicU64,
+    available_ms: AtomicU64,
     queued: AtomicUsize,
+    disk_full: AtomicBool,
+    finalized: std::sync::OnceLock<(u64, u64, usize)>,
 }
 enum Task {
     Init(Format),
@@ -205,8 +230,11 @@ impl Writer {
             return Ok(());
         };
         let (first, end) = ring.range();
-        self.progress.first.store(first, Ordering::Release);
-        self.progress.last.store(end, Ordering::Release);
+        // Publish the actual retained range in a single update. A bitrate
+        // spike can evict several segments while the UI reads progress.
+        self.progress
+            .available_ms
+            .store(end.saturating_sub(first) / 10_000, Ordering::Release);
         while self.waiting.front().is_some_and(|r| finish || r.end <= end) {
             let mut request = self.waiting.pop_front().context("Missing clip request")?;
             request.end = request.end.min(end);
@@ -234,8 +262,29 @@ impl Writer {
         }
         Ok(())
     }
-    fn run(mut self, rx: Receiver<Task>) -> Result<Option<String>> {
+    fn reject(&mut self, reason: &str) -> Result<()> {
+        for request in self.waiting.drain(..) {
+            self.done
+                .try_send(Completed {
+                    seq: request.seq,
+                    result: Err(anyhow::anyhow!("{reason}")),
+                })
+                .map_err(|_| anyhow::anyhow!("Clip notifications unavailable"))?;
+        }
+        Ok(())
+    }
+    fn run(self, rx: Receiver<Task>) -> Result<Option<String>> {
+        self.run_with_space(rx, check_space)
+    }
+    fn run_with_space(
+        mut self,
+        rx: Receiver<Task>,
+        mut space: impl FnMut(&Path, u64) -> Result<()>,
+    ) -> Result<Option<String>> {
+        let mut frames = 0u64;
         let mut end = 0;
+        let mut warning = None;
+        let mut full = false;
         while let Ok(task) = rx.recv() {
             match task {
                 Task::Init(f) => {
@@ -248,33 +297,76 @@ impl Writer {
                     self.progress
                         .queued
                         .fetch_sub(part.bytes(), Ordering::AcqRel);
+                    if full {
+                        continue;
+                    }
+                    // Stop accepting fragments before spending the space reserved
+                    // for the movie index. Keep draining until Finish arrives.
+                    if self.movie.is_some() || self.ring.as_ref().is_some_and(Ring::is_disk) {
+                        if let Err(e) = space(&self.folder, part.bytes() as u64) {
+                            full = true;
+                            warning = Some(e.to_string());
+                            self.progress.disk_full.store(true, Ordering::Release);
+                            self.reject("Insufficient space for clip")?;
+                            continue;
+                        }
+                    }
                     end = part.video.end();
                     if let Some(m) = &mut self.movie {
                         m.append(&part)?;
+                        frames += part.video.sizes.len() as u64;
+                        self.progress
+                            .bytes
+                            .store(m.payload_offset(0)?, Ordering::Release);
                     }
                     if let Some(ring) = &mut self.ring {
-                        if self.movie.is_none() && ring.is_disk() {
-                            check_space(&self.folder, part.bytes() as u64)?;
+                        if let Err(e) = ring.push(part, &self.folder, self.movie.as_mut()) {
+                            if ring.is_disk() {
+                                return Err(e);
+                            }
+                            // Pinned exports still own the old RAM segments.
+                            // The next successful GOP starts a new continuous range.
+                            ring.clear();
+                            self.progress.available_ms.store(0, Ordering::Release);
+                            self.reject(&e.to_string())?;
+                            warning = Some(e.to_string());
+                        } else {
+                            self.dispatch(false)?;
                         }
-                        ring.push(part, &self.folder, self.movie.as_mut())?;
-                        self.dispatch(false)?;
                     }
                 }
                 Task::Save(r) => {
                     self.waiting.push_back(r);
-                    self.dispatch(false)?;
+                    if full {
+                        self.reject("Insufficient space for clip")?;
+                    } else {
+                        self.dispatch(false)?;
+                    }
                 }
-                Task::Finish(marks) => {
+                Task::Finish(mut marks) => {
+                    marks.retain(|t| *t < end);
                     self.dispatch(true)?;
                     if let Some(m) = &mut self.movie {
                         m.finish()?;
-                        if !marks.is_empty() {
-                            return Ok(write_meta(&m.path, 0, end, &marks)
-                                .err()
-                                .map(|e| e.to_string()));
+                        let saved_marks = if marks.is_empty() {
+                            0
+                        } else {
+                            write_meta(&m.path, 0, end, &marks).unwrap_or_else(|e| {
+                                warning = Some(e.to_string());
+                                0
+                            })
+                        };
+                        // Capture can run ahead of disk I/O. Report only accepted
+                        // fragments and published markers when the movie closes.
+                        let _ = self
+                            .progress
+                            .finalized
+                            .set((frames, end / 10_000, saved_marks));
+                        if let Ok(file) = m.path.metadata() {
+                            self.progress.bytes.store(file.len(), Ordering::Release);
                         }
                     }
-                    return Ok(None);
+                    return Ok(warning);
                 }
             }
         }
@@ -297,6 +389,24 @@ pub struct Outputs {
     exporter: Option<JoinHandle<()>>,
 }
 impl Outputs {
+    /// A live-only session has neither a writer thread nor a rolling buffer.
+    pub(crate) fn uplink() -> Self {
+        Self {
+            full: None,
+            warning: None,
+            seconds: None,
+            marks: vec![],
+            tx: None,
+            events: mpsc::sync_channel(1).1,
+            active: 0,
+            progress: Arc::default(),
+            writer: None,
+            exporter: None,
+        }
+    }
+    fn transient(&self) -> bool {
+        self.full.is_none() && self.seconds.is_none()
+    }
     pub fn open(
         path: &Path,
         video: Video,
@@ -315,6 +425,8 @@ impl Outputs {
                 0
             };
             check_space(&folder, bytes)?;
+        } else {
+            check_space(&folder, 0)?;
         }
         let full = options
             .is_none_or(|o| o.also_record)
@@ -432,6 +544,7 @@ impl Outputs {
         self.mark(at)
     }
     pub fn mark(&mut self, at: u64) -> Result<()> {
+        ensure!(!self.transient(), "Markers need a recording or replay");
         ensure!(self.marks.len() < MAX_MARKS, "Session marker limit reached");
         let p = at.saturating_sub(1);
         ensure!(
@@ -447,10 +560,25 @@ impl Outputs {
     pub fn pending(&self) -> usize {
         self.active
     }
+    pub(crate) fn apply_final_stats(&self, stats: &mut crate::recorder::Stats) {
+        if let Some(&(frames, elapsed, markers)) = self.progress.finalized.get() {
+            stats.frames = frames;
+            stats.elapsed_ms = elapsed;
+            stats.markers = markers;
+            stats.written_bytes = self.written_bytes();
+        }
+    }
+    pub(crate) fn disk_full(&self) -> bool {
+        self.progress.disk_full.load(Ordering::Acquire)
+    }
+    pub(crate) fn written_bytes(&self) -> u64 {
+        self.progress.bytes.load(Ordering::Acquire)
+    }
     pub fn available_ms(&self) -> u64 {
-        let end = self.progress.last.load(Ordering::Acquire);
-        let start = self.progress.first.load(Ordering::Acquire);
-        (end.saturating_sub(start) / 10_000).min(u64::from(self.seconds.unwrap_or(0)) * 1000)
+        self.progress
+            .available_ms
+            .load(Ordering::Acquire)
+            .min(u64::from(self.seconds.unwrap_or(0)) * 1000)
     }
     pub fn completed(&mut self) -> Option<Completed> {
         let result = self.events.try_recv().ok()?;
@@ -467,9 +595,15 @@ impl Sink for Outputs {
         }
     }
     fn init(&mut self, f: &Format) -> Result<()> {
+        if self.transient() {
+            return Ok(());
+        }
         self.submit(Task::Init(f.clone()))
     }
     fn fragment(&mut self, p: Fragment) -> Result<()> {
+        if self.transient() {
+            return Ok(());
+        }
         let size = p.bytes();
         ensure!(
             self.progress.queued.fetch_add(size, Ordering::AcqRel) + size <= MAX_BACKLOG,
@@ -478,6 +612,9 @@ impl Sink for Outputs {
         self.submit(Task::Fragment(p))
     }
     fn finish(&mut self) -> Result<()> {
+        if self.transient() {
+            return Ok(());
+        }
         let tx = self.tx.take().context("Recording finished")?;
         let _ = tx.send(Task::Finish(std::mem::take(&mut self.marks)));
         drop(tx);
@@ -511,10 +648,10 @@ mod tests {
         output
             .init(&Format {
                 video,
-                avc: Parameters {
+                decoder: crate::codec::Config::H264(Parameters {
                     sps: vec![0x67, 0x4d, 0, 0x28],
                     pps: vec![0x68, 1, 2],
-                },
+                }),
                 audio: vec![],
             })
             .unwrap();
@@ -524,6 +661,78 @@ mod tests {
         let mut f = Fragment::empty(0);
         f.video.add(0, TICK as u32, &[0, 0, 0, 1, 0x65]).unwrap();
         f
+    }
+    #[test]
+    fn reserve_stop_reports_only_published_samples_and_markers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("limited.mp4");
+        let (exports, _) = mpsc::sync_channel(1);
+        let (done, _) = mpsc::sync_channel(1);
+        let progress = Arc::<Progress>::default();
+        let writer = Writer {
+            folder: dir.path().to_owned(),
+            movie: Some(Movie::create(&path)?),
+            ring: None,
+            format: None,
+            waiting: VecDeque::new(),
+            exports,
+            done,
+            progress: progress.clone(),
+        };
+        let (tx, rx) = mpsc::sync_channel(4);
+        tx.send(Task::Init(Format {
+            video: Video::default(),
+            decoder: crate::codec::Config::H264(Parameters {
+                sps: vec![0x67, 0x4d, 0, 0x28],
+                pps: vec![0x68, 1, 2],
+            }),
+            audio: vec![],
+        }))
+        .unwrap();
+        for i in 0..2 {
+            let mut part = fragment();
+            part.video.base = i * TICK;
+            progress.queued.fetch_add(part.bytes(), Ordering::Release);
+            tx.send(Task::Fragment(part)).unwrap();
+        }
+        tx.send(Task::Finish(vec![0, TICK])).unwrap();
+        drop(tx);
+        let mut calls = 0;
+        let warning = writer.run_with_space(rx, |_, _| {
+            calls += 1;
+            ensure!(calls == 1, "Reserve reached");
+            Ok(())
+        })?;
+        assert_eq!(warning.as_deref(), Some("Reserve reached"));
+        assert!(progress.disk_full.load(Ordering::Acquire));
+        assert_eq!(progress.finalized.get(), Some(&(1, 1000, 1)));
+        assert_eq!(
+            progress.bytes.load(Ordering::Acquire),
+            path.metadata()?.len()
+        );
+        let meta: Metadata = serde_json::from_slice(&std::fs::read(sidecar(&path))?)?;
+        assert_eq!(meta.markers_ms, [0]);
+        assert_eq!(meta.end_ticks, TICK);
+        Ok(())
+    }
+    #[test]
+    fn file_without_replay_requires_an_accessible_folder_and_space() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        assert!(check_space(dir.path(), u64::MAX).is_err());
+        let mut out = Outputs::open(&path, Video::default(), 0, None).unwrap();
+        out.init(&Format {
+            video: Video::default(),
+            decoder: crate::codec::Config::H264(Parameters {
+                sps: vec![0x67, 0x4d, 0, 0x28],
+                pps: vec![0x68, 1, 2],
+            }),
+            audio: vec![],
+        })
+        .unwrap();
+        out.fragment(fragment()).unwrap();
+        out.finish().unwrap();
+        assert!(path.exists());
     }
     #[test]
     fn validates_storage_budgets_and_duration() {

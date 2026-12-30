@@ -20,10 +20,13 @@ try {
     const requests = [];
     cold.on("request", (req) => requests.push(req.url()));
     await go(cold, "ru", "home");
+    await cold.waitForLoadState("load");
     await cold.evaluate(async () => {
-      await Promise.all([document.fonts.ready, document.querySelector(".hero .recorder img").decode()]);
+      const images = Array.from(document.images).filter((img) => img.loading !== "lazy");
+      await Promise.all([document.fonts.ready, document.querySelector(".hero .recorder img").decode(),
+        ...images.map((img) => img.decode())]);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
-    await cold.waitForLoadState("networkidle");
     let bytes = 0;
     for (const url of requests) {
       assert.ok(url.startsWith(output.href), url);
@@ -124,7 +127,14 @@ try {
   await page.getByRole("button", {name: "Watch demo"}).click();
   await page.waitForFunction(() => document.querySelector("#film video")?.currentTime > .2);
   const film = page.locator("#film video");
-  assert.ok(await film.evaluate((v) => !v.muted && v.duration > 14.5 && v.duration < 15.1 && v.videoWidth === 1920 && v.videoHeight === 1080));
+  assert.ok(await film.evaluate((v) => !v.muted && Math.abs(v.duration - 14.6) < .05 &&
+    v.videoWidth === 1920 && v.videoHeight === 1080 &&
+    (v.webkitAudioDecodedByteCount === undefined || v.webkitAudioDecodedByteCount > 0)));
+  await film.evaluate((v) => { v.currentTime = 13.3; });
+  await page.waitForFunction(() => {
+    const v = document.querySelector("#film video");
+    return !v.seeking && v.currentTime > 13.3 && v.readyState >= 2;
+  });
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector("#film video").paused);
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("data-open")), "film");

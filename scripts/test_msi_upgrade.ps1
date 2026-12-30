@@ -1,43 +1,39 @@
-# Run after the clean MSI smoke test. Never install on a developer machine.
-[CmdletBinding()]
-param([Parameter(Mandatory)][string]$MsiPath)
+# Run on a fresh hosted runner, or after the release MSI smoke test.
+[CmdletBinding(DefaultParameterSetName='All')]
+param(
+    [Parameter(Mandatory, ParameterSetName='All')]
+    [Parameter(Mandatory, ParameterSetName='Single')][string]$MsiPath,
+    [Parameter(Mandatory, ParameterSetName='Single')][ValidateNotNullOrEmpty()][string]$FromTag,
+    [Parameter(Mandatory, ParameterSetName='Single')][ValidatePattern('\A[a-f0-9]{64}\z')][string]$MsiSha256,
+    [Parameter(Mandatory, ParameterSetName='Single')][ValidatePattern('\A[a-f0-9]{64}\z')][string]$ExeSha256
+)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
-    throw 'The upgrade test requires a disposable GitHub-hosted runner.'
+if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') {
+    throw 'The upgrade test requires a disposable GitHub-hosted Windows runner.'
 }
 . (Join-Path $PSScriptRoot 'install_files.ps1')
-. (Join-Path $PSScriptRoot 'release_checks.ps1')
+. (Join-Path $PSScriptRoot 'msi_upgrade_sources.ps1')
 
 $current = (Resolve-Path -LiteralPath $MsiPath).Path
-$cargo = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\Cargo.toml') -Raw
-if ($cargo -notmatch '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"') { throw 'Missing package version' }
-$target = $Matches[1]
+$target = Get-SiluneUpgradeTarget
+$sources = @(Get-SiluneUpgradeSources -Target $target -FromTag $FromTag)
+if ($PSCmdlet.ParameterSetName -eq 'All') {
+    # Release mode tests all upgrades on the same runner before publication.
+    # Read the checked local build, never a checksum from the installed app.
+    $name = [IO.Path]::GetFileName($current)
+    $line = (Get-Content -LiteralPath "$current.sha256" -Raw).Trim()
+    if ($line -cnotmatch '\A([a-f0-9]{64})  (.+)\z' -or $Matches[2] -cne $name) {
+        throw 'Missing or invalid candidate MSI checksum.'
+    }
+    $MsiSha256 = $Matches[1]
+    $binary = if ($name -clike '*-QA-windows-x64.msi') { 'pupue.exe' } else { 'Silune.exe' }
+    $ExeSha256 = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $current) $binary) -Algorithm SHA256).Hash
+}
+if ((Get-FileHash -LiteralPath $current -Algorithm SHA256).Hash -ne $MsiSha256) {
+    throw 'The MSI does not match the candidate that passed the clean installation test.'
+}
 $installer = New-Object -ComObject WindowsInstaller.Installer
-$previous = [ordered]@{
-    '4.0.0' = 'dde123b7a60e7ee3c43db03ba3fc85a49ff6261000e7a842cb703c1a7339529c'
-    '5.0.0' = '2f49bda9e9c2f593384a6f89589bb98b4052a8fbbfea3828b9efecee18e441cd'
-    '6.0.0' = 'bde099f0f9c6632b7d38e39c1c791c38a1495dda53d26383a7927f99cc532cb9'
-    '7.0.0' = '4d5b3b264a003e17fa7b4f0f44372596a48322e52c8432bc3cdc1463e22b18a3'
-    '7.0.1' = '506df5ad5179020eb0539162f8c0cd381ff2e0fc9082f05b65005250b6443bae'
-    '7.0.2' = 'f0f0fbab2094dc84b29d5a72959e8f2808493f5dbd93254a930598810edbf495'
-    '7.1.0' = 'a607c369173e2f120197b58dd604cc11561b47828b3c4d44fb7e8fbd95212aa0'
-}
-$previousExe = @{
-    '6.0.0' = '0bc5fc055052833269ceb4d6620f98b14d23d5f880dcdb7eae31c4c0290b8535'
-    '7.0.0' = '0586156eeacf903914056ec9841381fd41f5c637cc90c97f70f1bf026eca000a'
-    '7.0.1' = '5e1988f9fc73ab3159b451c8324acc19face2c2234f636d3301f874372498f25'
-    '7.0.2' = '29d43402034d8e5b89b22105cbc6d9561ae7831ffb91d14c386c910053cfabe8'
-    '7.1.0' = '017af731a1c432b7715c6ec4f79ea05e7291495946a92f4f22e304f076e3f9c1'
-}
-
-$studioJson = node (Join-Path $PSScriptRoot 'previous_studio.mjs') $target
-if ($LASTEXITCODE) { throw 'Cannot authenticate the previous Studio installer.' }
-$studioSource = $studioJson | ConvertFrom-Json
-if ($studioSource) {
-    $previous[$studioSource.version] = $studioSource.msi
-    $previousExe[$studioSource.version] = $studioSource.exe
-}
 
 function Get-PupueProductCode([string]$File, [string]$Expected) {
     $database = $installer.OpenDatabase($File, 0)
@@ -67,15 +63,15 @@ function Invoke-PupueInstaller([string]$Mode, [string]$File) {
     if ($p.ExitCode -ne 0) { throw "Windows Installer failed $Mode $File ($($p.ExitCode))" }
 }
 
-function Test-PupueStart([string]$Expected) {
+function Test-PupueStart([string]$Expected, [string]$ExpectedHash) {
     $v = (Get-Item -LiteralPath $exe).VersionInfo
     $actual = "$($v.ProductMajorPart).$($v.ProductMinorPart).$($v.ProductBuildPart)"
     if ($actual -ne $Expected) { throw "Expected installed $Expected, found $actual" }
     if ((Test-SiluneStudioVersion $Expected) -and $v.FileVersion -cne "$(Get-SiluneWindowsVersion $Expected).0") {
         throw 'Installer did not replace the old executable with the expected Windows build.'
     }
-    if ($previousExe.ContainsKey($Expected) -and (Get-FileHash -LiteralPath $exe).Hash -ne $previousExe[$Expected]) {
-        throw "Installed $Expected does not match the reviewed public executable."
+    if ($ExpectedHash -and (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $ExpectedHash) {
+        throw "Installed $Expected does not match the reviewed executable."
     }
     $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -WorkingDirectory $install -WindowStyle Hidden -PassThru
     if (-not $p.WaitForExit(60000)) {
@@ -149,6 +145,9 @@ function Test-SilunePreviousOwner([string]$Work, [string]$InstalledExe) {
 
 function Test-SiluneCheckpoint([string]$Path, [string]$Previous) {
     $expected = @('Silune.settings.json','presets.json','silune-library.json','silune-draft.json','silune-ui.json','silune-window.json')
+    foreach ($studioFile in 'capture-v1.json','clips-v1.sqlite3') {
+        if (Test-Path -LiteralPath (Join-Path $Previous $studioFile)) { $expected += $studioFile }
+    }
     $entries = @(Get-ChildItem -LiteralPath $Path -Force)
     if (Compare-Object ($expected + 'SHA256SUMS.txt') $entries.Name -CaseSensitive) { throw 'Unexpected checkpoint file set.' }
     $manifest = Join-Path $Path 'SHA256SUMS.txt'
@@ -243,6 +242,13 @@ function Test-SiluneUpgradedEditor([string]$PreviousMinor, [string]$ExistingChec
                 throw "Incorrect restored file: $name"
             }
         }
+        if (Test-Path -LiteralPath (Join-Path $backup 'capture-v1.json')) {
+            if ((Get-FileHash -LiteralPath (Join-Path $restored 'capture-v1.json')).Hash -ne
+                (Get-FileHash -LiteralPath (Join-Path $backup 'capture-v1.json')).Hash) { throw 'Restored capture settings changed.' }
+            Invoke-SiluneCatalogFixture $restored restored
+            Invoke-SiluneCatalogFixture $data retained
+            Invoke-SiluneCatalogFixture $backup restored
+        }
         $library = Get-Content -LiteralPath (Join-Path $restored 'silune-library.json') -Raw | ConvertFrom-Json
         $presets = Get-Content -LiteralPath (Join-Path $restored '.config.json.profiles.json') -Raw | ConvertFrom-Json
         $draft = Get-Content -LiteralPath (Join-Path $restored 'silune-draft.json') -Raw | ConvertFrom-Json
@@ -274,12 +280,17 @@ function Test-PupueProfile([string]$Folder, [string]$Step) {
     }
 }
 
-function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
-    if ([version](Get-SiluneWindowsVersion $Version) -ge [version](Get-SiluneWindowsVersion $target)) { throw "Expected an upgrade from $Version to $target" }
+function Invoke-SiluneCatalogFixture([string]$Folder, [string]$Stage) {
+    & python -X utf8 (Join-Path $PSScriptRoot 'test_upgrade_catalog.py') $Folder $Stage
+    if ($LASTEXITCODE -ne 0) { throw "Catalog fixture failed at $Stage" }
+}
+
+function Test-PupueUpgrade($Source) {
+    $Version = $Source.Version
     $work = Join-Path $env:RUNNER_TEMP ('silune-upgrade-' + [guid]::NewGuid().ToString('N'))
     $old = Join-Path $work 'previous.msi'
-    $sameName = ([version](Get-SiluneWindowsVersion $Version)).Major -ge 6
-    $previousName = if ($sameName) { 'Silune' } else { 'pupue' }
+    $previousName = $Source.App
+    $sameName = $previousName -ceq 'Silune'
     # Test the normal per-user path as well as a forced, isolated legacy path.
     $install = if ($sameName) { Join-Path $env:LOCALAPPDATA 'Programs\Silune' } else { Join-Path $work 'bin' }
     if (Test-Path -LiteralPath $install) { throw 'Refusing to overwrite an existing application folder.' }
@@ -287,9 +298,9 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
     $data = Join-Path $work 'profile'
     $backup = Join-Path $work 'rollback'
     New-Item -ItemType Directory -Path $work,$data,$backup | Out-Null
-    $url = "$(Get-SiluneDownloadBase $Version)/$previousName-$Version-windows-x64.msi"
-    Save-SiluneDownload $url $old $ExpectedHash
+    Save-SiluneDownload $Source.Url $old $Source.MsiSha256
     $oldCode = Get-PupueProductCode $old $Version
+    if (!$oldCode -or !$newCode -or $oldCode -eq $newCode) { throw 'Expected distinct product codes for a major upgrade.' }
     if ($installer.ProductState($oldCode) -eq 5 -or $installer.ProductState($newCode) -eq 5) {
         throw 'A version under test is already installed.'
     }
@@ -299,7 +310,7 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         $env:PUPUE_DATA_DIR = $data
         Invoke-PupueInstaller /i $old
         $installed = $old
-        Test-PupueStart $Version
+        Test-PupueStart $Version $Source.ExeSha256
         $legacyEditor = $Version -like '7.0.*'
         $fixture = Write-SiluneUpgradeFixture $data $sameName $legacyEditor
         if (Test-SiluneStudioVersion $Version) {
@@ -308,6 +319,8 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
             $captureFile = Join-Path $data 'capture-v1.json'
             [IO.File]::WriteAllText($captureFile, '{"video":{"width":1280,"height":720,"fps":30,"kbps":5000,"encoder":"software"},"cursor":true}')
             $fixture = @($fixture) + 'capture-v1.json'
+            Invoke-SiluneCatalogFixture $data create
+            Copy-Item -LiteralPath (Join-Path $data 'clips-v1.sqlite3') -Destination $backup
         }
         $hashes = @{}
         foreach ($name in $fixture) {
@@ -321,7 +334,7 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         $priorPath = Join-Path $data "upgrade-backups/before-v$previousMinor"
         $priorHash = $null
         if ($legacyEditor) {
-            # Create an authentic 7.0 checkpoint before installing the 7.1 editor.
+            # Create an authentic 7.0 checkpoint before installing the new editor.
             & (Join-Path $PSScriptRoot 'test_silune.ps1') -Exe $exe -UpgradeProfile
             Test-PupueProfile $data "Original $Version editor"
             $priorHash = Test-SiluneCheckpoint $priorPath $backup
@@ -343,7 +356,7 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         }
         if (Test-Path -LiteralPath (Join-Path $install 'pupue.exe')) { throw 'Legacy executable survived upgrade' }
         $exe = Join-Path $install 'Silune.exe'
-        if ($sameName -and (Get-FileHash -LiteralPath $exe).Hash -eq $previousExe[$Version]) {
+        if ($sameName -and (Get-FileHash -LiteralPath $exe).Hash -eq $Source.ExeSha256) {
             throw 'The old Silune.exe was not replaced.'
         }
         if ((Test-Path -LiteralPath $retired) -or
@@ -351,9 +364,9 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
             throw 'Upgraded installer must have one main menu shortcut.'
         }
         Test-PupueProfile $data 'Upgrade'
-        Test-PupueStart $target
+        Test-PupueStart $target $ExeSha256
         Test-PupueProfile $data 'First startup'
-        Test-PupueStart $target
+        Test-PupueStart $target $ExeSha256
         Test-PupueProfile $data 'Restart'
         Test-SiluneProfileMigration $Version
         if ($sameName) {
@@ -365,19 +378,31 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
         }
         Invoke-PupueInstaller /x $current
         $installed = $null
-        if (Test-Path -LiteralPath $exe) { throw 'Executable survived uninstall' }
+        if ($installer.ProductState($newCode) -eq 5 -or (Test-Path -LiteralPath $exe)) {
+            throw 'The upgraded product survived uninstall.'
+        }
         Test-PupueProfile $data 'Uninstall'
 
         $exe = Join-Path $install "$previousName.exe"
         $env:PUPUE_DATA_DIR = $backup
         Invoke-PupueInstaller /i $old
         $installed = $old
-        Test-PupueStart $Version
+        if ($installer.ProductState($oldCode) -ne 5 -or $installer.ProductState($newCode) -eq 5) {
+            throw 'Rollback did not restore the original product.'
+        }
+        Test-PupueStart $Version $Source.ExeSha256
         Test-PupueProfile $backup 'Rollback'
         Invoke-PupueInstaller /x $old
         $installed = $null
+        if ($installer.ProductState($oldCode) -eq 5 -or (Test-Path -LiteralPath $exe)) {
+            throw 'The rolled back product survived uninstall.'
+        }
         Test-PupueProfile $backup 'Rollback uninstall'
         Test-PupueProfile $data 'Original data after rollback'
+        if (Test-SiluneStudioVersion $Version) {
+            Invoke-SiluneCatalogFixture $data retained
+            Invoke-SiluneCatalogFixture $backup restored
+        }
         if ($priorHash -and (Test-SiluneCheckpoint $priorPath $backup) -ne $priorHash) {
             throw "Rollback changed the $Version checkpoint."
         }
@@ -389,6 +414,7 @@ function Test-PupueUpgrade([string]$Version, [string]$ExpectedHash) {
 }
 
 $newCode = Get-PupueProductCode $current $target
-foreach ($entry in $previous.GetEnumerator()) {
-    Test-PupueUpgrade $entry.Key $entry.Value
+foreach ($source in $sources) {
+    Write-Host "Checking $($source.Tag) ($($source.Version)) -> $target on Windows."
+    Test-PupueUpgrade $source
 }

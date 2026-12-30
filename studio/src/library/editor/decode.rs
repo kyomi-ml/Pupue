@@ -83,8 +83,20 @@ pub(super) fn describe(db: &Catalog, id: i64) -> Result<Source> {
         .db
         .query_row("SELECT title FROM clips WHERE id=?1", [id], |r| r.get(0))?;
     let input = Input::file(db.read(id)?)?;
-    let reader = input.reader(None)?;
     let tracks = input.tracks.len() as u8;
+    let duration = duration(&input)?;
+    Ok(Source {
+        id,
+        title,
+        duration,
+        tracks,
+        labels: input.tracks.iter().map(|t| t.title.clone()).collect(),
+        signature,
+    })
+}
+
+pub(crate) fn duration(input: &Input) -> Result<u64> {
+    let reader = input.reader(None)?;
     // SAFETY: the attributes and presentation timestamp are valid for this
     // reader. Always free the variant, including on invalid time attributes.
     let duration = unsafe {
@@ -100,14 +112,7 @@ pub(super) fn describe(db: &Catalog, id: i64) -> Result<Source> {
         duration > 0 && duration <= 86400000,
         "Choose a video up to 24 hours long"
     );
-    Ok(Source {
-        id,
-        title,
-        duration,
-        tracks,
-        labels: input.tracks.iter().map(|t| t.title.clone()).collect(),
-        signature,
-    })
+    Ok(duration)
 }
 
 fn geometry(ty: &IMFMediaType) -> Result<(u32, u32)> {

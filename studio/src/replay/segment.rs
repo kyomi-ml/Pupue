@@ -81,7 +81,7 @@ impl Segment {
         } else {
             Cow::Borrowed(&self.table)
         };
-        if self.end() >= until {
+        if self.end() >= until || part.audio.iter().any(|a| a.end() > audio_position(until)) {
             let tail = part.to_mut();
             cut(&mut tail.video, until, true);
             for t in &mut tail.audio {
@@ -179,6 +179,9 @@ impl Ring {
         }));
         Ok(())
     }
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+    }
     pub fn range(&self) -> (u64, u64) {
         (
             self.entries.front().map_or(0, |s| s.start()),
@@ -225,6 +228,76 @@ mod tests {
         part
     }
     #[test]
+    fn pinned_exports_reject_only_waiting_clips_and_keep_the_main_movie() -> Result<()> {
+        use super::super::{Format, Progress, Request, Task, Video, Writer};
+        use crate::avc::Parameters;
+        use std::sync::mpsc::sync_channel;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("primary.mp4");
+        let ring = Ring::new(Storage::Ram, 15, None)?;
+        // Model the pressure from a slow export without allocating 96 MiB.
+        ring.reserved.store(RAM_LIMIT, Ordering::Release);
+        let (exports, _) = sync_channel(1);
+        let (done, events) = sync_channel(1);
+        let (tx, rx) = sync_channel(4);
+        let progress = Arc::<Progress>::default();
+        let writer = Writer {
+            folder: dir.path().to_owned(),
+            movie: Some(Movie::create(&path)?),
+            ring: Some(ring),
+            format: None,
+            waiting: VecDeque::new(),
+            exports,
+            done,
+            progress: progress.clone(),
+        };
+        let mut part = Fragment::empty(0);
+        part.video.add(0, TICK as u32, &[0, 0, 0, 1, 0x65])?;
+        progress.queued.store(part.bytes(), Ordering::Release);
+        tx.send(Task::Init(Format {
+            video: Video::default(),
+            decoder: crate::codec::Config::H264(Parameters {
+                sps: vec![0x67, 0x4d, 0, 0x28],
+                pps: vec![0x68, 1, 2],
+            }),
+            audio: vec![],
+        }))
+        .unwrap();
+        tx.send(Task::Save(Request {
+            seq: 5,
+            path: dir.path().join("clip.mp4"),
+            seconds: 15,
+            end: TICK,
+            marks: vec![],
+        }))
+        .unwrap();
+        tx.send(Task::Fragment(part)).unwrap();
+        tx.send(Task::Finish(vec![])).unwrap();
+        drop(tx);
+        assert!(writer.run(rx)?.unwrap().contains("Pinned clips"));
+        let event = events.try_recv()?;
+        assert_eq!(event.seq, 5);
+        assert!(event.result.is_err() && events.try_recv().is_err());
+        assert!(path.is_file() && !path.with_extension("mp4.partial").exists());
+        assert_eq!(progress.available_ms.load(Ordering::Acquire), 0);
+        assert!(!progress.disk_full.load(Ordering::Acquire));
+        Ok(())
+    }
+
+    #[test]
+    fn aac_packet_in_previous_gop_cannot_overrun_a_later_video_cut() {
+        let mut ring = Ring::new(Storage::Ram, 15, None).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut head = Fragment::empty(1);
+        head.video.add(0, 7 * TICK as u32, &[1]).unwrap();
+        head.audio[0].add(335872, 1024, &[2]).unwrap();
+        ring.push(head, dir.path(), None).unwrap();
+        let until = 7 * TICK + TICK / 60;
+        let part = ring.entries[0].read(until).unwrap();
+        assert_eq!(part.video.end(), 7 * TICK);
+        assert!(part.audio[0].sizes.is_empty());
+    }
+    #[test]
     fn pin_early_segments_across_twenty_minutes_and_cut_without_future_packets() {
         for storage in [Storage::Ssd, Storage::Ram] {
             let dir = tempfile::tempdir().unwrap();
@@ -252,6 +325,36 @@ mod tests {
             drop(clip);
             assert_eq!(dir.path().read_dir().unwrap().count(), 0);
         }
+    }
+    #[test]
+    fn ram_duration_contracts_with_audio_bursts_and_recovers_after_export() {
+        let mut ring = Ring::new(Storage::Ram, 15, None).unwrap();
+        let dir = Path::new(".");
+        for n in 0..15 {
+            ring.push(segment(n), dir, None).unwrap();
+        }
+        let pinned = ring.snapshot(2 * TICK, 15).unwrap();
+        // Simulate older exports filling the rest of the budget without
+        // allocating a full 96 MiB in this test.
+        let occupied = RAM_LIMIT - ring.reserved.load(Ordering::Acquire);
+        ring.reserved.fetch_add(occupied, Ordering::AcqRel);
+        let mut burst = segment(15);
+        burst.audio[0]
+            .add_aac(15 * 48000 + 47 * 1024, &[4; 4096])
+            .unwrap();
+        ring.push(burst, dir, None).unwrap();
+        let (first, end) = ring.range();
+        assert_eq!(end, 16 * TICK);
+        assert!(first > 3 * TICK && end - first < 15 * TICK);
+        assert_eq!(ring.snapshot(end, 15).unwrap()[0].start(), first);
+        assert!(ring.reserved.load(Ordering::Acquire) <= RAM_LIMIT);
+        assert_eq!(pinned[0].read(2 * TICK).unwrap().audio[0].data[0], 1);
+        drop(pinned);
+        ring.reserved.fetch_sub(occupied, Ordering::AcqRel);
+        for n in 16..=31 {
+            ring.push(segment(n), dir, None).unwrap();
+        }
+        assert_eq!(ring.snapshot(32 * TICK, 15).unwrap().len(), 15);
     }
     #[test]
     fn full_length_at_one_second_cadence() {

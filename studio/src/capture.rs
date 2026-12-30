@@ -1,5 +1,6 @@
 //! Windows Graphics Capture. A window is bound to the HWND and owning
 //! process selected by the user. It never falls back to a desktop capture.
+pub(crate) mod hdr;
 use crate::gpu::Device;
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -254,12 +255,24 @@ pub struct Capture {
     closed_token: i64,
     pub size: SizeInt32,
     texture: Option<ID3D11Texture2D>,
+    format: DirectXPixelFormat,
+    pq: bool,
+    mapper: Option<hdr::Mapper>,
     pub received: u64,
 }
 
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 impl Capture {
     pub fn start(gpu: &Device, target: Target, cursor: bool, fps: u32) -> Result<Self> {
+        Self::open(gpu, target, cursor, fps, false)
+    }
+    pub(crate) fn open(
+        gpu: &Device,
+        target: Target,
+        cursor: bool,
+        fps: u32,
+        pq: bool,
+    ) -> Result<Self> {
         ensure!(
             GraphicsCaptureSession::IsSupported()?,
             "Windows Graphics Capture unavailable"
@@ -272,7 +285,16 @@ impl Capture {
         // SAFETY: the WinRT device is created on the capture device and outlives the pool.
         let device: IDirect3DDevice =
             unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi)? }.cast()?;
-        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, FORMAT, 2, size)?;
+        let format = if hdr::enabled(target) {
+            DirectXPixelFormat::R16G16B16A16Float
+        } else {
+            FORMAT
+        };
+        ensure!(
+            !pq || format != FORMAT,
+            "HDR recording needs an HDR window or display with HDR enabled in Windows"
+        );
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, format, 2, size)?;
         let session = pool.CreateCaptureSession(&item)?;
         if let Err(e) = session.SetIsCursorCaptureEnabled(cursor) {
             if !cursor {
@@ -313,6 +335,9 @@ impl Capture {
             closed_token,
             size,
             texture: None,
+            format,
+            pq,
+            mapper: None,
             received: 0,
         };
         capture
@@ -343,35 +368,51 @@ impl Capture {
                 if size != self.size {
                     check_size(size)?;
                     frame.Close()?;
-                    self.pool.Recreate(&self.device, FORMAT, 2, size)?;
+                    self.pool.Recreate(&self.device, self.format, 2, size)?;
+                    self.mapper = None;
                     self.texture = None;
                     self.size = size;
                     break;
                 }
                 let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
-                // SAFETY: the WGC surface is BGRA8 on this device. Copy while
+                // SAFETY: validate both BGRA8 and FP16 input surfaces. Copy while
                 // the frame is held so it can be released before encoding.
                 unsafe {
                     let source: ID3D11Texture2D = access.GetInterface()?;
                     let mut desc = D3D11_TEXTURE2D_DESC::default();
                     source.GetDesc(&mut desc);
-                    if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
+                    let hdr = self.format != FORMAT;
+                    let expected = if hdr {
+                        DXGI_FORMAT_R16G16B16A16_FLOAT
+                    } else {
+                        DXGI_FORMAT_B8G8R8A8_UNORM
+                    };
+                    if desc.Format != expected
                         || desc.Width != size.Width as u32
                         || desc.Height != size.Height as u32
                     {
                         bail!("Unexpected WGC texture");
                     }
                     if self.texture.is_none() {
-                        desc.BindFlags =
-                            D3D11_BIND_RENDER_TARGET.0 as u32 | D3D11_BIND_SHADER_RESOURCE.0 as u32;
-                        desc.MiscFlags = 0;
-                        desc.CPUAccessFlags = 0;
-                        desc.Usage = D3D11_USAGE_DEFAULT;
-                        gpu.device
-                            .CreateTexture2D(&desc, None, Some(&mut self.texture))?;
+                        let target = crate::input::colour_surface(
+                            gpu,
+                            (desc.Width, desc.Height),
+                            false,
+                            self.pq,
+                        )?;
+                        if hdr {
+                            self.mapper = Some(hdr::Mapper::new(gpu, &target)?);
+                        }
+                        self.texture = Some(target);
                     }
-                    gpu.context
-                        .CopyResource(self.texture.as_ref().context("Capture surface")?, &source);
+                    if let Some(mapper) = &self.mapper {
+                        mapper.draw(gpu, &source);
+                    } else {
+                        gpu.context.CopyResource(
+                            self.texture.as_ref().context("Capture surface")?,
+                            &source,
+                        );
+                    }
                 }
                 self.received += 1;
                 frame.Close()?;

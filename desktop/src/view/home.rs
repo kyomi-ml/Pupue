@@ -76,6 +76,10 @@ impl View<'_> {
             let buffer = d["replay"]["also_record"] == false;
             let label = if d["pending"] == true || d["started"] != true {
                 "rec.working"
+            } else if a.media.camera_only() {
+                a.media.camera_title()
+            } else if a.media.sending() {
+                a.media.stream_label()
             } else if paused {
                 "rec.pause"
             } else if buffer {
@@ -85,7 +89,27 @@ impl View<'_> {
             };
             let timer = a.media.time();
             self.f.fill(rect(85., 17., 77., 25.), 12.5, Ink(0x70000000));
-            if paused {
+            if a.media.sending() {
+                self.f.icon(
+                    rect(88., 22., 15., 15.),
+                    "Radio",
+                    if a.media.broadcast()["state"] == "live" {
+                        RED
+                    } else {
+                        MILK
+                    },
+                );
+                self.register(
+                    "header.live",
+                    rect(85., 17., 77., 25.),
+                    a.t(label),
+                    Kind::Button,
+                    Command::Show(Panel::Custom("live.setup")),
+                    true,
+                );
+            } else if a.media.camera_only() {
+                self.f.icon(rect(88., 22., 15., 15.), "Video", MILK);
+            } else if paused {
                 for x in [92., 97.] {
                     self.f.fill(rect(x, 25., 3., 10.), 1., WHITE);
                 }
@@ -109,6 +133,7 @@ impl View<'_> {
         let pages = [
             (Tab::Home, "Обзор", "House"),
             (Tab::Record, "rec.title", "Video"),
+            (Tab::Scenes, "scene.title", "Layers"),
             (Tab::Clips, "rec.clips", "Film"),
             (Tab::Lab, "Silune Lab", "FlaskConical"),
             (Tab::Extra, "Триггер", "Mouse"),
@@ -124,7 +149,9 @@ impl View<'_> {
             })
             .collect();
         let want = pages.iter().map(|p| p.3).sum::<f32>();
-        let cap = (w - 238.).min(want);
+        let remote = a.media.state["remote"].is_object();
+        let sharing = a.media.sharing();
+        let cap = (w - 238. - 41. * (u8::from(remote) + u8::from(sharing)) as f32).min(want);
         let nav = rect(((w - cap - 8.) / 2.).max(169.), 8., cap + 8., 43.);
         self.f.pane(nav, 21.5);
         self.f.fill(nav.inset(1., 1.), 20., Ink(0x60000000));
@@ -186,6 +213,32 @@ impl View<'_> {
                 label
             };
             self.register(&id, r, status, Kind::Tab(active), Command::Page(tab), true);
+        }
+        if sharing {
+            self.button(
+                "header.cast",
+                rect(w - if remote { 134. } else { 93. }, 12., 34., 34.),
+                a.media.camera_title(),
+                "Video",
+                Command::Show(Panel::Custom("cast.panel")),
+                Main,
+                true,
+            );
+        }
+        if remote {
+            self.button(
+                "header.remote",
+                rect(w - 93., 12., 34., 34.),
+                a.remote_label(),
+                "Cable",
+                Command::Show(Panel::Custom("remote.setup")),
+                if a.media.state["remote"]["connected"] == true {
+                    Main
+                } else {
+                    Glass
+                },
+                true,
+            );
         }
         self.button(
             "header.search",
@@ -323,6 +376,10 @@ impl View<'_> {
         self.card(r, 20.);
         self.f.fill(r.inset(1., 1.), 19., Ink(0xb0070708));
         let middle = r.inset(16., 43.);
+        if let Some(title) = m.state["scene"].as_str() {
+            self.home_scene(r, middle, title);
+            return;
+        }
         if let Some(image) = &m.preview {
             self.f.picture(middle, image.clone(), false);
         } else {
@@ -407,8 +464,10 @@ impl View<'_> {
             rect(top.x, r.bottom() - 48., top.w - 91., 35.),
             if m.preview_failed {
                 self.a.t("clip.missingSource")
+            } else if m.camera_only() {
+                "720p · 30 FPS · NV12"
             } else {
-                "MP4 · H.264"
+                m.movie_format()
             },
             font(13),
             SOFT,
@@ -430,11 +489,21 @@ impl View<'_> {
         let live = d.active();
         self.f.text(
             rect(a.x, a.y, a.w - 54., 28.),
-            self.t(if live { "rec.recording" } else { "rec.title" }),
+            self.t(if d.camera_only() {
+                d.camera_title()
+            } else if d.sending() {
+                d.stream_label()
+            } else if live {
+                "rec.recording"
+            } else {
+                "rec.title"
+            }),
             font(19).strong(),
             WHITE,
         );
-        let label = if d.state["video"]["encoder"] == "software" {
+        let label = if d.camera_only() {
+            "NV12"
+        } else if d.state["video"]["encoder"] == "software" {
             "CPU"
         } else {
             "GPU"
@@ -467,13 +536,18 @@ impl View<'_> {
         let enabled = !self.a.pending("recording", "start")
             && !self.a.pending("recording", "stop")
             && (live || d.ready())
+            && (!d.camera_only() || self.a.camera_stoppable())
             && d.state["pending"] != true;
         self.button(
             "rec.primary",
             rect(a.x, a.y + block, a.w, 39.),
             d.label(),
             if live { "Square" } else { "Dot" },
-            if live { rec("stop") } else { rec("start") },
+            if live {
+                self.stop_action()
+            } else {
+                rec("start")
+            },
             Main,
             enabled,
         );
@@ -481,8 +555,9 @@ impl View<'_> {
         let disabled = !d.busy();
         let mut row = rect(a.x - 6., a.bottom() - preset_height, a.w + 12., item);
         let value = d.quality(false);
-        let subject = d.state["source"]["label"]
+        let subject = d.state["scene"]
             .as_str()
+            .or_else(|| d.state["source"]["label"].as_str())
             .unwrap_or(self.a.t("rec.pick"));
         let replay = if d.length() == 0 {
             self.t("rec.off")

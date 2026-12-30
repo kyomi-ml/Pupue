@@ -39,12 +39,16 @@ pub fn encoders(video: bool, hardware: bool) -> Result<Vec<IMFActivate>> {
 }
 
 pub fn encoders_for(video: bool, hardware: bool, adapter: Option<u64>) -> Result<Vec<IMFActivate>> {
+    encoders_by_type(video, hardware, adapter, MFVideoFormat_H264)
+}
+pub(crate) fn encoders_by_type(
+    video: bool,
+    hardware: bool,
+    adapter: Option<u64>,
+    codec: GUID,
+) -> Result<Vec<IMFActivate>> {
     let (category, major, subtype) = if video {
-        (
-            MFT_CATEGORY_VIDEO_ENCODER,
-            MFMediaType_Video,
-            MFVideoFormat_H264,
-        )
+        (MFT_CATEGORY_VIDEO_ENCODER, MFMediaType_Video, codec)
     } else {
         (
             MFT_CATEGORY_AUDIO_ENCODER,

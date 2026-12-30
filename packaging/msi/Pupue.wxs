@@ -26,6 +26,11 @@
       <RegistrySearch Id="FindRegisteredZip" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Silune"
                       Name="InstallLocation" Type="raw" Win64="yes" />
     </Property>
+    <Property Id="SILUNE_PRIOR_FOLDER" Secure="yes">
+      <RegistrySearch Id="FindPreviousSiluneOwner" Root="HKCU" Key="Software\Kyomi-ml\Silune"
+                      Name="MsiInstallFolder" Type="raw" Win64="yes" />
+    </Property>
+    <SetProperty Id="RelocateSiluneRun" Value="[SILUNE_PRIOR_FOLDER]" After="CostFinalize" Sequence="execute" />
     <Property Id="SILUNE_EXISTING_RUN" Secure="yes">
       <RegistrySearch Id="FindSiluneRun" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run"
                       Name="Silune" Type="raw" Win64="yes" />
@@ -97,12 +102,17 @@
     <Binary Id="SiluneActions" SourceFile="$(var.ActionsPath)" />
     <CustomAction Id="CheckSiluneTarget" BinaryKey="SiluneActions" DllEntry="CheckSiluneTarget" Return="check" />
     <CustomAction Id="RejectZipTarget" Error="A ZIP installation owns this folder. Uninstall it first or choose another folder." />
+    <CustomAction Id="RelocateSiluneRun" BinaryKey="SiluneActions" DllEntry="RelocateSiluneRun"
+                  Execute="commit" Impersonate="yes" Return="check" />
     <CustomAction Id="RemoveSiluneRunValue" Directory="TARGETDIR"
                   ExeCommand="&quot;[System64Folder]reg.exe&quot; DELETE &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v Silune /f"
                   Execute="commit" Impersonate="yes" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="CheckSiluneTarget" After="InstallValidate">NOT REMOVE~=&quot;ALL&quot;</Custom>
       <Custom Action="RejectZipTarget" After="CheckSiluneTarget">SiluneZipConflict</Custom>
+      <Custom Action="RelocateSiluneRun" Before="InstallFinalize">
+        WIX_UPGRADE_DETECTED AND NOT Installed AND SILUNE_PRIOR_FOLDER AND SILUNE_EXISTING_RUN
+      </Custom>
       <Custom Action="RemoveSiluneRunValue" Before="RemoveFiles">
         REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND SILUNE_EXISTING_RUN
         AND (SILUNE_EXISTING_RUN ~= SiluneExePath OR SILUNE_EXISTING_RUN ~= SiluneQuotedExePath)

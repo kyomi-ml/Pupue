@@ -1,4 +1,5 @@
 use super::*;
+use std::borrow::Cow;
 
 /// Input uses virtual key codes and UTF-16 WM_CHAR pairs. Selection positions
 /// are Unicode scalar indices. Clipboard I/O is handled by the window host.
@@ -16,16 +17,36 @@ fn clean(value: &str, limit: usize) -> String {
         .collect()
 }
 impl App {
+    // Several keyboard messages can arrive before the next layout. The frame
+    // identifies the field, but its text is stale (or masked for passwords).
+    fn edit_value(&self, c: &Control) -> Option<Cow<'_, str>> {
+        c.edit()?;
+        let Command::Field(key) = &c.command else {
+            return None;
+        };
+        Some(match key.as_str() {
+            "query" => Cow::Borrowed(&self.search),
+            "edit.seek" => Cow::Owned(self.editor.position.to_string()),
+            "clip.seek" => Cow::Owned(self.clips.playback.current.round().to_string()),
+            "key.hold_ms" | "key.seconds" => {
+                let binding = self.media.shortcuts.get(self.media.selected)?;
+                Cow::Owned(strval(&binding[&key[4..]]))
+            }
+            "rgb.0" | "rgb.1" | "rgb.2" => {
+                let index = usize::from(key.as_bytes()[4] - b'0');
+                Cow::Owned(strval(&self.tools.values["color"][index]))
+            }
+            k if k.starts_with("field.") => Cow::Owned(strval(&self.tools.values[&k[6..]])),
+            _ => Cow::Borrowed(self.field(key)),
+        })
+    }
+
     pub fn activate(&mut self, c: &Control) {
         if !c.enabled {
             return;
         }
-        if let Some(value) = c.edit() {
+        if c.edit().is_some() {
             self.focus_control(c, true);
-            if !self.input.keyboard {
-                self.input.cursor = value.chars().count();
-                self.input.anchor = 0;
-            }
             return;
         }
         self.command(c.command.clone());
@@ -35,7 +56,7 @@ impl App {
             return;
         }
         self.input.focus = c.id.clone();
-        if let Some(value) = c.edit() {
+        if let Some(value) = self.edit_value(c) {
             let n = value.chars().count();
             self.input.cursor = n;
             self.input.anchor = if select { 0 } else { n };
@@ -90,19 +111,40 @@ impl App {
                 "cut.line0" | "cut.line1" | "cut.line2" => 240,
                 "cut.query" => 160,
                 "meta.title" => 160,
-                "meta.game" | "rule.name" => 80,
+                "meta.game" | "rule.name" | "scene.name" => 80,
+                "scene.text" => 500,
                 "directory" | "new.folder" | "import" => 2048,
                 _ => 1024,
             },
         );
-        if matches!(c.kind, Kind::Number(..))
-            && !(text
-                .trim_start_matches('-')
-                .chars()
-                .all(|v| v.is_ascii_digit())
-                && text.len() <= 12)
-        {
-            return;
+        let fraction = matches!(
+            key.as_str(),
+            "scene.x"
+                | "scene.y"
+                | "scene.width"
+                | "scene.height"
+                | "scene.left"
+                | "scene.right"
+                | "scene.top"
+                | "scene.bottom"
+        );
+        let text = if fraction {
+            text.replace(',', ".")
+        } else {
+            text
+        };
+        if matches!(c.kind, Kind::Number(..)) {
+            let digits = text.strip_prefix('-').unwrap_or(&text);
+            if text.len() > 12
+                || !digits
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || (fraction && c == '.'))
+                || digits
+                    .split_once('.')
+                    .is_some_and(|(_, part)| part.contains('.') || part.len() > 2)
+            {
+                return;
+            }
         }
         self.input.cursor = text.chars().count();
         self.input.anchor = self.input.cursor;
@@ -155,10 +197,12 @@ impl App {
         }
     }
     fn replace_selection(&mut self, c: &Control, new: &str) {
-        let Some(value) = c.edit() else { return };
-        let mut full = value.to_string();
+        let Some(value) = self.edit_value(c) else {
+            return;
+        };
+        let mut full = value.into_owned();
         let (a, b) = (self.input.cursor, self.input.anchor);
-        let part = selection(value, a, b);
+        let part = selection(&full, a, b);
         let new = clean(new, 65536);
         full.replace_range(part, &new);
         self.field_set(c, &full);
@@ -186,16 +230,21 @@ impl App {
         self.paste(frame, &value);
     }
     fn step(&mut self, c: &Control, d: f64) {
-        if let Kind::Number(ref raw, min, max, step) = c.kind {
+        if let Kind::Number(_, min, max, step) = c.kind {
+            let Some(raw) = self.edit_value(c) else {
+                return;
+            };
             let value = (raw.parse::<f64>().unwrap_or(min) + d * step).clamp(min, max);
-            self.field_set(c, &value.to_string());
+            self.field_set(c, &((value * 100.).round() / 100.).to_string());
         }
     }
     pub fn step_value(&mut self, c: &Control, up: bool) {
         self.step(c, if up { 1. } else { -1. })
     }
     fn edit_key(&mut self, c: &Control, key: u16, ctrl: bool, shift: bool) -> bool {
-        let Some(text) = c.edit() else { return false };
+        let Some(text) = self.edit_value(c) else {
+            return false;
+        };
         let len = text.chars().count();
         let (a, b) = (self.input.cursor.min(len), self.input.anchor.min(len));
         match key {
@@ -203,10 +252,11 @@ impl App {
                 self.input.anchor = 0;
                 self.input.cursor = len;
             }
+            67 | 88 if ctrl && broadcast::private(&c.id) => {}
             67 | 88 if ctrl => {
                 if a != b {
-                    self.effects
-                        .push_back(Effect::Clipboard(text[selection(text, a, b)].to_owned()));
+                    let selected = text[selection(&text, a, b)].to_owned();
+                    self.effects.push_back(Effect::Clipboard(selected));
                 }
                 if key == 88 {
                     self.replace_selection(c, "");
@@ -509,8 +559,12 @@ impl App {
         let keys = [
             ("Обзор", Command::Page(Tab::Home)),
             ("rec.title", Command::Page(Tab::Record)),
+            ("scene.title", Command::Page(Tab::Scenes)),
             ("rec.clips", Command::Page(Tab::Clips)),
             ("rec.pick", Command::Show(Panel::Sources)),
+            ("remote.setup", Command::Show(Panel::Custom("remote.setup"))),
+            ("live.setup", Command::Show(Panel::Custom("live.setup"))),
+            ("cast.panel", Command::Show(Panel::Custom("cast.panel"))),
             ("rec.quality", Command::Show(Panel::Quality)),
             ("rec.replay", Command::Show(Panel::Replay)),
             ("rec.keys", Command::Show(Panel::Keys)),

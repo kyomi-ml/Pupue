@@ -1,9 +1,11 @@
 mod canvas;
-mod decode;
+mod captions;
+pub(crate) mod decode;
 mod document;
 mod project;
+mod queue;
 mod render;
-mod titles;
+pub(super) mod titles;
 mod tracks;
 
 #[cfg(test)]
@@ -35,11 +37,23 @@ pub(super) enum Command {
         revision: i64,
         change: Change,
     },
+    Transcribe {
+        id: i64,
+        revision: i64,
+        index: usize,
+        track: usize,
+    },
+    CancelTranscription {
+        token: u64,
+    },
     Export {
         id: i64,
         revision: i64,
     },
     Status,
+    Retry {
+        token: u64,
+    },
     Cancel {
         token: u64,
     },
@@ -51,13 +65,14 @@ pub(super) enum Command {
 #[derive(Default)]
 pub(super) struct Editor {
     doc: Option<Document>,
+    transcription: Option<captions::Transcription>,
     render: Option<Task>,
+    waiting: Option<queue::Ticket>,
     outcome: Value,
 }
 struct Task {
     token: u64,
-    owner: i64,
-    revision: i64,
+    ticket: queue::Ticket,
     progress: Arc<AtomicU32>,
     cancel: Arc<AtomicBool>,
     work: Option<JoinHandle<Result<PathBuf>>>,
@@ -73,13 +88,16 @@ impl Drop for Task {
 
 impl Editor {
     pub fn active(&self) -> bool {
-        self.render.is_some()
+        self.render.is_some() || self.transcription.is_some()
     }
     pub fn status(&self) -> Value {
+        if let Some(task) = &self.transcription {
+            return task.status();
+        }
         match &self.render {
             Some(task) => {
                 json!({"state":if task.cancel.load(Ordering::Acquire){"canceling"}else{"running"},
-                "owner":task.owner,"revision":task.revision,"token":task.token,"progress":task.progress.load(Ordering::Acquire)})
+                "owner":task.ticket.owner,"revision":task.ticket.revision,"token":task.token,"progress":task.progress.load(Ordering::Acquire)})
             }
             None => self.outcome.clone(),
         }
@@ -94,8 +112,28 @@ impl Editor {
         let p = &self.doc(id, revision)?.project;
         Plan::scrub(db, p, at)
     }
-    pub fn request(&mut self, db: &Catalog, profile: &Path, cmd: Command) -> Result<Value> {
+    pub fn request(&mut self, db: &mut Catalog, profile: &Path, cmd: Command) -> Result<Value> {
         match cmd {
+            Command::Transcribe {
+                id,
+                revision,
+                index,
+                track,
+            } => {
+                ensure!(
+                    !self.active() && self.waiting.is_none(),
+                    "Finish the current editor task first"
+                );
+                let doc = self.doc(id, revision)?;
+                self.transcription = Some(captions::Transcription::start(db, doc, index, track)?);
+                return Ok(json!({"render":self.status()}));
+            }
+            Command::CancelTranscription { token } => {
+                if let Some(task) = &self.transcription {
+                    task.cancel(token)?;
+                }
+                return Ok(json!({"render":self.status()}));
+            }
             Command::Open { id } => {
                 if self.doc.as_ref().is_none_or(|d| d.anchor != id) {
                     self.doc = Some(Document::open(db, id)?);
@@ -113,34 +151,55 @@ impl Editor {
                     .change(db, change)?;
             }
             Command::Export { id, revision } => {
-                ensure!(!self.active(), "An export is already running");
+                ensure!(
+                    !self.active() && self.waiting.is_none(),
+                    "Finish the current export first"
+                );
                 let doc = self.doc(id, revision)?;
                 let plan = Plan::prepare(db, &doc.project)?;
                 let dir = crate::ui::recording_dir(profile)?;
                 crate::worker::check_path(&dir)?;
                 std::fs::create_dir_all(&dir)?;
                 let dir = files::directory(&dir)?;
-                let out = dir.join(format!(
-                    "Silune Edit {}.mp4",
-                    chrono::Local::now().format("%Y-%m-%d %H-%M-%S-%3f")
-                ));
-                self.render = Some(Task::start(plan, out, id, revision)?);
-                self.outcome = Value::Null;
+                let (ticket, output) = queue::enqueue(db, &dir, id, revision, &doc.project)?;
+                self.launch(plan, ticket, output);
                 return Ok(json!({"render":self.status()}));
             }
             Command::Close { id } => {
                 if self.doc.as_ref().is_some_and(|d| d.anchor == id) {
+                    if let Some(task) = &self.transcription {
+                        task.stop();
+                    }
                     self.doc = None;
                 }
                 return Ok(json!({"closed":true}));
             }
             Command::Status => return Ok(json!({"render":self.status()})),
+            Command::Retry { token } => {
+                ensure!(
+                    !self.active() && self.waiting.is_some() && self.outcome["token"] == token,
+                    "This export has already ended"
+                );
+                self.resume(db, profile, true)?;
+                return Ok(json!({"render":self.status()}));
+            }
             Command::Cancel { token } => {
+                if let Some(ticket) = &self.waiting {
+                    ensure!(
+                        self.outcome["token"] == token,
+                        "This export has already ended"
+                    );
+                    ticket.clear(db)?;
+                    self.waiting = None;
+                    self.outcome = json!({"state":"canceled","token":rand::random::<u64>()});
+                    return Ok(json!({"render":self.status()}));
+                }
                 let task = self
                     .render
                     .as_ref()
                     .filter(|t| t.token == token)
                     .context("This export has already ended")?;
+                task.ticket.clear(db)?;
                 task.cancel.store(true, Ordering::Release);
                 return Ok(json!({"render":self.status()}));
             }
@@ -150,6 +209,9 @@ impl Editor {
         Ok(view)
     }
     pub fn finish(&mut self, db: &mut Catalog) -> Option<Value> {
+        if self.transcription.is_some() {
+            return self.finish_transcription(db);
+        }
         if !self.render.as_ref()?.work.as_ref()?.is_finished() {
             return None;
         }
@@ -160,23 +222,22 @@ impl Editor {
             .take()?
             .join()
             .unwrap_or_else(|_| Err(anyhow::anyhow!("Export worker exited")));
-        self.outcome = match result {
+        match result {
             Ok(path) => {
-                let saved = files::single(&path).and_then(|e| db.ingest(e, "edit"));
-                json!({"state":"saved","token":token,"progress":1000,"path":path,"id":saved.ok()})
+                self.complete(db, task.ticket.clone(), &path);
             }
             Err(_) if task.cancel.load(Ordering::Acquire) => {
-                json!({"state":"canceled","token":token})
+                self.outcome = json!({"state":"canceled","owner":task.ticket.owner,
+                    "revision":task.ticket.revision});
             }
-            Err(err) => json!({"state":"error","token":token,"message":err.to_string()}),
-        };
-        self.outcome["owner"] = json!(task.owner);
-        self.outcome["revision"] = json!(task.revision);
+            Err(error) => self.wait_for_retry(task.ticket.clone(), error),
+        }
+        self.outcome["token"] = json!(token);
         Some(self.outcome.clone())
     }
 }
 impl Task {
-    fn start(plan: Plan, out: PathBuf, owner: i64, revision: i64) -> Result<Self> {
+    fn start(plan: Plan, ticket: queue::Ticket, output: render::OutputFile) -> Result<Self> {
         let progress = Arc::new(AtomicU32::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
         let done = progress.clone();
@@ -184,7 +245,8 @@ impl Task {
         let work = std::thread::Builder::new()
             .name("silune-editor".into())
             .spawn(move || {
-                plan.export(&out, |frame, count| {
+                let out = output.partial.path.clone();
+                plan.render(output, |frame, count| {
                     ensure!(!stop.load(Ordering::Acquire), "Canceled");
                     done.store(((frame * 1000 / count).min(999)) as u32, Ordering::Release);
                     Ok(())
@@ -193,8 +255,7 @@ impl Task {
             })?;
         Ok(Self {
             token: rand::random(),
-            owner,
-            revision,
+            ticket,
             progress,
             cancel,
             work: Some(work),

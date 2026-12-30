@@ -86,12 +86,12 @@ impl Rule {
 
 #[derive(Default, Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
-struct Book {
+pub(super) struct Book {
     rules: Vec<Rule>,
 }
 
 impl Book {
-    fn load(file: &Path) -> Result<Self> {
+    pub(super) fn load(file: &Path) -> Result<Self> {
         if !file.try_exists()? {
             return Ok(Self::default());
         }
@@ -135,6 +135,39 @@ impl Book {
 struct Instance {
     pid: u32,
     born: u64,
+}
+impl Instance {
+    fn exited(self) -> bool {
+        use windows::Win32::{
+            Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, FILETIME, WAIT_OBJECT_0},
+            System::Threading::{
+                GetProcessTimes, OpenProcess, WaitForSingleObject,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            },
+        };
+        // SAFETY: query this PID without waiting or acquiring control of it.
+        // The handle remains open across both checks. Access errors keep the ban.
+        unsafe {
+            let handle = match OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                false,
+                self.pid,
+            ) {
+                Ok(handle) => handle,
+                Err(e) => return e.code() == ERROR_INVALID_PARAMETER.to_hresult(),
+            };
+            let mut created = FILETIME::default();
+            let mut exit = FILETIME::default();
+            let mut kernel = FILETIME::default();
+            let mut user = FILETIME::default();
+            let exited = WaitForSingleObject(handle, 0) == WAIT_OBJECT_0
+                || GetProcessTimes(handle, &mut created, &mut exit, &mut kernel, &mut user).is_ok()
+                    && (u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime))
+                        != self.born;
+            let _ = CloseHandle(handle);
+            exited
+        }
+    }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Match {
@@ -207,25 +240,35 @@ fn matched_window(book: &Book, target: Target) -> Option<Match> {
 struct Schedule {
     candidate: Option<(Match, Instant)>,
     blocked: Vec<Instance>,
+    saturated: bool,
     lost: Option<Instant>,
 }
 impl Schedule {
     fn reset(&mut self) {
-        self.candidate = None;
-        self.lost = None;
-        self.blocked.clear();
+        *self = Self::default();
     }
     fn suppress(&mut self, instance: Instance) {
-        if !self.blocked.contains(&instance) {
-            if self.blocked.len() >= MAX_RULES {
-                self.blocked.remove(0);
-            }
+        self.suppress_with(instance, Instance::exited);
+    }
+    fn suppress_with(&mut self, instance: Instance, exited: impl Fn(Instance) -> bool) {
+        self.candidate = None;
+        if self.saturated || self.blocked.contains(&instance) {
+            return;
+        }
+        if self.blocked.len() >= MAX_RULES {
+            self.blocked.retain(|&old| !exited(old));
+        }
+        // A live instance for which there is no slot must remain suppressed,
+        // even after another process exits. Only an explicit rearm clears this.
+        if self.blocked.len() >= MAX_RULES {
+            self.saturated = true;
+        } else {
             self.blocked.push(instance);
         }
-        self.candidate = None;
     }
     fn ready(&mut self, next: Option<Match>, delay: u32, now: Instant) -> bool {
-        let Some(m) = next.filter(|m| !self.blocked.contains(&m.instance)) else {
+        let Some(m) = next.filter(|m| !self.saturated && !self.blocked.contains(&m.instance))
+        else {
             self.candidate = None;
             return false;
         };
@@ -323,7 +366,10 @@ impl Watch {
             "suppressed":!self.schedule.blocked.is_empty(),"valid":self.valid})
     }
     pub fn delay(&self) -> Option<Duration> {
-        (self.initialized && self.book.rules.iter().any(|r| r.choices.enabled)).then(|| {
+        (self.initialized
+            && (!self.schedule.saturated || self.previous.is_some())
+            && self.book.rules.iter().any(|r| r.choices.enabled))
+        .then(|| {
             self.next
                 .saturating_duration_since(Instant::now())
                 .min(INTERVAL)
@@ -570,6 +616,37 @@ mod tests {
         s.reset();
         assert!(!s.ready(Some(a), 1, at(25101)));
         assert!(s.ready(Some(a), 1, at(26101)));
+    }
+    #[test]
+    fn suppression_reclaims_only_exited_instances_and_fails_closed_when_full() {
+        let mut s = Schedule::default();
+        let instance = |n: u32| Instance {
+            pid: 31 + n,
+            born: 42,
+        };
+        for n in 0..MAX_RULES as u32 {
+            s.suppress_with(instance(n), |_| false);
+        }
+        let recycled = Instance {
+            born: 99,
+            ..instance(1)
+        };
+        s.suppress_with(recycled, |old| old == instance(1));
+        assert!(s.blocked.contains(&instance(0)));
+        assert!(s.blocked.contains(&recycled));
+        assert!(!s.blocked.contains(&instance(1)) && !s.saturated);
+        let start = Instant::now();
+        let extra = instance(MAX_RULES as u32);
+        s.suppress_with(extra, |_| false);
+        assert!(s.saturated && s.blocked.len() == MAX_RULES);
+        for instance in [instance(0), recycled, extra, instance(90)] {
+            let m = Some(Match { instance, ..hit() });
+            assert!(!s.ready(m, 1, start));
+            assert!(!s.ready(m, 1, start + Duration::from_secs(2)));
+        }
+        s.reset();
+        assert!(!s.ready(Some(hit()), 1, start));
+        assert!(s.ready(Some(hit()), 1, start + Duration::from_secs(2)));
     }
     #[test]
     fn opt_in_survives_restart_and_a_bad_file_is_never_overwritten() {

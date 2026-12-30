@@ -75,7 +75,12 @@ impl Stamp {
     }
 }
 
-fn raster(text: &str, width: usize, max_h: usize, size: usize) -> Result<(usize, Vec<u8>)> {
+pub(crate) fn raster(
+    text: &str,
+    width: usize,
+    max_h: usize,
+    size: usize,
+) -> Result<(usize, Vec<u8>)> {
     ensure!(
         (64..=3840).contains(&width) && (24..=1280).contains(&max_h),
         "Invalid text surface"

@@ -1,6 +1,8 @@
-# Silune 7.0.0 Windows distribution
+# Silune Windows distribution
 
 Review status: approved
+
+Reviewed product: 1.0.0
 
 This decision covers only the Windows desktop package selected by `packaging/distribution.txt`. The project owner selected this scope on 2026-12-27. It records a technical packaging decision. It does not resolve the [pending review for the combined AVR bundle](DISTRIBUTION-REVIEW.md) or authorize a new bundled release.
 
@@ -18,6 +20,14 @@ The trigger-only build removes the desktop movement modules and their commands. 
 ## 0.8.0 Studio preview
 
 The native Rust worker uses Windows Graphics Capture, D3D11, WASAPI and the Media Foundation codecs installed by Windows. The installer does not add a driver, audio hook, screen hook, virtual device, FFmpeg or additional codec runtime. The independent FFmpeg decoder is installed only in a temporary test directory. The Studio crate shares existing Cargo dependencies, listed in the signed SBOM. The local desktop-only EXE passed the embedded-resource and distribution checks. Studio does not require the device profile. Initial runtime evidence and limitations are in the [Studio verification report](STUDIO-TESTS.md).
+
+## 1.0.0 desktop payload
+
+The Windows package retains the desktop-only selection. The release executable's distribution query and byte checks exclude the controller image and programmer. The separate camera installer is an embedded resource. Its per-machine COM registration requires an explicit request and elevation. The main per-user installation does not run it. The pre-signing check compares the embedded bytes with the exact MSI built in the same job. A negative fixture with no component and a changed component both fail.
+
+Recording and playback use Windows Media Foundation and installed GPU codecs. No vendor encoder SDK, FFmpeg binary, browser engine, OBS executable, external plugin or codec pack ships in this installer. Native filters use the built-in declarative operations. The [notices](../../THIRD_PARTY_NOTICES.md) cover the Cargo lockfile, including the camera and local streaming dependencies. The release manifest tests check registry name and version coverage and corresponding license texts. The [test report](STUDIO-TESTS.md) separates local hardware results from untested configurations.
+
+This review covers the technical contents of this desktop distribution. It grants no patent, platform or service rights. Keep the public installer unsigned notice unless the release policy and the exact binary signature change.
 
 ## Recheck for every tag
 

@@ -26,7 +26,9 @@ pub struct Entry {
     pub duration: i64,
     pub markers: i64,
 }
-pub fn directory(path: &Path) -> Result<PathBuf> {
+/// Walk from the local drive outward. Return the last existing, ordinary
+/// directory so a saved path cannot create children through a junction.
+pub(crate) fn local_parent(path: &Path) -> Result<&Path> {
     crate::worker::check_path(path)?;
     let len = path.as_os_str().len();
     ensure!(
@@ -42,13 +44,27 @@ pub fn directory(path: &Path) -> Result<PathBuf> {
         ),
         "Choose a local disk"
     );
-    for p in path.ancestors().filter(|p| p.file_name().is_some()) {
-        let attrs = p.symlink_metadata()?;
+    let mut existing = root;
+    let components = path
+        .ancestors()
+        .take_while(|p| p.file_name().is_some())
+        .collect::<Vec<_>>();
+    for p in components.into_iter().rev() {
+        let attrs = match p.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error.into()),
+        };
         ensure!(
             attrs.is_dir() && attrs.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0,
             "Linked folders are not supported"
         );
+        existing = p;
     }
+    Ok(existing)
+}
+pub fn directory(path: &Path) -> Result<PathBuf> {
+    ensure!(local_parent(path)? == path, "Recording folder unavailable");
     let dir = path.canonicalize()?;
     crate::worker::check_path(&dir)?;
     // Keep the normal drive prefix for the user and for SQLite keys.
@@ -69,7 +85,7 @@ pub fn accepted(name: &str) -> bool {
                     .any(|x| ext.eq_ignore_ascii_case(x))
             })
 }
-fn open(path: &Path, erase: bool) -> Result<File> {
+pub(crate) fn open(path: &Path, erase: bool) -> Result<File> {
     let mut op = OpenOptions::new();
     op.read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
@@ -85,7 +101,7 @@ fn open(path: &Path, erase: bool) -> Result<File> {
     );
     Ok(f)
 }
-fn info(f: &File) -> Result<(Vec<u8>, u32)> {
+pub(crate) fn info(f: &File) -> Result<(Vec<u8>, u32)> {
     let mut i = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: this borrows an open file handle. The structure is writable until return.
     unsafe {
@@ -108,7 +124,7 @@ fn info(f: &File) -> Result<(Vec<u8>, u32)> {
 fn be32(bytes: &[u8]) -> Option<u32> {
     Some(u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?))
 }
-fn atom<'a>(mut data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+pub(super) fn atom<'a>(mut data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
     while data.len() >= 8 {
         let size = be32(data)? as usize;
         if size < 8 {
@@ -163,7 +179,7 @@ fn inspect(file: &mut File) -> Result<([u8; 32], i64)> {
     file.rewind()?;
     Ok((hash.finalize().into(), duration))
 }
-fn marks(path: &Path) -> Option<(i64, i64)> {
+pub(super) fn markers(path: &Path) -> Option<Metadata> {
     let mut f = open(&sidecar(path), false).ok()?;
     if f.metadata().ok()?.len() > 128 * 1024 {
         return None;
@@ -176,7 +192,7 @@ fn marks(path: &Path) -> Option<(i64, i64)> {
         && ms <= 31 * 86_400_000
         && meta.markers_ms.len() <= 10_000
         && meta.markers_ms.iter().all(|n| *n <= ms))
-    .then_some((ms as i64, meta.markers_ms.len() as i64))
+    .then_some(meta)
 }
 pub fn scan_file(root: &Path, name: &str) -> Result<Entry> {
     ensure!(accepted(name), "Select an MP4, M4V or MOV clip");
@@ -184,7 +200,14 @@ pub fn scan_file(root: &Path, name: &str) -> Result<Entry> {
     let mut f = open(&path, false)?;
     let m = f.metadata()?;
     let (signature, duration) = inspect(&mut f)?;
-    let (duration, markers) = marks(&path).unwrap_or((duration, 0));
+    let (duration, markers) = markers(&path)
+        .map(|m| {
+            (
+                ((m.end_ticks - m.start_ticks) / 10_000) as i64,
+                m.markers_ms.len() as i64,
+            )
+        })
+        .unwrap_or((duration, 0));
     let identity = info(&f)?.0;
     let changed = m
         .modified()?
@@ -236,6 +259,11 @@ pub(super) fn remove_owned(dir: &Path, file: &str, expected: &[u8], identity: &[
         links == 1 && now == identity && !identity.is_empty() && inspect(&mut f)?.0 == expected,
         "This file changed or is linked. Nothing was deleted."
     );
+    unlink(&f)
+}
+
+/// Call only after checking ownership on the same handle opened for erasure.
+pub(crate) fn unlink(f: &File) -> Result<()> {
     let delete = FILE_DISPOSITION_INFO { DeleteFile: true };
     // SAFETY: the handle is the exact file just checked, held without write
     // or delete sharing. Names cannot be switched between the check and unlink.

@@ -28,6 +28,7 @@ pub enum Command {
     Snapshot,
     Clip,
     Mark,
+    Scene,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -48,6 +49,8 @@ pub struct Binding {
     pub gesture: Gesture,
     pub hold_ms: u16,
     pub seconds: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<crate::scenes::Id>,
 }
 impl Binding {
     fn chord(self) -> Chord {
@@ -55,6 +58,11 @@ impl Binding {
     }
     fn validate(self) -> Result<()> {
         self.chord().validate()?;
+        ensure!(
+            matches!((self.command, self.scene), (Command::Scene, Some(1..)))
+                || (self.command != Command::Scene && self.scene.is_none()),
+            "Select a scene for this shortcut"
+        );
         ensure!(
             match self.gesture {
                 Gesture::Press => self.hold_ms == 0,
@@ -102,6 +110,7 @@ pub fn legacy(standard: Set, clips: Set) -> Vec<Binding> {
                 gesture: Gesture::Press,
                 hold_ms: 0,
                 seconds,
+                scene: None,
             });
         }
     }
@@ -348,6 +357,7 @@ mod tests {
             } else {
                 Gesture::Hold
             },
+            scene: None,
             seconds: Some(if hold_ms == 0 { 15 } else { 90 }),
         }
     }

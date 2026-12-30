@@ -46,6 +46,8 @@ pub enum Change {
     DeleteSubtitle {
         index: usize,
     },
+    #[serde(skip)]
+    Recognized(Vec<Caption>),
     Undo,
     Redo,
 }
@@ -133,8 +135,16 @@ impl Document {
         })
     }
     pub fn view(&self) -> Value {
-        json!({"id":self.anchor,"revision":self.revision,"project":self.project,"starts":self.layout.starts,
-            "duration":self.layout.duration,"undo":!self.undo.is_empty(),"redo":!self.redo.is_empty(),
+        let speech: Vec<_> = self
+            .project
+            .parts
+            .iter()
+            .map(|part| super::captions::check(part, 0).is_ok())
+            .collect();
+        json!({"id":self.anchor,"revision":self.revision,"project":self.project,
+            "starts":self.layout.starts_ms(),"start_ticks":self.layout.start_ticks,
+            "speech":speech,"caption_limit":MAX_CAPTIONS,
+            "duration":self.layout.duration_ms(),"undo":!self.undo.is_empty(),"redo":!self.redo.is_empty(),
             "recovered":self.recovered})
     }
     pub fn change(&mut self, db: &Catalog, change: Change) -> Result<()> {
@@ -179,6 +189,10 @@ impl Document {
             Change::DeleteSubtitle { index } => {
                 ensure!(index < next.captions.len(), "Subtitle missing");
                 next.captions.remove(index);
+            }
+            Change::Recognized(lines) => {
+                next.captions.extend(lines);
+                next.captions.sort_by_key(|c| c.start);
             }
         }
         let layout = next.layout()?;

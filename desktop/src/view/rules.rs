@@ -44,12 +44,6 @@ impl View<'_> {
                 ready,
             );
             self.detail("rec.consent");
-            self.gap(12.);
-            self.pair(
-                ("rule.cancel", "clip.cancel", Command::Back),
-                ("rule.apply", "rec.apply", do_it("rule.apply")),
-                a.rule_payload().is_some(),
-            );
             return;
         }
         if d["source"]["window"] == true {
@@ -206,6 +200,8 @@ impl View<'_> {
             ready("speech")
                 && (voice
                     || m.active()
+                        && !m.camera_only()
+                        && !m.uplink()
                         && d["started"] == true
                         && d["stats"]["paused"] != true
                         && d["pending"] != true

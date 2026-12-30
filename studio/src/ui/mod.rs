@@ -1,11 +1,15 @@
 //! Recording controls for the main Silune menu. Own the worker and optional
 //! thread hotkeys here so switching pages never restarts capture.
+pub mod checkpoint;
 mod gsi;
 mod keys;
 mod mixing;
 mod model;
 mod moments;
+mod remote;
 mod rules;
+mod stage;
+mod stream_keys;
 use crate::{
     capture::{self, Source, Target},
     convert::Crop,
@@ -29,6 +33,29 @@ use std::{
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
+    CameraComponent,
+    CameraOutput {
+        enabled: bool,
+        guard: Option<[u64; 5]>,
+    },
+    Remote {
+        config: Option<remote::Config>,
+    },
+    ForgetStreamKey {
+        preset: usize,
+    },
+    Broadcast {
+        #[serde(default)]
+        key_mode: stream_keys::Mode,
+        target: Option<crate::live::Destination>,
+        #[serde(default)]
+        only: bool,
+        #[serde(default)]
+        guard: Option<[u64; 5]>,
+    },
+    Scenes {
+        command: stage::Command,
+    },
     Inspect {
         ru: bool,
     },
@@ -126,11 +153,44 @@ enum Request {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum FrameRequest {
-    Preview { key: u64 },
+    CheckCodec {
+        video: Video,
+        gpu: Option<crate::gpu::Card>,
+    },
+    CameraSetup {
+        install: bool,
+        guard: [u64; 5],
+    },
+    BuildFilter {
+        revision: u64,
+        path: std::path::PathBuf,
+    },
+    Preview {
+        key: u64,
+    },
+    ScenePreview {
+        revision: u64,
+        #[serde(default)]
+        page: Option<usize>,
+    },
 }
 
+fn valid_crop(
+    crop: Option<crate::convert::Crop>,
+    size: (u32, u32),
+) -> Result<Option<crate::convert::Crop>> {
+    crop.map(|r| {
+        r.checked(size.0, size.1)
+            .context("The window changed size. Adjust the crop or clear it explicitly.")
+    })
+    .transpose()
+}
 struct Menu {
+    free_space: Option<(PathBuf, Instant, Option<u64>)>,
     model: Model,
+    stage: stage::Stage,
+    remote: remote::Hub,
+    stream_keys: stream_keys::Keys,
     watch: rules::Watch,
     moments: moments::Moments,
     keys: Keys,
@@ -142,6 +202,7 @@ struct Menu {
     cameras: Vec<(u64, crate::camera::Id, String)>,
     counter: u64,
     revision: u64,
+    live_revision: u64,
     preview_key: u64,
     preview_target: Option<(Target, Option<Crop>, bool)>,
     size: Option<(u32, u32)>,
@@ -156,6 +217,10 @@ impl Menu {
             .is_err();
         Ok(Self {
             model,
+            free_space: None,
+            stage: stage::Stage::new(dir),
+            remote: remote::Hub::default(),
+            stream_keys: stream_keys::Keys::new(dir),
             watch: rules::Watch::new(dir),
             moments: Default::default(),
             keys,
@@ -167,14 +232,37 @@ impl Menu {
             cameras: Vec::new(),
             counter: 0,
             revision: 0,
+            live_revision: 0,
             preview_key: 0,
             preview_target: None,
             size: None,
         })
     }
+    fn live_guard(&self) -> [u64; 5] {
+        let m = &self.model;
+        [
+            self.live_revision,
+            self.preview_key,
+            m.capture_id,
+            u64::from(m.active()),
+            m.scene.as_ref().map_or(0, |p| u64::from(p.root)),
+        ]
+    }
     fn view(&mut self) -> Value {
         self.revision += 1;
         let m = &self.model;
+        let folder = m.folder();
+        if self
+            .free_space
+            .as_ref()
+            .is_none_or(|(p, at, _)| p != folder || at.elapsed() >= Duration::from_secs(5))
+        {
+            // A fresh Videos/Silune directory is created only on the first recording.
+            let count = crate::library::local_parent(folder)
+                .and_then(crate::replay::free_bytes)
+                .ok();
+            self.free_space = Some((folder.to_owned(), Instant::now(), count));
+        }
         let selected = m
             .source
             .as_ref()
@@ -193,19 +281,33 @@ impl Menu {
             })
         });
         let audio = m.sources().unwrap_or_default();
+        let mixer = m.mixer_view(&audio);
+        let replay_budget = crate::replay::Budget::new(
+            m.prefs.video,
+            mixer["outputs"].as_array().map_or(0, Vec::len),
+        );
         let overlay = if m.game.is_some() {
             json!({})
         } else {
             json!({"keys":m.overlay.keys,"left":m.overlay.left,"camera":m.camera_name})
         };
-        json!({"overlay":overlay,"moments":self.moments.view(m),"rules":self.watch.view(),"mixer":m.mixer_view(&audio),"revision":self.revision,"source":source,
-            "folder":m.folder(),"defaultFolder":m.prefs.directory.is_none(),
+        let mut view = json!({"savedKeys":self.stream_keys.present,"remote":self.remote.view(),"liveGuard":self.live_guard(),"streamOnly":m.uplink,"cameraOnly":m.camera_only,"overlay":overlay,"moments":self.moments.view(m),"rules":self.watch.view(),"mixer":mixer,"revision":self.revision,"source":source,
+            "replayBudget":replay_budget,"folder":m.folder(),"defaultFolder":m.prefs.directory.is_none(),
             "sound":m.sound,"mic":m.mic,"video":m.prefs.video,"gpu":m.prefs.gpu,"cursor":m.prefs.cursor,
             "replay":m.prefs.replay, "bindingConflict":self.conflict, "learning":self.learning.is_some(), "savedClips":m.saved_clips,
             "bindings":m.prefs.bindings(),"tracks":audio.into_iter().map(|s|s.strip.name).collect::<Vec<_>>(),
             "status":m.status,"detail":m.detail,"note":m.note,"stats":m.stats,"error":m.error,
-            "active":m.active(),"lab":m.lab,"started":m.started,"pending":m.pending,
-            "photo":m.photo.is_some(),"canSnapshot":m.available(Control::Snapshot)})
+            "active":m.active(),"lab":m.lab,"labGpu":m.lab_gpu,"started":m.started,"pending":m.pending,
+            "photo":m.photo.is_some(),"canSnapshot":m.available(Control::Snapshot)});
+        let program = m.scene.as_deref().filter(|_| m.game.is_none());
+        let scene = program.and_then(|p| p.scenes.iter().find(|s| s.id == p.root));
+        view["scene"] = json!(scene.map(|s| &s.name));
+        view["liveId"] = json!(program.map(|p| p.root));
+        view["liveRevision"] = json!(program.and_then(|p| self.stage.live_revision(p)));
+        view["taking"] = json!(m.taking());
+        view["previewKey"] = json!(self.preview_key);
+        view["freeBytes"] = json!(self.free_space.as_ref().and_then(|v| v.2));
+        view
     }
     fn preview(&self, key: u64) -> Result<(Target, Option<Crop>, bool)> {
         ensure!(
@@ -263,12 +365,54 @@ impl Menu {
         Ok(json!({"items":items}))
     }
     fn request(&mut self, r: Request) -> Result<Value> {
+        if matches!(r, Request::CameraComponent) {
+            return Ok(json!({"component":crate::virtual_camera::component()}));
+        }
+        if let Request::CameraOutput {
+            enabled: true,
+            guard,
+        } = r
+        {
+            ensure!(
+                guard == Some(self.live_guard()),
+                "Review the camera source again"
+            );
+        }
+        if let Request::Remote { config } = r {
+            self.remote.set(config)?;
+            return Ok(self.view());
+        }
+        if let Request::Broadcast {
+            target: Some(_),
+            guard,
+            ..
+        } = &r
+        {
+            ensure!(
+                *guard == Some(self.live_guard()),
+                "Source or output changed. Review the stream again"
+            );
+        }
+        if !matches!(
+            r,
+            Request::Inspect { .. }
+                | Request::Sources
+                | Request::AudioList
+                | Request::Cameras
+                | Request::Gpus
+        ) {
+            self.live_revision = self.live_revision.wrapping_add(1);
+        }
         let m = &mut self.model;
         ensure!(
             !m.busy()
                 || matches!(
                     r,
                     Request::Inspect { .. }
+                        | Request::Scenes { .. }
+                        | Request::CameraOutput { .. }
+                        | Request::Broadcast { .. }
+                        | Request::ForgetStreamKey { .. }
                         | Request::Stop
                         | Request::Pause
                         | Request::Snapshot
@@ -277,6 +421,11 @@ impl Menu {
                         | Request::Speech { .. }
                         | Request::Clip { .. }
                 )
+                || (m.active()
+                    && m.scene.is_some()
+                    && m.game.is_none()
+                    && !m.pending
+                    && matches!(r, Request::Sources | Request::Cameras))
                 || (m.active()
                     && !self.watch.active()
                     && m.stats.paused
@@ -297,7 +446,13 @@ impl Menu {
         );
         let old = m.prefs.clone();
         let mut save = false;
+        let mut cs2_export = None;
         match r {
+            Request::CameraOutput { enabled, .. } => m.camera_output(enabled)?,
+            Request::Remote { .. } | Request::CameraComponent => {
+                anyhow::bail!("Invalid remote request")
+            }
+            Request::Scenes { command } => return self.scene_request(command),
             Request::Inspect { ru } => {
                 m.ru = ru;
                 self.watch.initialize();
@@ -319,7 +474,7 @@ impl Menu {
                 source.target.check()?;
                 let size = source.target.dimensions()?;
                 let crop = if m.source.as_ref().is_some_and(|s| s.target == source.target) {
-                    m.crop.filter(|c| c.checked(size.0, size.1).is_ok())
+                    valid_crop(m.crop, size)?
                 } else {
                     None
                 };
@@ -361,6 +516,7 @@ impl Menu {
                 camera,
                 left,
             } => {
+                ensure!(m.scene.is_none(), "Clear the selected scene first");
                 ensure!(self.preview_key == source, "The selected source changed");
                 let target = m.source.as_ref().context("Select a source first")?.target;
                 ensure!(
@@ -385,8 +541,13 @@ impl Menu {
             }
             Request::Speech { phrase } => self.moments.voice(m, phrase.as_deref())?,
             Request::SetupCs2 { directory } => {
-                ensure!(m.valid_settings, "Recording settings are unavailable");
-                m.prefs.cs2_key = Some(gsi::export(&directory)?);
+                ensure!(
+                    m.valid_settings && m.game.is_none(),
+                    "Recording settings are unavailable"
+                );
+                let config = gsi::export(&directory)?;
+                m.prefs.cs2_key = Some(config.key);
+                cs2_export = Some(config);
                 m.prefs.cs2 = false;
                 save = true;
             }
@@ -404,14 +565,18 @@ impl Menu {
             }
             Request::Video { video, gpu } => {
                 if let Some(selected) = gpu {
-                    if video.encoder == crate::video::Acceleration::Hardware {
+                    if video.encoder != crate::video::Acceleration::Software {
                         ensure!(
                             crate::gpu::adapters()?.iter().any(|a| a.card == selected),
                             "Selected graphics card unavailable. Choose Auto or another GPU."
                         );
                     }
                 }
-                m.prefs.video = video.validate()?;
+                let video = video.validate()?;
+                if let Some(o) = m.prefs.replay {
+                    o.validate(video, mixing::layout(&m.sources()?)?.len())?;
+                }
+                m.prefs.video = video;
                 m.prefs.gpu = gpu;
                 save = true;
             }
@@ -421,8 +586,7 @@ impl Menu {
             }
             Request::Folder { path } => {
                 if let Some(dir) = path.as_deref() {
-                    crate::worker::check_path(dir)?;
-                    ensure!(dir.is_dir(), "Choose an existing folder on a local drive");
+                    crate::library::local_directory(dir)?;
                 }
                 m.prefs.directory = path;
                 save = true;
@@ -462,7 +626,9 @@ impl Menu {
                 m.prefs.replay = options;
                 save = true;
             }
-            Request::Clip { short } => m.clip(short.then_some(15))?,
+            Request::Clip { short } => {
+                m.clip(short.then_some(15))?;
+            }
             Request::Mark => self.moments.mark(m, false)?,
             Request::Sound { sound } => {
                 ensure!(
@@ -523,9 +689,24 @@ impl Menu {
                 m.rebuild_audio(|m| m.change_output(entry))?;
             }
             Request::Channel { index, settings } => m.change_audio(index, settings)?,
+            Request::ForgetStreamKey { preset } => self.stream_keys.clear(preset)?,
+            Request::Broadcast {
+                mut target,
+                only,
+                key_mode,
+                ..
+            } => {
+                if let Some(ref mut dest) = target {
+                    self.stream_keys.prepare(dest, key_mode)?;
+                }
+                m.broadcast(target, only)?
+            }
             Request::Start => m.start(false)?,
             Request::Stop => {
-                ensure!(m.active() && !m.pending, "No active recording");
+                ensure!(
+                    m.active() && (!m.pending || m.taking()),
+                    "No active recording"
+                );
                 m.stop()?;
                 self.watch.manual_stop();
                 self.holding = None;
@@ -540,6 +721,11 @@ impl Menu {
         if save {
             if let Err(e) = m.persist() {
                 m.prefs = old;
+                if let Some(config) = cs2_export {
+                    if let Err(rollback) = config.rollback() {
+                        return Err(e.context(format!("Could not undo CS2 export: {rollback}")));
+                    }
+                }
                 return Err(e);
             }
             if !m.busy() {
@@ -568,9 +754,17 @@ impl Menu {
             return Ok(true);
         }
         let m = &mut self.model;
-        let mut changed = false;
+        let mut changed = m.poll_recovery();
+        changed |= m.flush_index(false);
         let switching = m.selection.is_some();
-        while m.busy() && m.poll()? {
+        while m.busy() {
+            let result = m.poll_with(|id, seq, event| self.remote.observe(id, seq, event));
+            // A replay-only crash may remove the final reason to wake this loop.
+            // Release speech and game listeners before propagating a poll error.
+            self.moments.release_if_ended(m);
+            if !result? {
+                break;
+            }
             changed = true;
         }
         if switching && m.selection.is_none() {
@@ -580,6 +774,18 @@ impl Menu {
             self.holding = None;
         }
         let events = self.keys.poll();
+        changed |= self.shortcuts(events)?;
+        let m = &mut self.model;
+        changed |= self
+            .watch
+            .tick(m, &mut self.size, self.learning.is_some())?;
+        changed |= self.moments.tick(m)?;
+        changed |= self.remote_step();
+        Ok(changed)
+    }
+    fn shortcuts(&mut self, events: Vec<KeyEvent>) -> Result<bool> {
+        let m = &mut self.model;
+        let mut changed = false;
         // Releasing a momentary recording always wins over a simultaneous
         // invalid command, including while its encoder is still starting.
         for event in &events {
@@ -593,11 +799,13 @@ impl Menu {
                 }
             }
         }
+        let mut scene = None;
         for event in events {
             let KeyEvent::Fire(b) = event else {
                 continue;
             };
-            if m.lab || m.pending || m.source.is_none() {
+            let stop_take = b.command == Command::Record && m.active() && m.taking();
+            if m.lab || (m.pending && !stop_take) || (m.source.is_none() && m.scene.is_none()) {
                 continue;
             }
             match b.command {
@@ -609,7 +817,7 @@ impl Menu {
                         continue;
                     }
                 }
-                Command::Record if m.active() && m.available(Control::Primary) => {
+                Command::Record if m.active() && (m.available(Control::Primary) || stop_take) => {
                     m.stop()?;
                     self.watch.manual_stop();
                     self.holding = None;
@@ -617,18 +825,34 @@ impl Menu {
                 Command::Record if !m.busy() => m.start(false)?,
                 Command::Pause if m.available(Control::Pause) => m.pause()?,
                 Command::Snapshot if m.available(Control::Snapshot) => m.snapshot()?,
-                Command::Mark if m.active() && m.started => self.moments.mark(m, false)?,
-                Command::Clip if m.active() && m.started && m.prefs.replay.is_some() => {
-                    m.clip(b.seconds)?
+                Command::Scene
+                    if m.active()
+                        && m.started
+                        && m.scene.is_some()
+                        && m.game.is_none()
+                        && !m.stats.paused =>
+                {
+                    scene = b.scene
+                }
+                Command::Mark if m.active() && m.started && !m.uplink && !m.camera_only => {
+                    self.moments.mark(m, false)?
+                }
+                Command::Clip
+                    if m.active()
+                        && m.started
+                        && !m.uplink
+                        && !m.camera_only
+                        && m.prefs.replay.is_some() =>
+                {
+                    m.clip(b.seconds)?;
                 }
                 _ => continue,
             }
             changed = true;
         }
-        changed |= self
-            .watch
-            .tick(m, &mut self.size, self.learning.is_some())?;
-        changed |= self.moments.tick(m)?;
+        if let Some(id) = scene.filter(|_| !m.pending && m.active()) {
+            self.take_named_scene(id)?;
+        }
         Ok(changed)
     }
     fn delay(&self) -> Option<Duration> {
@@ -639,12 +863,28 @@ impl Menu {
             .delay()
             .map(Duration::from_millis)
             .or_else(|| self.model.busy().then_some(Duration::from_millis(60)))
+            .or_else(|| {
+                self.model
+                    .recovery
+                    .as_ref()
+                    .map(|_| Duration::from_millis(150))
+            })
             .or_else(|| self.watch.delay())
+            .into_iter()
+            .chain(
+                self.model
+                    .index_pending()
+                    .then_some(Duration::from_millis(150)),
+            )
+            .chain(self.remote.delay())
+            .min()
     }
     fn shutdown(&mut self) {
         if self.model.active() {
             let _ = self.model.stop();
         }
+        self.moments = Default::default();
+        let _ = self.remote.set(None);
         let start = Instant::now();
         while self.model.busy() && start.elapsed() < Duration::from_secs(60) {
             if self.model.poll().is_err() && !self.model.busy() {
@@ -652,6 +892,7 @@ impl Menu {
             }
             std::thread::sleep(Duration::from_millis(25));
         }
+        self.model.flush_index(true);
     }
 }
 
@@ -664,6 +905,7 @@ pub fn serve(
     mut answer: impl FnMut(u64, Result<Value, String>) + Send + Clone + 'static,
 ) {
     let mut preview: Option<std::thread::JoinHandle<()>> = None;
+    let mut setup: Option<std::thread::JoinHandle<()>> = None;
     let mut menu = Menu::new(dir).map_err(|e| format!("{e:#}"));
     if let Ok(menu) = &mut menu {
         menu.model.library = Some(library);
@@ -676,6 +918,120 @@ pub fn serve(
         match command {
             Err(RecvTimeoutError::Disconnected) => break,
             Ok((seq, request)) => {
+                if let (Ok(m), Ok(FrameRequest::CameraSetup { install, guard })) =
+                    (&menu, FrameRequest::deserialize(&request))
+                {
+                    let mut done = answer.clone();
+                    let work = (|| -> Result<()> {
+                        ensure!(
+                            !m.model.busy()
+                                && guard == m.live_guard()
+                                && setup.as_ref().is_none_or(|job| job.is_finished()),
+                            "Finish recording or review camera setup"
+                        );
+                        setup = Some(
+                            std::thread::Builder::new()
+                                .name("silune-camera-setup".into())
+                                .spawn(move || {
+                                    done(
+                                        seq,
+                                        crate::virtual_camera::setup_component(install)
+                                            .map_err(|e| format!("{e:#}")),
+                                    );
+                                })?,
+                        );
+                        Ok(())
+                    })();
+                    if let Err(e) = work {
+                        answer(seq, Err(e.to_string()));
+                    }
+                    continue;
+                }
+                if matches!(request["op"].as_str(), Some("camera_output"))
+                    && setup.as_ref().is_some_and(|job| !job.is_finished())
+                {
+                    answer(seq, Err("Wait for camera setup".into()));
+                    continue;
+                }
+                if let (Ok(m), Ok(FrameRequest::CheckCodec { video, gpu })) =
+                    (&menu, FrameRequest::deserialize(&request))
+                {
+                    let mut done = answer.clone();
+                    let work = (|| -> Result<()> {
+                        ensure!(
+                            !m.model.busy() && preview.as_ref().is_none_or(|job| job.is_finished()),
+                            "Finish the current operation first"
+                        );
+                        let exe = std::env::current_exe()?;
+                        preview = Some(
+                            std::thread::Builder::new()
+                                .name("silune-codec-test".into())
+                                .spawn(move || {
+                                    let ok = crate::worker::Client::check_codec(&exe, video, gpu)
+                                        .unwrap_or(false);
+                                    done(seq, Ok(json!({"ok":ok})));
+                                })?,
+                        );
+                        Ok(())
+                    })();
+                    if let Err(e) = work {
+                        answer(seq, Err(e.to_string()));
+                    }
+                    continue;
+                }
+                if let (Ok(m), Ok(FrameRequest::BuildFilter { revision, path })) =
+                    (&menu, FrameRequest::deserialize(&request))
+                {
+                    let mut done = answer.clone();
+                    let work = (|| -> Result<()> {
+                        ensure!(
+                            preview.as_ref().is_none_or(|job| job.is_finished()),
+                            "Preview busy"
+                        );
+                        m.stage.verify_filter(revision)?;
+                        preview = Some(
+                            std::thread::Builder::new()
+                                .name("silune-filter-import".into())
+                                .spawn(move || {
+                                    let result = crate::filter::import(&path)
+                                        .map(|grade| json!({"revision":revision,"grade":grade}))
+                                        .map_err(|e| format!("{e:#}"));
+                                    done(seq, result);
+                                })?,
+                        );
+                        Ok(())
+                    })();
+                    if let Err(e) = work {
+                        answer(seq, Err(e.to_string()));
+                    }
+                    continue;
+                }
+                if let (Ok(m), Ok(FrameRequest::ScenePreview { revision, page })) =
+                    (&menu, FrameRequest::deserialize(&request))
+                {
+                    let mut done = answer.clone();
+                    let work = (|| -> Result<()> {
+                        ensure!(
+                            preview.as_ref().is_none_or(|job| job.is_finished()),
+                            "Preview busy"
+                        );
+                        let input = m.scene_inputs(revision, page)?;
+                        preview = Some(
+                            std::thread::Builder::new()
+                                .name("silune-scene-frame".into())
+                                .spawn(move || {
+                                    let result = stage::render(input, revision, page)
+                                        .map_err(|e| format!("{e:#}"));
+                                    done(seq, result);
+                                })?,
+                        );
+                        Ok(())
+                    })();
+                    if let Err(e) = work {
+                        answer(seq, Err(e.to_string()));
+                    }
+                    continue;
+                }
                 if let (Ok(m), Ok(FrameRequest::Preview { key })) =
                     (&menu, FrameRequest::deserialize(&request))
                 {
@@ -725,6 +1081,9 @@ pub fn serve(
     }
     if let Ok(m) = &mut menu {
         m.shutdown();
+    }
+    if let Some(job) = setup {
+        let _ = job.join();
     }
     if let Some(job) = preview {
         let _ = job.join();
@@ -782,6 +1141,25 @@ mod tests {
         assert!(!raw.contains("Fixture") && !raw.contains("camera") && !raw.contains("overlay"));
     }
     #[test]
+    fn failed_settings_save_rolls_back_cs2_and_allows_retry() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let game = tempfile::tempdir()?;
+        let mut menu = Menu::new(dir.path())?;
+        let setup = || Request::SetupCs2 {
+            directory: game.path().to_owned(),
+        };
+        let settings = dir.path().join("capture-v1.json");
+        std::fs::create_dir(&settings)?;
+        assert!(menu.request(setup()).is_err());
+        assert!(menu.model.prefs.cs2_key.is_none());
+        assert_eq!(std::fs::read_dir(game.path())?.count(), 0);
+        std::fs::remove_dir(settings)?;
+        menu.request(setup())?;
+        assert!(Menu::new(dir.path())?.model.prefs.cs2_key.is_some());
+        assert_eq!(std::fs::read_dir(game.path())?.count(), 1);
+        Ok(())
+    }
+    #[test]
     fn highlight_rights_are_local_and_recording_is_required_for_speech() {
         let dir = tempfile::tempdir().unwrap();
         let mut menu = Menu::new(dir.path()).unwrap();
@@ -835,6 +1213,45 @@ mod tests {
         assert!(!m.model.busy());
     }
     #[test]
+    fn resized_window_cannot_silently_drop_crop() {
+        let crop = Some(Crop {
+            x: 100,
+            y: 50,
+            width: 700,
+            height: 400,
+        });
+        assert!(valid_crop(crop, (800, 450)).unwrap().is_some());
+        assert!(valid_crop(crop, (799, 450)).is_err());
+        assert!(valid_crop(crop, (800, 449)).is_err());
+        assert!(valid_crop(None, (799, 449)).unwrap().is_none());
+    }
+
+    #[test]
+    fn replay_memory_is_rechecked_before_writing_quality() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut menu = Menu::new(dir.path())?;
+        let options = Options {
+            storage: crate::replay::Storage::Ram,
+            seconds: 15,
+            also_record: true,
+        };
+        menu.request(Request::Replay {
+            options: Some(options),
+        })?;
+        let original = menu.model.prefs.video;
+        let video = Video {
+            kbps: 200_000,
+            ..original
+        };
+        assert!(menu.request(Request::Video { video, gpu: None }).is_err());
+        assert_eq!(menu.model.prefs.video.kbps, original.kbps);
+        let restored = Menu::new(dir.path())?;
+        assert_eq!(restored.model.prefs.video.kbps, original.kbps);
+        assert_eq!(restored.model.prefs.replay, Some(options));
+        Ok(())
+    }
+
+    #[test]
     fn replay_uses_single_menu_and_never_arms_on_restore() {
         let dir = tempfile::tempdir().unwrap();
         let mut m = Menu::new(dir.path()).unwrap();
@@ -859,6 +1276,15 @@ mod tests {
         let mut restored = Menu::new(dir.path()).unwrap();
         let state = restored.request(Request::Inspect { ru: true }).unwrap();
         assert_eq!(state["replay"]["seconds"], 1200);
+        assert_eq!(state["replayBudget"]["ram_bytes"], 96 * 1024 * 1024);
+        let seconds = 1200 + state["replayBudget"]["padding_seconds"].as_u64().unwrap();
+        assert_eq!(
+            state["replayBudget"]["bytes_per_second"].as_u64().unwrap() * seconds,
+            o.estimate(
+                restored.model.prefs.video,
+                state["mixer"]["outputs"].as_array().unwrap().len()
+            )
+        );
         assert_eq!(state["replay"]["also_record"], true);
         assert_eq!(state["active"], false);
         assert_eq!(state["bindings"], json!([]));
@@ -877,6 +1303,7 @@ mod tests {
             gesture: Gesture::Hold,
             hold_ms: 650,
             seconds: Some(45),
+            scene: None,
         };
         let bind = |v| Request::Bindings { bindings: v };
         menu.request(bind(vec![b])).unwrap();

@@ -20,6 +20,9 @@ on:
       signed:
         type: string
         required: true
+      require_authenticode:
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       exe_sha256:

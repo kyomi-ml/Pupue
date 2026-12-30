@@ -20,7 +20,9 @@ cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all-targets
 cargo check --all-targets
-cargo build --release
+.\scripts\build_camera.ps1
+cargo build --release --locked --features desktop-only
+node scripts\check_distribution.mjs
 node scripts\package_release.mjs                 # dist exe/sidecar/SBOM + payload-stage signed manifest (needs the signing seed)
 powershell -File scripts\build_msi.ps1            # per-user MSI via WiX 3.14.1
 # optional Authenticode: .\scripts\sign_pe.ps1 -Path .\dist\Silune-<version>-windows-x64.msi

@@ -52,6 +52,7 @@ struct Tile {
     dest: Crop,
     last: u64,
 }
+type Captured = ((u32, u32), ID3D11Texture2D);
 
 pub(crate) struct Frames {
     duplicate: Option<crate::duplication::Display>,
@@ -61,12 +62,25 @@ pub(crate) struct Frames {
 }
 
 pub(crate) fn surface(gpu: &Device, size: (u32, u32), read: bool) -> Result<ID3D11Texture2D> {
+    colour_surface(gpu, size, read, false)
+}
+
+pub(crate) fn colour_surface(
+    gpu: &Device,
+    size: (u32, u32),
+    read: bool,
+    pq: bool,
+) -> Result<ID3D11Texture2D> {
     let desc = D3D11_TEXTURE2D_DESC {
         Width: size.0,
         Height: size.1,
         MipLevels: 1,
         ArraySize: 1,
-        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        Format: if pq {
+            DXGI_FORMAT_R10G10B10A2_UNORM
+        } else {
+            DXGI_FORMAT_B8G8R8A8_UNORM
+        },
         SampleDesc: DXGI_SAMPLE_DESC {
             Count: 1,
             Quality: 0,
@@ -108,6 +122,13 @@ pub(crate) fn surface(gpu: &Device, size: (u32, u32), read: bool) -> Result<ID3D
 
 impl Frames {
     pub fn start(gpu: &Device, target: Target, cursor: bool, fps: u32) -> Result<Self> {
+        Self::open(gpu, target, cursor, fps, false)
+    }
+    fn open(gpu: &Device, target: Target, cursor: bool, fps: u32, pq: bool) -> Result<Self> {
+        ensure!(
+            !pq || matches!(target, Target::Monitor { .. } | Target::Window { .. }),
+            "Choose one HDR window or display with Windows Graphics Capture"
+        );
         if let Target::Duplicate { handle } = target {
             let d = crate::duplication::Display::open(gpu, handle)?;
             return Ok(Self {
@@ -137,7 +158,7 @@ impl Frames {
                 size: l.size,
             });
         }
-        let capture = Capture::start(gpu, target, cursor, fps)?;
+        let capture = Capture::open(gpu, target, cursor, fps, pq)?;
         let size = (capture.size.Width as u32, capture.size.Height as u32);
         let dest = Crop {
             x: 0,
@@ -168,91 +189,231 @@ impl Frames {
             .unwrap_or_default()
     }
 
-    pub fn next(&mut self, gpu: &Device) -> Result<((u32, u32), ID3D11Texture2D)> {
-        if let Some(d) = &mut self.duplicate {
-            return Ok((self.size, d.next(gpu)?));
-        }
+    pub fn next(&mut self, gpu: &Device) -> Result<Captured> {
         let start = Instant::now();
+        let timeout = if self.duplicate.is_some() {
+            Duration::from_millis(1500)
+        } else {
+            Duration::from_secs(3)
+        };
         loop {
-            let mut ready = true;
-            for tile in &mut self.tiles {
-                let Some(texture) = tile.capture.latest(gpu)?.cloned() else {
-                    ready = false;
-                    continue;
-                };
-                let size = (
-                    tile.capture.size.Width as u32,
-                    tile.capture.size.Height as u32,
-                );
-                if let Some(output) = &self.surface {
-                    let r = tile.dest;
-                    ensure!(
-                        size == (r.width, r.height),
-                        "Display size changed. Select the displays again."
-                    );
-                    if tile.last != tile.capture.received {
-                        // SAFETY: layout and per-frame dimension checks bound the
-                        // entire BGRA texture to its destination in the canvas.
-                        unsafe {
-                            gpu.context
-                                .CopySubresourceRegion(output, 0, r.x, r.y, 0, &texture, 0, None);
-                        }
-                        tile.last = tile.capture.received;
-                    }
-                } else {
-                    return Ok((size, texture));
-                }
+            if let Some(frame) = self.poll(gpu)? {
+                return Ok(frame);
             }
-            if ready {
-                return Ok((self.size, self.surface.clone().context("Missing canvas")?));
-            }
-            if start.elapsed() > Duration::from_secs(3) {
+            if start.elapsed() > timeout {
                 bail!("The selected source stopped delivering video");
             }
             std::thread::sleep(Duration::from_millis(4));
         }
     }
+
+    pub fn poll(&mut self, gpu: &Device) -> Result<Option<Captured>> {
+        if let Some(d) = &mut self.duplicate {
+            return Ok(d.poll(gpu)?.map(|frame| (self.size, frame)));
+        }
+        let mut ready = true;
+        for tile in &mut self.tiles {
+            let Some(texture) = tile.capture.latest(gpu)?.cloned() else {
+                ready = false;
+                continue;
+            };
+            let size = (
+                tile.capture.size.Width as u32,
+                tile.capture.size.Height as u32,
+            );
+            if let Some(output) = &self.surface {
+                let r = tile.dest;
+                ensure!(
+                    size == (r.width, r.height),
+                    "Display size changed. Select the displays again."
+                );
+                if tile.last != tile.capture.received {
+                    // SAFETY: layout and per-frame dimension checks bound the
+                    // entire BGRA texture to its destination in the canvas.
+                    unsafe {
+                        gpu.context
+                            .CopySubresourceRegion(output, 0, r.x, r.y, 0, &texture, 0, None);
+                    }
+                    tile.last = tile.capture.received;
+                }
+            } else {
+                return Ok(Some((size, texture)));
+            }
+        }
+        if ready {
+            return Ok(Some((
+                self.size,
+                self.surface.clone().context("Missing canvas")?,
+            )));
+        }
+        Ok(None)
+    }
 }
 
+enum Feed {
+    Plain(Frames),
+    Scene(Box<crate::scenes::Player>),
+}
 pub struct VideoInput {
     layers: Option<crate::overlay::Layers>,
     layers_failed: bool,
-    frames: Frames,
+    frames: Feed,
     converter: Option<Converter>,
+    output: Option<crate::virtual_camera::Output>,
     graphics: Option<Hardware>,
     crop: Option<Crop>,
 }
 
 impl VideoInput {
     pub fn start(p: &Pipeline, target: Target, crop: Option<Crop>, cursor: bool) -> Result<Self> {
-        let graphics = if p.hardware().is_none() {
+        Self::open(p.hardware(), p.config(), Some(target), crop, cursor, None)
+    }
+
+    pub(crate) fn configured(p: &Pipeline, settings: &crate::recorder::Settings) -> Result<Self> {
+        Self::for_output(p.hardware(), p.config(), settings)
+    }
+    fn for_output(
+        hw: Option<&Hardware>,
+        cfg: crate::video::Video,
+        settings: &crate::recorder::Settings,
+    ) -> Result<Self> {
+        ensure!(
+            !cfg.encoder.hdr() || !settings.overlay.enabled(),
+            "Turn off overlays for HDR recording"
+        );
+        let mut v = Self::open(
+            hw,
+            cfg,
+            settings.target,
+            settings.crop,
+            settings.cursor,
+            settings.scene.as_deref(),
+        )?;
+        if settings.scene.is_none() {
+            v.decorate(
+                settings.overlay,
+                settings.target.context("Missing capture input")?,
+            );
+        }
+        Ok(v)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simulated_output(
+        settings: &crate::recorder::Settings,
+        output: crate::virtual_camera::Output,
+    ) -> Result<Self> {
+        let mut v = Self::for_output(None, crate::virtual_camera::format(), settings)?;
+        v.output = Some(output);
+        Ok(v)
+    }
+    pub(crate) fn camera_only(settings: &crate::recorder::Settings) -> Result<Self> {
+        let mut v = Self::for_output(None, crate::virtual_camera::format(), settings)?;
+        v.share(true)?;
+        Ok(v)
+    }
+    pub(crate) fn share(&mut self, enabled: bool) -> Result<()> {
+        if enabled {
+            ensure!(self.output.is_none(), "Camera session already running");
+            self.output = Some(crate::virtual_camera::Output::start()?);
+        } else {
+            self.output = None;
+        }
+        Ok(())
+    }
+    pub(crate) fn output_status(&self) -> Option<crate::virtual_camera::Status> {
+        self.output
+            .as_ref()
+            .map(crate::virtual_camera::Output::status)
+    }
+    fn open(
+        hw: Option<&Hardware>,
+        cfg: crate::video::Video,
+        target: Option<Target>,
+        crop: Option<Crop>,
+        cursor: bool,
+        scene: Option<&crate::scenes::Program>,
+    ) -> Result<Self> {
+        let graphics = if hw.is_none() {
             let adapter = gpu::adapters()?
                 .into_iter()
                 .next()
                 .context("No graphics adapter")?;
             let device = Device::new(adapter)?;
-            let pool = device.surfaces(p.config())?;
+            let pool = device.surfaces(cfg)?;
             Some(Hardware { device, pool })
         } else {
             None
         };
-        let hw = p
-            .hardware()
+        let hw = hw
             .or(graphics.as_ref())
             .context("Graphics device missing")?;
-        let frames = Frames::start(&hw.device, target, cursor, p.config().fps)?;
+        ensure!(
+            !cfg.encoder.hdr() || scene.is_none(),
+            "Use a single HDR source without a scene"
+        );
+        let (frames, crop) = match scene {
+            Some(show) => (
+                Feed::Scene(Box::new(crate::scenes::Player::start(
+                    &hw.device,
+                    show,
+                    target,
+                    crop,
+                    cursor,
+                    (cfg.width, cfg.height, cfg.fps),
+                )?)),
+                None,
+            ),
+            None => (
+                Feed::Plain(Frames::open(
+                    &hw.device,
+                    target.context("Select a capture source")?,
+                    cursor,
+                    cfg.fps,
+                    cfg.encoder.hdr(),
+                )?),
+                crop,
+            ),
+        };
         Ok(Self {
             layers: None,
             layers_failed: false,
             frames,
             converter: None,
+            output: None,
             graphics,
             crop,
         })
     }
 
     pub fn received(&self) -> u64 {
-        self.frames.received()
+        match &self.frames {
+            Feed::Plain(f) => f.received(),
+            Feed::Scene(s) => s.received(),
+        }
+    }
+
+    pub(crate) fn take_scene(
+        &mut self,
+        hw: Option<&Hardware>,
+        show: &crate::scenes::Program,
+        target: Option<Target>,
+        crop: Option<Crop>,
+        fx: crate::scenes::Transition,
+    ) -> Result<()> {
+        let hw = hw
+            .or(self.graphics.as_ref())
+            .context("Graphics device missing")?;
+        match &mut self.frames {
+            Feed::Scene(v) => v.queue(&hw.device, show, target, crop, fx),
+            Feed::Plain(_) => anyhow::bail!("No live scene to switch"),
+        }
+    }
+    pub(crate) fn take_result(&mut self) -> Option<Result<()>> {
+        match &mut self.frames {
+            Feed::Scene(v) => v.take_result(),
+            Feed::Plain(_) => None,
+        }
     }
 
     pub(crate) fn decorate(&mut self, options: crate::overlay::Options, target: Target) {
@@ -261,17 +422,39 @@ impl VideoInput {
         }
     }
     pub(crate) fn overlay_status(&self) -> (bool, bool, bool) {
+        if let Feed::Scene(s) = &self.frames {
+            return s.status();
+        }
         let camera = self.layers.as_ref().is_some_and(|l| l.live());
         let lost = self.layers.as_ref().is_some_and(|l| l.lost());
         (camera, lost, self.layers_failed)
     }
 
     pub fn frame(&mut self, p: &Pipeline) -> Result<IMFSample> {
-        let hw = p
-            .hardware()
+        self.frame_at(p, 0)
+    }
+    pub(crate) fn frame_at(&mut self, p: &Pipeline, ms: u64) -> Result<IMFSample> {
+        self.render(p.hardware(), p.config(), ms, true)?
+            .context("No recording surface")
+    }
+    pub(crate) fn send_camera(&mut self, ms: u64) -> Result<()> {
+        self.render(None, crate::virtual_camera::format(), ms, false)?;
+        Ok(())
+    }
+    fn render(
+        &mut self,
+        hw: Option<&Hardware>,
+        cfg: crate::video::Video,
+        ms: u64,
+        encode: bool,
+    ) -> Result<Option<IMFSample>> {
+        let hw = hw
             .or(self.graphics.as_ref())
             .context("Graphics device missing")?;
-        let (source, texture) = self.frames.next(&hw.device)?;
+        let (source, texture) = match &mut self.frames {
+            Feed::Plain(f) => f.next(&hw.device)?,
+            Feed::Scene(s) => ((cfg.width, cfg.height), s.compose(&hw.device, ms)?),
+        };
         let texture = if let Some(layers) = &mut self.layers {
             match layers.compose(&hw.device, source, self.crop, &texture) {
                 Ok(frame) => frame,
@@ -284,13 +467,20 @@ impl VideoInput {
         } else {
             texture
         };
+        if let Some(output) = &mut self.output {
+            output.frame(&hw.device, source, self.crop, &texture, ms);
+        }
+        if !encode {
+            return Ok(None);
+        }
         if self.converter.as_ref().is_none_or(|c| c.size() != source) {
-            self.converter = Some(Converter::new(&hw.device, source, self.crop, p.config())?);
+            self.converter = Some(Converter::new(&hw.device, source, self.crop, cfg)?);
         }
         self.converter
             .as_mut()
             .context("Missing converter")?
             .convert(&hw.device, &hw.pool, &texture)
+            .map(Some)
     }
 }
 

@@ -10,6 +10,8 @@ use crate::{
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
+mod dynamics;
+pub use dynamics::Dynamics;
 pub const CHANNELS: usize = 2;
 pub const BLOCK: usize = AAC_FRAMES as usize * CHANNELS;
 pub type AudioBlock = [f32; BLOCK];
@@ -27,6 +29,8 @@ pub struct Strip {
     pub routes: Option<u8>,
     pub ptt: Option<Chord>,
     pub monitor: bool,
+    #[serde(skip_serializing_if = "Dynamics::is_default")]
+    pub filters: Dynamics,
 }
 
 impl Default for Strip {
@@ -40,6 +44,7 @@ impl Default for Strip {
             routes: None,
             ptt: None,
             monitor: false,
+            filters: Default::default(),
         }
     }
 }
@@ -64,6 +69,7 @@ impl Strip {
             self.routes.is_none_or(|m| (1..=63).contains(&m)),
             "Select one or more output tracks"
         );
+        self.filters.check(&self.name)?;
         if let Some(key) = self.ptt {
             key.validate()?;
         }
@@ -159,6 +165,7 @@ pub struct Mixer {
     levels: Vec<f32>,
     headphones: Option<Box<AudioBlock>>,
     cursor: u64,
+    dynamics: Option<dynamics::Bus>,
 }
 
 impl Mixer {
@@ -210,6 +217,7 @@ impl Mixer {
             .any(|s| s.monitor)
             .then(|| Box::new([0.; BLOCK]));
         Ok(Self {
+            dynamics: dynamics::Bus::for_strips(&inputs),
             inputs,
             tracks,
             routes,
@@ -246,14 +254,25 @@ impl Mixer {
             || old.mute != settings.mute
             || settings.volume == 0.
             || old.mono != settings.mono
+            || old.filters != settings.filters
         {
             self.channels[idx] = Channel::new(settings.delay_ms);
+            if let Some(bus) = &mut self.dynamics {
+                bus.reset(idx);
+            }
         }
+        let rebuild = old.filters != settings.filters;
         self.inputs[idx] = settings;
+        if rebuild {
+            self.dynamics = dynamics::Bus::for_strips(&self.inputs);
+        }
         Ok(())
     }
     pub fn reset(&mut self) {
-        for c in &mut self.channels {
+        for (i, c) in self.channels.iter_mut().enumerate() {
+            if let Some(bus) = &mut self.dynamics {
+                bus.reset(i);
+            }
             c.clear();
             c.open_since = None;
         }
@@ -266,13 +285,16 @@ impl Mixer {
     /// stay silent even when WASAPI delivers it after the key press.
     pub fn gates(&mut self, at: u64, mut down: impl FnMut(Chord) -> bool) -> bool {
         let mut flush_monitor = false;
-        for (s, c) in self.inputs.iter().zip(&mut self.channels) {
+        for (i, (s, c)) in self.inputs.iter().zip(&mut self.channels).enumerate() {
             if let Some(b) = s.ptt {
                 if down(b) && !s.mute {
                     c.open_since.get_or_insert(at);
                 } else {
                     flush_monitor |= s.monitor && c.open_since.take().is_some();
                     c.open_since = None;
+                    if let Some(bus) = &mut self.dynamics {
+                        bus.reset(i);
+                    }
                     c.clear();
                 }
             }
@@ -297,6 +319,9 @@ impl Mixer {
                 && strip.volume > 0.
                 && (strip.ptt.is_none() || c.open_since.is_some_and(|s| self.cursor >= s));
             let Some(input) = signal.filter(|_| allowed) else {
+                if let Some(bus) = &mut self.dynamics {
+                    bus.reset(i);
+                }
                 c.clear();
                 continue;
             };
@@ -310,7 +335,12 @@ impl Mixer {
                     r = l;
                 }
                 for (idx, x) in [(k, l), (k + 1, r)] {
-                    let val = (c.delay(x) * strip.volume).clamp(-1., 1.);
+                    let raw = c.delay(x) * strip.volume;
+                    if let Some(bus) = &mut self.dynamics {
+                        bus.channel(i)[idx] = raw;
+                        continue;
+                    }
+                    let val = raw.clamp(-1., 1.);
                     let mut mask = self.routes[i];
                     while mask != 0 {
                         self.blocks[mask.trailing_zeros() as usize][idx] += val;
@@ -325,6 +355,15 @@ impl Mixer {
                 }
             }
             self.levels[i] = peak;
+        }
+        if let Some(bus) = &mut self.dynamics {
+            bus.sum(
+                &self.inputs,
+                &self.routes,
+                &mut self.blocks,
+                self.headphones.as_deref_mut(),
+                &mut self.levels,
+            );
         }
         self.cursor += u64::from(AAC_FRAMES);
         Ok(&self.blocks)

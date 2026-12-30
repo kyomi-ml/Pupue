@@ -79,6 +79,8 @@ pub(super) struct Preferences {
     transparency: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recent_commands: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scene_layers_left: Option<bool>,
 }
 
 fn default_scale() -> u8 {
@@ -135,7 +137,25 @@ impl Preferences {
             high_contrast: None,
             transparency: None,
             recent_commands: None,
+            scene_layers_left: None,
         })
+    }
+
+    /// Only the first ordinary launch opts in to following Windows. Persist
+    /// before the tour so closing it without editing a preference is enough.
+    pub(super) fn initialize_language(dir: &Path) -> std::io::Result<bool> {
+        let path = dir.join(FILE);
+        if path.try_exists()? {
+            return Ok(false);
+        }
+        let mut prefs = Self::load(dir);
+        prefs.lang = Some(Language::Auto);
+        std::fs::create_dir_all(dir)?;
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer(&mut temp, &prefs)?;
+        temp.as_file().sync_all()?;
+        temp.persist_noclobber(path).map_err(|e| e.error)?;
+        Ok(true)
     }
 
     pub(super) fn save(dir: &Path, value: &Value) -> Result<Value, String> {
@@ -159,6 +179,46 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn welcome_persists_auto_before_the_tour_and_preserves_legacy_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        assert!(Preferences::initialize_language(dir.path()).unwrap());
+        let mut prefs = Preferences::load(dir.path()).initial();
+        assert_eq!(prefs["lang"], "auto");
+        prefs["onboarded"] = json!(true);
+        Preferences::save(dir.path(), &prefs).unwrap();
+        assert_eq!(Preferences::load(dir.path()).initial()["lang"], "auto");
+        for existing in [
+            r#"{"still":true,"opaque":true}"#,
+            r#"{"still":false,"opaque":false,"lang":"fr"}"#,
+            "{broken",
+        ] {
+            std::fs::write(&path, existing).unwrap();
+            assert!(!Preferences::initialize_language(dir.path()).unwrap());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), existing);
+        }
+    }
+
+    #[test]
+    fn layer_panel_position_is_optional_and_survives_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = json!({"still":false,"opaque":true,"scale":90,"lang":"de"});
+        Preferences::save(dir.path(), &prefs).unwrap();
+        assert!(Preferences::load(dir.path())
+            .initial()
+            .get("sceneLayersLeft")
+            .is_none());
+        for left in [true, false] {
+            prefs["sceneLayersLeft"] = json!(left);
+            Preferences::save(dir.path(), &prefs).unwrap();
+            let reloaded = Preferences::load(dir.path()).initial();
+            assert_eq!(reloaded["sceneLayersLeft"], left);
+            assert_eq!(reloaded["lang"], "de");
+            assert_eq!(reloaded["scale"], 90);
+        }
+    }
 
     #[test]
     fn showing_tools_never_arms_a_controller_session() {

@@ -1,7 +1,10 @@
 //! The STA owns one top-level Rust/Direct2D window. Workers communicate through
 //! bounded queues and never access mutable presentation state.
 mod input;
+#[cfg(test)]
+mod paint_test;
 mod playback;
+mod replies;
 use super::*;
 use silune_desktop::{
     platform,
@@ -35,7 +38,6 @@ enum Work {
 
 struct Queue {
     profile: mpsc::SyncSender<Work>,
-    respond: mpsc::Sender<Value>,
     media: mpsc::SyncSender<(u64, Value)>,
     clips: mpsc::SyncSender<Job>,
     updates: mpsc::SyncSender<(u64, Value)>,
@@ -81,7 +83,7 @@ struct WindowState {
     feedback: crate::sounds::Feedback,
     clock: Instant,
     bus: Queue,
-    results: mpsc::Receiver<Value>,
+    results: replies::Receiver,
     original: Option<RECT>,
     lab_restore: Option<RECT>,
     lab_moving: bool,
@@ -379,18 +381,14 @@ unsafe fn dispatch_ready(h: HWND) {
                     let reply = lab_window(h, (data["action"] == "labDisplay").then_some(&data));
                     change(h, |s| s.app.reply(seq, reply));
                 } else {
-                    STATE.with_borrow(|slot| {
-                        if let Some(s) = slot {
-                            if !s.bus.send(seq, data) {
-                                answer(
-                                    &s.bus.respond,
-                                    h.0 as isize,
-                                    seq,
-                                    Err("Предыдущая операция ещё выполняется.".into()),
-                                );
-                            }
-                        }
-                    });
+                    if !STATE
+                        .with_borrow(|slot| slot.as_ref().is_some_and(|s| s.bus.send(seq, data)))
+                    {
+                        change(h, |s| {
+                            s.app
+                                .reply(seq, Err("Предыдущая операция ещё выполняется.".into()))
+                        });
+                    }
                 }
             }
             Effect::Window(op) => {
@@ -530,8 +528,17 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
 
         WM_ERASEBKGND => return LRESULT(1),
+        #[cfg(test)]
+        paint_test::GESTURE => {
+            paint_test::gesture(h, wp.0);
+            return LRESULT(0);
+        }
         WM_PAINT => {
+            #[cfg(test)]
+            let start = Instant::now();
             draw(h);
+            #[cfg(test)]
+            paint_test::paint(start);
             return LRESULT(0);
         }
         WM_GETOBJECT => {
@@ -645,12 +652,12 @@ pub(super) fn show(
         result.map_err(|e| format!("Silune · Windows: {e}"))
     }
 }
-fn answer(tx: &mpsc::Sender<Value>, id: isize, seq: u64, result: Result<Value, String>) {
+fn answer(tx: &replies::Sender, id: isize, seq: u64, result: Result<Value, String>) {
     let message = match result {
         Ok(value) => json!({"seq":seq,"data":value}),
         Err(e) => json!({"seq":seq,"error":e}),
     };
-    if tx.send(message).is_ok() {
+    if tx.push(message) {
         unsafe {
             let _ = PostMessageW(Some(hwnd(id)), REPLY, WPARAM(0), LPARAM(0));
         }
@@ -745,7 +752,7 @@ unsafe fn run(
     let mut renderer = Renderer::new(width, height)?;
     renderer.render(&frame)?;
     let access = Access::new(h, ACTION);
-    let (respond, results) = mpsc::channel();
+    let (respond, results) = replies::channel();
     let (send, requests) = mpsc::sync_channel::<Work>(24);
 
     let tray = link.is_some();
@@ -841,7 +848,6 @@ unsafe fn run(
 
     let bus = Queue {
         profile: send,
-        respond,
         media,
         clips,
         updates,

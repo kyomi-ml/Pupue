@@ -24,7 +24,8 @@ use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 pub const ARG: &str = "--studio-worker-v1";
 const PROTOCOL: u32 = 1;
-const LIMIT: usize = 65536;
+// Includes the visible subset of a scene and any local slideshow paths.
+const LIMIT: usize = 512 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,6 +58,28 @@ pub enum Action {
         path: PathBuf,
     },
     Mark,
+    CameraOnly {
+        settings: Settings,
+    },
+    CameraOutput {
+        enabled: bool,
+    },
+    Uplink {
+        settings: Settings,
+        target: crate::live::Destination,
+    },
+    Broadcast {
+        target: Option<crate::live::Destination>,
+    },
+    Take {
+        show: Box<crate::scenes::Program>,
+        main: Option<crate::capture::Target>,
+        fx: crate::scenes::Transition,
+    },
+    CheckCodec {
+        video: Video,
+        gpu: Option<crate::gpu::Card>,
+    },
     Reference {
         video: Video,
         #[serde(default)]
@@ -163,8 +186,13 @@ pub(crate) fn check_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn check_output(path: &Path) -> Result<()> {
+    check_path(path)?;
+    crate::library::local_directory(path.parent().context("Missing output folder")?)?;
+    Ok(())
+}
 fn begin(settings: Settings, path: PathBuf, options: Option<Options>) -> Result<Recorder<Outputs>> {
-    check_path(&path)?;
+    check_output(&path)?;
     let tracks = settings.tracks()?.len();
     let sink = Outputs::open(&path, settings.video, tracks, options)?;
     Recorder::start(settings, sink)
@@ -172,6 +200,7 @@ fn begin(settings: Settings, path: PathBuf, options: Option<Options>) -> Result<
 fn state(rec: &mut Recorder<Outputs>) -> Stats {
     let mut stats = rec.stats();
     let output = rec.sink();
+    stats.written_bytes = output.written_bytes();
     stats.replay_ms = output.available_ms();
     stats.pending_clips = output.pending();
     stats.markers = output.markers();
@@ -212,6 +241,138 @@ fn wait_command<T>(rx: &Receiver<T>, delay: Duration) -> Result<T, RecvTimeoutEr
     }
 }
 
+// Both output loops keep servicing commands and publishing the current shot
+// while the next one warms up. Only its first rendered frame can acknowledge
+// the original sequence. STOP drops the pending job together with the player.
+#[derive(Default)]
+struct PendingTake(Option<u64>);
+impl PendingTake {
+    fn begin(&mut self, seq: u64, queue: impl FnOnce() -> Result<()>) -> Result<()> {
+        ensure!(self.0.is_none(), "Scene switch in progress");
+        queue()?;
+        self.0 = Some(seq);
+        Ok(())
+    }
+
+    fn notify(
+        &mut self,
+        w: &mut impl Write,
+        result: Option<Result<()>>,
+        stats: impl FnOnce() -> Stats,
+    ) -> Result<()> {
+        let Some(done) = result else { return Ok(()) };
+        let seq = self.0.take().context("Missing scene command")?;
+        let event = match done {
+            Ok(()) => Event::State { stats: stats() },
+            Err(error) => Event::Rejected {
+                reason: format!("{error:#}"),
+            },
+        };
+        send(w, seq, event)
+    }
+}
+
+/// A standalone camera opens no encoder, audio endpoint, file or replay store.
+/// The same VideoInput graph used by recordings owns the active composition.
+fn camera_output(
+    w: &mut impl Write,
+    rx: Receiver<Message<Action>>,
+    mut last: u64,
+    settings: Settings,
+) -> Result<()> {
+    ensure!(
+        settings.sources.is_empty() && settings.headphones.is_none(),
+        "Camera output has no audio"
+    );
+    let mut video = crate::input::VideoInput::camera_only(&settings)?;
+    let start = Instant::now();
+    let mut stats = Stats::default();
+    let mut next = 0;
+    let mut feedback = None;
+    let mut taking = PendingTake::default();
+    let mut seq = 0;
+    let mut warning = None;
+    send(
+        w,
+        last,
+        Event::Started {
+            encoder: "Silune Camera · 720p30".into(),
+            adapter: None,
+            tracks: vec![],
+        },
+    )?;
+    loop {
+        let now = start.elapsed();
+        let ms = now.as_millis() as u64;
+        if now >= Duration::from_nanos(next * 1_000_000_000 / 30) {
+            if let Err(e) = video.send_camera(ms) {
+                warning = Some(e.to_string());
+                break;
+            }
+            stats.elapsed_ms = ms;
+            stats.received = video.received();
+            stats.frames += 1;
+            (stats.camera, stats.camera_lost, stats.overlay_lost) = video.overlay_status();
+            stats.virtual_camera = video.output_status();
+            if stats.virtual_camera == Some(crate::virtual_camera::Status::Lost) {
+                warning = Some("Virtual camera unavailable. Check Windows camera access.".into());
+                break;
+            }
+            taking.notify(w, video.take_result(), || stats.clone())?;
+            if feedback.is_none_or(|t: Instant| t.elapsed() >= Duration::from_millis(250)) {
+                send(
+                    w,
+                    0,
+                    Event::State {
+                        stats: stats.clone(),
+                    },
+                )?;
+                feedback = Some(Instant::now());
+            }
+            let actual = (now.as_nanos() * 30 / 1_000_000_000) as u64;
+            stats.missed += actual.saturating_sub(next);
+            next = next.max(actual) + 1;
+        }
+        let delay = Duration::from_nanos(next * 1_000_000_000 / 30)
+            .saturating_sub(start.elapsed())
+            .min(Duration::from_millis(12));
+        let msg = match wait_command(&rx, delay) {
+            Ok(m) => m,
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => continue,
+        };
+        let result = if msg.seq <= last {
+            Err(anyhow::anyhow!("Duplicate operation"))
+        } else {
+            last = msg.seq;
+            match msg.body {
+                Action::Take { show, main, fx } => match taking.begin(last, || {
+                    video.take_scene(None, &show, main, settings.crop, fx)
+                }) {
+                    Ok(()) => continue,
+                    Err(error) => Err(error),
+                },
+                Action::Stop | Action::CameraOutput { enabled: false } => {
+                    seq = last;
+                    break;
+                }
+                _ => Err(anyhow::anyhow!("Stop the camera before changing output")),
+            }
+        };
+        let reply = match result {
+            Ok(()) => Event::State {
+                stats: stats.clone(),
+            },
+            Err(e) => Event::Rejected {
+                reason: e.to_string(),
+            },
+        };
+        send(w, last, reply)?;
+    }
+    drop(video);
+    stats.virtual_camera = None;
+    send(w, seq, Event::Ended { stats, warning })
+}
 fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
     let msg = rx
         .recv_timeout(Duration::from_secs(8))
@@ -232,7 +393,7 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
             cursor,
             path,
         } => {
-            check_path(&path)?;
+            check_output(&path)?;
             let (width, height) = crate::snapshot::save(&path, target, crop, cursor)?;
             return send(
                 w,
@@ -244,6 +405,18 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
                 },
             );
         }
+        Action::CheckCodec { video, gpu } => {
+            ensure!(!video.encoder.h264(), "Choose an optional hardware codec");
+            let _pipeline = Pipeline::selected(video, None, gpu)?;
+            return send(
+                w,
+                last,
+                Event::Ended {
+                    stats: Stats::default(),
+                    warning: None,
+                },
+            );
+        }
         Action::Reference {
             video,
             gpu,
@@ -251,7 +424,7 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
             seconds,
         } => {
             ensure!((1..=30).contains(&seconds), "Invalid Lab duration");
-            check_path(&path)?;
+            check_output(&path)?;
             let p = Pipeline::selected(video, None, gpu)?;
             send(
                 w,
@@ -283,6 +456,27 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
                 },
             );
         }
+        Action::CameraOnly { settings } => return camera_output(w, rx, last, settings),
+        Action::Uplink {
+            mut settings,
+            target,
+        } => {
+            target.validate()?;
+            if let Some(rate) = target.kbps {
+                settings.video.kbps = rate;
+            }
+            if !target.sound {
+                settings.sources.clear();
+                settings.headphones = None;
+            }
+            settings.mix_only = settings
+                .sources
+                .iter()
+                .all(|s| s.strip.routes.is_none_or(|r| r == 1));
+            let mut active = Recorder::start(settings, Outputs::uplink())?;
+            active.uplink(target)?;
+            active
+        }
         Action::Start { settings, path } => begin(settings, path, None)?,
         Action::Buffered {
             settings,
@@ -301,9 +495,14 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
         },
     )?;
     let mut feedback = Instant::now();
+    let mut taking = PendingTake::default();
     let mut warning = None;
     let mut stop = 0;
     loop {
+        if recorder.sink().disk_full() {
+            warning = Some("Recording stopped before reaching the disk reserve".into());
+            break;
+        }
         let sleep = match recorder.step() {
             Ok(d) => d,
             Err(e) => {
@@ -312,7 +511,11 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
             }
         };
         let after_step = Instant::now();
-        if notify(w, recorder.sink()).is_err() {
+        if taking
+            .notify(w, recorder.take_result(), || state(&mut recorder))
+            .is_err()
+            || notify(w, recorder.sink()).is_err()
+        {
             break;
         }
         if feedback.elapsed() >= Duration::from_millis(250) {
@@ -340,7 +543,10 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
             last = msg.seq;
             match msg.body {
                 Action::Buffered { .. }
+                | Action::CameraOnly { .. }
+                | Action::Uplink { .. }
                 | Action::Start { .. }
+                | Action::CheckCodec { .. }
                 | Action::Reference { .. }
                 | Action::Snapshot { .. } => Err(anyhow::anyhow!("Recording already started")),
                 Action::Mark => {
@@ -349,7 +555,7 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
                 }
                 Action::Clip { seconds, path } => {
                     let at = recorder.endpoint();
-                    match check_path(&path)
+                    match check_output(&path)
                         .and_then(|_| recorder.sink().save(last, path, seconds, at))
                     {
                         Ok(()) => continue, // exactly one reply after atomic publication
@@ -358,7 +564,15 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
                 }
                 Action::Pause => recorder.pause(),
                 Action::Resume => recorder.resume(),
+                Action::CameraOutput { enabled } => recorder.share_camera(enabled),
+                Action::Broadcast { target } => recorder.broadcast(target),
                 Action::Select { target, crop } => recorder.select(target, crop),
+                Action::Take { show, main, fx } => {
+                    match taking.begin(last, || recorder.take_scene(show, main, fx)) {
+                        Ok(()) => continue,
+                        Err(error) => Err(error),
+                    }
+                }
                 Action::Stop => {
                     stop = last;
                     break;
@@ -381,6 +595,7 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
     let markers = recorder.sink().markers();
     let (mut output, mut stats) = recorder.finish()?;
     stats.markers = markers;
+    output.apply_final_stats(&mut stats);
     notify(w, &mut output)?;
     let warning = warning.or_else(|| output.warning.take());
     let event = if let Some(path) = output.full.clone() {
@@ -502,6 +717,34 @@ impl Client {
             _=>Ok(None),
         }
     }
+    pub(crate) fn check_codec(
+        exe: &Path,
+        video: Video,
+        gpu: Option<crate::gpu::Card>,
+    ) -> Result<bool> {
+        let mut client = Self::spawn(exe, Action::CheckCodec { video, gpu })?;
+        let limit = std::time::Instant::now() + Duration::from_secs(30);
+        let mut result = None;
+        while std::time::Instant::now() < limit {
+            if result.is_none() {
+                match client.poll() {
+                    Ok(Some(msg)) => result = Some(matches!(msg.body, Event::Ended { .. })),
+                    Err(_) => result = Some(false),
+                    Ok(None) => (),
+                }
+            }
+            if let Some(ok) = result {
+                if client.has_exited()? {
+                    return Ok(ok);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // This is a private synthetic probe only. It never owns a recording.
+        let _ = client.child.kill();
+        let _ = client.child.wait();
+        Ok(false)
+    }
     pub fn has_exited(&mut self) -> Result<bool> {
         Ok(self.child.try_wait()?.is_some())
     }
@@ -510,6 +753,39 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scene_take_replies_only_on_completion_and_cannot_hold_stop() -> Result<()> {
+        let mut pending = PendingTake::default();
+        let mut out = vec![];
+        pending.begin(7, || Ok(()))?;
+        assert!(pending
+            .begin(8, || panic!("duplicate preparation"))
+            .is_err());
+        let (tx, rx) = mpsc::channel();
+        // Simulate six seconds of output at 60 Hz with no first input frame.
+        for _ in 0..360 {
+            pending.notify(&mut out, None, Stats::default)?;
+        }
+        assert!(out.is_empty());
+        tx.send(Action::Stop)?;
+        assert!(matches!(wait_command(&rx, Duration::ZERO)?, Action::Stop));
+        // Independent outcomes after a delayed camera or failed decoder.
+        pending.notify(&mut out, Some(Ok(())), Stats::default)?;
+        pending.begin(9, || Ok(()))?;
+        pending.notify(
+            &mut out,
+            Some(Err(anyhow::anyhow!("timeout"))),
+            Stats::default,
+        )?;
+        let mut wire = &out[..];
+        let first = read::<Event>(&mut wire)?;
+        let second = read::<Event>(&mut wire)?;
+        assert_eq!((first.seq, second.seq), (7, 9));
+        assert!(matches!(first.body, Event::State { .. }));
+        assert!(matches!(second.body, Event::Rejected { .. }));
+        assert!(wire.is_empty());
+        Ok(())
+    }
     #[test]
     fn frame_wait_handles_ready_and_disconnected_commands() {
         let (tx, rx) = mpsc::channel();

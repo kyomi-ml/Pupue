@@ -1,12 +1,12 @@
 # Silune for Windows x64
 
-The MSI installs Silune for the current Windows user. The default executable is `%LOCALAPPDATA%\Programs\Silune\Silune.exe`. The default shortcut is **Start → Silune → Silune**. A clean profile opens the offline editor with a short welcome flow. For an existing profile, exit the tray session and use `Silune.exe --silune` to open the offline editor.
+The MSI installs Silune for the current Windows user. The default executable is `%LOCALAPPDATA%\Programs\Silune\Silune.exe`. Open **Start → Silune → Silune** to record or edit. Recording works without a controller. The optional camera component has its own confirmation in the main window.
 
 ## Install and remove
 
 **A QA MSI replaces the installed Silune MSI.** The filename includes `-QA-`, the installer displays **Silune QA**, and the welcome page warns about replacement. Use the QA MSI only on a disposable Windows machine. For a demo, close Silune and use [the isolated EXE procedure](../../RELEASING.md#independent-qa-without-keys).
 
-1. Download `Silune-7.1.0-windows-x64.msi` from the [v0.7.3 pre-release](https://github.com/kyomi-ml/Silune/releases/tag/v0.7.3). Windows shows the original build number 7.1.0. [Check the SHA-256 and build provenance](../../docs/SILUNE-7.md#verify) before running it.
+1. Get the MSI from the [current download in the project guide](../../README.en.md). Verify the SHA-256 and GitHub build provenance for that exact version before starting the installer.
 2. Exit Silune, keep a private copy of `%LOCALAPPDATA%\Pupue` and launch the installer. To switch from a registered ZIP installation, remove it first without profile cleanup. An unregistered ZIP folder containing `.pupue-install.json` is also protected. Choose a separate folder for the MSI.
 3. Use **Settings → Apps → Silune** to remove the MSI. The profile, settings, history and backups in `%LOCALAPPDATA%\Pupue` remain available. A Run entry for another executable is preserved.
 

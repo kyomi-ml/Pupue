@@ -9,6 +9,15 @@ pub const MS: u64 = 10_000;
 pub const MAX_PARTS: usize = 128;
 pub const MAX_CAPTIONS: usize = 1000;
 
+// Keep fractions of a media tick through the whole edit. Even a validated
+// 24-hour source multiplied by 100 * PRECISION fits in u64.
+const PRECISION: u64 = 1 << 16;
+fn boundary(value: u64) -> u64 {
+    // Each segment discards less than one unit. Restore exact tick boundaries
+    // after a split and follow the same floor convention as video::ticks.
+    (value + MAX_PARTS as u64) / PRECISION
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
@@ -146,14 +155,12 @@ impl Part {
             source,
         }
     }
-    pub fn length(&self) -> u64 {
+    fn length(&self) -> u64 {
         let s = &self.settings;
         if s.freeze > 0 {
-            s.freeze.into()
+            u64::from(s.freeze) * MS * PRECISION
         } else {
-            (s.end - s.start)
-                .saturating_mul(100)
-                .div_ceil(u64::from(s.speed))
+            (s.end - s.start) * MS * PRECISION * 100 / u64::from(s.speed)
         }
     }
     pub fn source_time(&self, offset: u64) -> u64 {
@@ -234,8 +241,8 @@ pub struct Project {
 
 #[derive(Debug, Clone)]
 pub struct Layout {
-    pub starts: Vec<u64>,
-    pub duration: u64,
+    pub start_ticks: Vec<u64>,
+    pub end_ticks: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -245,14 +252,22 @@ pub struct Span {
     pub progress: u16,
 }
 impl Layout {
+    pub fn starts_ms(&self) -> Vec<u64> {
+        self.start_ticks.iter().map(|t| t.div_ceil(MS)).collect()
+    }
+    pub fn duration_ms(&self) -> u64 {
+        self.end_ticks.div_ceil(MS)
+    }
+    pub fn frames(&self, fps: u32) -> u64 {
+        (self.end_ticks * u64::from(fps)).div_ceil(1000 * MS)
+    }
     pub fn span(&self, project: &Project, time: u64) -> Span {
-        let ms = time / MS;
         let i = self
-            .starts
-            .partition_point(|begin| *begin <= ms)
+            .start_ticks
+            .partition_point(|begin| *begin <= time)
             .saturating_sub(1);
         let s = &project.parts[i].settings;
-        let t = time.saturating_sub(self.starts[i] * MS);
+        let t = time.saturating_sub(self.start_ticks[i]);
         let overlap = u64::from(s.blend) * MS;
         if i > 0 && s.join != Join::Cut && t < overlap {
             Span {
@@ -269,7 +284,7 @@ impl Layout {
         }
     }
     pub fn source_time(&self, p: &Project, i: usize, time: u64) -> u64 {
-        p.parts[i].source_time(time.saturating_sub(self.starts[i] * MS))
+        p.parts[i].source_time(time.saturating_sub(self.start_ticks[i]))
     }
 }
 
@@ -287,14 +302,14 @@ impl Project {
             (1..=MAX_PARTS).contains(&self.parts.len()),
             "A project needs 1–128 segments"
         );
-        let mut starts = Vec::with_capacity(self.parts.len());
+        let mut start_ticks = Vec::with_capacity(self.parts.len());
         let mut duration = 0;
         let mut tail = 0;
         for (i, p) in self.parts.iter().enumerate() {
             p.validate()?;
             let s = &p.settings;
             let overlap = if i > 0 && s.join != Join::Cut {
-                u64::from(s.blend)
+                u64::from(s.blend) * MS * PRECISION
             } else {
                 0
             };
@@ -304,16 +319,23 @@ impl Project {
                 "Shorten the transition or extend the adjacent clips"
             );
             let start = duration - overlap;
-            starts.push(start);
+            start_ticks.push(boundary(start));
             duration = start + length;
-            ensure!(duration <= MAX_DURATION, "The project exceeds 24 hours");
+            ensure!(
+                duration <= MAX_DURATION * MS * PRECISION,
+                "The project exceeds 24 hours"
+            );
             tail = length - overlap;
         }
+        let layout = Layout {
+            start_ticks,
+            end_ticks: boundary(duration),
+        };
         ensure!(self.captions.len() <= MAX_CAPTIONS, "Too many captions");
         let mut last = 0;
         for c in &self.captions {
             ensure!(
-                c.start >= last && c.start < c.end && c.end <= duration,
+                c.start >= last && c.start < c.end && c.end <= layout.duration_ms(),
                 "Check the subtitle times and overlaps"
             );
             ensure!(
@@ -325,7 +347,7 @@ impl Project {
             );
             last = c.end;
         }
-        Ok(Layout { starts, duration })
+        Ok(layout)
     }
     pub fn caption(&self, time: u64) -> Option<&str> {
         let at = time / MS;
@@ -370,8 +392,8 @@ mod tests {
         p.parts[1].settings.join = Join::Fade;
         p.parts[1].settings.blend = 500;
         let t = p.layout().unwrap();
-        assert_eq!(t.starts, [0, 1500]);
-        assert_eq!(t.duration, 3500);
+        assert_eq!(t.starts_ms(), [0, 1500]);
+        assert_eq!(t.duration_ms(), 3500);
         let start = t.span(&p, 1500 * MS);
         assert_eq!(
             start,
@@ -385,10 +407,38 @@ mod tests {
         assert_eq!(t.span(&p, 2000 * MS).previous, None);
         p.parts[1].settings.freeze = 1000;
         let t = p.layout().unwrap();
-        assert_eq!(t.duration, 2500);
+        assert_eq!(t.duration_ms(), 2500);
         assert_eq!(t.source_time(&p, 1, 2499 * MS), 2000 * MS);
         assert!(!p.parts[1].audible());
         assert_eq!(p.parts[0].settings.gain, [100, 0, 0, 0, 0, 0]);
+    }
+    #[test]
+    fn fractional_boundaries_are_shared_by_export_scrubbing_and_splits() {
+        let mut p = demo();
+        p.parts[0].settings.end = 1001;
+        p.parts[0].settings.speed = 200;
+        p.parts.resize(MAX_PARTS, p.parts[0].clone());
+        let layout = p.layout().unwrap();
+        assert_eq!(layout.duration_ms(), 64_064);
+        assert_eq!(layout.frames(60), 3844);
+        assert_eq!(layout.starts_ms()[1..3], [501, 1001]);
+        let at = 1001 * MS / 2;
+        assert_eq!(layout.span(&p, at - 1).index, 0);
+        assert_eq!(layout.span(&p, at).index, 1);
+        assert_eq!(layout.source_time(&p, 1, at + MS / 2), MS);
+        p.parts.truncate(1);
+        p.parts[0].source.duration = 18_120;
+        p.parts[0].settings.end = 18_120;
+        p.parts[0].settings.speed = 150;
+        let original = p.layout().unwrap();
+        for i in 1..120 {
+            p.split(i - 1, i as u64 * 151).unwrap();
+        }
+        let split = p.layout().unwrap();
+        assert_eq!(split.end_ticks, original.end_ticks);
+        assert_eq!(split.duration_ms(), 12_080);
+        assert_eq!(split.frames(60), 725);
+        assert_eq!(split.start_ticks[3], 302 * MS);
     }
     #[test]
     fn no_triple_overlap_or_untrusted_out_of_range_data() {

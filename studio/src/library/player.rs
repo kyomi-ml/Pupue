@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use std::sync::{
     atomic::{AtomicU32, Ordering},
     mpsc::{self, RecvTimeoutError, SyncSender},
-    Arc,
+    Arc, Mutex,
 };
 use std::{
     thread,
@@ -140,8 +140,38 @@ impl Engine {
         }
     }
 }
+// A slow decoder needs only the most recent request of each kind. Keep
+// their relative ordering so a seek cannot evict the final pause or mute.
+#[derive(Default)]
+struct Requests(Vec<Input>);
+impl Requests {
+    fn push(&mut self, cmd: Input) {
+        fn category(cmd: &Input) -> u8 {
+            match cmd {
+                Input::Play | Input::Pause => 0,
+                Input::Seek(_) => 1,
+                Input::Size(..) => 2,
+                Input::Mute(_) => 3,
+            }
+        }
+        self.0.retain(|other| category(other) != category(&cmd));
+        self.0.push(cmd);
+    }
+}
+#[derive(Default)]
+struct Waiting(Option<Instant>);
+impl Waiting {
+    fn timed_out(&mut self, now: Instant, ready: bool) -> bool {
+        if ready {
+            self.0 = None;
+            return false;
+        }
+        now.saturating_duration_since(*self.0.get_or_insert(now)) >= Duration::from_secs(12)
+    }
+}
 pub struct Player {
-    tx: SyncSender<Input>,
+    commands: Arc<Mutex<Requests>>,
+    tx: SyncSender<()>,
     job: thread::JoinHandle<()>,
 }
 impl Player {
@@ -152,7 +182,9 @@ impl Player {
         mut area: (i32, i32),
         mut report: impl FnMut(Status) + Send + 'static,
     ) -> Result<Self> {
-        let (tx, rx) = mpsc::sync_channel(24);
+        let (tx, rx) = mpsc::sync_channel(1);
+        let pending = Arc::new(Mutex::new(Requests::default()));
+        let commands = pending.clone();
         let job = thread::Builder::new()
             .name("silune-playback".into())
             .spawn(move || {
@@ -160,7 +192,7 @@ impl Player {
                     let _runtime = MediaRuntime::start()?;
                     let failed = Arc::new(AtomicU32::new(0));
                     let player = Engine::open(&gate, &token, hwnd, failed.clone())?;
-                    let start = Instant::now();
+                    let mut waiting = Waiting::default();
                     let mut last = None;
                     let mut size = None;
                     loop {
@@ -168,7 +200,7 @@ impl Player {
                         anyhow::ensure!(code == 0, "Video decoder error {code:08x}");
                         let info = player.status();
                         anyhow::ensure!(
-                            info.ready || start.elapsed() < Duration::from_secs(12),
+                            !waiting.timed_out(Instant::now(), info.ready),
                             "Decoder did not open the clip"
                         );
                         if info.ready && size != Some(area) {
@@ -189,7 +221,14 @@ impl Player {
                         match rx.recv_timeout(Duration::from_millis(delay)) {
                             Err(RecvTimeoutError::Disconnected) => break,
                             Err(RecvTimeoutError::Timeout) => {}
-                            Ok(input) => player.update(input, &mut area)?,
+                            Ok(()) => {
+                                let batch = std::mem::take(
+                                    &mut pending.lock().unwrap_or_else(|e| e.into_inner()).0,
+                                );
+                                for input in batch {
+                                    player.update(input, &mut area)?;
+                                }
+                            }
                         }
                     }
                     Ok(())
@@ -205,13 +244,48 @@ impl Player {
                     });
                 }
             })?;
-        Ok(Self { tx, job })
+        Ok(Self { commands, tx, job })
     }
     pub fn send(&self, cmd: Input) -> bool {
-        self.tx.try_send(cmd).is_ok()
+        self.commands
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(cmd);
+        !matches!(
+            self.tx.try_send(()),
+            Err(mpsc::TrySendError::Disconnected(_))
+        )
     }
     pub fn stop(self) -> thread::JoinHandle<()> {
         drop(self.tx);
         self.job
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn late_seek_gets_its_own_timeout() {
+        let now = Instant::now();
+        let mut clock = Waiting::default();
+        assert!(!clock.timed_out(now, false));
+        assert!(!clock.timed_out(now + Duration::from_secs(2), true));
+        assert!(!clock.timed_out(now + Duration::from_secs(60), false));
+        assert!(clock.timed_out(now + Duration::from_secs(72), false));
+        assert!(!clock.timed_out(now + Duration::from_secs(73), true));
+    }
+    #[test]
+    fn blocked_decoder_receives_final_drag_pause_and_mute() {
+        let mut q = Requests::default();
+        q.push(Input::Play);
+        for at in 0..500 {
+            q.push(Input::Seek(f64::from(at)));
+            q.push(Input::Size(at, 100));
+        }
+        q.push(Input::Pause);
+        q.push(Input::Mute(true));
+        assert!(
+            matches!(q.0.as_slice(),[Input::Seek(x),Input::Size(499,100),Input::Pause,Input::Mute(true)] if *x==499.)
+        );
     }
 }

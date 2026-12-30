@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.0
+
+- Choose H.264, HEVC or AV1 under Recording → Quality. Silune tests HEVC and AV1 encoding and playback before saving the selected profile. Standard profiles convert HDR input to SDR. HEVC HDR preserves Main 10 video with BT.2020 and PQ for a single Windows Graphics Capture window or display with HDR enabled. Turn off scenes, overlays, streaming and the virtual camera for this profile.
+- Save a full MP4 or MKV copy without re-encoding from Clips → Details. MKV preserves the video, every AAC track and replay markers as chapters. After a recording failure, Silune can recover complete fragments of the last full MP4 to a separate file while keeping the original partial.
+- Restart an interrupted editor export from its saved project snapshot. The local SQLite queue keeps one job and allows up to two automatic retries. Canceling removes the pending job.
+- Add subtitles from up to three minutes of a selected audio track using a local Windows SAPI recognizer. Manual captions remain available. Transcription of an actual recording could not be tested because the development PC lacked a compatible recognizer.
+- Build scenes with windows, displays, cameras, text, media and nested layouts. Check up to eight snapshots, edit the draft and switch the recording with a cut, fade or stinger. Apply colour filters, masks and chroma key per layer.
+- Filter rumble, reduce background noise, compress speech and limit peaks in the mixer. Let speech lower the game in the main mix while keeping a separate game track for editing.
+- Stream to RTMP, RTMPS or SRT. Choose a Twitch or YouTube preset, review the destination and send video with or without the main mix. Keep recording locally through a network outage. Optionally save a Twitch or YouTube key with per-user Windows DPAPI protection. Saving is off by default. Protocol checks used local servers only.
+- Import supported OBS scenes or video settings after reviewing the report. Grant a local WebSocket client status, recording or scene access for the current session.
+- Use the optional Windows 11 virtual camera to share video. The single download includes the component. Installation requires a separate administrator confirmation, and sharing starts only on request.
+
+Hardware HEVC and HEVC HDR checks used synthetic video. Physical HDR display capture and hardware AV1 encoding remain unverified.
+
+[Recording guide](docs/STUDIO.md#en) · [Руководство](docs/STUDIO.md#ru) · [Compatibility](docs/STUDIO-INTEROP.md) · [Test coverage](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/STUDIO-TESTS.md#candidate-100)
+
 ## 0.8.6 · Studio Preview
 
 - Edit clips in the main window. Split, reorder, trim, crop and mix recordings with transitions, speed changes, freeze frames, titles and subtitles.

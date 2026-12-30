@@ -20,7 +20,9 @@ pub struct Settings {
     #[serde(default)]
     pub overlay: crate::overlay::Options,
     pub video: Video,
-    pub target: Target,
+    pub target: Option<Target>,
+    #[serde(default)]
+    pub scene: Option<Box<crate::scenes::Program>>,
     #[serde(default)]
     pub crop: Option<Crop>,
     #[serde(default)]
@@ -52,12 +54,18 @@ impl Settings {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Stats {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_camera: Option<crate::virtual_camera::Status>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broadcast: Option<crate::live::Status>,
     #[serde(default)]
     pub camera: bool,
     #[serde(default)]
     pub camera_lost: bool,
     #[serde(default)]
     pub overlay_lost: bool,
+    #[serde(default)]
+    pub written_bytes: u64,
     pub frames: u64,
     pub missed: u64,
     pub received: u64,
@@ -79,6 +87,8 @@ pub struct Stats {
 
 pub struct Recorder<S> {
     video: Option<VideoInput>,
+    pending_scene: Option<(Box<crate::scenes::Program>, Option<Target>)>,
+    scene_result: Option<Result<()>>,
     inputs: Inputs,
     monitor: Option<wasapi::monitor::Monitor>,
     session: Session<S>,
@@ -91,7 +101,12 @@ pub struct Recorder<S> {
 
 impl<S: Sink> Recorder<S> {
     pub fn start(settings: Settings, sink: S) -> Result<Self> {
-        settings.target.check()?;
+        if settings.scene.as_ref().is_none_or(|s| s.requires_capture()) {
+            settings
+                .target
+                .context("Select a capture source")?
+                .check()?;
+        }
         wasapi::validate(&settings.sources)?;
         settings.tracks()?;
         let monitor = settings
@@ -105,8 +120,7 @@ impl<S: Sink> Recorder<S> {
         )?;
         let p = Pipeline::selected(settings.video, settings.adapter, settings.gpu)?;
         let mut inputs = Inputs::open(&settings.sources)?;
-        let mut video = VideoInput::start(&p, settings.target, settings.crop, settings.cursor)?;
-        video.decorate(settings.overlay, settings.target);
+        let mut video = VideoInput::configured(&p, &settings)?;
         let mut session = Session::new(p, mixer, sink)?;
         let first = video.frame(&session.pipeline).context("No first frame")?;
         let epoch = timestamp()?;
@@ -119,6 +133,8 @@ impl<S: Sink> Recorder<S> {
         };
         Ok(Self {
             video: Some(video),
+            pending_scene: None,
+            scene_result: None,
             inputs,
             monitor,
             session,
@@ -162,10 +178,30 @@ impl<S: Sink> Recorder<S> {
             self.monitor = None;
         }
     }
+    pub(crate) fn uplink(&mut self, target: crate::live::Destination) -> Result<()> {
+        self.session.broadcast_with(Some(target), true)
+    }
+    pub fn share_camera(&mut self, on: bool) -> Result<()> {
+        ensure!(
+            !on || !self.settings.video.encoder.hdr(),
+            "Select SDR to share the camera while recording"
+        );
+        ensure!(!self.stats.paused, "Resume to share the camera");
+        self.video.as_mut().context("No camera output")?.share(on)
+    }
+    pub fn broadcast(&mut self, target: Option<crate::live::Destination>) -> Result<()> {
+        ensure!(
+            target.is_none() || !self.stats.paused,
+            "Resume to broadcast"
+        );
+        self.session.broadcast(target)
+    }
     pub fn stats(&self) -> Stats {
         let mut stats = self.stats.clone();
+        stats.broadcast = self.session.broadcast_status();
         if let Some(video) = &self.video {
             (stats.camera, stats.camera_lost, stats.overlay_lost) = video.overlay_status();
+            stats.virtual_camera = video.output_status();
         }
         stats.levels = self.session.mixer.levels().to_vec();
         if stats.paused {
@@ -222,9 +258,13 @@ impl<S: Sink> Recorder<S> {
 
     pub fn pause(&mut self) -> Result<()> {
         ensure!(!self.stats.paused, "Already paused");
+        ensure!(self.pending_scene.is_none(), "Scene switch in progress");
+        // Break the outbound connection first. Resume never restarts sharing.
+        self.session.broadcast(None)?;
         self.release_video();
         self.inputs.poll(timestamp()?);
-        self.inputs.pause()?;
+        self.inputs.suspend();
+        self.stats.disconnected = self.inputs.lost().to_vec();
         self.flush_audio(ticks(self.next, self.settings.video.fps), true)?;
         self.captured_before_pause = self.stats.received;
         self.session.mixer.reset();
@@ -236,18 +276,18 @@ impl<S: Sink> Recorder<S> {
     pub fn resume(&mut self) -> Result<()> {
         ensure!(self.stats.paused, "Not paused");
         let p = &self.session.pipeline;
-        let mut video = VideoInput::start(
-            p,
-            self.settings.target,
-            self.settings.crop,
-            self.settings.cursor,
-        )?;
-        video.decorate(self.settings.overlay, self.settings.target);
-        let first = video.frame(p)?;
+        let mut video = VideoInput::configured(p, &self.settings)?;
         let offset = ticks(self.next, self.settings.video.fps);
+        let first = video.frame_at(p, offset as u64 / 10_000)?;
         self.epoch = timestamp()? - offset;
-        self.inputs.start(self.epoch, self.session.position())?;
-        self.session.frame(self.next, &first)?;
+        let audio = self.inputs.resume(self.epoch, self.session.position());
+        self.stats.disconnected = self.inputs.lost().to_vec();
+        audio?;
+        if let Err(error) = self.session.frame(self.next, &first) {
+            self.inputs.suspend();
+            self.stats.disconnected = self.inputs.lost().to_vec();
+            return Err(error);
+        }
         self.video = Some(video);
         self.stats.paused = false;
         self.stats.frames += 1;
@@ -255,14 +295,48 @@ impl<S: Sink> Recorder<S> {
         Ok(())
     }
 
+    /// Queue a switch. Continue calling step and read take_result after each
+    /// step. Only a successfully rendered frame commits the resume settings.
+    pub fn take_scene(
+        &mut self,
+        show: Box<crate::scenes::Program>,
+        main: Option<Target>,
+        fx: crate::scenes::Transition,
+    ) -> Result<()> {
+        ensure!(
+            !self.stats.paused && self.settings.scene.is_some(),
+            "Start recording a scene before switching"
+        );
+        ensure!(
+            self.pending_scene.is_none() && self.scene_result.is_none(),
+            "Scene switch in progress"
+        );
+        self.video.as_mut().context("No scene output")?.take_scene(
+            self.session.pipeline.hardware(),
+            &show,
+            main,
+            self.settings.crop,
+            fx,
+        )?;
+        self.pending_scene = Some((show, main));
+        Ok(())
+    }
+    pub fn take_result(&mut self) -> Option<Result<()>> {
+        self.scene_result.take()
+    }
+
     /// Change the video binding only on pause. Never transfer per-application
     /// sound to a different process as a side effect of selecting its window.
     pub fn select(&mut self, target: Target, crop: Option<Crop>) -> Result<()> {
+        ensure!(
+            self.settings.scene.is_none(),
+            "Stop the scene before changing its capture input"
+        );
         ensure!(self.stats.paused, "Pause before changing the source");
         for source in &self.settings.sources {
             use wasapi::Endpoint::*;
             if let Application { pid } | OtherApplications { exclude_pid: pid } = source.endpoint {
-                if matches!(self.settings.target,Target::Window{pid:p,..} if p==pid) {
+                if matches!(self.settings.target,Some(Target::Window{pid:p,..}) if p==pid) {
                     ensure!(matches!(target,Target::Window{pid:p,..} if p==pid),
                         "This recording uses application audio. Choose a window of the same application.");
                 }
@@ -272,10 +346,10 @@ impl<S: Sink> Recorder<S> {
         if let Some(region) = crop {
             region.checked(width, height)?;
         }
-        if self.settings.target != target {
+        if self.settings.target != Some(target) {
             self.settings.overlay = Default::default();
         }
-        self.settings.target = target;
+        self.settings.target = Some(target);
         self.settings.crop = crop;
         Ok(())
     }
@@ -304,8 +378,18 @@ impl<S: Sink> Recorder<S> {
                 self.next = real;
             }
             let video = self.video.as_mut().context("No video source")?;
-            let frame = video.frame(&self.session.pipeline)?;
+            let frame = video.frame_at(
+                &self.session.pipeline,
+                ticks(self.next, fps) as u64 / 10_000,
+            )?;
             self.session.frame(self.next, &frame)?;
+            if let Some(result) = video.take_result() {
+                if let Some((show, main)) = self.pending_scene.take().filter(|_| result.is_ok()) {
+                    self.settings.scene = Some(show);
+                    self.settings.target = main;
+                }
+                self.scene_result = Some(result);
+            }
             self.stats.frames += 1;
             self.stats.received = self.captured_before_pause + video.received();
             self.next += 1;

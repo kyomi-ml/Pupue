@@ -1,4 +1,4 @@
-//! Scale and convert selected BGRA textures to NV12 without a CPU roundtrip
+//! Scale and convert BGRA to NV12 or Rec.2020 PQ RGB10 to P010 without a CPU roundtrip
 //! on a hardware path. Use a single mapped staging texture for software.
 use crate::{
     gpu::{Device, Surfaces},
@@ -114,7 +114,25 @@ impl Converter {
                 false,
                 &D3D11_VIDEO_COLOR::default(),
             );
-            if let Ok(ctx) = context.cast::<ID3D11VideoContext1>() {
+            if v.encoder.hdr() {
+                let input = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+                let output = DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020;
+                ensure!(
+                    enumeration
+                        .cast::<ID3D11VideoProcessorEnumerator1>()?
+                        .CheckVideoProcessorFormatConversion(
+                            DXGI_FORMAT_R10G10B10A2_UNORM,
+                            input,
+                            DXGI_FORMAT_P010,
+                            output
+                        )?
+                        .as_bool(),
+                    "GPU cannot convert HDR to P010"
+                );
+                let ctx = context.cast::<ID3D11VideoContext1>()?;
+                ctx.VideoProcessorSetStreamColorSpace1(&processor, 0, input);
+                ctx.VideoProcessorSetOutputColorSpace1(&processor, output);
+            } else if let Ok(ctx) = context.cast::<ID3D11VideoContext1>() {
                 ctx.VideoProcessorSetStreamColorSpace1(
                     &processor,
                     0,
@@ -169,6 +187,28 @@ impl Converter {
         pool: &Surfaces,
         texture: &ID3D11Texture2D,
     ) -> Result<IMFSample> {
+        let sample = self.process(gpu, pool, texture)?;
+        if self.staging.is_some() {
+            return mf::sample_bytes(&self.bytes);
+        }
+        Ok(sample)
+    }
+    pub(crate) fn readback(
+        &mut self,
+        gpu: &Device,
+        pool: &Surfaces,
+        texture: &ID3D11Texture2D,
+    ) -> Result<&[u8]> {
+        ensure!(self.staging.is_some(), "No readback surface");
+        self.process(gpu, pool, texture)?;
+        Ok(&self.bytes)
+    }
+    fn process(
+        &mut self,
+        gpu: &Device,
+        pool: &Surfaces,
+        texture: &ID3D11Texture2D,
+    ) -> Result<IMFSample> {
         let surface = pool.next_surface()?;
         // SAFETY: views reference textures on this processor's D3D11 device.
         // pInputSurface is the only non-empty ManuallyDrop field in the
@@ -194,7 +234,7 @@ impl Converter {
                 },
                 Some(&mut output),
             )?;
-            let output = output.context("NV12 output view")?;
+            let output = output.context("Video output view")?;
             ensure!(input.is_some(), "No capture input view");
             let mut stream = D3D11_VIDEO_PROCESSOR_STREAM {
                 Enable: true.into(),
@@ -232,7 +272,6 @@ impl Converter {
                 }
                 gpu.context.Unmap(dst, 0);
                 ensure!(valid, "Unreadable NV12 surface");
-                return mf::sample_bytes(&self.bytes);
             }
         }
         Ok(surface.sample)

@@ -5,7 +5,7 @@ import release from "./release.json" with { type: "json" };
 import { DeviceList } from "./directory.jsx";
 import { widgets } from "./widgets.jsx";
 import { categories, devices, links, localize, pages, repo, route, source, types } from "./catalog.mjs";
-import { edition, information, introduced, resources } from "./details.mjs";
+import { edition, information, introduced, liveTools, resources, stable } from "./details.mjs";
 
 const downloadText = ["Download " + edition, "Скачать " + edition];
 const nav = ["features", "docs", "changelog", "roadmap"];
@@ -21,12 +21,15 @@ export function render({ lang, id }) {
   const { asset, link } = links(lang, id);
   const { files, version } = release;
   const studio = !release.archiveTag;
-  const preview = Boolean(release.archiveTag) || release.channel === "preview";
+  const preview = !stable;
   const msiSize = (files.msi.size / 1e6).toLocaleString(lang, {
     minimumFractionDigits: 1, maximumFractionDigits: 1,
   }) + t(" MB", " МБ");
   const device = devices.find((record) => "devices/" + record.slug === id);
-  const tagline = studio ? t(
+  const tagline = stable ? t(
+    "Record a game, switch scenes on air or share a scene in a video call. Keep separate audio tracks for editing.",
+    "Записывайте игру, меняйте сцены в эфире или показывайте их в видеозвонке. Сохраняйте отдельные звуковые дорожки для монтажа.",
+  ) : studio ? t(
     "Record a window or display in MP4. Play the full mix or edit the game, other apps and microphone on separate tracks.",
     "Запишите окно или экран в MP4. Слушайте весь звук вместе или монтируйте игру, остальные приложения и микрофон на отдельных дорожках.",
   ) : t(
@@ -34,7 +37,8 @@ export function render({ lang, id }) {
     "Выберите область экрана и цвет. Подключите совместимую плату Arduino Leonardo и проверьте в Silune Lab, когда начинаются и прекращаются клики.",
   );
   const summary = device ? l(device.summary) : information[id] ? l(information[id].intro) : tagline;
-  const title = id === "home" ? studio ? t("Silune Studio · Screen recorder for Windows", "Silune Studio · Запись экрана для Windows") :
+  const title = id === "home" ? stable ? t("Silune · Screen recording and streaming for Windows", "Silune · Запись экрана и трансляции для Windows") :
+    studio ? t("Silune · Screen recorder for Windows", "Silune · Запись экрана для Windows") :
     t("Silune · Colour trigger for Windows", "Silune · Цветовой триггер для Windows") :
     l(pages[id]) + " · Silune";
   function Widget({ name }) {
@@ -95,7 +99,7 @@ export function render({ lang, id }) {
   function Film() {
     const key = "film";
     const video = asset("silune-short.mp4");
-    const title = "Silune 0.8.4 · " + t("Demo data", "Тестовые данные");
+    const title = "Silune 1.0.0 · " + t("Demo data", "Тестовые данные");
     return <dialog id={key} aria-labelledby={key + "-name"}>
       <div className="dialog-head"><strong id={key + "-name"}>{title}</strong>
         <button type="button" className="icon-btn" data-close="" aria-label={t("Close video", "Закрыть видео")}><X /></button></div>
@@ -104,8 +108,8 @@ export function render({ lang, id }) {
       <details>
         <summary>{t("Video description", "Описание видео")}</summary>
         <p>{t(
-          "This 15-second preview with sound shows the 0.8.4 overview, replay controls, mixer and Clips using demo data.",
-          "За 15 секунд вы увидите обзор, панель повтора, микшер и клипы в 0.8.4. Видео со звуком использует демонстрационные данные.",
+          "This 15-second demo with sound shows Scenes, the clip editor, Recording, Mixer and Overview in Silune 1.0.0. All data is illustrative.",
+          "В 15-секундном ролике со звуком показаны сцены, монтаж клипов, запись, микшер и обзор в Silune 1.0.0. Использованы демонстрационные данные.",
         )}</p>
         <div className="actions">
           <a className="text-link" href={video}>{t("Watch MP4 · 15 s", "Открыть MP4 · 15 с")}</a>
@@ -119,6 +123,10 @@ export function render({ lang, id }) {
       <button className="button secondary" type="button" data-open="film" aria-haspopup="dialog" aria-controls="film">
         <CirclePlay /> {t("Watch demo · 15 s", "Смотреть демо · 15 с")}</button>
     </div>
+    {preview && <p className="fine">{t(
+      "The demo shows Silune 1.0.0 in development. Download version " + edition + " above.",
+      "Демо показывает Silune 1.0.0 в разработке. Для скачивания доступна версия " + edition + ".",
+    )}</p>}
     <div className="try-lab">
       <a className="text-link" href={link("docs")}>{t("Quick start", "Быстрый старт")} <ChevronRight /></a>
       <div className="mobile-copy"><CopyAction value={resources.msi}>
@@ -138,10 +146,12 @@ export function render({ lang, id }) {
     return <section className="hero hero--product" data-hero="product" data-enter="">
       <div className="wrap">
         <div className="head">
-          <h1>{studio ? t("Screen recorder", "Запись экрана") : t("Colour trigger", "Цветовой триггер")}<br />{t("for Windows", "для Windows")}</h1>
+          <h1>{stable ? t("Record & stream", "Запись и эфир") : studio ? t("Screen recorder", "Запись экрана") : t("Colour trigger", "Цветовой триггер")}<br />{t("for Windows", "для Windows")}</h1>
           <div className="hero-intro">
-            {preview && <a className="text-link" href={link("roadmap")}>
+            {preview ? <a className="text-link" href={link("roadmap")}>
               {edition} Pre-release · {t("Road to 1.0.0", "Планы на 1.0.0")} <ChevronRight />
+            </a> : <a className="text-link" href={link("changelog")}>
+              {edition} · {t("Stable release", "Стабильный выпуск")} <ChevronRight />
             </a>}
             <p>{tagline}</p><MainActions />
           </div>
@@ -150,9 +160,11 @@ export function render({ lang, id }) {
           <picture><source type="image/webp" srcSet={asset("studio-" + lang + ".webp")} />
           <img src={asset("studio-" + lang + ".png")} width="1332" height="864" alt={t("Recording in the main Silune window", "Запись в главном окне Silune")} /></picture>
           <div className="reading">
-            {!introduced(8,4) && <small>{t("Preview of the 0.8.4 menu", "Меню будущей версии 0.8.4")}</small>}
             <h2>{t("Hear each source on its own", "Каждый источник отдельно")}</h2>
-            <p>{t(
+            <p>{introduced(8,3) ? t(
+              "Give the game, voice chat and microphone their own channels. Silune automatically saves up to five inputs and a full mix for playback.",
+              "Разделите игру, голосовой чат и микрофон в микшере. Silune автоматически сохранит до пяти отдельных дорожек и общий микс для просмотра.",
+            ) : t(
               "Choose a window and split its sound from the rest of the system. Include the microphone only when you need it. Keep the mix for playback and use the individual tracks in your editor.",
               "Выберите окно и отделите его звук от остальных приложений. Подключите микрофон, если он нужен. Для просмотра оставьте общий микс, для монтажа выберите отдельные дорожки.",
             )}</p>
@@ -189,7 +201,7 @@ export function render({ lang, id }) {
   function Download() {
     return <div className="wrap page">
       <h1>Silune {edition} {t("for Windows", "для Windows")}</h1>
-      <p className="fine">{preview && <strong>Pre-release · </strong>}{t("Released ", "Выпуск от ")}
+      <p className="fine"><strong>{preview ? "Pre-release" : t("Stable release", "Стабильный выпуск")} · </strong>{t("Released ", "Выпуск от ")}
         <time dateTime={release.publishedAt}>{new Date(release.publishedAt).toLocaleDateString(
           ru ? "ru-RU" : "en-GB", { dateStyle: "long", timeZone: "UTC" },
         )}</time>
@@ -202,7 +214,10 @@ export function render({ lang, id }) {
         "Windows Installer shows build " + release.windowsVersion + " so it can upgrade older installations. ",
         "Для обновления старых установок Windows Installer использует номер сборки " + release.windowsVersion + ". ",
       )}<a href={source("docs/STUDIO.md") + "#" + lang}>{t("Recording guide", "Руководство по записи")}</a></p>}
-      <p className="intro">{introduced(8,4) ? t(
+      <p className="intro">{stable ? t(
+        "Install Silune for your Windows account without administrator rights. One MSI includes the optional Windows 11 virtual camera. Installing that component from Recording needs separate administrator approval (UAC).",
+        "Установите Silune для своей учётной записи Windows без прав администратора. В один MSI входит и виртуальная камера для Windows 11. Её установка из раздела «Запись» требует отдельного подтверждения UAC.",
+      ) : introduced(8,4) ? t(
         "On Windows x64, open Silune from Start and choose a source. The Rust desktop records and plays clips in one window without a browser runtime.",
         "В Windows x64 откройте Silune через «Пуск» и выберите источник. Запись и просмотр клипов работают в одном окне на Rust без браузерного движка.",
       ) : introduced(8,1) ? t(
@@ -274,6 +289,9 @@ export function render({ lang, id }) {
       ["recording-active", t("Keep the last 30 seconds", "Сохраните последние 30 секунд"),
         t("Start instant replay before the match. Tap a key for a short clip or hold it for a longer one. Keep from 15 seconds to 20 minutes in the buffer.",
           "Включите мгновенный повтор до матча. Нажмите клавишу для короткого клипа или удерживайте её для длинного. Выберите от 15 секунд до 20 минут истории.")],
+      introduced(8,6) ? ["clips", t("Cut a clip for sharing", "Смонтируйте клип"),
+        t("Find a recording by game, date or tag. Trim the timeline, add subtitles and export a vertical MP4. Silune keeps the original.",
+          "Найдите запись по игре, дате или тегу. Обрежьте её, добавьте субтитры и сохраните вертикальный MP4. Исходная запись останется на месте.")] :
       ["clips", t("Find a moment again", "Вернитесь к нужному моменту"),
         t("Open a recent clip or search a local folder by game, date or tag. Add favourites to an album. Your files stay on your PC.",
           "Откройте свежий клип или найдите запись по игре, дате и тегу. Соберите избранные моменты в альбом. Видео остаются на компьютере.")],
@@ -285,24 +303,51 @@ export function render({ lang, id }) {
         <div className="reading">
           {image==="clips"&&!introduced(8,4)&&<small>{t("Available in 0.8.4", "Доступно с 0.8.4")}</small>}
           <h2>{title}</h2><p>{text}</p>
-          <a className="text-link" href={source("docs/STUDIO.md")+"#"+lang}>{t("Read the guide","Открыть руководство")} <ArrowUpRight/></a>
+          <a className="text-link" href={source("docs/STUDIO.md")+"#"+(image==="clips"&&introduced(8,6)?"edit-":"")+lang}>{t("Read the guide","Открыть руководство")} <ArrowUpRight/></a>
         </div>
       </div>)}</section>;
+  }
+  function LiveTools() {
+    if (!stable) return null;
+    return <section className="wrap info-list">
+      {liveTools.map(([section, title, body]) =>
+        <article key={section}><h2>{l(title)}</h2>
+          <div><p>{l(body)}</p>
+            <a className="text-link" href={source("docs/STUDIO.md") + "#" + section + "-" + lang}>
+              {t("Read the guide", "Открыть руководство")} <ArrowUpRight />
+            </a>
+          </div>
+        </article>)}
+    </section>;
   }
   function Features() {
     return <>
       <div className="wrap page">
-        <h1>{t("Recording in Silune","Запись в Silune")}</h1>
+        <h1>{stable ? t("Recording and streaming", "Запись и эфир") : t("Recording in Silune","Запись в Silune")}</h1>
         <p className="intro">{tagline}</p>
         <MainActions />
       </div>
       <Highlights />
+      <LiveTools />
       <div className="wrap reading">
         <h2 id="editor" tabIndex={-1}>{t("Check your setup", "Проверьте настройки")}</h2>
         <p>{t(
           "In Silune Lab, make a short test video without capturing your desktop. In Recording, choose a window and set the sound, quality and shortcuts. Press Ctrl+K to find a control.",
           "В Silune Lab создайте короткий тестовый ролик без захвата рабочего стола. В разделе «Запись» укажите окно, звук, качество и горячие клавиши. Для поиска нажмите Ctrl+K.",
         )}</p>
+        {stable && <>
+          <h2>{t("Make space for your voice", "Сделайте речь разборчивее")}</h2>
+          <p>{t(
+            "Choose the microphone as the ducking source for your game. When you speak, the game gets quieter in the mix. Its separate track stays at the original level for editing.",
+            "В микшере выберите микрофон для приглушения игры. Пока вы говорите, игра станет тише в общем миксе. На отдельной дорожке сохранится исходная громкость.",
+          )}</p>
+          <h2>{t("Bring your OBS setup", "Перенесите настройки из OBS")}</h2>
+          <p>{t(
+            "Review the import report before copying a scene collection or video settings. Stream keys and plugins stay in OBS. Local WebSocket control is optional and off by default.",
+            "Перед переносом коллекции сцен или настроек видео проверьте отчёт импорта. Ключи эфира и плагины останутся в OBS. Локальное управление через WebSocket по умолчанию выключено.",
+          )}</p>
+          <a className="text-link" href={source("docs/STUDIO-INTEROP.md")}>{t("Supported settings", "Поддерживаемые настройки")} <ArrowUpRight /></a>
+        </>}
       </div>
     </>;
   }
@@ -408,7 +453,7 @@ export function render({ lang, id }) {
   }
   function Content() {
     switch (id) {
-      case "home": return <><Hero />{studio ? <Highlights /> : <><Instrument /><Compatibility /></>}<Bottom /><Film /></>;
+      case "home": return <><Hero />{studio ? <><Highlights /><LiveTools /></> : <><Instrument /><Compatibility /></>}<Bottom /><Film /></>;
       case "features": return <><Features /><Film /></>;
       case "lab": return <><Instrument /><LabInfo /><div className="wrap"><Widget name="Showcase" /><div className="reading"><h2 id="editor" tabIndex={-1}>{t("Desktop controls","Настройки приложения")}</h2><p>{t("These device controls are optional. See the desktop guide for setup.", "Работа с устройствами включается по желанию. Порядок настройки описан в руководстве.")}</p><a className="text-link" href={source("docs/DESKTOP.md")}>{t("Desktop guide","Руководство")} <ArrowUpRight /></a></div></div><Compatibility /></>;
       case "benchmarks": return <Benchmarks />;

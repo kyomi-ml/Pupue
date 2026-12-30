@@ -1,6 +1,5 @@
-//! Optional local speech process. The parent sends a single rule via an
-//! inherited pipe. Only ready and match signals come back. No dictation,
-//! waveform or text from a recognizer crosses this boundary.
+//! Local speech companion. A non-empty phrase enables the opt-in live marker.
+//! A zero tag selects offline clip dictation from finite PCM only.
 use anyhow::{ensure, Context, Result};
 use std::{
     io::{Read, Write},
@@ -204,6 +203,9 @@ fn listen(phrase: &str, exit: Receiver<()>) -> Result<()> {
 pub fn serve() -> Result<()> {
     let mut size = [0];
     std::io::stdin().read_exact(&mut size)?;
+    if size[0] == 0 {
+        return serve_clip();
+    }
     ensure!(size[0] <= 160, "Invalid rule");
     let mut bytes = vec![0; size[0] as usize];
     std::io::stdin().read_exact(&mut bytes)?;
@@ -220,9 +222,219 @@ pub fn serve() -> Result<()> {
     listen(phrase, rx)
 }
 
+pub(crate) const MAX_CLIP_MS: u64 = 180_000;
+const MAX_PCM: usize = MAX_CLIP_MS as usize * 32;
+const MAX_REPLY: usize = 512 * 1024;
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Line {
+    pub start: u64,
+    pub end: u64,
+    pub text: String,
+}
+
+/// Returns None when no local dictation engine is installed. The job owns the
+/// recognizer lifetime, even if a third-party speech engine stops responding.
+pub(crate) fn transcribe(
+    pcm: Vec<u8>,
+    canceled: &std::sync::atomic::AtomicBool,
+) -> Result<Option<Vec<Line>>> {
+    use std::sync::atomic::Ordering;
+    ensure!(
+        !pcm.is_empty() && pcm.len() <= MAX_PCM && pcm.len() % 2 == 0,
+        "Invalid clip"
+    );
+    ensure!(!canceled.load(Ordering::Acquire), "Canceled");
+    #[cfg(test)]
+    let exe = std::path::PathBuf::from(
+        std::env::var_os("SILUNE_STAGE_FIXTURE").context("Select a media worker")?,
+    );
+    #[cfg(not(test))]
+    let exe = std::env::current_exe()?;
+    let (_job, mut input, output) = crate::companion::Companion::at(&exe, ARG)?;
+    let limit = Duration::from_secs(15 + pcm.len() as u64 / 16_000);
+    let io = thread::Builder::new()
+        .name("silune-clip-pipe".into())
+        .spawn(move || -> Result<_> {
+            input.write_all(&[0])?;
+            input.write_all(&(pcm.len() as u32).to_le_bytes())?;
+            input.write_all(&pcm)?;
+            drop(pcm);
+            drop(input);
+            let mut bytes = Vec::new();
+            output.take(MAX_REPLY as u64 + 1).read_to_end(&mut bytes)?;
+            ensure!(bytes.len() <= MAX_REPLY, "Too many recognition results");
+            Ok(serde_json::from_slice::<Option<Vec<Line>>>(&bytes)?)
+        })?;
+    let start = Instant::now();
+    while !io.is_finished() {
+        ensure!(!canceled.load(Ordering::Acquire), "Canceled");
+        ensure!(start.elapsed() < limit, "Speech timeout");
+        thread::sleep(Duration::from_millis(40));
+    }
+    io.join()
+        .map_err(|_| anyhow::anyhow!("Speech process ended"))?
+}
+
+fn serve_clip() -> Result<()> {
+    let mut len = [0; 4];
+    let mut input = std::io::stdin().lock();
+    input.read_exact(&mut len)?;
+    let n = u32::from_le_bytes(len) as usize;
+    ensure!(
+        (2..=MAX_PCM).contains(&n) && n % 2 == 0,
+        "Invalid PCM length"
+    );
+    let mut pcm = vec![0; n];
+    input.read_exact(&mut pcm)?;
+    let _runtime = crate::mf::MediaRuntime::start()?;
+    let result = match token(SPCAT_RECOGNIZERS) {
+        Ok(recognizer) => Some(dictate(&pcm, &recognizer)?),
+        Err(_) => None,
+    };
+    let reply = serde_json::to_vec(&result)?;
+    ensure!(reply.len() <= MAX_REPLY, "Too many recognition results");
+    std::io::stdout().write_all(&reply)?;
+    Ok(())
+}
+
+// SPDFID_WaveFormatEx from the Windows SDK's static sapi.lib (sapi.h).
+const WAVE_FORMAT: windows::core::GUID =
+    windows::core::GUID::from_u128(0xc31adbae_527f_4ff5_a230_f62bb61ff70c);
+
+fn clip_stream(pcm: &[u8]) -> Result<ISpStream> {
+    use windows::Win32::{
+        Foundation::HGLOBAL, Media::Audio::WAVEFORMATEX,
+        System::Com::StructuredStorage::CreateStreamOnHGlobal,
+    };
+    ensure!(
+        (2..=MAX_PCM).contains(&pcm.len()) && pcm.len() % 2 == 0,
+        "Invalid PCM length"
+    );
+    // SAFETY: the source stream owns its HGLOBAL. SetBaseStream copies the PCM
+    // format and holds the stream through recognition. All interfaces stay in
+    // this worker's MTA. Only this memory stream can supply audio.
+    unsafe {
+        let data = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
+        let mut written = 0;
+        data.Write(pcm.as_ptr().cast(), pcm.len() as u32, Some(&mut written))
+            .ok()?;
+        ensure!(written as usize == pcm.len(), "Incomplete speech input");
+        data.Seek(0, STREAM_SEEK_SET, None)?;
+        let format = WAVEFORMATEX {
+            wFormatTag: 1,
+            nChannels: 1,
+            nSamplesPerSec: 16000,
+            nAvgBytesPerSec: 32000,
+            nBlockAlign: 2,
+            wBitsPerSample: 16,
+            cbSize: 0,
+        };
+        let stream: ISpStream = CoCreateInstance(&SpStream, None, CLSCTX_INPROC_SERVER)?;
+        stream.SetBaseStream(&data, &WAVE_FORMAT, &format)?;
+        Ok(stream)
+    }
+}
+
+fn dictate(pcm: &[u8], recognizer: &ISpObjectToken) -> Result<Vec<Line>> {
+    use windows::Win32::Foundation::WAIT_OBJECT_0;
+    let stream = clip_stream(pcm)?;
+    let mut lines = Vec::new();
+    // SAFETY: this worker owns the COM apartment, the context's event stays
+    // valid for the wait loop and the recognizer has only the PCM input.
+    unsafe {
+        let engine: ISpRecognizer =
+            CoCreateInstance(&SpInprocRecognizer, None, CLSCTX_INPROC_SERVER)?;
+        engine.SetRecognizer(recognizer)?;
+        engine.SetInput(&stream, false)?;
+        let ctx = engine.CreateRecoContext()?;
+        ctx.SetNotifyWin32Event()?;
+        let mask = (1u64 << SPEI_RESERVED1.0)
+            | (1u64 << SPEI_RESERVED2.0)
+            | (1u64 << SPEI_RECOGNITION.0)
+            | (1u64 << SPEI_END_SR_STREAM.0);
+        ctx.SetInterest(mask, mask)?;
+        let grammar = ctx.CreateGrammar(1)?;
+        grammar.LoadDictation(PCWSTR::null(), SPLO_STATIC)?;
+        grammar.SetDictationState(SPRS_ACTIVE)?;
+        engine.SetRecoState(SPRST_ACTIVE)?;
+        let handle = ctx.GetNotifyEventHandle();
+        loop {
+            ensure!(
+                WaitForSingleObject(handle, 30_000) == WAIT_OBJECT_0,
+                "Speech stalled"
+            );
+            loop {
+                let mut event = SPEVENT::default();
+                let mut fetched = 0;
+                ctx.GetEvents(1, &mut event, &mut fetched)?;
+                if fetched == 0 {
+                    break;
+                }
+                let id = event._bitfield & 0xffff;
+                if id == SPEI_END_SR_STREAM.0 {
+                    windows::core::HRESULT(event.lParam.0 as i32).ok()?;
+                    return Ok(lines);
+                }
+                if id != SPEI_RECOGNITION.0
+                    || event.lParam.0 == 0
+                    || event._bitfield >> 16 != SPET_LPARAM_IS_OBJECT.0
+                {
+                    match_event(event);
+                    continue;
+                }
+                // GetEvents transfers an object reference, and GetText returns
+                // one CoTaskMem buffer that must also be freed on invalid UTF-16.
+                let object = IUnknown::from_raw(event.lParam.0 as _);
+                let result = object.cast::<ISpRecoResult>()?;
+                let mut times = SPRECORESULTTIMES::default();
+                result.GetResultTimes(&mut times)?;
+                let mut text = windows::core::PWSTR::null();
+                result.GetText(0, SPPR_ALL_ELEMENTS.0 as u32, true, &mut text, None)?;
+                ensure!(!text.is_null(), "Missing recognition result");
+                let decoded = text.to_string();
+                CoTaskMemFree(Some(text.0.cast()));
+                let text = decoded?;
+                ensure!(text.len() <= 4096 && lines.len() < 1000, "Too much speech");
+                lines.push(Line {
+                    start: times.ullStart / 10_000,
+                    end: times
+                        .ullStart
+                        .saturating_add(times.ullLength)
+                        .div_ceil(10_000),
+                    text,
+                });
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clip_stream_roundtrips_bounded_pcm_without_an_audio_device() -> Result<()> {
+        let _runtime = crate::mf::MediaRuntime::start()?;
+        assert!(clip_stream(&[]).is_err());
+        assert!(clip_stream(&[1, 2, 3]).is_err());
+        let pcm: Vec<u8> = (0..640).map(|i| (i % 251) as u8).collect();
+        let stream = clip_stream(&pcm)?;
+        let mut read = 0;
+        let mut bytes = vec![0u8; pcm.len() + 2];
+        // SAFETY: the target has exactly the reported capacity and Read
+        // borrows it only for this call. S_FALSE is normal at end of input.
+        unsafe {
+            stream
+                .Read(
+                    bytes.as_mut_ptr().cast(),
+                    bytes.len() as u32,
+                    Some(&mut read),
+                )
+                .ok()?;
+        }
+        assert_eq!(read as usize, pcm.len());
+        assert_eq!(&bytes[..pcm.len()], pcm.as_slice());
+        Ok(())
+    }
     #[test]
     fn only_a_bounded_phrase_is_allowed() {
         for value in ["сохранить момент", "save this clip", "録画 保存"] {

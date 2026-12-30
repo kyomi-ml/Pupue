@@ -64,7 +64,7 @@ fn next(client: &mut Client) -> Result<Message<Event>> {
 fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
     let ms = u64::from(seconds) * 1000;
     let replay = matches!(mode, "replay" | "combined");
-    let video = if matches!(mode, "hardware" | "combined") {
+    let video = if matches!(mode, "hardware" | "combined" | "grid-gpu") {
         Video::default()
     } else {
         Video {
@@ -150,7 +150,12 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
                 camera: (mode == "camera-lost").then_some([255; 32]),
                 ..Default::default()
             },
-            target,
+            target: Some(target),
+            scene: if matches!(mode, "grid" | "grid-gpu") {
+                Some(Box::new(shared_grid()?))
+            } else {
+                None
+            },
             sources,
             video,
             adapter: None,
@@ -367,7 +372,7 @@ fn main() -> Result<()> {
     let path = std::path::absolute(PathBuf::from(args.next().context("Movie path")?))?;
     let mode = args
         .next()
-        .context("reference, hardware, software, close, snapshot, crop, switch, replay, combined")?
+        .context("reference, hardware, software, close, snapshot, crop, switch, replay, combined, grid, grid-gpu")?
         .to_string_lossy()
         .to_string();
     ensure!(
@@ -381,6 +386,8 @@ fn main() -> Result<()> {
                 | "crop"
                 | "switch"
                 | "combined"
+                | "grid"
+                | "grid-gpu"
                 | "camera-lost"
                 | "replay"
         ),
@@ -393,4 +400,48 @@ fn main() -> Result<()> {
         .unwrap_or(15);
     ensure!((15..=1200).contains(&seconds));
     run(&exe, path, &mode, seconds)
+}
+
+/// Ten separate scenes project one opt-in WGC target in a regular 5 by 2
+/// mosaic. Only the fixture window in this process is ever eligible.
+fn shared_grid() -> Result<silune_studio::scenes::Program> {
+    use silune_studio::scenes::{Book, Edit, Item, Media, Pose, Program};
+    let mut b = Book::default();
+    b.change(Edit::Source {
+        name: "Test pattern".into(),
+        media: Media::Capture,
+    })?;
+    let id = b.active()?.sources.last().context("missing source")?.id;
+    let mut scenes = Vec::new();
+    for i in 0..10 {
+        b.change(Edit::Scene {
+            name: format!("Angle {i}"),
+        })?;
+        b.change(Edit::Place {
+            item: Item::Source { id },
+        })?;
+        scenes.push(b.scene()?.id);
+    }
+    b.change(Edit::Scene {
+        name: "Grid".into(),
+    })?;
+    for (i, id) in scenes.into_iter().enumerate() {
+        b.change(Edit::Place {
+            item: Item::Scene { id },
+        })?;
+        let tile = b.scene()?.layers.last().context("missing layer")?.id;
+        b.change(Edit::Transform {
+            id: tile,
+            pose: Pose {
+                x: (i % 5) as i32 * 2000,
+                y: 1500 + (i / 5) as i32 * 5000,
+                width: 2000,
+                height: 2000,
+                ..Default::default()
+            },
+        })?;
+    }
+    let p: Program = b.program()?;
+    ensure!(p.inputs()? == (1, 0) && p.draws()?.len() == 10);
+    Ok(p)
 }

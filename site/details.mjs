@@ -5,6 +5,7 @@ import release from "./release.json" with { type: "json" };
 // the original version. A fresh stable sync has no archiveTag.
 const { version, files, authenticode, archiveTag } = release;
 const studio = !archiveTag;
+export const stable = studio && release.channel === "stable";
 export const introduced = (minor, patch) => {
   const [a, b, c] = version.split(".").map(Number);
   return studio && (a > 0 || b > minor || (b === minor && c >= patch));
@@ -13,6 +14,19 @@ const tag = archiveTag ?? "v" + version;
 export const edition = tag.slice(1);
 const download = repo + "/releases/download/" + tag + "/";
 const publicRelease = repo + "/releases/tag/" + tag;
+
+// Show the recording workflow only when the corresponding MSI is public.
+export const liveTools = [
+  ["scenes", ["Build a scene", "Соберите сцену"],
+    ["Layer your game, camera and captions. Preview the next scene in a draft, then switch with a cut, fade or slide.",
+     "Добавьте окно игры, камеру и подпись. Проверьте следующую сцену в черновике и переключитесь на неё сразу, с затуханием или сдвигом."]],
+  ["stream", ["Go live", "Выйдите в эфир"],
+    ["Check the destination and mix before you start. Twitch and YouTube presets fill in the server address. RTMP, RTMPS and SRT were tested on local servers only.",
+     "Проверьте адрес и общий микс перед началом эфира. Профили Twitch и YouTube подставят адрес сервера. RTMP, RTMPS и SRT проверены только на локальных серверах."]],
+  ["camera", ["Share a scene in a video call", "Покажите сцену в видеозвонке"],
+    ["On Windows 11, open Recording → Virtual camera. Installing the optional component needs administrator approval (UAC). Start the camera in Silune, then select Silune in your calling app.",
+     "В Windows 11 откройте «Запись → Виртуальная камера». Установку компонента нужно отдельно подтвердить в окне UAC. Запустите камеру в Silune и выберите её в приложении для звонков."]],
+];
 
 // Copy and links are translated together. Claims attached to a specific build
 // stay versioned even when GitHub's latest release changes.
@@ -35,13 +49,24 @@ export const information = {
          ["Select a window, choose your audio sources and press Record. After stopping, open the output folder to play your MP4.",
           "Выберите окно и источники звука. Начните запись. После остановки откройте папку с готовым MP4."],
           ...(introduced(8, 1) ? [] : [".\\Silune.exe --studio"])],
+        ...(introduced(8, 6) ? [
+          [["Edit a clip", "Смонтировать клип"],
+           ["Open a video in Clips and choose Edit. Split the timeline, remove unwanted sections and choose a format. Export MP4 saves a new file and keeps your original.",
+            "Откройте клип и выберите «Монтаж». Разделите запись, уберите лишние фрагменты и выберите формат кадра. «Экспорт MP4» сохранит новый файл. Исходник останется на месте."]],
+        ] : []),
+        ...(introduced(8, 5) ? [
+          [["Record a game automatically", "Записывать игру автоматически"],
+           ["Select the game window, open App rules and set a focus delay. Enable automatic recording and choose separately whether to include the app’s audio.",
+            "Выберите окно игры, откройте «Правила приложений» и задайте задержку после переключения на игру. Включите автозапись и отдельно разрешите захват звука игры."]],
+        ] : []),
+        ...(stable ? liveTools.map(([, title, body]) => [title, body]) : []),
         ...(introduced(8, 4) ? [
           [["Watch a recent clip", "Посмотреть недавний клип"],
            ["Open Clips, select a video and press Play. The player starts muted. Use Add to index a local folder. Files stay where they are.",
             "В «Клипах» выберите видео и нажмите «Воспроизвести». Звук вначале выключен. Для импорта локальной папки нажмите «Добавить». Файлы останутся на месте."]],
           [["Test your GPU", "Проверить видеокарту"],
-           ["Select an adapter in Recording and run the GPU test in Silune Lab. Try automatic selection or choose CPU if the encoder is unavailable.",
-            "Выберите видеокарту в разделе «Запись» и проверьте её в Silune Lab. Если кодировщик недоступен, попробуйте автоматический выбор или CPU."]],
+           ["Choose your NVIDIA or AMD adapter in Recording and run the GPU test in Silune Lab. If the hardware encoder is unavailable, try automatic selection or CPU.",
+            "В разделе «Запись» выберите видеокарту NVIDIA или AMD и проверьте её в Silune Lab. Если аппаратный кодировщик недоступен, попробуйте автоматический выбор или CPU."]],
         ] : []),
         ...(introduced(8, 3) ? [
           [["Record a voice chat separately", "Записать голосовой чат отдельно"],
@@ -54,8 +79,8 @@ export const information = {
             "В разделе «Запись» откройте «Мгновенный повтор» и выберите длительность. Если нужна полная копия, включите «Сохранять весь сеанс». Примените настройки и запустите буфер. Кнопки клипа и метки появятся под таймером."]],
         ] : []),
         [["Separate audio tracks", "Разделить звук"],
-         ["Select an app and the rest of the system, then add a microphone if needed. Players use the mix. Your editor can use the separate sources instead.",
-          "Разделите звук приложения и остальной системы. При необходимости добавьте микрофон. Проигрыватель откроет общий микс, а для монтажа доступны отдельные источники."]],
+         ["Select an app and the rest of the system, then add a microphone if needed. Silune automatically saves a mix for playback and separate tracks for editing.",
+          "Разделите звук приложения и остальной системы. При необходимости добавьте микрофон. Silune автоматически сохранит общий микс для просмотра и отдельные дорожки для монтажа."]],
       ] : []),
       [["Open Silune " + edition, "Открыть Silune " + edition],
        ["The MSI adds Silune to Start. To run the editor offline, quit the tray session and run this command in the folder containing Silune.exe.",
@@ -65,9 +90,9 @@ export const information = {
        ["Extract the Windows ZIP into its own folder. In that folder, open PowerShell and run the command below.",
         "Распакуйте ZIP для Windows в отдельную папку, откройте в ней PowerShell и выполните команду ниже."],
        ".\\pupue.exe --silune"],
-      [["Read board status", "Проверить подключение"],
+      ...(!studio ? [[["Read board status", "Проверить подключение"],
        ["In the offline editor, open the connection menu to check the firmware and mouse once. This leaves the working session off.",
-        "В автономном редакторе выберите «Подключение → Проверить подключение». Это разовая проверка прошивки и мыши. Рабочий сеанс останется выключенным."]],
+        "В автономном редакторе выберите «Подключение → Проверить подключение». Это разовая проверка прошивки и мыши. Рабочий сеанс останется выключенным."]]] : []),
       [["Save a profile", "Сохранить профиль"],
        ["Select a setting and choose Apply to save it. Use Profiles to compare revisions or import selected settings.",
         "Измените настройку и нажмите «Применить». В разделе «Профили» можно сравнить ревизии или импортировать выбранные параметры."]],
@@ -83,6 +108,7 @@ export const information = {
     ],
     links: [
       ...(studio ? [[["Studio guide", "Руководство по Studio"], source("docs/STUDIO.md")]] : []),
+      ...(stable ? [[["Import from OBS and local WebSocket control", "Импорт из OBS и локальное управление через WebSocket"], source("docs/STUDIO-INTEROP.md")]] : []),
       [["Silune Lab 2.0 guide", "Руководство Silune Lab 2.0"], source("docs/LAB.md")],
       [["Silune 7 guide", "Руководство Silune 7"], source("docs/SILUNE-7.md")],
       [["Silune 6 guide", "Руководство Silune 6"], source("docs/SILUNE-6.md")],
@@ -98,6 +124,21 @@ export const information = {
       "Версии до 1.0 предварительные. Для обновления старых установок в Windows используется отдельный номер сборки.",
     ],
     rows: [
+      ...(stable ? [
+        [["Silune 1.0.0 · Scenes and live streaming", "Silune 1.0.0 · Сцены и прямые эфиры"],
+         ["Build scenes, apply layer filters and lower game audio while speaking. Stream to RTMP, RTMPS or SRT. Import supported OBS settings and share a scene through the optional Windows 11 virtual camera.",
+          "Собирайте сцены, применяйте фильтры к слоям и приглушайте игру во время речи. Ведите эфир по RTMP, RTMPS или SRT. Переносите поддерживаемые настройки OBS и показывайте сцену через виртуальную камеру Windows 11."]],
+      ] : []),
+      ...(introduced(8, 6) ? [
+        [["Silune 0.8.6 · Clip editor", "Silune 0.8.6 · Монтаж клипов"],
+         ["Trim and combine clips, add subtitles and adjust audio in the main window. Export a separate landscape, portrait or square MP4.",
+          "Обрезайте и соединяйте клипы, добавляйте субтитры и настраивайте звук в главном окне. Экспортируйте отдельный MP4 в горизонтальном, вертикальном или квадратном формате."]],
+      ] : []),
+      ...(introduced(8, 5) ? [
+        [["Silune 0.8.5 · App rules and highlights", "Silune 0.8.5 · Правила приложений и моменты"],
+         ["Start recording when a selected game comes into focus. Mark a moment to save a replay and add a camera overlay to manual recordings.",
+          "Запускайте запись при переходе в выбранную игру. Сохраняйте повторы по меткам и добавляйте изображение с камеры при ручном запуске записи."]],
+      ] : []),
       ...(introduced(8, 4) ? [
         [["Silune 0.8.4 · Clips and GPU selection", "Silune 0.8.4 · Клипы и выбор GPU"],
          ["Preview a frame, record and open a recent clip from the overview. Find local videos by date, tag, game or album. Test a specific hardware encoder in Silune Lab.",
@@ -153,30 +194,45 @@ export const information = {
     ],
   },
   roadmap: {
-    title: ["Road to Silune 1.0.0", "Планы на Silune 1.0.0"],
-    intro: studio ? [
-      "The Windows recorder is built in Rust. See the release notes for available features and the roadmap for the remaining work.",
-      "Движок записи под Windows написан на Rust. В истории выпусков перечислены готовые функции, а в плане — следующие этапы.",
+    title: stable ? ["After Silune 1.0.0", "После Silune 1.0.0"] : ["Road to Silune 1.0.0", "Планы на Silune 1.0.0"],
+    intro: stable ? [
+      "Silune 1.0.0 brings scenes and live streaming to the Rust recorder for Windows. These are the areas we want to explore next.",
+      "В Silune 1.0.0 к записи экрана на Rust добавились сцены и прямые эфиры. Дальше планируем проверить больше сценариев.",
+    ] : introduced(8, 6) ? [
+      "The current download is Silune " + edition + ". It records, replays and edits clips in one Rust window. The 1.0.0 demo also shows tools still in development.",
+      "Сейчас для загрузки доступна Silune " + edition + ". Запись, повторы и монтаж работают в одном окне на Rust. В демо 1.0.0 также показаны функции в разработке.",
+    ] : studio ? [
+      "The Windows recorder is built in Rust. This plan covers work beyond Silune " + edition + ".",
+      "Движок записи для Windows написан на Rust. Здесь собраны планы после Silune " + edition + ".",
     ] : [
       "We plan to build a recording and streaming studio in Rust for Windows. The 0.7.3 pre-release does not include these features.",
       "К версии 1.0.0 планируем добавить студию записи и трансляций на Rust для Windows. В предварительном выпуске 0.7.3 этих функций пока нет.",
     ],
     rows: [
-      [["Clips and recording", "Клипы и запись"],
-       ["A hotkey will save the last few seconds of play. We also plan to support full sessions and a local library for trimming and exporting clips.",
-        "Горячая клавиша позволит сохранить последние секунды игры. Планируем добавить запись всего сеанса и локальную библиотеку с обрезкой и экспортом клипов."]],
-      [["Scenes and sound", "Сцены и звук"],
-       ["Scenes will combine a game, a window or a display with a camera. A mixer will control the microphone and application audio separately.",
-        "В одной сцене можно будет совместить игру, окно или экран с изображением камеры. Микшер позволит раздельно регулировать громкость микрофона и приложений."]],
-      [["Live streaming", "Прямые трансляции"],
-       ["We plan to support scene previews, switching scenes on air and monitoring the connection during a stream.",
-        "В планах — предпросмотр перед эфиром, смена сцен во время трансляции и контроль качества соединения."]],
-      [["Memory and performance", "Память и производительность"],
-       ["Limit the replay buffer and measure memory, dropped frames and audio sync while idle, recording and streaming.",
-        "Ограничим размер буфера повторов и измерим расход памяти в простое, при записи и в эфире. Проверим пропуски кадров и синхронизацию звука."]],
+      ...(!stable ? [
+        [["Scenes and sound", "Сцены и звук"],
+         ["The 1.0.0 plan includes a draft scene, transitions, filters and a mixer that can lower game audio while you speak.",
+          "В план 1.0.0 входят черновик сцены, переходы, фильтры и автоматическое приглушение игры во время речи."]],
+        [["Live streaming", "Прямые эфиры"],
+         ["We’re preparing presets for Twitch and YouTube. Protocol checks cover RTMP, RTMPS and SRT on local servers only.",
+          "Готовим профили Twitch и YouTube. Протоколы RTMP, RTMPS и SRT проверены только на локальных серверах."]],
+        [["Optional virtual camera", "Виртуальная камера по желанию"],
+         ["We’re preparing a Windows 11 component for sending a scene to a video call. It will require a separate administrator confirmation.",
+          "Готовим компонент для передачи сцены в видеозвонок в Windows 11. Его установку нужно будет отдельно подтвердить от имени администратора."]],
+      ] : [
+        [["Live service checks", "Проверка сервисов трансляций"],
+         ["Tests covered RTMP, RTMPS and SRT on local servers. Broadcasts to Twitch and YouTube accounts remain untested.",
+          "RTMP, RTMPS и SRT проверены на локальных серверах. Эфиры на аккаунтах Twitch и YouTube пока не проверялись."]],
+      ]),
+      [["Hardware and memory", "Видеокарты и память"],
+       ["We want to compare memory use, dropped frames and audio sync across more NVIDIA and AMD configurations.",
+        "Планируем сравнить расход памяти, пропуски кадров и синхронизацию звука на разных конфигурациях NVIDIA и AMD."]],
+      [["Sharing clips", "Обмен клипами"],
+       ["Cloud uploads, accounts and a social feed are outside the scope of 1.0.0. Local recording works offline.",
+        "Облачные загрузки, аккаунты и ленту отложили до следующих версий. Локальная запись работает без интернета."]],
     ],
     links: [
-      [["Read the 1.0.0 plan", "Полный план 1.0.0"], source("docs/SILUNE-1.0.md")],
+      [stable ? ["1.0.0 scope", "Состав 1.0.0"] : ["Read the 1.0.0 plan", "Полный план 1.0.0"], source("docs/SILUNE-1.0.md")],
       [["Propose a feature", "Предложить функцию"], repo + "/issues/new?template=feature_request.yml"],
       [["See past releases", "Прошлые выпуски"], repo + "/releases"],
     ],
@@ -196,8 +252,16 @@ export const information = {
         "Черновик остаётся на странице. Кнопка копирования помещает текст в системный буфер обмена. Публичная заявка появится, когда вы сами отправите её на GitHub."]],
       ...(studio ? [
         [["Your recordings", "Ваши записи"],
-         ["Studio writes MP4 files to the folder you choose. Recording requires an explicit source. Check the audio selection before starting. System audio can include calls and notification sounds.",
-          "Studio сохраняет MP4 в выбранной папке. Для записи нужно выбрать источник. Перед стартом проверьте настройки аудио. В системный звук могут попасть звонки и уведомления."]],
+         ["Silune saves MP4 files locally. Before sharing a file, check every audio track. A separate track may still contain a call you muted in the mix.",
+          "Silune сохраняет MP4 локально. Перед отправкой файла проверьте все звуковые дорожки. Разговор может остаться на отдельной дорожке, даже если его нет в общем миксе."]],
+      ] : []),
+      ...(stable ? [
+        [["Streaming", "Трансляции"],
+         ["Review the destination and mix before going live. Individual audio tracks stay local. The connection keeps credentials in memory for retries until the stream ends. Plain RTMP and SRT without a passphrase are unencrypted.",
+          "До начала эфира проверьте адрес и общий микс. Отдельные дорожки остаются на компьютере. До конца эфира данные подключения хранятся в памяти для повторного соединения. Обычный RTMP и SRT без пароля передают данные без шифрования."]],
+        [["Virtual camera", "Виртуальная камера"],
+         ["Installing Silune Camera does not start sharing. After you start it, apps with camera access in your Windows session may receive the video. Stop the camera in Silune when you finish.",
+          "Установка Silune Camera сама по себе не запускает передачу. После запуска камеры видео могут получить приложения с доступом к камере в вашем сеансе Windows. По завершении остановите камеру в Silune."]],
       ] : []),
       [["Windows profiles", "Профили Windows"],
        ["Silune stores profiles and reports locally. The profile folder keeps its original name for compatibility. Review exports and screenshots for private details before sharing them.",

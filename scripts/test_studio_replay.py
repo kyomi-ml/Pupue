@@ -47,7 +47,7 @@ def check(folder, fps):
     session = folder / 'session.mp4'
     if session.exists():
         test_pattern(session, 22, fps)
-        test_audio(session, 22, 3)
+        test_audio(session, 22, 3, fps)
     files = sorted(folder.glob('clip-*.mp4'))
     assert len(files) == 20
     assert len(set(map(digest, files))) == 1

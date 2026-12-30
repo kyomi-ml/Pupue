@@ -892,12 +892,16 @@ impl<'a> Runner<'a> {
         self.status_window_start = self.now();
     }
 
-    fn close_link(&mut self) {
+    fn stop_link(&mut self) {
         if let Some(link) = self.link.as_mut() {
             if link.connected() {
                 self.stop_confirmed = Some(hidlink::confirm_stop(&**link));
             }
         }
+    }
+
+    fn close_link(&mut self) {
+        self.stop_link();
         self.force_close_link();
     }
 
@@ -2602,11 +2606,19 @@ impl<'a> Runner<'a> {
         self.exit_code
     }
 
-    fn cleanup(&mut self) {
+    fn begin_shutdown(&mut self) {
         self.cancel_pixel_lab(None);
+        self.watchdog.stop.store(true, Ordering::SeqCst);
+        self.watchdog.set_link(None);
+        if self.connected {
+            self.stop_link();
+        }
+    }
+
+    fn cleanup(&mut self) {
         self.watchdog.shutdown();
         if self.connected {
-            self.close_link();
+            self.force_close_link();
         }
         self.priority.restore();
         self.capture.close();
@@ -2868,7 +2880,10 @@ pub fn run_simple(
         runner.run()
     };
     let now = runner.now();
-    let _ = crate::journal::save_summary(&runner.report_snapshot(now));
+    // Prioritize STOP over journal I/O, draining the media queues and waiting
+    // for the watchdog. Retain the last connection counters for diagnostics.
+    runner.begin_shutdown();
+    let summary = runner.report_snapshot(now);
     let capture_json = runner.capture_report(now);
     let total_frames = runner.frames;
     let total_errors = runner.errors;
@@ -2880,6 +2895,7 @@ pub fn run_simple(
     let last_error = runner.last_error.clone();
 
     runner.cleanup();
+    let _ = crate::journal::save_summary(&summary);
     if let Some(ui) = runner.desktop.take() {
         #[cfg(not(feature = "desktop-only"))]
         if flash_requested && was_tray && !ui.finished() {
@@ -2889,6 +2905,9 @@ pub fn run_simple(
             return code;
         }
         ui.shutdown();
+        if let Err(error) = ui.finish() {
+            eprintln!("Silune: {error}");
+        }
     }
 
     // Tray mode: keep the icon alive during the notification-driven wizard.

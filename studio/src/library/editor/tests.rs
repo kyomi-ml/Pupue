@@ -8,7 +8,7 @@ use crate::{
 };
 use anyhow::Result;
 
-fn fixture(dir: &std::path::Path) -> Result<(Catalog, Source)> {
+pub(super) fn fixture(dir: &std::path::Path) -> Result<(Catalog, Source)> {
     let path = dir.join("Test.mp4");
     let v = Video {
         width: 640,
@@ -82,7 +82,7 @@ fn saving_is_atomic_stale_writes_are_rejected_and_fallback_restores() {
         .unwrap();
     assert!(stale.change(&db, Change::Duplicate { index: 0 }).is_err());
     assert_eq!(stale.revision, 0);
-    assert_eq!(doc.layout.starts, [0, 777]);
+    assert_eq!(doc.layout.starts_ms(), [0, 777]);
     doc.change(&db, Change::Undo).unwrap();
     assert_eq!(doc.project.parts.len(), 1);
     doc.change(&db, Change::Redo).unwrap();
@@ -351,5 +351,62 @@ fn library_roundtrip_reopens_cancels_and_indexes_an_export() -> Result<()> {
     to.send(Job::Shutdown)?;
     worker.join().unwrap();
     assert_eq!(std::fs::read(temp.path().join("Test.mp4"))?, original);
+    Ok(())
+}
+
+#[test]
+#[ignore = "Local Windows Media Foundation, isolated database and synthetic film"]
+fn export_queue_restarts_the_same_snapshot_once_and_honours_cancel() -> Result<()> {
+    use super::{Command, Editor};
+    let _runtime = MediaRuntime::start()?;
+    let dir = tempfile::tempdir()?;
+    let profile = dir.path();
+    let dest = profile.join("movies");
+    std::fs::create_dir(&dest)?;
+    std::fs::write(
+        profile.join("capture-v1.json"),
+        serde_json::to_vec(&serde_json::json!({"directory":dest}))?,
+    )?;
+    let (mut db, item) = fixture(profile)?;
+    let id = item.id;
+    let original = std::fs::read(profile.join("Test.mp4"))?;
+    let mut editor = Editor::default();
+    editor.request(&mut db, profile, Command::Open { id })?;
+    assert!(!Editor::pending(profile));
+    editor.request(&mut db, profile, Command::Export { id, revision: 0 })?;
+    assert!(Editor::pending(profile));
+    drop(editor);
+    drop(db);
+    let source_file = profile.join("Test.mp4");
+    let offline = profile.join("Offline.mp4");
+    std::fs::rename(&source_file, &offline)?;
+    let mut db = Catalog::open(profile)?;
+    let waiting = Editor::reopen(&mut db, profile);
+    assert_eq!(waiting.status()["pending"], true);
+    assert!(Editor::pending(profile));
+    drop(waiting);
+    drop(db);
+    std::fs::rename(&offline, &source_file)?;
+    let mut db = Catalog::open(profile)?;
+    let mut reopened = Editor::reopen(&mut db, profile);
+    for _ in 0..1000 {
+        if !reopened.active() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        reopened.finish(&mut db);
+    }
+    assert_eq!(reopened.status()["state"], "saved", "{}", reopened.status());
+    assert!(!Editor::pending(profile));
+    assert!(!Editor::reopen(&mut db, profile).active());
+    assert_eq!(std::fs::read_dir(&dest)?.count(), 1);
+    reopened.request(&mut db, profile, Command::Open { id })?;
+    let start = reopened.request(&mut db, profile, Command::Export { id, revision: 0 })?;
+    let token = start["render"]["token"].as_u64().unwrap();
+    reopened.request(&mut db, profile, Command::Cancel { token })?;
+    drop(reopened);
+    assert!(!Editor::pending(profile));
+    assert_eq!(std::fs::read_dir(&dest)?.count(), 1);
+    assert_eq!(original, std::fs::read(profile.join("Test.mp4"))?);
     Ok(())
 }

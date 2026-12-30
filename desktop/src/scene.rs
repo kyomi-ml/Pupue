@@ -125,6 +125,7 @@ pub enum Tab {
     #[default]
     Home,
     Record,
+    Scenes,
     Clips,
     Lab,
     Extra,

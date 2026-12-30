@@ -100,6 +100,9 @@ impl Desktop {
         native::signal(self.hwnd.load(Ordering::Acquire), false)
     }
     pub fn finish(self) -> Result<(), String> {
+        // A pending Link request must see disconnection before the UI joins
+        // its workers, since the runner can no longer process any commands.
+        drop((self.commands, self.stops));
         self.thread.join().map_err(|_| "Ошибка потока окна.")?
     }
     pub fn shutdown(&self) {
@@ -121,7 +124,12 @@ pub fn offline(cfg: Config) -> Result<(), String> {
 
 /// First normal launch opens the offline editor before starting any device session.
 pub fn welcome(cfg: Config) -> Result<(), String> {
-    native::show(cfg, None, Arc::new(AtomicIsize::new(0)), true)
+    let first =
+        Preferences::initialize_language(&crate::paths::app_data_dir()).unwrap_or_else(|_| {
+            eprintln!("Could not save the default window language.");
+            true
+        });
+    native::show(cfg, None, Arc::new(AtomicIsize::new(0)), first)
 }
 
 fn monitors() -> Vec<Value> {
