@@ -117,23 +117,32 @@ fn local_manifests_require_game_then_executable_and_keep_absolute_paths_private(
 #[test]
 fn replacement_between_discovery_and_consent_requires_reselection() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("Demo.exe");
-    let game = Game {
-        name: "Synthetic".into(),
-        folder: dir.path().to_owned(),
-        store: "Steam",
-        launch: None,
-    };
+    let apps = dir.path().join("steamapps");
+    let folder = apps.join(r"common\Synthetic");
+    create_dir_all(&folder)?;
+    let path = folder.join("Demo.exe");
     write(&path, b"initial")?;
+    write(
+        apps.join("appmanifest_1.acf"),
+        "\"name\" \"Synthetic\"\n\"installdir\" \"Synthetic\"",
+    )?;
+    // Use the real catalog for the canonical drive and directory spelling.
+    // The Windows temp path can differ in case or use a short directory name.
+    let stop = AtomicBool::new(false);
+    let mut games = installed::catalog(Some(dir.path().canonicalize()?), None, &stop);
+    assert_eq!(games.len(), 1);
+    let game = games.remove(0);
     let mut scan = Library::default();
-    let files = executables(&game, &AtomicBool::new(false));
+    let files = executables(&game, &stop);
+    assert_eq!(files.len(), 1);
     scan.replace(Page::Files(game, files))?;
     let token = scan.first;
     assert!(scan.image(token)?.ends_with("Demo.exe"));
-    let replacement = dir.path().join("replacement.exe");
+    let replacement = folder.join("replacement.exe");
     write(&replacement, b"new")?;
     std::fs::rename(replacement, &path)?;
-    assert!(scan.image(token).is_err());
+    let error = scan.image(token).unwrap_err();
+    assert!(error.to_string().contains("Game executable changed"));
     Ok(())
 }
 
