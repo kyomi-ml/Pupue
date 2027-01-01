@@ -1,4 +1,4 @@
-//! Preserve the portable settings and optional desktop records once per minor
+//! Preserve the portable settings and optional desktop records once per
 //! release. The original profile, keys and runtime data never enter this folder.
 use super::{extensions, placement::Placement, preferences::Preferences};
 use crate::{
@@ -15,7 +15,9 @@ const CHECKPOINT: &str = concat!(
     "before-v",
     env!("CARGO_PKG_VERSION_MAJOR"),
     ".",
-    env!("CARGO_PKG_VERSION_MINOR")
+    env!("CARGO_PKG_VERSION_MINOR"),
+    ".",
+    env!("CARGO_PKG_VERSION_PATCH")
 );
 const UI: &str = "silune-ui.json";
 const WINDOW: &str = "silune-window.json";
@@ -438,6 +440,24 @@ mod tests {
         fs::write(src.join(SUMS), inventory(&src).unwrap()).unwrap();
         assert!(restore(&src, &second).is_err());
         assert!(!second.exists());
+    }
+
+    #[test]
+    fn patch_upgrade_keeps_earlier_minor_checkpoint_and_captures_current_preferences() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path();
+        let cfg = fixture(base);
+        let prior = base.join(ROOT).join("before-v1.0");
+        fs::create_dir_all(&prior).unwrap();
+        fs::write(prior.join("old.txt"), b"preserve").unwrap();
+        let json=br#"{"video":{"width":1280,"height":720,"fps":30,"kbps":5000,"encoder":"software"},"cursor":true}"#;
+        fs::write(base.join("capture-v1.json"), json).unwrap();
+        snapshot(&cfg).unwrap();
+        let current = base.join(ROOT).join(CHECKPOINT);
+        assert_ne!(prior, current);
+        verified(&current).unwrap();
+        assert_eq!(fs::read(current.join("capture-v1.json")).unwrap(), json);
+        assert_eq!(fs::read(prior.join("old.txt")).unwrap(), b"preserve");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-# Silune 1.0.0 · Запись и эфир / Recording and streaming
+# Silune 1.0.1 · Запись и эфир / Recording and streaming
 
 [Русский](#ru) · [Кодеки и HDR](#formats-ru) · [Клавиши](#keys-ru) · [Микшер](#mixer-ru) · [Монтаж](#edit-ru) · [Сцены](#scenes-ru) · [Камера](#camera-ru) · [Эфир](#stream-ru)
 
@@ -6,6 +6,8 @@
 
 <a id="ru"></a>
 ## Запись экрана и звука
+
+[Как настроить запись без жёлтой рамки, запуск буфера, правила игр и компактные клипы](STUDIO-1.0.1.md#ru)
 
 Откройте **Silune** в меню «Пуск» и выберите **Запись**. Все настройки, запись и проверки находятся в одном окне. Для локальной записи не нужны плата, учётная запись или сеть.
 
@@ -21,12 +23,12 @@
 
 ### Область, дисплеи и снимки
 
-После выбора окна или экрана откройте **Область захвата**. Задайте отступы слева и сверху, ширину и высоту в физических пикселях. Координаты отсчитываются от выбранного источника. **Весь источник** сбрасывает рамку. Если окно стало меньше рамки, Studio остановит запись. Область и источник сбрасываются при закрытии приложения.
+После выбора окна или экрана откройте **Область захвата**. Задайте отступы слева и сверху, ширину и высоту в физических пикселях. Координаты отсчитываются от выбранного источника. **Весь источник** сбрасывает рамку. Если окно стало меньше рамки, Studio остановит запись. При закрытии выбор сбрасывается, если вы не запомнили отдельный дисплей с его областью.
 
 - Чтобы сменить окно в одном файле, поставьте запись на паузу, выберите новый источник и продолжите. При записи звука приложения доступны только окна того же процесса. Для смены звуковой привязки начните отдельную запись.
 - Игра в окне или без рамки выбирается по названию окна. Если игра не отдаёт кадры в эксклюзивном режиме, перейдите в оконный режим. Захват экрана включает всё видимое, в том числе всплывающие сообщения.
 - **Все экраны** доступно для двух и более дисплеев, максимум восьми. Порядок и отступы соответствуют расположению в Windows. Пустые участки чёрные. После изменения конфигурации дисплеев проверьте выбор заново.
-- Для обычной записи используйте первый вариант дисплея. Дополнительный вариант [DXGI](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/desktop-dup-api) подходит для одного экрана без поворота. Видимость указателя зависит от драйвера. Для управления видимостью курсора выберите стандартный режим.
+- **Экран · Авто** сначала пробует [DXGI](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/desktop-dup-api) для одного неповёрнутого SDR-дисплея без запроса курсора. Видимость указателя при DXGI зависит от драйвера. Для управления видимостью курсора выберите WGC. [Как настроить индикатор Windows](STUDIO-1.0.1.md#ru).
 - Кнопка с камерой сохраняет выбранную область в PNG с исходным разрешением. Нажмите её до или во время записи. Снимки не запрашивают микрофон.
 
 В меню **Качество** можно задать разрешение, частоту в кадрах в секунду и битрейт в кбит/с. Например, для 20 Мбит/с укажите 20000. Оба размера должны быть чётными. Возможности конкретного кодировщика могут быть ниже предельных значений полей.
@@ -84,7 +86,7 @@
 
 При одном источнике создаётся одна AAC-дорожка. При нескольких Silune автоматически сохраняет микс первым и каждый вход отдельно. Редактору нужны либо отдельные входы, либо микс. Если проигрывать всё одновременно, звук удвоится. В режиме «Приложение и остальной звук» вторая группа исключает дерево выбранного процесса, но включает звуки других приложений. Для записи одной игры без фоновых разговоров выберите «Только приложение». Окна одного процесса не имеют независимого звука.
 
-При смене окна выбор звука приложения сбрасывается. После перезапуска заново выбираются источник и разрешения на звук. Папка и профиль качества сохраняются в `capture-v1.json` рядом с пользовательскими настройками. Заголовки окон, аудио и кадры не записываются в этот файл. Обрыв устройства оставляет тишину на его дорожке. Подключите устройство и начните новый сеанс.
+При смене окна выбор звука приложения сбрасывается. После перезапуска заново выбираются окно, микрофон и звук приложения. В `capture-v1.json` сохраняются папка и профиль качества. По запросу сохраняются способ захвата, отпечаток дисплея, размеры и область, а для автоматического повтора ещё и выбор системного звука. Заголовки окон, аудио и кадры не записываются в этот файл. При обрыве устройства Silune оставляет тишину на его дорожке и пробует восстановить исходный вход. Если статус не меняется, проверьте устройство и разрешения Windows.
 
 <a id="mixer-ru"></a>
 
@@ -131,6 +133,8 @@
 - Если папка перенесена, выберите старый путь в **Добавить → Папки и место** и нажмите **Найти перенесённую папку**. Укажите новую папку с исходными видео. Silune проверяет совпадение файлов и защищает их как внешние. Резервную копию делайте после выхода, включая файлы `clips-v1.sqlite3*` в `%LOCALAPPDATA%\Pupue` и сами видеоролики.
 
 ### Правила приложений, моменты и слои
+
+[Выбор установленной игры и режимы записи](STUDIO-1.0.1.md#ru) доступны также для правил Steam и Epic Games.
 
 **Автозапись.** В разделе **Запись** выберите окно приложения, качество, границы, курсор и при необходимости **Мгновенный повтор**. Откройте **Правила приложений → Создать по выбранному окну**. Укажите понятное название. Включите **Автозапись** и при необходимости **Разрешить звук приложения**. Нажмите **Применить**. По умолчанию оба разрешения выключены. Правило запоминает путь к программе и настройки видео на момент создания. Оно действует при следующих запусках Silune. При переносе программы или смене области создайте новое правило.
 
@@ -232,6 +236,8 @@
 
 <a id="en"></a>
 ## Recording on Windows
+
+[Border options, automatic replay, game rules and compact files](STUDIO-1.0.1.md#en)
 
 Open **Silune** from Start and select **Recording** on the main menu. Recording, preferences and Lab share one window. Local recording works offline without an account or a separate device.
 
@@ -395,7 +401,7 @@ After choosing a window or display, select **Capture region**. Enter the left an
 
 Pause to switch windows within the same recording. With per-application audio, choose another window in the same process or start a separate recording. Use windowed or borderless mode for games. Exclusive fullscreen support depends on the application. A display capture includes all visible content.
 
-**All displays** combines two to eight screens in their Windows layout. Uncovered gaps stay black. Review the selection after display changes. For a single unrotated display you can explicitly select [DXGI Desktop Duplication](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/desktop-dup-api). The display driver determines pointer visibility in this mode. Use the standard capture option to control the pointer.
+**All displays** combines two to eight screens in their Windows layout. Uncovered gaps stay black. Review the selection after display changes. Auto tries DXGI first for an unrotated SDR display when pointer capture is off. You can also explicitly select [DXGI Desktop Duplication](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/desktop-dup-api). The display driver determines pointer visibility in this mode. Choose WGC to control the pointer.
 
 In **Quality**, choose even dimensions, frame rate and bitrate in kbit/s. A value of 20000 means 20 Mbps. Hardware limits vary by encoder.
 
@@ -414,7 +420,7 @@ A new profile starts with shortcuts disabled. Assign up to 24 actions. Letters a
 
 ### Storage and recovery
 
-The default location is Silune under Videos. Plan for about 9 GB per hour of video at 20 Mbps, plus audio. Every enabled input is recorded as stereo AAC at 48 kHz. With two or more inputs, track one is the playback mix, followed by isolated inputs. In an editor mute the mix when using the individual tracks. Disconnected devices leave silence in their original track. Restart recording to reconnect them. Source and audio selection reset on restart. The folder and quality preset persist separately from device settings.
+The default location is Silune under Videos. Plan for about 9 GB per hour of video at 20 Mbps, plus audio. Every enabled input is recorded as stereo AAC at 48 kHz. With two or more inputs, track one is the playback mix, followed by isolated inputs. In an editor mute the mix when using the individual tracks. Disconnected devices leave silence in their original track. Silune retries the original device. Windows and microphone selections expire on restart. You can explicitly remember one display and crop, and opt into replay with silence or system audio. The folder and quality preset persist separately from device settings.
 
 Use Windows 11 x64 with Direct3D 11, Windows Graphics Capture and Media Foundation. [Per-application audio](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/) requires Windows build 20348 or later. The default profiles use SDR H.264. Recording in HEVC or AV1 requires a compatible hardware encoder. Protected and minimized windows may stop delivering frames. A recording in progress has a `.mp4.partial` suffix. Leave that file in the recording folder after a crash. Silune checks the selected folder for unfinished recordings from this profile after a failure or on restart. Reconnect the original drive before opening Silune. Reaching the 512 MiB disk reserve stops recording. Only saved fragments contribute to duration and markers. Look in **Clips** for a separate file ending in `recovered.mp4` and check it before deleting the original.
 

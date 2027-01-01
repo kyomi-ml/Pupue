@@ -20,8 +20,14 @@ use std::{
 mod common;
 use common::display;
 use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
-fn record(path: PathBuf, target: Target, pipeline: Pipeline, seconds: u32) -> Result<()> {
-    let mut input = VideoInput::start(&pipeline, target, None, false)?;
+fn record(
+    path: PathBuf,
+    target: Target,
+    pipeline: Pipeline,
+    seconds: u32,
+    fast_poll: bool,
+) -> Result<()> {
+    let mut input = VideoInput::timed(&pipeline, target, fast_poll)?;
     let v = pipeline.config();
     let mut session = Session::new(
         pipeline,
@@ -83,18 +89,31 @@ fn main() -> Result<()> {
     } else {
         Video::default()
     };
-    let preferred = silune_studio::gpu::adapters()?
-        .into_iter()
-        .find(|a| a.outputs == 0)
-        .map(|a| a.luid);
-    let pipeline = Pipeline::create(v, preferred)?;
+    let adapters = silune_studio::gpu::adapters()?;
+    let pipeline = match std::env::var("SILUNE_FIXTURE_ADAPTER") {
+        Ok(index) => {
+            ensure!(!sw, "Use a hardware profile for an explicit adapter");
+            let index: usize = index.parse().context("Expected an adapter index")?;
+            let card = adapters.get(index).context("Unknown adapter index")?.card;
+            Pipeline::selected(v, None, Some(card))?
+        }
+        Err(std::env::VarError::NotPresent) => {
+            let preferred = adapters
+                .into_iter()
+                .find(|a| a.outputs == 0)
+                .map(|a| a.luid);
+            Pipeline::create(v, preferred)?
+        }
+        Err(e) => return Err(e.into()),
+    };
     let seconds = args
         .next()
         .map(|n| n.to_string_lossy().parse::<u32>())
         .transpose()?
         .unwrap_or(6);
     ensure!((1..=3600).contains(&seconds), "Duration out of bounds");
-    println!("Using {}", pipeline.description());
+    let fast_poll = args.next().as_deref() == Some(std::ffi::OsStr::new("double"));
+    println!("Using {}, fast_poll={fast_poll}", pipeline.description());
     let (tx, rx) = mpsc::sync_channel(1);
     let thread = thread::spawn(move || display(tx));
     let handle = rx.recv_timeout(Duration::from_secs(3))?;
@@ -106,6 +125,7 @@ fn main() -> Result<()> {
         },
         pipeline,
         seconds,
+        fast_poll,
     );
     // SAFETY: the fixture thread closes only its own window.
     unsafe {

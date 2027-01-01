@@ -1,5 +1,6 @@
 mod canvas;
 mod captions;
+pub(super) mod compact;
 pub(crate) mod decode;
 mod document;
 mod project;

@@ -1,5 +1,6 @@
 //! Windows Graphics Capture. A window is bound to the HWND and owning
 //! process selected by the user. It never falls back to a desktop capture.
+pub(crate) mod display;
 pub(crate) mod hdr;
 use crate::gpu::Device;
 use anyhow::{bail, ensure, Context, Result};
@@ -29,6 +30,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Target {
+    /// A single, explicitly chosen monitor. DXGI where supported, otherwise WGC on that same monitor.
+    Auto {
+        handle: usize,
+    },
     Duplicate {
         handle: usize,
     },
@@ -159,7 +164,7 @@ impl Target {
     }
 
     pub fn dimensions(self) -> Result<(u32, u32)> {
-        if let Target::Duplicate { handle } = self {
+        if let Target::Duplicate { handle } | Target::Auto { handle } = self {
             let mut info = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                 ..Default::default()
@@ -189,7 +194,7 @@ impl Target {
                 Self::Displays { handles } => {
                     Self::display_rects(&handles)?;
                 }
-                Self::Monitor { handle } | Self::Duplicate { handle } => {
+                Self::Monitor { handle } | Self::Auto { handle } | Self::Duplicate { handle } => {
                     let mut info = MONITORINFO {
                         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                         ..Default::default()
@@ -222,7 +227,9 @@ impl Target {
         // changes its source once the session has started.
         unsafe {
             match *self {
-                Self::Monitor { handle } => Ok(f.CreateForMonitor(HMONITOR(handle as _))?),
+                Self::Auto { handle } | Self::Monitor { handle } => {
+                    Ok(f.CreateForMonitor(HMONITOR(handle as _))?)
+                }
                 Self::Window { handle, .. } => Ok(f.CreateForWindow(HWND(handle as _))?),
                 Self::Displays { .. } => bail!("A display set requires one session per monitor"),
                 Self::Duplicate { .. } => bail!("Select DXGI for duplication"),
@@ -238,12 +245,29 @@ fn check_size(size: SizeInt32) -> Result<()> {
             && size.Width <= 16384
             && size.Height <= 16384
             && size.Width as i64 * size.Height as i64 <= 8192 * 4320,
-        "Unsupported capture dimensions"
+        "Unsupported capture dimensions ({} × {}). Restore the selected window and check that it is available on this desktop.", size.Width, size.Height
     );
     Ok(())
 }
 
+/// Options of the active recording, separate from temporary previews.
+#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CaptureOptions {
+    pub borderless: bool,
+    pub fast_poll: bool,
+}
+
+/// Called only in response to the local user's explicit consent action.
+pub(crate) fn request_borderless() -> Result<bool> {
+    use windows::Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus;
+    let _runtime = crate::mf::MediaRuntime::start()?;
+    let request = GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)?;
+    Ok(request.join()? == AppCapabilityAccessStatus::Allowed)
+}
+
 pub struct Capture {
+    pub(crate) border_declined: bool,
     item: GraphicsCaptureItem,
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
@@ -264,7 +288,7 @@ pub struct Capture {
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 impl Capture {
     pub fn start(gpu: &Device, target: Target, cursor: bool, fps: u32) -> Result<Self> {
-        Self::open(gpu, target, cursor, fps, false)
+        Self::open(gpu, target, cursor, fps, false, Default::default())
     }
     pub(crate) fn open(
         gpu: &Device,
@@ -272,6 +296,7 @@ impl Capture {
         cursor: bool,
         fps: u32,
         pq: bool,
+        options: CaptureOptions,
     ) -> Result<Self> {
         ensure!(
             GraphicsCaptureSession::IsSupported()?,
@@ -279,7 +304,18 @@ impl Capture {
         );
         ensure!((1..=240).contains(&fps), "Invalid capture rate");
         let item = target.item()?;
-        let size = item.Size()?;
+        let mut size = item.Size()?;
+        // A newly mapped HWND may not have a compositor surface yet.
+        if matches!(target, Target::Window { .. }) {
+            for delay in [16, 32, 64, 120] {
+                if size.Width > 0 && size.Height > 0 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+                target.check()?;
+                size = item.Size()?;
+            }
+        }
         check_size(size)?;
         let dxgi: IDXGIDevice = gpu.device.cast()?;
         // SAFETY: the WinRT device is created on the capture device and outlives the pool.
@@ -296,6 +332,10 @@ impl Capture {
         );
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, format, 2, size)?;
         let session = pool.CreateCaptureSession(&item)?;
+        // Another capture may still require an indicator on this source.
+        let border_declined = options.borderless
+            && (session.SetIsBorderRequired(false).is_err()
+                || session.IsBorderRequired().unwrap_or(true));
         if let Err(e) = session.SetIsCursorCaptureEnabled(cursor) {
             if !cursor {
                 return Err(e).context("This Windows version cannot exclude the pointer");
@@ -304,7 +344,7 @@ impl Capture {
         // Older versions do not support MinUpdateInterval. The scheduler
         // always enforces the requested output cadence independently.
         let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan {
-            Duration: 10_000_000 / i64::from(fps),
+            Duration: 10_000_000 / i64::from(fps) / if options.fast_poll { 2 } else { 1 },
         });
         let signal = Arc::new(AtomicBool::new(false));
         let next = Arc::clone(&signal);
@@ -324,6 +364,7 @@ impl Capture {
             }),
         )?;
         let capture = Self {
+            border_declined,
             item,
             session,
             pool,
@@ -354,16 +395,24 @@ impl Capture {
         );
         self.target.check()?;
         if self.signal.swap(false, Ordering::AcqRel) {
+            let mut newest: Option<Direct3D11CaptureFrame> = None;
             for _ in 0..2 {
                 let frame = match self.pool.TryGetNextFrame() {
                     Ok(f) => f,
                     Err(e) if e.code() == E_POINTER || e.code() == S_OK => break,
                     Err(e) => return Err(e.into()),
                 };
+                if let Some(stale) = newest.replace(frame) {
+                    stale.Close()?;
+                }
+            }
+            // Only copy the most recent image when both pool slots filled
+            // during a single output interval.
+            if let Some(frame) = newest {
                 let size = frame.ContentSize()?;
                 if size.Width <= 0 || size.Height <= 0 {
                     frame.Close()?;
-                    break;
+                    return Ok(self.texture.as_ref());
                 }
                 if size != self.size {
                     check_size(size)?;
@@ -372,7 +421,7 @@ impl Capture {
                     self.mapper = None;
                     self.texture = None;
                     self.size = size;
-                    break;
+                    return Ok(None);
                 }
                 let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
                 // SAFETY: validate both BGRA8 and FP16 input surfaces. Copy while

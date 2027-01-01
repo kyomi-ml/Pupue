@@ -49,6 +49,10 @@ impl Default for Strip {
     }
 }
 impl Strip {
+    fn audible(&self) -> bool {
+        !self.mute && self.volume > 0.
+    }
+
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -122,21 +126,46 @@ impl Plan {
         Ok(Self { tracks, routes })
     }
 }
+/// Read the input before fader, delay and filters, but only after the privacy
+/// gates. Times are counted in admitted audio frames, excluding pauses.
+#[derive(Default)]
+struct InputMeter {
+    quiet_frames: u32,
+    clip_hold: u32,
+}
+impl InputMeter {
+    fn observe(&mut self, peak: f32) {
+        self.quiet_frames = if peak < 0.001 {
+            self.quiet_frames.saturating_add(AAC_FRAMES)
+        } else {
+            0
+        };
+        self.clip_hold = if peak >= 0.999 {
+            RATE
+        } else {
+            self.clip_hold.saturating_sub(AAC_FRAMES)
+        };
+    }
+}
+
 #[derive(Default)]
 struct Channel {
     fifo: Vec<f32>,
     head: usize,
     open_since: Option<u64>,
     dirty: bool,
+    meter: InputMeter,
 }
 impl Channel {
-    fn new(delay_ms: u16) -> Self {
+    fn new(strip: &Strip) -> Self {
         Self {
-            fifo: vec![0.; usize::from(delay_ms) * CHANNELS * (RATE / 1000) as usize],
+            fifo: vec![0.; usize::from(strip.delay_ms) * CHANNELS * (RATE / 1000) as usize],
+            open_since: (strip.ptt.is_none() && strip.audible()).then_some(0),
             ..Default::default()
         }
     }
     fn clear(&mut self) {
+        self.meter = InputMeter::default();
         if self.dirty {
             self.fifo.fill(0.);
             self.head = 0;
@@ -211,7 +240,7 @@ impl Mixer {
         let Plan { tracks, routes } = Plan::new(&inputs, separate)?;
         let blocks = (0..tracks.len()).map(|_| Box::new([0.; BLOCK])).collect();
         let levels = vec![0.; inputs.len()];
-        let channels = inputs.iter().map(|s| Channel::new(s.delay_ms)).collect();
+        let channels = inputs.iter().map(Channel::new).collect();
         let headphones = inputs
             .iter()
             .any(|s| s.monitor)
@@ -233,6 +262,11 @@ impl Mixer {
     }
     pub fn levels(&self) -> &[f32] {
         &self.levels
+    }
+    pub(crate) fn mic_status(&self, index: usize) -> (bool, bool) {
+        self.channels.get(index).map_or((false, false), |c| {
+            (c.meter.clip_hold > 0, c.meter.quiet_frames >= 3 * RATE)
+        })
     }
     pub fn headphones(&self) -> Option<&AudioBlock> {
         self.headphones.as_deref()
@@ -256,7 +290,14 @@ impl Mixer {
             || old.mono != settings.mono
             || old.filters != settings.filters
         {
-            self.channels[idx] = Channel::new(settings.delay_ms);
+            // A second edit before the next audio poll must not reopen an
+            // earlier block. Preserve the last gate (or keep it closed).
+            let since = self.channels[idx].open_since;
+            self.channels[idx] = Channel::new(&settings);
+            if settings.audible() {
+                self.channels[idx].open_since = since;
+            }
+            self.levels[idx] = 0.;
             if let Some(bus) = &mut self.dynamics {
                 bus.reset(idx);
             }
@@ -274,29 +315,28 @@ impl Mixer {
                 bus.reset(i);
             }
             c.clear();
-            c.open_since = None;
+            let s = &self.inputs[i];
+            c.open_since = (s.ptt.is_none() && s.audible()).then_some(self.cursor);
         }
         if let Some(out) = &mut self.headphones {
             out.fill(0.);
         }
         self.levels.fill(0.);
     }
-    /// Poll on the capture clock. Input buffered before the key went down must
-    /// stay silent even when WASAPI delivers it after the key press.
+    /// Poll on the capture clock. Input buffered before a key press, unmute or
+    /// volume restoration must stay silent even when WASAPI delivers it late.
     pub fn gates(&mut self, at: u64, mut down: impl FnMut(Chord) -> bool) -> bool {
         let mut flush_monitor = false;
         for (i, (s, c)) in self.inputs.iter().zip(&mut self.channels).enumerate() {
-            if let Some(b) = s.ptt {
-                if down(b) && !s.mute {
-                    c.open_since.get_or_insert(at);
-                } else {
-                    flush_monitor |= s.monitor && c.open_since.take().is_some();
-                    c.open_since = None;
-                    if let Some(bus) = &mut self.dynamics {
-                        bus.reset(i);
-                    }
-                    c.clear();
+            if s.audible() && s.ptt.is_none_or(&mut down) {
+                c.open_since.get_or_insert(at);
+            } else if c.open_since.take().is_some() {
+                flush_monitor |= s.monitor;
+                if let Some(bus) = &mut self.dynamics {
+                    bus.reset(i);
                 }
+                c.clear();
+                self.levels[i] = 0.;
             }
         }
         flush_monitor
@@ -315,9 +355,11 @@ impl Mixer {
         self.levels.fill(0.);
         for (i, (signal, strip)) in signals.iter().zip(&self.inputs).enumerate() {
             let c = &mut self.channels[i];
-            let allowed = !strip.mute
-                && strip.volume > 0.
-                && (strip.ptt.is_none() || c.open_since.is_some_and(|s| self.cursor >= s));
+            // Offline mixers without a capture clock admit unmuted non-PTT
+            // inputs at their current block. Live gates carry the QPC boundary.
+            let allowed = strip.audible()
+                && c.open_since
+                    .map_or(strip.ptt.is_none(), |s| self.cursor >= s);
             let Some(input) = signal.filter(|_| allowed) else {
                 if let Some(bus) = &mut self.dynamics {
                     bus.reset(i);
@@ -327,9 +369,11 @@ impl Mixer {
             };
             let clean = |v: f32| if v.is_finite() { v.clamp(-1., 1.) } else { 0. };
             let mut peak = 0f32;
+            let mut input_peak = 0f32;
             for k in (0..BLOCK).step_by(2) {
                 let mut l = clean(input[k]);
                 let mut r = clean(input[k + 1]);
+                input_peak = input_peak.max(l.abs()).max(r.abs());
                 if strip.mono {
                     l = (l + r) * 0.5;
                     r = l;
@@ -354,6 +398,7 @@ impl Mixer {
                     peak = peak.max(val.abs());
                 }
             }
+            c.meter.observe(input_peak);
             self.levels[i] = peak;
         }
         if let Some(bus) = &mut self.dynamics {
@@ -417,6 +462,79 @@ impl AudioEncoders {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unmute_excludes_buffered_audio_on_all_routes_and_meters() {
+        let mic = Strip {
+            monitor: true,
+            ..Strip::new("Mic")
+        };
+        for muted in [
+            Strip {
+                mute: true,
+                ..mic.clone()
+            },
+            Strip {
+                volume: 0.,
+                ..mic.clone()
+            },
+        ] {
+            let mut mixer = Mixer::new(vec![mic.clone(), Strip::new("Other")], true).unwrap();
+            let sound = [1.; BLOCK];
+            let inputs = [Some(&sound), None];
+            mixer.gates(64, |_| false);
+            assert_eq!(mixer.mix(&inputs).unwrap()[0][0], 1.);
+            mixer.update(0, muted).unwrap();
+            mixer.update(0, mic.clone()).unwrap();
+            // Both toggles can arrive while a single WASAPI packet is queued.
+            mixer.gates(2100, |_| false);
+            for _ in 0..2 {
+                assert!(mixer
+                    .mix(&inputs)
+                    .unwrap()
+                    .iter()
+                    .all(|block| **block == [0.; BLOCK]));
+                assert_eq!(mixer.headphones(), Some(&[0.; BLOCK]));
+                assert_eq!(mixer.mic_status(0), (false, false));
+            }
+            assert_eq!(mixer.mix(&inputs).unwrap()[1][0], 1.);
+            assert_eq!(mixer.headphones(), Some(&sound));
+        }
+    }
+
+    #[test]
+    fn microphone_diagnostics_respect_privacy_and_measure_before_the_fader() {
+        let mic = Strip {
+            volume: 0.1,
+            ptt: Some(Chord(118, 0)),
+            ..Strip::default()
+        };
+        let mut m = Mixer::new(vec![mic.clone()], false).unwrap();
+        let mut signal = [0.; BLOCK];
+        signal[3] = -1.;
+        m.mix(&[Some(&signal)]).unwrap();
+        assert_eq!(m.mic_status(0), (false, false));
+        m.gates(0, |_| true);
+        m.mix(&[Some(&signal)]).unwrap();
+        assert_eq!(m.mic_status(0), (true, false));
+        assert_eq!(m.levels(), [0.1]);
+        signal.fill(0.0005);
+        for _ in 0..(3 * RATE / AAC_FRAMES) {
+            m.mix(&[Some(&signal)]).unwrap();
+        }
+        assert_eq!(m.mic_status(0), (false, false));
+        m.mix(&[Some(&signal)]).unwrap();
+        assert_eq!(m.mic_status(0), (false, true));
+        m.gates(m.cursor, |_| false);
+        assert_eq!(m.mic_status(0), (false, false));
+        m.gates(m.cursor, |_| true);
+        signal.fill(1.);
+        m.mix(&[Some(&signal)]).unwrap();
+        m.mix(&[None]).unwrap();
+        assert_eq!(m.mic_status(0), (false, false));
+        m.update(0, Strip { mute: true, ..mic }).unwrap();
+        m.mix(&[Some(&signal)]).unwrap();
+        assert_eq!(m.mic_status(0), (false, false));
+    }
     #[test]
     fn automatic_stems_never_share_manual_buses_on_reorder() {
         let auto = Strip::new("Game");

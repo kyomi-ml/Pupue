@@ -25,11 +25,15 @@ fn ff(path: &Path, args: &[&str]) -> Result<String> {
 }
 
 fn reference(dir: &Path, count: usize) -> Result<PathBuf> {
+    reference_size(dir, count, 640, 360)
+}
+
+fn reference_size(dir: &Path, count: usize, width: u32, height: u32) -> Result<PathBuf> {
     let _runtime = MediaRuntime::start()?;
     let path = dir.join("Проверка.mp4");
     let video = Video {
-        width: 640,
-        height: 360,
+        width,
+        height,
         kbps: 2000,
         fps: 30,
         encoder: Acceleration::Software,
@@ -52,6 +56,9 @@ fn silent_mp4_stays_intact_and_incomplete_mkv_is_never_published() -> Result<()>
     let convert = || save(File::open(&input)?, &dest, Container::Mkv, None, &stop);
     assert!(convert().is_err() && !dest.exists());
     stop.store(false, Ordering::Release);
+    let m4a = dir.path().join("No sound.m4a");
+    assert!(save(File::open(&input)?, &m4a, Container::M4a, None, &stop).is_err());
+    assert!(!m4a.exists());
     convert()?;
     let raw = std::fs::read(&dest)?;
     assert!(raw.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]));
@@ -119,6 +126,8 @@ fn multitrack_copy_checks_revision_and_preserves_markers_and_encoded_samples() -
     };
     let mkv = export("mkv")?;
     let mp4 = export("mp4")?;
+    let m4a = export("m4a")?;
+    assert!(m4a.metadata()?.len() < input.metadata()?.len());
     assert_eq!(std::fs::read(&mp4)?, std::fs::read(&input)?);
     assert_eq!(
         std::fs::read(replay::sidecar(&mp4))?,
@@ -132,6 +141,15 @@ fn multitrack_copy_checks_revision_and_preserves_markers_and_encoded_samples() -
             .any(|b| b == format!("Marker {marker}").as_bytes()));
     }
     if std::env::var_os("FFMPEG").is_some() {
+        let sound = ["-map", "0:a", "-c", "copy", "-f", "streamhash"];
+        let original = ff(&input, &sound)?;
+        assert_eq!(original.lines().count(), 4);
+        assert_eq!(
+            ff(&m4a, &["-map", "0", "-c", "copy", "-f", "streamhash"])?,
+            original
+        );
+        ff(&m4a, &["-map", "0:a", "-f", "null"])?;
+        println!("FFmpeg verified four bit-identical AAC tracks in M4A, no video");
         let hash = [
             "-map",
             "0:v",
@@ -165,6 +183,104 @@ fn multitrack_copy_checks_revision_and_preserves_markers_and_encoded_samples() -
             );
         }
         println!("FFmpeg verified all five encoded streams, decode and four chapters");
+    }
+    Ok(())
+}
+
+#[test]
+fn compact_quality_copy_decodes_and_roundtrips_audio() -> Result<()> {
+    use crate::library::editor::compact::{export, Mode, Settings};
+    let tmp = tempfile::tempdir()?;
+    let input = reference(tmp.path(), 1)?;
+    let result = export(
+        File::open(&input)?,
+        tmp.path(),
+        Settings {
+            mode: Mode::Quality,
+            mb: 1,
+        },
+        |_, _, _| Ok(()),
+    )?;
+    assert!(result.bytes <= 1_000_000);
+    let path = tmp.path().join("Quality.mp4");
+    drop(result.file.persist_noclobber(&path)?);
+    let sound = tmp.path().join("Audio.m4a");
+    save(
+        File::open(&path)?,
+        &sound,
+        Container::M4a,
+        None,
+        &AtomicBool::new(false),
+    )?;
+    if std::env::var_os("FFMPEG").is_some() {
+        ff(&path, &["-map", "0:v", "-map", "0:a", "-f", "null"])?;
+        let hash = ["-map", "0:a", "-c", "copy", "-f", "streamhash"];
+        assert_eq!(ff(&path, &hash)?, ff(&sound, &hash)?);
+        println!(
+            "FFmpeg decoded quality MP4 and verified AAC roundtrip, {} bytes",
+            result.bytes
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn compact_copy_checks_full_file_size_streams_and_cancellation() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let input = reference_size(dir.path(), 3, 1280, 720)?;
+    let mut db = Catalog::open(dir.path())?;
+    let id = db.ingest(files::single(&input)?, "replay")?;
+    let revision: i64 = db
+        .db
+        .query_row("SELECT revision FROM clips WHERE id=?1", [id], |r| r.get(0))?;
+    let output = dir.path().join("Exports");
+    std::fs::write(
+        dir.path().join("capture-v1.json"),
+        serde_json::to_vec(&json!({"directory":output}))?,
+    )?;
+    let command = || -> Result<Command> {
+        Ok(serde_json::from_value(
+            json!({"op":"compact","id":id,"revision":revision,
+            "settings":{"mb":1,"mode":"fast"},"clipboard":false}),
+        )?)
+    };
+    let job = share::Job::prepare(&db, dir.path(), 0, command()?)?;
+    let stop = AtomicBool::new(false);
+    assert!(job
+        .run(&stop, |_| stop.store(true, Ordering::Release))
+        .is_err());
+    assert_eq!(output.read_dir()?.count(), 0);
+    let mut worker = Worker::default();
+    let (send, recv) = std::sync::mpsc::channel();
+    worker.submit(&db, dir.path(), command()?, 28, move |seq, outcome| {
+        let _ = send.send((seq, outcome));
+    })?;
+    let mut running = false;
+    let result = loop {
+        let (seq, reply) = recv.recv_timeout(std::time::Duration::from_secs(60))?;
+        let data = reply.map_err(anyhow::Error::msg)?;
+        if seq == 28 {
+            break data;
+        }
+        assert_eq!(seq, 0);
+        assert_eq!(data["compact"]["running"], true);
+        running = true;
+    };
+    assert!(running && result["error"].is_null(), "{result}");
+    let movie = PathBuf::from(result["path"].as_str().context("Expected export path")?);
+    let bytes = movie.metadata()?.len();
+    assert_eq!(result["bytes"], bytes);
+    assert!((1..=1_000_000).contains(&bytes));
+    assert_eq!(output.read_dir()?.count(), 1);
+    assert_eq!(result["video"]["fps"], 24);
+    let info = fragments::Layout::read(&mut File::open(&movie)?)?;
+    assert_eq!((info.video.width, info.video.height), (960, 540));
+    assert_eq!(info.audio.len(), 1);
+    assert!(info.video.encoder.h264());
+    assert!(info.ms.abs_diff(3000) <= 100, "{}", info.ms);
+    if std::env::var_os("FFMPEG").is_some() {
+        ff(&movie, &["-map", "0:v", "-map", "0:a", "-f", "null"])?;
+        println!("FFmpeg decoded compact MP4 with sound, {bytes}/1000000 bytes");
     }
     Ok(())
 }

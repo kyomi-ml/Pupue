@@ -43,6 +43,8 @@ pub enum Sound {
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
     pub video: Video,
+    pub capture: crate::capture::CaptureOptions,
+    pub(crate) remembered: Option<crate::capture::display::Saved>,
     pub shortcuts: super::keys::Set,
     pub replay: Option<Options>,
     pub clip_shortcuts: super::keys::Set,
@@ -501,6 +503,17 @@ impl Model {
             let sources = if camera_only { vec![] } else { self.sources()? };
             super::mixing::check_chords(&sources, &self.prefs.bindings())?;
             let settings = Settings {
+                capture: self.prefs.capture,
+                crop_size: if self.crop.is_some() && scene.is_none() {
+                    target.map(Target::dimensions).transpose()?
+                } else {
+                    None
+                },
+                display_key: if scene.is_none() {
+                    target.map(|t| self.check_display(t)).transpose()?.flatten()
+                } else {
+                    None
+                },
                 overlay: if self.game.is_some() || scene.is_some() {
                     Default::default()
                 } else {
@@ -659,6 +672,33 @@ impl Model {
         self.status = self.tr("Проверьте параметры", "Check settings").into();
         self.detail = detail.into();
     }
+    pub(super) fn check_display(&self, target: Target) -> Result<Option<[u8; 32]>> {
+        let Some((handle, _)) = target.display() else {
+            return Ok(None);
+        };
+        let id = crate::capture::display::identity(handle);
+        if self.game.is_none() && self.scene.is_none() {
+            if let Some(saved) = &self.prefs.remembered {
+                ensure!(
+                    id == Some(saved.id) && saved.resolve()?.0.target == target,
+                    "Saved display changed. Select the display again."
+                );
+            }
+        }
+        Ok(id)
+    }
+    pub(super) fn snapshot_guard(
+        &self,
+        target: Target,
+        crop: Option<Crop>,
+    ) -> Result<crate::snapshot::Guard> {
+        target.check()?;
+        let crop_size = crop.map(|_| target.dimensions()).transpose()?;
+        Ok(crate::snapshot::Guard {
+            display_key: self.check_display(target)?,
+            crop_size,
+        })
+    }
     pub fn snapshot(&mut self) -> Result<()> {
         ensure!(self.available(Control::Snapshot), "Select an active source");
         let target = self
@@ -666,7 +706,7 @@ impl Model {
             .as_ref()
             .context("Select a capture source")?
             .target;
-        target.check()?;
+        let guard = self.snapshot_guard(target, self.crop)?;
         self.ensure_dir()?;
         let path = self.folder().join(format!(
             "Silune {}.png",
@@ -677,6 +717,7 @@ impl Model {
             Action::Snapshot {
                 path,
                 target,
+                guard,
                 crop: self.crop,
                 cursor: self.prefs.cursor,
             },

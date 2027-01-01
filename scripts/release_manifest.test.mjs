@@ -30,6 +30,17 @@ test('The first stable upgrade uses the signed 0.8.6 MSI and EXE, independent of
   });
 });
 
+test('Silune 1.0.1 upgrades the exact stable 1.0.0 artifact', () => {
+  const prior = JSON.parse(execFileSync(process.execPath, ['scripts/previous_studio.mjs', '1.0.1'], {
+    cwd: repoRoot(import.meta.url), windowsHide: true, encoding: 'utf8',
+  }));
+  assert.deepEqual(prior, {
+    version: '1.0.0',
+    msi: '8638e01a74807b757bdc5111540419ff9283d6a4571606e9d4d2eeb4c50dd530',
+    exe: 'e290488b7765a846948452bd9f9b13b8cc4f2e2b47ee67e245462e0124fd38c4',
+  });
+});
+
 test('All registry packages have a matching notice and license text', () => {
   const project = repoRoot(import.meta.url);
   const lock = fs.readFileSync(path.join(project, 'Cargo.lock'), 'utf8');

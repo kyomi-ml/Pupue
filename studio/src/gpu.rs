@@ -40,6 +40,25 @@ pub struct Adapter {
     pub raw: IDXGIAdapter1,
 }
 
+/// Prefer encoding on the owner of the selected output to avoid copying
+/// every duplicated frame through system RAM. A previous successful encoder
+/// and an explicit card both take precedence over this hint.
+pub(crate) fn owner(handle: usize) -> Option<u64> {
+    adapters()
+        .ok()?
+        .into_iter()
+        .find(|a| {
+            (0..a.outputs).any(|i| {
+                // SAFETY: the live adapter owns the queried outputs and no handle
+                // is dereferenced. Only the monitor identity is compared.
+                unsafe { a.raw.EnumOutputs(i).and_then(|output| output.GetDesc()) }.is_ok_and(
+                    |desc| desc.AttachedToDesktop.as_bool() && desc.Monitor.0 as usize == handle,
+                )
+            })
+        })
+        .map(|a| a.luid)
+}
+
 pub fn adapters() -> Result<Vec<Adapter>> {
     let mut list = vec![];
     let mut ordinals = std::collections::BTreeMap::new();

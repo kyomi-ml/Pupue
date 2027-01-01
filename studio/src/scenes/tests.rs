@@ -274,6 +274,9 @@ fn mix_video_still_text_color_and_slides_in_a_real_silent_recording() -> anyhow:
         .any(|p| p[0] > 240 && p[1] > 240 && p[2] > 240));
     drop(v);
     let settings = Settings {
+        capture: Default::default(),
+        display_key: None,
+        crop_size: None,
         target: None,
         scene: Some(Box::new(show)),
         overlay: Default::default(),

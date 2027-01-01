@@ -86,10 +86,18 @@ pub fn accepted(name: &str) -> bool {
             })
 }
 pub(crate) fn open(path: &Path, erase: bool) -> Result<File> {
+    open_shared(path, erase, FILE_SHARE_READ.0)
+}
+pub(super) fn exclusive_for_cleanup(path: &Path) -> Result<File> {
+    // A paste target may still be reading with FILE_SHARE_DELETE. Request
+    // exclusive access so even that reader blocks automatic removal.
+    open_shared(path, true, 0)
+}
+fn open_shared(path: &Path, erase: bool, share: u32) -> Result<File> {
     let mut op = OpenOptions::new();
     op.read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
-        .share_mode(FILE_SHARE_READ.0);
+        .share_mode(share);
     if erase {
         op.access_mode(FILE_GENERIC_READ.0 | DELETE.0);
     }
@@ -152,7 +160,7 @@ fn duration_from_header(data: &[u8]) -> Option<i64> {
 }
 /// A bounded header and tail sample for move detection. This is not a
 /// content authenticity check. Erase also requires an exact NT file identity.
-fn inspect(file: &mut File) -> Result<([u8; 32], i64)> {
+pub(super) fn inspect(file: &mut File) -> Result<([u8; 32], i64)> {
     let len = file.metadata()?.len();
     ensure!(
         (24..=32 * 1024u64.pow(4)).contains(&len),

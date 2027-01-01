@@ -6,11 +6,25 @@ impl View<'_> {
         let c = &a.clips;
         let r = self.take(53.);
         self.f.text(
-            rect(r.x, r.y, r.w * 0.55, r.h),
+            rect(r.x, r.y, r.w - 606., r.h),
             a.t("rec.clips"),
             font(27).strong(),
             WHITE,
         );
+        for (key, label, left, w) in [
+            ("replays", "rec.replaysOnly", 596., 185.),
+            ("largest", "rec.largestFirst", 403., 205.),
+        ] {
+            self.toggle_at(
+                &format!("clips.{key}"),
+                rect(r.right() - left, r.cy() - 18., w, 36.),
+                label,
+                "",
+                c.query[key] == true,
+                choose("clip.quick", key),
+                true,
+            );
+        }
         self.button(
             "folder.manage",
             rect(r.right() - 185., r.cy() - 17., 185., 34.),
@@ -72,7 +86,7 @@ impl View<'_> {
             !c.progress(),
         );
         self.gap(15.);
-        if a.pending("clips", "copy") {
+        if a.copying() {
             self.cancel_copy();
         }
         if a.editor.running() {
@@ -229,6 +243,17 @@ impl View<'_> {
             self.f.fill(lock, 7., Ink(0xc8000000));
             self.f.icon(lock.center(13., 13.), "Lock", WHITE);
         }
+        if !compact && n(&item["bytes"]) > 0 {
+            let size = size(n(&item["bytes"]));
+            let chip = rect(
+                picture.x + 5.,
+                picture.bottom() - 24.,
+                width(&size, 12.) + 14.,
+                19.,
+            );
+            self.f.pill(chip, Ink(0xc8050506), RULE);
+            self.f.text(chip, size, font(12).strong().mid(), WHITE);
+        }
         if n(&item["duration"]) > 0 {
             let time = time(n(&item["duration"]), false);
             let tw = width(&time, 12.) + 14.;
@@ -332,6 +357,15 @@ impl View<'_> {
         }
     }
     fn cancel_copy(&mut self) {
+        let progress = &self.a.clips.compact;
+        if progress["running"] == true {
+            self.detail(&format!(
+                "{} · {}% · {}/3",
+                self.a.t("rec.compactTitle"),
+                n(&progress["progress"]),
+                n(&progress["attempt"])
+            ));
+        }
         self.pill(
             "clip.cancelCopy",
             "clip.mkvCancel",
@@ -343,27 +377,111 @@ impl View<'_> {
     }
 
     fn copy_clip(&mut self, item: &Value) {
-        if self.a.pending("clips", "copy") {
+        if self.a.copying() {
             self.cancel_copy();
             return;
         }
-        if !s(&item["file"]).to_ascii_lowercase().ends_with(".mp4") {
+        let a = self.a;
+        let available = item["available"] == true && item["trash"] != true;
+        if s(&item["file"]).to_ascii_lowercase().ends_with(".mp4") {
+            self.detail("clip.mkvInfo");
+            let row = self.take(38.);
+            let width = (row.w - 10.) / 2.;
+            for (index, (id, format)) in [("clip.mkvMp4", "mp4"), ("clip.mkvSave", "mkv")]
+                .into_iter()
+                .enumerate()
+            {
+                self.button(
+                    id, rect(row.x + (width + 10.) * index as f32, row.y, width, row.h),
+                    id, "Download", Command::Lib(json!({"op":"copy","id":item["id"],"revision":item["revision"],"format":format})),
+                    Glass, available,
+                );
+            }
+            self.gap(7.);
+            self.pill(
+                "clip.m4a",
+                "rec.compactAudio",
+                "Download",
+                Command::Lib(
+                    json!({"op":"copy","id":item["id"],"revision":item["revision"],"format":"m4a"}),
+                ),
+                Glass,
+                available,
+            );
+        }
+        if !available {
             return;
         }
-        self.detail("clip.mkvInfo");
+        self.section("rec.compactTitle");
+        self.number("compact.mb", "rec.compactLimit", 1., 2000., 1.);
+        self.choices(
+            "compact.mode",
+            [
+                ("fast", "rec.compactFast"),
+                ("balanced", "rec.compactBalanced"),
+                ("quality", "rec.quality"),
+            ]
+            .into_iter()
+            .map(|(mode, title)| (title, choose("clip.mode", mode), a.clips.mode == mode))
+            .collect(),
+        );
+        self.detail("rec.compactHint");
+        let mb = n(&a.number("compact.mb"));
+        let valid = (1..=2000).contains(&mb);
+        if !valid {
+            self.detail("rec.invalid");
+        } else if let Some(reduction) = crate::app::clips::minimum_reduction(n(&item["bytes"]), mb)
+        {
+            self.detail(&format!(
+                "{:.2} MB → ≤ {mb} MB  ·  {} ≥ {reduction}%",
+                n(&item["bytes"]) as f64 / 1_000_000.,
+                a.t("rec.compactSavings"),
+            ));
+        }
         let row = self.take(38.);
         let width = (row.w - 10.) / 2.;
-        for (index, (id, format)) in [("clip.mkvMp4", "mp4"), ("clip.mkvSave", "mkv")]
-            .into_iter()
-            .enumerate()
+        for (index, (id, title, copy, style)) in [
+            ("compact.save", "edit.export", false, Glass),
+            ("compact.copy", "rec.compactCopy", true, Main),
+        ]
+        .into_iter()
+        .enumerate()
         {
             self.button(
-                id, rect(row.x + (width + 10.) * index as f32, row.y, width, row.h),
-                id, "Download", Command::Lib(json!({"op":"copy","id":item["id"],"revision":item["revision"],"format":format})),
-                Glass, item["available"] == true && item["trash"] != true,
+                id,
+                rect(row.x + (width + 10.) * index as f32, row.y, width, row.h),
+                title,
+                if copy { "Copy" } else { "Download" },
+                choose("clip.compact", copy),
+                style,
+                valid && !a.editor.running(),
             );
         }
         self.gap(7.);
+        let saved = &a.clips.saved_copy;
+        if saved["id"] == item["id"] && saved["path"].is_string() {
+            let video = &saved["video"];
+            if video.is_object() {
+                self.detail(&format!(
+                    "{:.2} MB · {}×{} · {} FPS · {} {}",
+                    n(&saved["bytes"]) as f64 / 1_000_000.,
+                    n(&video["width"]),
+                    n(&video["height"]),
+                    n(&video["fps"]),
+                    n(&video["kbps"]),
+                    a.t("rec.rate")
+                ));
+            }
+            self.detail(s(&saved["path"]));
+            self.pill(
+                "clip.copyPath",
+                "lab.copyPath",
+                "Copy",
+                choose("copy", saved["path"].clone()),
+                Glass,
+                true,
+            );
+        }
     }
     fn scan(&mut self) {
         let p = &self.a.clips.progress;

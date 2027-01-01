@@ -17,12 +17,12 @@ use windows::Win32::{
     },
 };
 
-pub(super) fn enabled(target: Target) -> bool {
+pub(crate) fn enabled(target: Target) -> bool {
     // SAFETY: target.item() just checked the handle. Enumerate all adapters
     // because the display can be on a different GPU than the encoder.
     unsafe {
         let monitor = match target {
-            Target::Monitor { handle } => HMONITOR(handle as _),
+            Target::Auto { handle } | Target::Monitor { handle } => HMONITOR(handle as _),
             Target::Window { handle, .. } => {
                 MonitorFromWindow(HWND(handle as _), MONITOR_DEFAULTTONEAREST)
             }

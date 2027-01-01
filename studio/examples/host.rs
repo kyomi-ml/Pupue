@@ -125,6 +125,7 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
                 Action::Snapshot {
                     target,
                     crop,
+                    guard: Default::default(),
                     cursor: false,
                     path: path.clone(),
                 },
@@ -146,6 +147,9 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
         w = Some(win);
         let sources = vec![Source::new("Test process", Endpoint::Application { pid })];
         let settings = Settings {
+            capture: Default::default(),
+            display_key: None,
+            crop_size: None,
             overlay: silune_studio::overlay::Options {
                 camera: (mode == "camera-lost").then_some([255; 32]),
                 ..Default::default()

@@ -99,6 +99,7 @@ fn two_recordings_survive_process_restart_and_manual_stop() -> Result<()> {
                     away: 2,
                     audio: false,
                     enabled: true,
+                    ..Default::default()
                 },
             )?;
             m.source = None;

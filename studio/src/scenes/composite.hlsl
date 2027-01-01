@@ -116,3 +116,36 @@ float4 pq2020(float4 position : SV_Position) : SV_Target {
                     (1.0 + (2392.0/128.0)*p), 2523.0/32.0);
     return float4(saturate(pq), 1.0);
 }
+
+// For adapters whose video processor lacks PQ RGB10 -> P010 conversion.
+// Each pass writes the upper ten bits of one integer render-target plane.
+cbuffer PqMapping : register(b1) {
+    float4 pqDest;   // XY origin and WH in luma pixels
+    float4 pqCrop;   // normalized input rectangle
+    float4 pqBounds; // first and last permitted texel centres
+};
+float3 pqAt(float2 pixel) {
+    float2 pos = (pixel-pqDest.xy)/pqDest.zw;
+    float2 uv = clamp(pqCrop.xy+pos*pqCrop.zw, pqBounds.xy, pqBounds.zw);
+    return sourceTexture.SampleLevel(bilinearClamp, uv, 0).rgb;
+}
+bool pqOutside(float2 p) {
+    return any(p < pqDest.xy) || any(p >= pqDest.xy+pqDest.zw);
+}
+float pqY(float3 c) {
+    return dot(c, float3(0.2627, 0.6780, 0.0593));
+}
+uint p010Luma(float4 position : SV_Position) : SV_Target {
+    if (pqOutside(position.xy)) return 64u << 6;
+    float y = pqY(pqAt(position.xy));
+    return (uint)round(64.0 + 876.0*saturate(y)) << 6;
+}
+uint2 p010Chroma(float4 position : SV_Position) : SV_Target {
+    // Left-sited 4:2:0. Centre vertically between rows and use a
+    // symmetric horizontal filter around the left luma sample.
+    float2 p = position.xy*2.0 - float2(0.5, 0);
+    if (pqOutside(p)) return uint2(512u, 512u) << 6;
+    float3 c = (pqAt(p-float2(1,0)) + 2.0*pqAt(p) + pqAt(p+float2(1,0))) * 0.25;
+    float2 uv = (c.br-pqY(c)) / float2(1.8814, 1.4746);
+    return (uint2)round(clamp(512.0+896.0*uv, 64.0, 960.0)) << 6;
+}

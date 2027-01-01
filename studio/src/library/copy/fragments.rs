@@ -15,9 +15,11 @@ pub struct Layout {
     pub audio: Vec<String>,
     pub ms: u64,
     pub offset: u64,
+    lead: u32,
 }
 pub struct Sample {
     pub track: u8,
+    pub dts: u64,
     pub pts: u64,
     pub duration: u64,
     pub key: bool,
@@ -30,7 +32,7 @@ fn number(bytes: &[u8], start: usize) -> Result<u32> {
         bytes.get(start..start + 4).context(INVALID)?.try_into()?,
     ))
 }
-fn take<'a>(data: &mut &'a [u8], kind: &[u8; 4]) -> Result<&'a [u8]> {
+pub(super) fn take<'a>(data: &mut &'a [u8], kind: &[u8; 4]) -> Result<&'a [u8]> {
     let n = number(data, 0)? as usize;
     ensure!(n >= 8 && n <= data.len() && &data[4..8] == kind, INVALID);
     let (a, b) = data.split_at(n);
@@ -182,13 +184,30 @@ impl Layout {
         );
         let mut picture = None;
         let mut audio = Vec::new();
+        let mut lead = 0;
         for index in 0..7 {
             if index > 0 && data.get(4..8) == Some(b"mvex") {
                 break;
             }
-            let trak = take(&mut data, b"trak")?;
-            ensure!(number(child(trak, b"tkhd")?, 12)? == index + 1, INVALID);
-            let mdia = child(trak, b"mdia")?;
+            let mut trak = take(&mut data, b"trak")?;
+            ensure!(number(take(&mut trak, b"tkhd")?, 12)? == index + 1, INVALID);
+            if index == 0 && trak.get(4..8) == Some(b"edts") {
+                let mut edits = take(&mut trak, b"edts")?;
+                let edit = take(&mut edits, b"elst")?;
+                lead = number(edit, 12)?;
+                ensure!(
+                    edits.is_empty()
+                        && edit.len() == 20
+                        && number(edit, 0)? == 0
+                        && number(edit, 4)? == 1
+                        && number(edit, 8)? == 0
+                        && number(edit, 16)? == 1 << 16
+                        && (15..=60).any(|fps| crate::mp4::composition_lead(fps) == lead),
+                    INVALID
+                );
+            }
+            let mdia = take(&mut trak, b"mdia")?;
+            ensure!(trak.is_empty(), INVALID);
             let handler = child(mdia, b"hdlr")?;
             let clock = number(child(mdia, b"mdhd")?, 12)?;
             let table = child(child(mdia, b"minf")?, b"stbl")?;
@@ -234,12 +253,14 @@ impl Layout {
             INVALID
         );
         let (video, decoder) = picture.context(INVALID)?;
+        ensure!(lead == 0 || video.encoder.h264(), INVALID);
         Ok(Self {
             video,
             decoder,
             audio,
             ms,
             offset: r.stream_position()?,
+            lead,
         })
     }
 }
@@ -249,8 +270,12 @@ pub struct Fragments {
     len: u64,
     number: u32,
     next: Vec<Option<u64>>,
+    lead: u32,
 }
 impl Fragments {
+    pub(super) fn composition(&self) -> bool {
+        self.lead > 0
+    }
     pub(in crate::library) fn position(&self) -> u64 {
         self.at
     }
@@ -260,6 +285,7 @@ impl Fragments {
             len,
             number: 0,
             next: vec![None; layout.audio.len() + 1],
+            lead: layout.lead,
         }
     }
     pub fn read(&mut self, r: &mut (impl Read + Seek), samples: &mut Vec<Sample>) -> Result<bool> {
@@ -311,16 +337,19 @@ impl Fragments {
             );
             let run = take(&mut traf, b"trun")?;
             let count = number(run, 4)? as usize;
+            let flags = number(run, 0)?;
+            let reordered = id == 1 && self.composition();
+            let stride = if reordered { 16 } else { 12 };
             ensure!(
                 traf.is_empty()
-                    && number(run, 0)? == 0x701
+                    && flags == (if reordered { 0xf01 } else { 0x701 })
                     && (1..=4096).contains(&count)
-                    && run.len() == 12 + 12 * count
+                    && run.len() == 12 + stride * count
                     && u64::from(number(run, 8)?) == offset - self.at,
                 INVALID
             );
             let time = |t: u64| if id == 1 { t } else { ticks(t, RATE) as u64 };
-            for (i, sample) in run[12..].chunks_exact(12).enumerate() {
+            for (i, sample) in run[12..].chunks_exact(stride).enumerate() {
                 let duration = number(sample, 0)?;
                 let size = number(sample, 4)?;
                 let key = id != 1 || i == 0;
@@ -337,7 +366,17 @@ impl Fragments {
                     },
                     INVALID
                 );
-                let pts = time(base);
+                let dts = time(base);
+                let pts = if reordered {
+                    let delta = i64::from(number(sample, 12)?) - i64::from(self.lead);
+                    ensure!(
+                        delta.unsigned_abs() <= u64::from(self.lead) && (!key || delta == 0),
+                        INVALID
+                    );
+                    dts.checked_add_signed(delta).context(INVALID)?
+                } else {
+                    dts
+                };
                 base += u64::from(duration);
                 let until = time(base);
                 ensure!(
@@ -346,13 +385,28 @@ impl Fragments {
                 );
                 samples.push(Sample {
                     track: id as u8,
+                    dts,
                     pts,
-                    duration: until - pts,
+                    duration: until - dts,
                     key,
                     offset,
                     size,
                 });
                 offset += u64::from(size);
+            }
+            if reordered {
+                // Reordered streams contain exactly the same presentation and
+                // decode boundaries per GOP. Assign durations in display order
+                // to retain the final fractional tick for M4A and recovery.
+                let clock = samples
+                    .iter()
+                    .map(|s| (s.dts, s.duration))
+                    .collect::<Vec<_>>();
+                samples.sort_unstable_by_key(|s| s.pts);
+                for (s, (dts, duration)) in samples.iter_mut().zip(clock) {
+                    ensure!(s.pts == dts, INVALID);
+                    s.duration = duration;
+                }
             }
             self.next[id - 1] = Some(base);
         }
@@ -361,4 +415,51 @@ impl Fragments {
         self.at = end;
         Ok(true)
     }
+}
+
+#[test]
+fn composition_reader_checks_edit_lead_and_keeps_display_durations() -> Result<()> {
+    let mut fragment = crate::mp4::Fragment::empty(0);
+    for (time, duration) in [(0, 3), (3, 3), (6, 4), (10, 3)] {
+        fragment.video.add(time, duration, &[1])?;
+    }
+    fragment.video.composition = vec![10, 17, 7, 6];
+    let mut bytes = vec![];
+    fragment.write(&mut bytes, 1, 0, 0)?;
+    let read = |bytes: &[u8], lead| -> Result<_> {
+        let layout = Layout {
+            video: Video::default(),
+            decoder: Config::H264(crate::avc::Parameters {
+                sps: vec![],
+                pps: vec![],
+            }),
+            audio: vec![],
+            ms: 1,
+            offset: 0,
+            lead,
+        };
+        let mut reader = Fragments::new(&layout, bytes.len() as u64);
+        let mut samples = vec![];
+        ensure!(reader.read(&mut std::io::Cursor::new(bytes), &mut samples)?);
+        Ok(samples)
+    };
+    let samples = read(&bytes, 10)?;
+    assert_eq!(
+        samples
+            .iter()
+            .map(|s| (s.dts, s.pts, s.duration))
+            .collect::<Vec<_>>(),
+        [(0, 0, 3), (6, 3, 3), (10, 6, 4), (3, 10, 3)]
+    );
+    assert!(read(&bytes, 0).is_err());
+    assert!(read(&bytes, 11).is_err());
+    let trun = bytes
+        .windows(4)
+        .position(|w| w == b"trun")
+        .context("Missing trun")?;
+    // Replace a B picture's offset with the lead, duplicating tick 6.
+    let offset = trun + 4 + 12 + 2 * 16 + 12;
+    bytes[offset..offset + 4].copy_from_slice(&10u32.to_be_bytes());
+    assert!(read(&bytes, 10).is_err());
+    Ok(())
 }

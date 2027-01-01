@@ -538,6 +538,20 @@ impl Menu {
             Command::Arm { revision } => {
                 let selected = self.stage.current(revision)?.book().active()?.selected;
                 let input = self.scene_input(revision, selected)?;
+                if self
+                    .model
+                    .prefs
+                    .remembered
+                    .as_ref()
+                    .is_some_and(|s| s.startup)
+                {
+                    let old = self.model.prefs.clone();
+                    self.screen.startup(&mut self.model, false)?;
+                    if let Err(e) = self.model.persist() {
+                        self.model.prefs = old;
+                        return Err(e);
+                    }
+                }
                 self.model.clear_layers();
                 self.model.scene = Some(Box::new(input.show));
             }

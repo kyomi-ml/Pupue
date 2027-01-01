@@ -96,23 +96,50 @@ pub(super) fn describe(db: &Catalog, id: i64) -> Result<Source> {
 }
 
 pub(crate) fn duration(input: &Input) -> Result<u64> {
+    Ok(properties(input)?.duration)
+}
+
+pub(super) struct Properties {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub duration: u64,
+    pub audio: bool,
+}
+
+pub(super) fn properties(input: &Input) -> Result<Properties> {
     let reader = input.reader(None)?;
     // SAFETY: the attributes and presentation timestamp are valid for this
     // reader. Always free the variant, including on invalid time attributes.
-    let duration = unsafe {
+    let (width, height, fps, duration) = unsafe {
         let video = reader.GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, 0)?;
-        geometry(&video)?;
+        let (w, h) = geometry(&video)?;
+        let fps = video
+            .GetUINT64(&MF_MT_FRAME_RATE)
+            .ok()
+            .and_then(|rate| {
+                let divisor = u64::from(rate as u32);
+                ((rate >> 32) + divisor / 2).checked_div(divisor)
+            })
+            .filter(|v| (1..=240).contains(v))
+            .unwrap_or(30);
         let mut d = reader
             .GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION)?;
         let t = PropVariantToUInt64(&d);
         PropVariantClear(&mut d)?;
-        t?.div_ceil(MS)
+        (w, h, fps as u32, t?.div_ceil(MS))
     };
     ensure!(
         duration > 0 && duration <= 86400000,
         "Choose a video up to 24 hours long"
     );
-    Ok(duration)
+    Ok(Properties {
+        width,
+        height,
+        fps,
+        duration,
+        audio: !input.tracks.is_empty(),
+    })
 }
 
 fn geometry(ty: &IMFMediaType) -> Result<(u32, u32)> {
@@ -201,6 +228,11 @@ pub struct Pictures {
     next: Option<(i64, IMFSample)>,
     size: (u32, u32),
 }
+pub(super) fn scaled_size(w: u32, h: u32, max_side: u32) -> (u32, u32) {
+    let scale = f64::from(max_side) / f64::from(w.max(h));
+    let scaled = |n: u32| ((f64::from(n) * scale.min(1.)).round() as u32 & !1).max(2);
+    (scaled(w), scaled(h))
+}
 impl Pictures {
     pub fn open(input: &Input, start: u64, max_side: u32) -> Result<Self> {
         let video = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
@@ -208,9 +240,7 @@ impl Pictures {
         // SAFETY: the reader and output media type live until setup completes.
         let (target, size) = unsafe {
             let (w, h) = geometry(&reader.GetNativeMediaType(video, 0)?)?;
-            let scale = f64::from(max_side) / f64::from(w.max(h));
-            let scaled = |n: u32| ((f64::from(n) * scale.min(1.)).round() as u32 & !1).max(2);
-            let size = (scaled(w), scaled(h));
+            let size = scaled_size(w, h, max_side);
             let ty = MFCreateMediaType()?;
             ty.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             ty.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;

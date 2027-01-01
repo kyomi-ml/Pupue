@@ -24,6 +24,22 @@ pub struct Pipeline {
 }
 
 impl Pipeline {
+    /// Software AVC quality exports can reorder frames. Probe a complete movie
+    /// with the same format first. Other codecs keep their selected encoder.
+    pub(crate) fn export(config: Video) -> Result<Self> {
+        let config = config.validate()?;
+        if config.encoder == Acceleration::Software && (15..=60).contains(&config.fps) {
+            if let Ok(encoder) = Encoder::verified_export(config) {
+                return Ok(Self {
+                    encoder,
+                    hardware: None,
+                    config,
+                });
+            }
+        }
+        Self::create(config, None)
+    }
+
     pub fn create(config: Video, preferred: Option<u64>) -> Result<Self> {
         Self::selected(config, preferred, None)
     }
@@ -49,27 +65,10 @@ impl Pipeline {
             let init = || -> Result<Self> {
                 let device = Device::new(adapter)?;
                 let pool = device.surfaces(v)?;
-                let mut probe =
-                    Encoder::video(v, Some(&device.manager), Some(device.adapter.luid))?;
-                if !v.encoder.h264() {
-                    crate::codec::verify(v, &device, &pool, probe)?;
-                } else {
-                    let mut frame = vec![0; v.surface_size()];
-                    let mut valid = false;
-                    for i in 0..12 {
-                        pattern::reference_frame(v, i, &mut frame);
-                        let time = ticks(i, v.fps);
-                        let surface = pool.upload(&device, &frame)?;
-                        for packet in probe.push(&surface, time, ticks(i + 1, v.fps) - time)? {
-                            valid |= crate::avc::sample(&packet.data)?.0;
-                        }
-                        if valid {
-                            break;
-                        }
-                    }
-                    ensure!(valid, "Encoder did not return a key frame");
-                    drop(probe);
-                }
+                let probe = Encoder::video(v, Some(&device.manager), Some(device.adapter.luid))?;
+                // Require a decodable movie on this exact adapter, including
+                // AVC. A successful transform activation is insufficient.
+                crate::codec::verify(v, &device, &pool, probe)?;
                 let encoder = Encoder::video(v, Some(&device.manager), Some(device.adapter.luid))?;
                 Ok(Self {
                     encoder,
@@ -148,12 +147,15 @@ impl<S: Sink> Session<S> {
         let header = pipeline.encoder.header().ok();
         let key_frames = u64::from(pipeline.config.fps) * u64::from(sink.key_seconds().clamp(1, 5));
         let audio = AudioEncoders::new(mixer.tracks().len())?;
-        let mux = Mux::new(
+        let mut mux = Mux::new(
             sink,
             pipeline.config,
             mixer.tracks().to_vec(),
             header.as_deref(),
         )?;
+        if pipeline.encoder.reordered {
+            mux.enable_composition();
+        }
         Ok(Self {
             pipeline,
             mixer,
@@ -203,6 +205,10 @@ impl<S: Sink> Session<S> {
         only: bool,
     ) -> Result<()> {
         if let Some(destination) = d {
+            ensure!(
+                !self.pipeline.encoder.reordered,
+                "Offline video cannot be broadcast"
+            );
             ensure!(self.mux.live.is_none(), "Already broadcasting");
             let mut live = crate::live::Live::start(
                 destination,

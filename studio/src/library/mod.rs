@@ -180,6 +180,7 @@ impl Library {
             Request::List { query } => {
                 let mut value = db.query(query)?;
                 value["progress"] = json!(self.progress);
+                value["compact"] = json!(copy::settings(db).unwrap_or_default());
                 return Ok(value);
             }
             Request::Recordings => {
@@ -280,10 +281,20 @@ pub fn serve(
     dir: &Path,
     media: MediaGate,
     rx: Receiver<Job>,
+    reply: impl FnMut(u64, Result<Value, String>) + Send + Clone + 'static,
+) {
+    serve_with_window(dir, media, rx, 0, reply)
+}
+
+pub fn serve_with_window(
+    dir: &Path,
+    media: MediaGate,
+    rx: Receiver<Job>,
+    window: isize,
     mut reply: impl FnMut(u64, Result<Value, String>) + Send + Clone + 'static,
 ) {
     let images = poster::start(reply.clone());
-    let mut copies = copy::Worker::default();
+    let mut copies = copy::Worker::new(window);
     let mut lib = editor::Editor::pending(dir)
         .then(|| Library::open(dir, media.clone()).ok())
         .flatten();
@@ -339,8 +350,26 @@ pub fn serve(
         match job {
             Job::Request(n, v) => {
                 if let Ok(command) = copy::Command::deserialize(&v) {
-                    if let Err(e) = copies.submit(&l.catalog, dir, command, n, reply.clone()) {
-                        reply(n, Err(e.to_string()));
+                    let compact = command.compact();
+                    let result = if compact && l.editor.active() {
+                        Err(anyhow::anyhow!("rec.compactBusy"))
+                    } else {
+                        copies.submit(&l.catalog, dir, command, n, reply.clone())
+                    };
+                    if let Err(e) = result {
+                        if compact {
+                            let data = json!({"error":e.to_string(),"rejected":true});
+                            reply(
+                                n,
+                                Ok(if n == 0 {
+                                    json!({"compact":data})
+                                } else {
+                                    data
+                                }),
+                            );
+                        } else {
+                            reply(n, Err(e.to_string()));
+                        }
                     }
                     continue;
                 }
@@ -374,7 +403,21 @@ pub fn serve(
                 }
                 let result = serde_json::from_value(v)
                     .context("Invalid clip request")
-                    .and_then(|r| l.request(r))
+                    .and_then(|r| {
+                        if copies.encoding()
+                            && matches!(
+                                r,
+                                Request::Editor {
+                                    command: editor::Command::Export { .. }
+                                        | editor::Command::Retry { .. }
+                                        | editor::Command::Transcribe { .. }
+                                }
+                            )
+                        {
+                            anyhow::bail!("Wait for the current compact copy to finish")
+                        }
+                        l.request(r)
+                    })
                     .map_err(|e| e.to_string());
                 reply(n, result);
             }

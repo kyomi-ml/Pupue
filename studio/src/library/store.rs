@@ -25,6 +25,8 @@ pub struct Query {
     pub day: String,
     pub favorites: bool,
     pub trash: bool,
+    pub replays: bool,
+    pub largest: bool,
     pub offset: i64,
 }
 #[derive(Clone, Debug, Deserialize)]
@@ -131,6 +133,9 @@ impl Catalog {
             PRIMARY KEY(clip,is_album,key)
           ) STRICT;
           CREATE INDEX IF NOT EXISTS label ON labels(is_album,key,clip);
+          CREATE TABLE IF NOT EXISTS compact_v1(
+            id INTEGER PRIMARY KEY CHECK(id=1), settings TEXT NOT NULL
+          ) STRICT;
           PRAGMA user_version=1;
           COMMIT;")?;
         Ok(Self { db })
@@ -242,7 +247,8 @@ impl Catalog {
             AND (?6='' OR game_key=?6)
             AND (?7='' OR instr(search,?7)>0)
             AND (?8='' OR EXISTS(SELECT 1 FROM labels l WHERE l.clip=c.id AND is_album=0 AND l.key=?8))
-            AND (?9='' OR EXISTS(SELECT 1 FROM labels l WHERE l.clip=c.id AND is_album=1 AND l.key=?9))";
+            AND (?9='' OR EXISTS(SELECT 1 FROM labels l WHERE l.clip=c.id AND is_album=1 AND l.key=?9))
+            AND (NOT ?10 OR origin='replay')";
         let filters = params![
             q.trash,
             q.favorites,
@@ -252,7 +258,8 @@ impl Catalog {
             game,
             search,
             tag,
-            album
+            album,
+            q.replays
         ];
         let count: i64 =
             self.db
@@ -260,10 +267,15 @@ impl Catalog {
                     r.get(0)
                 })?;
         let offset = q.offset.min((count.saturating_sub(1) / PAGE) * PAGE);
+        let order = if q.largest {
+            "bytes DESC, changed DESC, c.id DESC"
+        } else {
+            "changed DESC, c.id DESC"
+        };
         let sql = format!(
             "SELECT c.id,folder,file,bytes,changed,duration,markers,origin,title,game,
             favorite,protected,trash,available,revision {condition}
-            ORDER BY changed DESC,c.id DESC LIMIT {PAGE} OFFSET {offset}"
+            ORDER BY {order} LIMIT {PAGE} OFFSET {offset}"
         );
         let mut stmt = self.db.prepare(&sql)?;
         let mut rows = stmt.query(filters)?;

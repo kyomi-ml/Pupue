@@ -225,12 +225,12 @@ impl App {
     "tour.next"=>{if self.tools.section<2{self.tools.section+=1;}else{self.tool_do("tour.skip",Value::Null);}}
     "tour.skip"=>{self.first=false;self.preference("onboarded",json!(true));self.leave_panel();}
     "appearance.apply"=>{
-       let a=self.number("transparency");let b=self.number("volume");
-       if ![&a,&b].iter().all(|v|v.as_u64().is_some_and(|x|x<=100)){self.invalid();return}
-       self.prefs["soundVolume"]=b;self.preference("transparency",a);self.leave_panel();
+       let a=self.number("transparency");let b=self.number("volume");let c=self.number("replayVolume");
+       if ![&a,&b,&c].iter().all(|v|v.as_u64().is_some_and(|x|x<=100)){self.invalid();return}
+       self.prefs["replayVolume"]=c;self.prefs["soundVolume"]=b;self.preference("transparency",a);self.leave_panel();
     }
     "appearance.open"=>{
-      for (id,key,default) in [("transparency","transparency",70),("volume","soundVolume",50)]{
+      for (id,key,default) in [("transparency","transparency",70),("volume","soundVolume",50),("replayVolume","replayVolume",0)]{
         self.fields.insert(id.into(),self.prefs[key].as_u64().unwrap_or(default).to_string());
       }
       self.show(Panel::Custom("appearance"));

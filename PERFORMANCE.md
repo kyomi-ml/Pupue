@@ -1,5 +1,13 @@
 # Performance notes
 
+## Silune Studio 1.0.1
+
+The [GPU measurements](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/STUDIO-GPU-101.md) use synthetic images on a GeForce RTX 5060 Ti and integrated AMD Radeon. The test separates input pacing from end-to-end throughput including file finalization. A requested recording rate is not a measurement of game performance. On one Windows 11 PC, four 4-second 30 FPS WGC runs with a moving fixture delivered 113, 112, 111 and 115 fresh frames. All four files contained 120 frames. The middle two runs requested twice the polling rate. The third run missed three deadlines by over one frame. With the RTX 5060 Ti at 1080p60, two 10-second WGC tests yielded 372 and 366 fresh frames respectively. FFmpeg checked colours, movement, timestamps, seeks and audio in each file. Faster polling stays optional.
+
+On the synthetic Direct2D desktop test, tab switching at 888 × 576 had a median render time of 1.83 ms and a 95th percentile of 2.24 ms. At 1776 × 1152, switching took 11.21 ms median and 13.79 ms at the 95th percentile. Dragging at that size reached 19.84 ms at the 95th percentile. On a separate Windows desktop, 269 WM_PAINT samples during interaction measured 7.36 ms median and 17.51 ms at the 95th percentile. These are draw timings, not guaranteed frame rates on physical displays.
+
+Start at 1080p60, compare fresh and repeated frame counters on the same moving content, then check encode and output time. A 60 FPS frame has 16.7 ms, a 120 FPS frame has 8.3 ms and a 144 FPS frame has 6.9 ms. If the encoder is consistently late, reduce the rate or resolution. A static desktop may legitimately repeat frames. The media thread can temporarily request above-normal scheduling under sustained missed deadlines. The process and game priorities stay unchanged.
+
 ## Silune 6.0 desktop editor
 
 ## Native Rust desktop from 0.8.4

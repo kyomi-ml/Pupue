@@ -464,6 +464,15 @@ impl View<'_> {
             }
         }
         let stats = &d["stats"];
+        if d["screen"]["audioReset"] == true {
+            self.detail("rec.didReset");
+        }
+        if a.media.active() && d["source"]["single"] == true && d["scene"].is_null() {
+            self.detail(if stats["dxgi"] == true { "DXGI" } else { "WGC" });
+        }
+        if stats["border_declined"] == true {
+            self.detail("rec.borderDenied");
+        }
         if stats["camera_lost"] == true {
             self.detail(if a.media.active() {
                 "rec.cameraFail"
@@ -484,6 +493,30 @@ impl View<'_> {
                 a.t("rec.camera"),
                 s(&d["overlay"]["camera"])
             ));
+        }
+        if stats["encode_busy"] == true {
+            self.detail("rec.encoderBusy");
+        }
+        if n(&stats["encode_us"]) > 0 {
+            self.detail(&format!(
+                "{} {:.2} ms · max {:.2} ms · > Δt × {}",
+                a.t("rec.encodeTime"),
+                n(&stats["encode_us"]) as f64 / 1000.,
+                n(&stats["max_encode_us"]) as f64 / 1000.,
+                n(&stats["slow_encode"])
+            ));
+        }
+        if n(&stats["received"]) > 0 && d["scene"].is_null() {
+            self.detail(&format!(
+                "{} {} · {} {}",
+                a.t("rec.framesNew"),
+                n(&stats["frames"]).saturating_sub(n(&stats["repeated"])),
+                a.t("rec.framesRepeat"),
+                n(&stats["repeated"])
+            ));
+        }
+        if n(&stats["recovered"]) > 0 {
+            self.detail(&format!("DXGI ↻ {}", n(&stats["recovered"])));
         }
         if n(&stats["missed"]) > 0 {
             self.detail(&format!("{} · {}", a.t("rec.missed"), stats["missed"]));
@@ -524,6 +557,59 @@ impl View<'_> {
                     Glass,
                     ready("sources"),
                 );
+                let sc = &d["screen"];
+                if d["source"]["single"] == true || sc["remember"] == true {
+                    let checked = sc["remember"] == true;
+                    self.toggle(
+                        "remember",
+                        "rec.keepMonitor",
+                        checked,
+                        Command::Rec(json!({"op":"remember","enabled":!checked})),
+                        ready("remember") && ok,
+                    );
+                    if checked {
+                        let startup = sc["startup"] == true;
+                        self.toggle(
+                            "startup_buffer",
+                            "rec.startReplay",
+                            startup,
+                            Command::Rec(json!({"op":"startup_buffer","enabled":!startup})),
+                            ready("startup_buffer") && ok && (startup || sc["canStart"] == true),
+                        );
+                        if sc["unavailable"] == true {
+                            self.detail("rec.displayGone");
+                        } else if !startup && sc["canStart"] != true {
+                            self.detail("rec.replayNeeds");
+                        } else if d["sound"] == "output" {
+                            self.detail("rec.replaySound");
+                        }
+                    }
+                }
+                if matches!(d["sound"].as_str(), Some("app" | "split")) {
+                    self.detail("rec.willReset");
+                }
+                self.section("WGC");
+                for (id, key, label) in [
+                    ("borderless", "borderless", "rec.noBorder"),
+                    ("fast_poll", "fast_poll", "rec.freshFrames"),
+                ] {
+                    let checked = sc["options"][key] == true;
+                    self.toggle(
+                        id,
+                        label,
+                        checked,
+                        Command::Rec(json!({"op":id,"enabled":!checked})),
+                        ok && ready(id) && sc["pending"] != true,
+                    );
+                    if id == "borderless" {
+                        if sc["pending"] == true {
+                            self.detail("rec.working");
+                        }
+                        if sc["denied"] == true {
+                            self.detail("rec.borderDenied");
+                        }
+                    }
+                }
                 let filter = a.field("window").to_lowercase();
                 let list = rows(&m.sources);
                 if !ready("sources") {
@@ -533,7 +619,8 @@ impl View<'_> {
                     self.detail("rec.empty");
                 }
                 for (kind, title, icon) in [
-                    ("monitor", "rec.monitor", "Monitor"),
+                    ("auto", "rec.autoDisplay", "Monitor"),
+                    ("monitor", "WGC", "Monitor"),
                     ("displays", "rec.displays", "ScreenShare"),
                     ("duplicate", "DXGI", "MonitorPlay"),
                     ("window", "rec.windows", "AppWindow"),
@@ -592,10 +679,67 @@ impl View<'_> {
                         ),
                     ],
                 );
+                self.choices(
+                    "preset.fast",
+                    vec![
+                        (
+                            "1080p · 120",
+                            choose("rec.size", json!([1920, 1080, 120, 35000])),
+                            a.field("height") == "1080" && a.field("fps") == "120",
+                        ),
+                        (
+                            "1080p · 144",
+                            choose("rec.size", json!([1920, 1080, 144, 45000])),
+                            a.field("height") == "1080" && a.field("fps") == "144",
+                        ),
+                        (
+                            "1440p · 120",
+                            choose("rec.size", json!([2560, 1440, 120, 50000])),
+                            a.field("height") == "1440" && a.field("fps") == "120",
+                        ),
+                    ],
+                );
                 self.number("width", "rec.width", 128., 4096., 2.);
                 self.number("height", "rec.height", 128., 4096., 2.);
                 self.number("fps", "FPS", 1., 240., 1.);
                 self.number("kbps", "rec.rate", 128., 200000., 1000.);
+                if let Some(kbps) = a
+                    .number("kbps")
+                    .as_u64()
+                    .filter(|v| (128..=200000).contains(v))
+                {
+                    let rate =
+                        (kbps + 160 * (rows(&d["mixer"]["outputs"]).len().min(6) as u64)) * 125;
+                    let cap = n(&d["freeBytes"]);
+                    let bytes = crate::app::clips::size;
+                    self.detail(&format!(
+                        "MP4 · ~{} / 60 s · ~{} / 1 h",
+                        bytes(rate * 60),
+                        bytes(rate * 3600)
+                    ));
+                    if cap > 0 {
+                        self.detail(&format!(
+                            "{} · {} · ~{}",
+                            a.t("rec.freeDisk"),
+                            bytes(cap),
+                            time(cap / rate * 1000, true)
+                        ));
+                    }
+                    if m.length() > 0 {
+                        let need = rate * (m.length() + n(&d["replayBudget"]["padding_seconds"]));
+                        self.detail(&format!(
+                            "{} · ~{} {}",
+                            a.t("rec.replay"),
+                            bytes(need),
+                            s(&d["replay"]["storage"]).to_uppercase()
+                        ));
+                        if d["replay"]["storage"] == "ram"
+                            && need > n(&d["replayBudget"]["ram_bytes"])
+                        {
+                            self.detail("rec.ramOver");
+                        }
+                    }
+                }
                 self.section("rec.encoder");
                 self.choices(
                     "codec",
@@ -838,6 +982,18 @@ impl View<'_> {
                     })
                     .collect(),
             );
+            self.row(
+                "key.copyLast",
+                "rec.copyLast",
+                if b["command"] == "copy_last" {
+                    "Check"
+                } else {
+                    "Copy"
+                },
+                "",
+                choose("rec.keyCommand", "copy_last"),
+                true,
+            );
             let switch = b["command"] == "scene";
             let name = rows(&a.scenes.doc["active"]["scenes"])
                 .iter()
@@ -1070,6 +1226,35 @@ impl View<'_> {
                         choose("rec.channel", i),
                         true,
                     );
+                    if a.media.active() {
+                        let health = &d["stats"]["audio_inputs"][i];
+                        if let Some(issue) = health["issue"].as_str() {
+                            let msg = match issue {
+                                "denied" => "rec.audioDenied",
+                                "ended" => "rec.audioEnded",
+                                "stalled" => "rec.audioStalled",
+                                "busy" => "rec.audioBusy",
+                                _ => "rec.audioUnavailable",
+                            };
+                            self.detail(msg);
+                            if health["retrying"] == true {
+                                self.detail("rec.audioRetrying");
+                            }
+                        } else if health["clipping"] == true {
+                            self.detail("rec.micClipping");
+                        } else if health["silent"] == true {
+                            self.detail("rec.micSilent");
+                        }
+                        if n(&health["gaps"]) > 0 || n(&health["reconnects"]) > 0 {
+                            self.detail(&format!(
+                                "{} {} ms · {} {}",
+                                a.t("rec.audioGap"),
+                                n(&health["gap_ms"]),
+                                a.t("rec.audioReconnected"),
+                                n(&health["reconnects"])
+                            ));
+                        }
+                    }
                     let meter = self.take(7.).inset(5., 2.);
                     let level = d["stats"]["levels"][i]
                         .as_f64()

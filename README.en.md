@@ -11,9 +11,11 @@
 
 <p align="center"><a href="docs/STUDIO.md#en"><img src="media/studio-en.png" width="832" alt="Silune overview with source, timer, recent clips and audio"></a></p>
 
-Local recording works offline without an account. The native Rust interface uses Direct2D and DirectWrite. This guide covers **Silune 1.0.0**. Check the version next to the MSI link if you use a preview build. Screenshots use sample data.
+Local recording works offline without an account. The native Rust interface uses Direct2D and DirectWrite. This guide covers **Silune 1.0.1**. The download button shows the available installer version. Screenshots use sample data.
 
-[Test results and limits](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/STUDIO-TESTS.md#candidate-100) · [Silune 1.0.0 roadmap (in Russian)](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Release and installer versions](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
+**[New in 1.0.1](docs/STUDIO-1.0.1.md#en)** · Choose a borderless display capture method, start replay with Silune or set up rules for Steam and Epic games. Open Clips to copy an MP4 with a size limit or extract all audio tracks into one M4A.
+
+[Test results and limits](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/STUDIO-TESTS.md#candidate-101) · [Silune 1.0.0 roadmap (in Russian)](https://github.com/kyomi-ml/Silune/blob/master/docs/SILUNE-1.0.md) · [Release and installer versions](https://github.com/kyomi-ml/Silune/blob/master/docs/RELEASE-ARCHIVE.md)
 
 <!-- downloads -->
 ## Download MSI 1.0.0
@@ -96,14 +98,14 @@ To inspect the automatic checkpoint, quit Silune and run the following in PowerS
 $profileDir = "$env:LOCALAPPDATA\Pupue"
 $copy = "$env:USERPROFILE\Silune-restore-1.0"
 Start-Process "$env:LOCALAPPDATA\Programs\Silune\Silune.exe" -Wait -ArgumentList @(
-    '--restore-desktop', "`"$profileDir\upgrade-backups\before-v1.0`"", "`"$copy`""
+    '--restore-desktop', "`"$profileDir\upgrade-backups\before-v1.0.1`"", "`"$copy`""
 )
 ```
 
 ## Troubleshooting
 
 - **Interrupted recording**. Leave the `.mp4.partial` file in the recording folder. Silune automatically tries to recover complete fragments of your last recording. Look in **Clips** for a separate file ending in `recovered.mp4`. Unsaved replay history cannot be recovered.
-- **Choosing a GPU**. The integrated AMD Radeon passed the H.264 test. The encoder failed to start on the RX 580. HEVC and HEVC HDR tests used synthetic video. Hardware AV1 encoding, a physical NVIDIA adapter and capture from an HDR display remain untested.
+- **Choosing a GPU**. The RTX 5060 Ti passed [1080p tests](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/STUDIO-GPU-101.md) for H.264, HEVC, HEVC Main 10 and AV1 at 60, 120 and 144 FPS. Integrated AMD Radeon passed the same tests except AV1. The RX 580 failed the hardware check. These were short synthetic samples. Sustained 144 FPS game recording and capture from an HDR display remain unverified.
 - **Black frame**. Try a different source and a Lab recording. Protected windows may restrict capture.
 - **Recording will not start**. Check free space in your output folder, test the encoder in Lab and choose another quality profile.
 - If **the main window does not open**, exit the current session completely and run `Silune.exe --silune`. Include the Windows version and application build when contacting support.

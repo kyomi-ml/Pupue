@@ -3,7 +3,7 @@
 use crate::{
     codec,
     mp4::{Format, Fragment},
-    video::{Packet, Video, AAC_FRAMES, RATE, SECOND},
+    video::{ticks, Packet, Video, AAC_FRAMES, RATE, SECOND},
 };
 use anyhow::{ensure, Context, Result};
 use std::collections::VecDeque;
@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 
 pub trait Sink {
     fn init(&mut self, format: &Format) -> Result<()>;
+    fn init_reordered(&mut self, _format: &Format) -> Result<()> {
+        anyhow::bail!("This destination requires low-latency video")
+    }
     fn fragment(&mut self, part: Fragment) -> Result<()>;
     fn key_seconds(&self) -> u32 {
         2
@@ -32,6 +35,7 @@ pub struct Mux<S> {
     initialized: bool,
     next_audio: Vec<u64>,
     last_time: Option<i64>,
+    export_clock: Option<(u64, i64)>,
 }
 
 impl<S: Sink> Mux<S> {
@@ -55,6 +59,7 @@ impl<S: Sink> Mux<S> {
             initialized: false,
             next_audio,
             last_time: None,
+            export_clock: None,
         })
     }
 
@@ -115,8 +120,53 @@ impl<S: Sink> Mux<S> {
         self.emit(finalizing)
     }
 
-    pub fn video(&mut self, p: Packet) -> Result<()> {
+    pub(crate) fn enable_composition(&mut self) {
+        self.export_clock = Some((0, 0));
+    }
+
+    pub fn video(&mut self, mut p: Packet) -> Result<()> {
         let (key, sample) = codec::sample(self.config.encoder, &p)?;
+        let mut composition = None;
+        if let Some((i, origin)) = &mut self.export_clock {
+            // Offline export submits every frame at a fixed frame rate.
+            // The MFT returns access units in decode order with their original
+            // presentation times. Derive DTS from the same rational clock.
+            ensure!(
+                self.live.is_none() && p.time >= 0,
+                "Invalid offline export sample"
+            );
+            let fps = self.config.fps;
+            if *i == 0 {
+                // The Windows software AVC encoder adds one frame of
+                // presentation lead. Anchor the first IDR to audio tick zero.
+                ensure!(
+                    key && p.time <= ticks(crate::mp4::MAX_REORDER, fps),
+                    "Invalid export time origin"
+                );
+                *origin = p.time;
+            }
+            p.time -= *origin;
+            ensure!(p.time >= 0, "Presentation before the first IDR");
+            let dts = ticks(*i, fps);
+            let shown = (p.time as u128 * u128::from(fps) + SECOND as u128 / 2) / SECOND as u128;
+            let shown = u64::try_from(shown)?;
+            ensure!(
+                i.abs_diff(shown) <= crate::mp4::MAX_REORDER,
+                "Unexpected video reorder depth"
+            );
+            ensure!(!key || shown == *i, "Offline video requires closed GOPs");
+            let pts = ticks(shown, fps);
+            ensure!(
+                p.time.abs_diff(pts) <= 1,
+                "Invalid video presentation clock"
+            );
+            composition = Some(u32::try_from(
+                pts - dts + i64::from(crate::mp4::composition_lead(fps)),
+            )?);
+            *i += 1;
+            p.time = dts;
+            p.duration = ticks(*i, fps) - dts;
+        }
         ensure!(
             p.time >= 0 && self.last_time.is_none_or(|t| t < p.time),
             "Unsupported reordered or negative video timestamps"
@@ -129,11 +179,16 @@ impl<S: Sink> Mux<S> {
                 .or(self.header.take())
                 .context("Missing video configuration")?;
             self.header = Some(decoder.clone());
-            self.sink.init(&Format {
+            let format = Format {
                 video: self.config,
                 audio: self.names.clone(),
                 decoder,
-            })?;
+            };
+            if composition.is_some() {
+                self.sink.init_reordered(&format)?;
+            } else {
+                self.sink.init(&format)?;
+            }
             self.initialized = true;
         }
         if let Some(live) = self.live.as_mut() {
@@ -169,6 +224,9 @@ impl<S: Sink> Mux<S> {
         self.current
             .video
             .add(p.time as u64, duration.try_into()?, &sample)?;
+        if let Some(offset) = composition {
+            self.current.video.composition.push(offset);
+        }
         Ok(())
     }
 
@@ -254,10 +312,10 @@ impl Movie {
 
 impl Sink for Movie {
     fn init(&mut self, format: &Format) -> Result<()> {
-        let (header, timing) = format.header()?;
-        self.writer()?.write_all(&header)?;
-        self.timing = timing;
-        Ok(())
+        self.write_header(format.header()?)
+    }
+    fn init_reordered(&mut self, format: &Format) -> Result<()> {
+        self.write_header(format.export_header()?)
     }
     fn fragment(&mut self, part: Fragment) -> Result<()> {
         self.append(&part)
@@ -268,6 +326,11 @@ impl Sink for Movie {
 }
 
 impl Movie {
+    fn write_header(&mut self, (header, timing): (Vec<u8>, crate::mp4::Timing)) -> Result<()> {
+        self.writer()?.write_all(&header)?;
+        self.timing = timing;
+        Ok(())
+    }
     pub fn append(&mut self, part: &Fragment) -> Result<()> {
         let (video, audio) = *self
             .origin
@@ -331,6 +394,30 @@ pub(crate) fn publish(source: &Path, dest: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn offline_keyframe_cannot_cross_the_next_decode_boundary() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("offline.mp4");
+        let v = Video {
+            encoder: crate::video::Acceleration::Software,
+            ..Video::default()
+        };
+        let mut mux = Mux::new(Movie::create(&path)?, v, vec![], None)?;
+        mux.enable_composition();
+        // Only the packet type and clock are consumed by the muxer.
+        let idr = |index| Packet {
+            time: ticks(index, v.fps),
+            duration: ticks(index + 1, v.fps) - ticks(index, v.fps),
+            clean: true,
+            data: b"\0\0\x01\x67\x4d\0\x1f\0\0\x01\x68\x34\0\0\x01\x65\x42".to_vec(),
+        };
+        mux.video(idr(0))?;
+        assert!(mux.video(idr(2)).is_err());
+        drop(mux);
+        assert_eq!(dir.path().read_dir()?.count(), 0);
+        Ok(())
+    }
+
     #[test]
     fn refuses_existing_files_and_keeps_recoverable_segments() {
         let dir = tempfile::tempdir().unwrap();

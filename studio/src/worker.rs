@@ -41,6 +41,8 @@ pub enum Action {
     Snapshot {
         target: crate::capture::Target,
         crop: Option<crate::convert::Crop>,
+        #[serde(default, skip_serializing_if = "crate::snapshot::Guard::empty")]
+        guard: crate::snapshot::Guard,
         cursor: bool,
         path: PathBuf,
     },
@@ -197,6 +199,7 @@ fn begin(settings: Settings, path: PathBuf, options: Option<Options>) -> Result<
     let sink = Outputs::open(&path, settings.video, tracks, options)?;
     Recorder::start(settings, sink)
 }
+mod pacing;
 fn state(rec: &mut Recorder<Outputs>) -> Stats {
     let mut stats = rec.stats();
     let output = rec.sink();
@@ -390,11 +393,13 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
         Action::Snapshot {
             target,
             crop,
+            guard,
             cursor,
             path,
         } => {
             check_output(&path)?;
-            let (width, height) = crate::snapshot::save(&path, target, crop, cursor)?;
+            let (width, height) =
+                crate::snapshot::save_checked(&path, target, crop, cursor, guard)?;
             return send(
                 w,
                 last,
@@ -495,6 +500,7 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
         },
     )?;
     let mut feedback = Instant::now();
+    let mut pacing = pacing::Adaptive::default();
     let mut taking = PendingTake::default();
     let mut warning = None;
     let mut stop = 0;
@@ -519,15 +525,9 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
             break;
         }
         if feedback.elapsed() >= Duration::from_millis(250) {
-            if send(
-                w,
-                0,
-                Event::State {
-                    stats: state(&mut recorder),
-                },
-            )
-            .is_err()
-            {
+            let stats = state(&mut recorder);
+            pacing.update(&stats);
+            if send(w, 0, Event::State { stats }).is_err() {
                 break;
             }
             feedback = Instant::now();
@@ -592,6 +592,7 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
             break;
         }
     }
+    drop(pacing);
     let markers = recorder.sink().markers();
     let (mut output, mut stats) = recorder.finish()?;
     stats.markers = markers;
@@ -753,6 +754,35 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn snapshot_preserves_selection_guard_and_accepts_legacy_requests() -> Result<()> {
+        let action = |guard| Action::Snapshot {
+            target: crate::capture::Target::Auto { handle: 7 },
+            crop: Some(crate::convert::Crop {
+                x: 12,
+                y: 14,
+                width: 120,
+                height: 60,
+            }),
+            guard,
+            cursor: false,
+            path: PathBuf::from("sample.png"),
+        };
+        for expected in [
+            crate::snapshot::Guard::default(),
+            crate::snapshot::Guard {
+                display_key: Some([7; 32]),
+                crop_size: Some((1920, 1080)),
+            },
+        ] {
+            let wire = serde_json::to_value(action(expected))?;
+            assert_eq!(wire.get("guard").is_none(), expected.empty());
+            assert!(
+                matches!(serde_json::from_value::<Action>(wire)?, Action::Snapshot {guard, ..} if guard==expected)
+            );
+        }
+        Ok(())
+    }
     #[test]
     fn scene_take_replies_only_on_completion_and_cannot_hold_stop() -> Result<()> {
         let mut pending = PendingTake::default();

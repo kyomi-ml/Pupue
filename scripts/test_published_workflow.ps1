@@ -98,6 +98,11 @@ $ci = Get-Content -LiteralPath (Join-Path $root '.github/workflows/ci.yml') -Raw
 & {
     Set-StrictMode -Version Latest
     . (Join-Path $PSScriptRoot 'msi_upgrade_sources.ps1')
+    $patch = @(Get-SiluneUpgradeSources -Target '1.0.1')
+    if (($patch.Tag -join ',') -cne 'v0.4.0,v0.5.0,v0.6.0,v0.7.0,v0.7.1,v0.7.2,v0.7.3,v1.0.0' -or
+        $patch[-1].MsiSha256 -cne '8638e01a74807b757bdc5111540419ff9283d6a4571606e9d4d2eeb4c50dd530') {
+        throw 'The 1.0.1 installer upgrade matrix is incomplete.'
+    }
     $sources = @(Get-SiluneUpgradeSources -Target '1.0.0')
     $expected = 'v0.4.0,v0.5.0,v0.6.0,v0.7.0,v0.7.1,v0.7.2,v0.7.3,v0.8.6'
     if (($sources.Tag -join ',') -cne $expected) { throw 'Incomplete first stable upgrade matrix.' }

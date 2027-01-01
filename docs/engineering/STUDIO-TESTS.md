@@ -1,5 +1,34 @@
 # Studio verification on Windows
 
+<a id="candidate-101"></a>
+## 1.0.1 verification
+
+These measurements describe the local Windows x64 test build. The tagged installer has separate checks for clean installation, upgrades, restoration and removal. See [the 1.0.1 guide](../STUDIO-1.0.1.md) and [the GPU matrix and reproduction commands](STUDIO-GPU-101.md).
+
+| Area | Evidence | Limits |
+| --- | --- | --- |
+| WGC | Four 4-second software encoding runs at 30 FPS delivered 113, 112, 111 and 115 fresh frames in normal, faster, faster, normal order. Each file contained 120 frames. The third run missed 3 deadlines by over one frame. Two NVIDIA 1080p60 runs delivered 372 and 366 fresh frames over 10 seconds. FFmpeg validated colour, motion, timestamps, seeking and audio in all six files. | Almost completely off-screen windows delivered black frames even when counters advanced. Only tests behind a foreground window inside the desktop bounds count here. No physical border-consent or monitor hotplug test. |
+| App rules | Two WGC recordings of the dedicated nonactivating test process across a restart. 63 and 135 frames, zero missed, two markers and one clip per run. Manual stop suppressed a repeat. | The fixture supplies the matching window to the rule engine. No game or store account required. |
+| Source privacy | Tests cover an absent crop field, changed display identity during open, changed geometry and snapshot IPC. Only an unambiguous saved display at its original dimensions may restore. | Synthetic identity and geometry changes. Test WGC consent per installed OS. |
+| Audio | Regression tests cover silence, delayed blocks after mute, retries, identity checks and duplicates. A separate Windows test restarted a hidden test process, accepted a matching replacement and rejected stale and ambiguous matches. | No microphone, personal audio or physical unplugging in these checks. |
+| Export | Software H.264 with 58 reordered frames in 90 frames. Windows decoded 90 timestamps starting at zero. FFmpeg checked frame markers and ten seeks in MP4 and MKV, including frames 59–61 and 89. Four AAC streams matched after M4A extraction. | Generated 1280 × 720 media. A 1 MB cap produced 168,521 bytes in Fast and 91,490 in Quality on this input. File size varies with content. No real clipboard was overwritten. |
+| Hardware | NVIDIA RTX 5060 Ti passed 12 of 12 and AMD Radeon(TM) Graphics passed 9 of 12. FFmpeg decoded 2,268 synthetic frames. A D3D11 test transferred generated pixels between the two adapters. Both passed P010 shader readback. | AV1 was unavailable on the integrated AMD adapter. A previous RX 580 configuration failed the hardware test. No evidence for persistent 144 FPS in games, physical Intel encoders, HDR panels or high-refresh monitors. |
+| Virtual camera | When the hosted system reaches the session start call, only Windows Server returning HRESULT 0x80070005 is an allowed exception in 1.0.1. A runner lacking session support may only exercise registration and COM activation. | Experimental. No camera registration on the development PC. Delivery to video calling apps remains unverified. |
+
+### Application checks
+
+- Rust 1.101.0 passed workspace formatting and Clippy with warnings denied. The local Rust 1.97.1 desktop-only run passed 634 checks across the selected libraries, binaries, examples and release manifest tests. The alternative feature configuration passed 642 in a separate run. These suites overlap. The hosted jobs also run the command-line integration tests.
+- The local release EXE reported Silune 1.0.1 and Windows version 8.2.1. Independent decoding of the silent Lab fixture found 180 distinct video frames and four isolated tracks, with a maximum onset error of 11.38 ms. A deliberately delayed video was rejected.
+- On a separate Windows desktop the EXE completed native navigation, recording, playback, portrait export, undo/redo, and draft recovery. The draft and preferences stayed byte-identical. The clip details buttons saved a 123,471-byte M4A and a 199,482-byte compact MP4 from the synthetic workflow. No Windows clipboard use was required.
+- The rebuilt release worker also recorded four 6-second 1080p144 synthetic movies with explicit NVIDIA selection and one 1080p60 HEVC Main 10 movie on AMD. Each contained four independently verified audio tracks. The separate synthetic media suite passed 89 tests including GPU conversions, scene rendering and IPC.
+- The process used 70 MiB of private memory at the start of the recording UI test. This is one snapshot and excludes subsequent media worker costs. The camera transport passed 60 synthetic 1280 × 720 samples locally without registration. This does not verify operating system delivery.
+
+### Interpreting the results
+
+Silune uses Media Foundation and the codecs installed for the selected adapter. A live probe encodes and decodes sample frames. B-frame reordering is probed for supported software H.264 exports. Realtime recording and streaming keep their low-latency path. The current MSI adds no direct vendor runtime. For the vendor-specific capability surfaces see [NVENC](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.1/nvenc-video-encoder-api-prog-guide/index.html), [AMF](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/blob/master/amf/public/samples/CPPSamples/CapabilityManager/CapabilityManager.cpp) and [oneVPL](https://intel.github.io/libvpl/v2.10/API_ref/VPL_func_vid_encode.html). These API descriptions do not establish support on a particular PC.
+
+No controlled head-to-head game benchmark was performed against Crust, Medal, SteelSeries GG or NVIDIA App. Compare equivalent captures on the same adapter, game replay, display and driver. Match audio inputs, format, bitrate and output resolution. Report fresh and repeated frames, frame-time percentiles, memory and storage together. Separate time spent finalizing a file from steady-state encoding. See [performance notes](../../PERFORMANCE.md).
+
 <a id="candidate-100"></a>
 ## 1.0.0 candidate
 

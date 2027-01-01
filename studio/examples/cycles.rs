@@ -26,6 +26,9 @@ fn settings(rgb: u32) -> Result<Settings> {
     let scene = book.program()?;
     ensure!(scene.inputs()? == (0, 0) && scene.draws()?.len() == 1);
     Ok(Settings {
+        capture: Default::default(),
+        display_key: None,
+        crop_size: None,
         video: Video {
             width: 320,
             height: 180,

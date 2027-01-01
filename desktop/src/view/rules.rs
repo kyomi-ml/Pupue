@@ -13,11 +13,108 @@ impl View<'_> {
         let ready = a.rules_ready();
         if panel == Panel::Rule {
             let rule = &m.rule;
-            self.section(&rule.name);
-            if rule.id.is_none() {
-                self.detail("rec.autoHint");
+            self.detail(&rule.name);
+            self.field(
+                "rule.name",
+                if rule.game.is_some() {
+                    "clip.game"
+                } else {
+                    "rec.appName"
+                },
+            );
+            self.toggle(
+                "rule.exclude",
+                "rec.excludeGame",
+                rule.excluded,
+                do_it("rule.exclude"),
+                ready,
+            );
+            if rule.excluded {
+                self.detail("rec.excluded");
+                return;
             }
-            self.field("rule.name", "rec.appName");
+            self.toggle(
+                "rule.fullscreen",
+                "rec.gameFullscreen",
+                rule.fullscreen,
+                do_it("rule.fullscreen"),
+                ready,
+            );
+            self.toggle(
+                "rule.auto",
+                "rec.enableRule",
+                rule.auto,
+                do_it("rule.auto"),
+                ready,
+            );
+            self.detail("rec.consent");
+            self.toggle(
+                "rule.audio",
+                "rec.captureAppSound",
+                rule.audio,
+                do_it("rule.audio"),
+                ready,
+            );
+            self.detail("rec.gamePrivacy");
+            self.choices(
+                "rule.mode",
+                vec![
+                    (
+                        "rec.storage",
+                        choose("rule.mode", "replay"),
+                        rule.history && !rule.full,
+                    ),
+                    (
+                        "rec.gameRecord",
+                        choose("rule.mode", "record"),
+                        !rule.history,
+                    ),
+                    (
+                        "rec.gameBoth",
+                        choose("rule.mode", "both"),
+                        rule.history && rule.full,
+                    ),
+                ],
+            );
+            if rule.history {
+                self.number("rule.seconds", "rec.seconds", 15., 1200., 5.);
+                self.choices(
+                    "rule.storage",
+                    vec![
+                        ("SSD", choose("rule.ram", false), !rule.ram),
+                        ("RAM", choose("rule.ram", true), rule.ram),
+                    ],
+                );
+                if !rule.full {
+                    self.detail("rec.bufferOnly");
+                }
+            }
+            self.section("rec.quality");
+            self.choices(
+                "rule.quality",
+                vec![
+                    (
+                        "rec.defaults",
+                        choose("rule.quality", 0u64),
+                        rule.preset == 0,
+                    ),
+                    ("720p30", choose("rule.quality", 1u64), rule.preset == 1),
+                    ("1080p60", choose("rule.quality", 2u64), rule.preset == 2),
+                ],
+            );
+            let preset = rule.quality();
+            let video = preset.as_ref().unwrap_or(&rule.video);
+            self.detail(&format!(
+                "{} × {}  ·  {} FPS  ·  {} {}",
+                n(&video["width"]),
+                n(&video["height"]),
+                n(&video["fps"]),
+                n(&video["kbps"]),
+                a.t("rec.rate")
+            ));
+            if a.rule_ram_overflow() {
+                self.detail("rec.limit");
+            }
             self.number("rule.delay", "rec.startIn", 1., 15., 1.);
             self.toggle(
                 "rule.close",
@@ -29,23 +126,75 @@ impl View<'_> {
             if !rule.until_close {
                 self.number("rule.away", "rec.afterAway", 2., 120., 1.);
             }
-            self.toggle(
-                "rule.audio",
-                "rec.captureAppSound",
-                rule.audio,
-                do_it("rule.audio"),
-                ready,
-            );
-            self.toggle(
-                "rule.auto",
-                "rec.enableRule",
-                rule.auto,
-                do_it("rule.auto"),
-                ready,
-            );
-            self.detail("rec.consent");
             return;
         }
+        let games = &rules["games"];
+        if games.is_object() {
+            self.pair(
+                ("rule.cancelSearch", "rec.back", do_it("rule.cancelSearch")),
+                (
+                    "rule.reloadGames",
+                    "rec.installedGames",
+                    do_it("rule.searchGames"),
+                ),
+                ready && games["loading"] != true,
+            );
+            if games["loading"] == true {
+                self.detail("rec.working");
+                return;
+            }
+            let files = games["files"].is_array();
+            let items = rows(&games[if files { "files" } else { "items" }]);
+            if files {
+                self.section(s(&games["name"]));
+                self.detail("rec.selectExe");
+            }
+            if items.is_empty() {
+                self.detail("rec.gamesEmpty");
+                return;
+            }
+            if items.len() > 5 {
+                self.field("rule.search", "Поиск");
+            }
+            let query = a.field("rule.search").trim().to_lowercase();
+            let mut found = false;
+            for entry in items {
+                let token = n(&entry["token"]);
+                let name = s(&entry[if files { "app" } else { "name" }]);
+                if !query.is_empty() && !name.to_lowercase().contains(&query) {
+                    continue;
+                }
+                found = true;
+                self.row(
+                    &format!("rule.game.{token}"),
+                    name,
+                    if files { "AppWindow" } else { "Gamepad2" },
+                    s(&entry["store"]),
+                    choose(
+                        if files {
+                            "rule.game"
+                        } else {
+                            "rule.searchGames"
+                        },
+                        token,
+                    ),
+                    ready,
+                );
+            }
+            if !found {
+                self.detail("clip.noResults");
+            }
+            return;
+        }
+        self.row(
+            "rule.games",
+            "rec.installedGames",
+            "Gamepad2",
+            "Steam · Epic Games",
+            do_it("rule.searchGames"),
+            ready && rows(&rules["items"]).len() < 32,
+        );
+        self.gap(8.);
         if d["source"]["window"] == true {
             self.detail(s(&d["source"]["label"]));
             self.pill(
@@ -83,8 +232,19 @@ impl View<'_> {
             let c = &item["choices"];
             let name = s(&c["name"]);
             let enabled = c["enabled"] == true;
+            let excluded = c["excluded"] == true;
+            let mode = if excluded {
+                "rec.excluded"
+            } else if item["replay"]["also_record"] == false {
+                "rec.storage"
+            } else if item["replay"]["also_record"] == true {
+                "rec.gameBoth"
+            } else {
+                "rec.gameRecord"
+            };
             let info = format!(
-                "{}  ·  {}p{}  ·  {}",
+                "{}  ·  {}  ·  {}p{}  ·  {}",
+                a.t(mode),
                 s(&item["app"]),
                 n(&item["video"]["height"]),
                 n(&item["video"]["fps"]),
@@ -114,7 +274,7 @@ impl View<'_> {
                 "",
                 enabled,
                 Command::Rec(json!({"op":"edit_rule","id":id,"choices":opts})),
-                ready,
+                ready && !excluded,
             );
             self.button(
                 &format!("rule.edit.{id}"),

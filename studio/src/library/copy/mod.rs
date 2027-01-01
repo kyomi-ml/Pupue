@@ -1,7 +1,11 @@
-//! Lossless copies are independent of the timeline editor. Hold the verified
+//! Copy jobs are independent of the timeline editor. Hold the verified
 //! source file for the whole operation, and publish only completed output.
+mod clipboard;
 pub(super) mod fragments;
+mod m4a;
 mod mkv;
+mod share;
+pub(super) use share::settings;
 #[cfg(test)]
 mod tests;
 
@@ -24,6 +28,7 @@ use std::thread::JoinHandle;
 pub(super) enum Container {
     Mp4,
     Mkv,
+    M4a,
 }
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -33,12 +38,26 @@ pub(super) enum Command {
         revision: i64,
         format: Container,
     },
+    Compact {
+        id: i64,
+        revision: i64,
+        settings: super::editor::compact::Settings,
+        clipboard: bool,
+    },
+    CopyLast,
     CancelCopy,
+}
+impl Command {
+    pub fn compact(&self) -> bool {
+        matches!(self, Self::Compact { .. } | Self::CopyLast)
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Worker {
     active: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
+    compact: bool,
+    window: isize,
 }
 impl Drop for Worker {
     fn drop(&mut self) {
@@ -49,6 +68,20 @@ impl Drop for Worker {
     }
 }
 impl Worker {
+    pub fn new(window: isize) -> Self {
+        Self {
+            window,
+            active: None,
+            compact: false,
+        }
+    }
+    pub fn encoding(&self) -> bool {
+        self.compact
+            && self
+                .active
+                .as_ref()
+                .is_some_and(|(_, job)| !job.is_finished())
+    }
     pub fn submit(
         &mut self,
         db: &Catalog,
@@ -57,12 +90,7 @@ impl Worker {
         seq: u64,
         mut reply: impl FnMut(u64, Result<Value, String>) + Send + 'static,
     ) -> Result<()> {
-        let Command::Copy {
-            id,
-            revision,
-            format,
-        } = command
-        else {
+        if matches!(command, Command::CancelCopy) {
             if let Some((cancel, _)) = &self.active {
                 cancel.store(true, Ordering::Release);
             }
@@ -71,8 +99,48 @@ impl Worker {
         };
         ensure!(
             self.active.as_ref().is_none_or(|(_, t)| t.is_finished()),
-            "A copy is in progress"
+            if command.compact() {
+                "rec.compactBusy"
+            } else {
+                "A copy is in progress"
+            }
         );
+        self.compact = command.compact();
+        if self.compact {
+            let job = share::Job::prepare(db, profile, self.window, command)?;
+            let stop = Arc::new(AtomicBool::new(false));
+            let cancel = stop.clone();
+            let task = std::thread::Builder::new()
+                .name("silune-compact".into())
+                .spawn(move || {
+                    let result = job.run(&cancel, |progress| {
+                        reply(0, Ok(json!({"compact":progress})))
+                    });
+                    let outcome = match result {
+                        Ok(value) => value,
+                        Err(_) if cancel.load(Ordering::Acquire) => json!({"canceled":true}),
+                        Err(e) => json!({"error":e.to_string()}),
+                    };
+                    reply(
+                        seq,
+                        Ok(if seq == 0 {
+                            json!({"compact":outcome})
+                        } else {
+                            outcome
+                        }),
+                    );
+                })?;
+            self.active = Some((stop, task));
+            return Ok(());
+        }
+        let Command::Copy {
+            id,
+            revision,
+            format,
+        } = command
+        else {
+            anyhow::bail!("Invalid copy request");
+        };
         let (source, metadata) = source(db, id, revision)?;
         let dir = crate::ui::recording_dir(profile)?;
         crate::worker::check_path(&dir)?;
@@ -83,6 +151,7 @@ impl Worker {
             match format {
                 Container::Mp4 => "mp4",
                 Container::Mkv => "mkv",
+                Container::M4a => "m4a",
             }
         ));
         let stop = Arc::new(AtomicBool::new(false));
@@ -93,6 +162,9 @@ impl Worker {
                 let result = match save(source, &out, format, metadata.as_ref(), &cancel) {
                     Ok(()) => Ok(json!({"path":out})),
                     Err(_) if cancel.load(Ordering::Acquire) => Ok(json!({"canceled":true})),
+                    Err(e) if e.to_string() == "rec.compactNoAac" => {
+                        Ok(json!({"error":"rec.compactNoAac"}))
+                    }
                     Err(e) => Err(e.to_string()),
                 };
                 reply(seq, result);
@@ -152,13 +224,21 @@ fn save(
         "Copy already exists"
     );
     let size = file.metadata()?.len();
-    replay::check_space(directory, size)?;
+    if matches!(format, Container::M4a) {
+        // The video payload can be many gigabytes larger than the requested
+        // audio. Silune writes each AAC track at 20,000 bytes per second.
+        let info = fragments::Layout::read(&mut file)?;
+        replay::check_space(directory, 65_536 + 24 * info.ms * info.audio.len() as u64)?;
+    } else {
+        replay::check_space(directory, size)?;
+    }
     let mut tmp = tempfile::NamedTempFile::new_in(directory)?;
     let mut notes = None;
     {
         let mut writer = BufWriter::with_capacity(256 * 1024, tmp.as_file_mut());
         match format {
             Container::Mkv => mkv::write(&mut file, &mut writer, meta, cancel)?,
+            Container::M4a => m4a::write(&mut file, &mut writer, cancel)?,
             Container::Mp4 => {
                 let mut buf = vec![0; 128 * 1024];
                 let mut copied = 0;

@@ -49,7 +49,10 @@ impl Bridge {
 }
 
 pub(crate) struct Display {
-    session: IDXGIOutputDuplication,
+    session: Option<IDXGIOutputDuplication>,
+    identity: Option<[u8; 32]>,
+    pub recovered: u32,
+    ready: bool,
     bridge: Option<Bridge>,
     image: ID3D11Texture2D,
     handle: usize,
@@ -105,7 +108,10 @@ impl Display {
                     None
                 };
                 return Ok(Self {
-                    session,
+                    session: Some(session),
+                    identity: crate::capture::display::identity(handle),
+                    recovered: 0,
+                    ready: false,
                     bridge,
                     image: surface(gpu, size, false)?,
                     handle,
@@ -125,17 +131,44 @@ impl Display {
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource = None;
         // SAFETY: both out parameters live through the synchronous call.
-        let result = unsafe { self.session.AcquireNextFrame(0, &mut info, &mut resource) };
+        let session = self.session.as_ref().context("Display disconnected")?;
+        let result = unsafe { session.AcquireNextFrame(0, &mut info, &mut resource) };
         match result {
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
-                return Ok((self.received != 0).then(|| self.image.clone()))
+                return Ok(self.ready.then(|| self.image.clone()))
             }
             Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => {
+                let id = self
+                    .identity
+                    .context("Display mode changed. Select the display again.")?;
+                // DXGI allows a single duplication object per output per process.
+                self.session.take();
+                for delay in [0, 30, 70, 150, 250] {
+                    std::thread::sleep(std::time::Duration::from_millis(delay));
+                    if crate::capture::display::identity(self.handle) != Some(id) {
+                        continue;
+                    }
+                    if let Ok(mut next) = Self::open(gpu, self.handle) {
+                        ensure!(
+                            next.identity == Some(id),
+                            "Display changed. Select the display again."
+                        );
+                        next.recovered = self.recovered.saturating_add(1);
+                        next.received = self.received;
+                        *self = next;
+                        return Ok(None);
+                    }
+                }
                 bail!("Display mode changed. Select the display again.")
             }
             other => other.context("DXGI frame unavailable")?,
         }
+        // Pointer-only notifications do not change the desktop surface.
+        let changed = !self.ready || info.LastPresentTime != 0;
         let result = (|| -> Result<()> {
+            if !changed {
+                return Ok(());
+            }
             let input: ID3D11Texture2D = resource.context("Missing DXGI frame")?.cast()?;
             let mut d = D3D11_TEXTURE2D_DESC::default();
             // SAFETY: the acquired texture may only be copied until ReleaseFrame.
@@ -158,10 +191,11 @@ impl Display {
         })();
         // SAFETY: one successful acquisition above, including the error path.
         unsafe {
-            self.session.ReleaseFrame()?;
+            session.ReleaseFrame()?;
         }
         result?;
-        self.received += 1;
+        self.ready = true;
+        self.received += u64::from(changed);
         Ok(Some(self.image.clone()))
     }
 }

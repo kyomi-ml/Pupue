@@ -333,6 +333,9 @@ try {
        if ($appVersion -ge [version]'8.0.5') {
          foreach ($sheet in @('Правила приложений','Слои записи','Моменты и клипы')) {
            Invoke-SiluneClick $sheet
+           if ($appVersion -ge [version]'8.2.1' -and $sheet -eq 'Правила приложений') {
+             [void](Find-SiluneControl 'Установленные игры')
+           }
            if ($sheet -eq 'Моменты и клипы') {
              [void](Find-SiluneControl 'Сохранять клип при добавлении метки')
            } else {
@@ -411,6 +414,26 @@ try {
            Invoke-SiluneClick 'Назад'
            Invoke-SiluneClick 'Назад'
            Write-Host 'PASS installed timeline, portrait export, undo/redo, playback and byte-identical source'
+           if ($appVersion -ge [version]'8.2.1') {
+             Invoke-SiluneClick 'Сведения'
+             [void](Find-SiluneControl 'Копировать файл')
+             foreach ($action in @('Извлечь все дорожки AAC в M4A', 'Экспорт MP4')) {
+               $audioOnly = $action -like '*M4A'
+               $pattern = if ($audioOnly) { 'Silune Copy *.m4a' } else { 'Silune Compact *.mp4' }
+               Invoke-SiluneClick $action
+               $watch.Restart()
+               do {
+                 Start-Sleep -Milliseconds 200
+                 [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+                 $result = @(Get-ChildItem -LiteralPath $work -Filter $pattern -File)
+               } while (!$result.Count -and !$proc.HasExited -and $watch.Elapsed.TotalSeconds -lt 90)
+               if ($result.Count -ne 1 -or $result[0].Length -lt 4096) { throw "Missing or empty output for $action." }
+               if (!$audioOnly -and $result[0].Length -gt 10000000) { throw 'Compact export exceeded the default limit.' }
+               Write-Host "PASS $action $($result[0].Length) bytes"
+             }
+             if ((Get-FileHash -LiteralPath $outputs[0].FullName).Hash -cne $sourceDigest) { throw 'Clip export changed the Lab file.' }
+             Invoke-SiluneClick 'Назад'
+           }
          }
        }
        Invoke-SiluneClick 'Обзор'

@@ -18,6 +18,13 @@ use std::time::Duration;
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     #[serde(default)]
+    pub capture: crate::capture::CaptureOptions,
+    /// Recheck the selection in the media worker after GPU initialization.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_key: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop_size: Option<(u32, u32)>,
+    #[serde(default)]
     pub overlay: crate::overlay::Options,
     pub video: Video,
     pub target: Option<Target>,
@@ -54,6 +61,22 @@ impl Settings {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Stats {
+    #[serde(default)]
+    pub dxgi: bool,
+    #[serde(default)]
+    pub slow_encode: u64,
+    #[serde(default)]
+    pub encode_us: u64,
+    #[serde(default)]
+    pub max_encode_us: u64,
+    #[serde(default)]
+    pub encode_busy: bool,
+    #[serde(default)]
+    pub border_declined: bool,
+    #[serde(default)]
+    pub repeated: u64,
+    #[serde(default)]
+    pub recovered: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub virtual_camera: Option<crate::virtual_camera::Status>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,6 +96,8 @@ pub struct Stats {
     pub paused: bool,
     pub levels: Vec<f32>,
     pub disconnected: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_inputs: Vec<wasapi::InputStats>,
     #[serde(default)]
     pub monitor_lost: bool,
     #[serde(default)]
@@ -97,6 +122,7 @@ pub struct Recorder<S> {
     next: u64,
     stats: Stats,
     captured_before_pause: u64,
+    pressure: u32,
 }
 
 impl<S: Sink> Recorder<S> {
@@ -118,8 +144,18 @@ impl<S: Sink> Recorder<S> {
             settings.sources.iter().map(|s| s.strip.clone()).collect(),
             !settings.mix_only,
         )?;
-        let p = Pipeline::selected(settings.video, settings.adapter, settings.gpu)?;
-        let mut inputs = Inputs::open(&settings.sources)?;
+        let preferred = settings.adapter.or_else(|| {
+            if settings.gpu.is_some()
+                || settings.scene.is_some()
+                || settings.video.encoder == crate::video::Acceleration::Software
+            {
+                return None;
+            }
+            let (handle, _) = settings.target?.display()?;
+            crate::gpu::owner(handle)
+        });
+        let p = Pipeline::selected(settings.video, preferred, settings.gpu)?;
+        let mut inputs = Inputs::for_recording(&settings.sources, settings.target)?;
         let mut video = VideoInput::configured(&p, &settings)?;
         let mut session = Session::new(p, mixer, sink)?;
         let first = video.frame(&session.pipeline).context("No first frame")?;
@@ -143,6 +179,7 @@ impl<S: Sink> Recorder<S> {
             next: 1,
             stats,
             captured_before_pause: 0,
+            pressure: 0,
         })
     }
 
@@ -202,12 +239,17 @@ impl<S: Sink> Recorder<S> {
         if let Some(video) = &self.video {
             (stats.camera, stats.camera_lost, stats.overlay_lost) = video.overlay_status();
             stats.virtual_camera = video.output_status();
+            let (dxgi, declined, recovered) = video.capture_status();
+            stats.dxgi = dxgi;
+            stats.border_declined |= declined;
+            stats.recovered = stats.recovered.saturating_add(recovered);
         }
         stats.levels = self.session.mixer.levels().to_vec();
         if stats.paused {
             stats.levels.fill(0.0);
         }
         stats.disconnected = self.inputs.lost().to_vec();
+        stats.audio_inputs = self.inputs.stats(&self.session.mixer);
         stats
     }
 
@@ -251,6 +293,10 @@ impl<S: Sink> Recorder<S> {
     fn release_video(&mut self) {
         if let Some(video) = self.video.take() {
             let (_, camera, overlay) = video.overlay_status();
+            let (dxgi, declined, recoveries) = video.capture_status();
+            self.stats.dxgi = dxgi;
+            self.stats.border_declined |= declined;
+            self.stats.recovered = self.stats.recovered.saturating_add(recoveries);
             self.stats.camera_lost |= camera;
             self.stats.overlay_lost |= overlay;
         }
@@ -270,6 +316,8 @@ impl<S: Sink> Recorder<S> {
         self.session.mixer.reset();
         self.flush_monitor();
         self.stats.paused = true;
+        self.stats.encode_busy = false;
+        self.pressure = 0;
         Ok(())
     }
 
@@ -288,6 +336,7 @@ impl<S: Sink> Recorder<S> {
             self.stats.disconnected = self.inputs.lost().to_vec();
             return Err(error);
         }
+        self.stats.received = self.captured_before_pause + video.received();
         self.video = Some(video);
         self.stats.paused = false;
         self.stats.frames += 1;
@@ -347,9 +396,14 @@ impl<S: Sink> Recorder<S> {
             region.checked(width, height)?;
         }
         if self.settings.target != Some(target) {
+            self.inputs.bind_window(Some(target));
             self.settings.overlay = Default::default();
+            self.settings.display_key = target
+                .display()
+                .and_then(|(h, _)| crate::capture::display::identity(h));
         }
         self.settings.target = Some(target);
+        self.settings.crop_size = crop.map(|_| (width, height));
         self.settings.crop = crop;
         Ok(())
     }
@@ -382,16 +436,41 @@ impl<S: Sink> Recorder<S> {
                 &self.session.pipeline,
                 ticks(self.next, fps) as u64 / 10_000,
             )?;
+            let start = std::time::Instant::now();
             self.session.frame(self.next, &frame)?;
+            // Includes synchronous mux and sink time; this is a wall-clock
+            // measurement, not an estimate of GPU kernel duration.
+            let us = start.elapsed().as_micros().min(u128::from(u32::MAX)) as u64;
+            let stats = &mut self.stats;
+            stats.max_encode_us = stats.max_encode_us.max(us);
+            stats.encode_us = if stats.frames <= 1 {
+                us
+            } else {
+                (stats.encode_us * 7 + us) / 8
+            };
+            if us * u64::from(fps) > 1_000_000 {
+                stats.slow_encode += 1;
+                self.pressure = (self.pressure + 4).min(fps.max(5));
+            } else {
+                self.pressure = self.pressure.saturating_sub(1);
+            }
+            stats.encode_busy = self.pressure >= fps.max(10) / 2;
             if let Some(result) = video.take_result() {
                 if let Some((show, main)) = self.pending_scene.take().filter(|_| result.is_ok()) {
                     self.settings.scene = Some(show);
+                    if self.settings.target != main {
+                        self.inputs.bind_window(main);
+                    }
                     self.settings.target = main;
                 }
                 self.scene_result = Some(result);
             }
             self.stats.frames += 1;
-            self.stats.received = self.captured_before_pause + video.received();
+            let received = self.captured_before_pause + video.received();
+            if received == self.stats.received && self.settings.scene.is_none() {
+                self.stats.repeated += 1;
+            }
+            self.stats.received = received;
             self.next += 1;
         }
         self.stats.elapsed_ms = (ticks(self.next, fps) / 10_000) as u64;

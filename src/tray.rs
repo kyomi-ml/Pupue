@@ -2,6 +2,7 @@
 //! Its hidden message receiver never owns a second editor.
 
 #![cfg(windows)]
+mod glass;
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
@@ -13,9 +14,10 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW, PeekMessageW, PostMessageW,
-    RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage, UnregisterClassW, HMENU,
-    WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+    DispatchMessageW, GetCursorPos, IsWindowVisible, KillTimer, LoadIconW, PeekMessageW,
+    PostMessageW, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
+    TrackPopupMenu, TranslateMessage, UnregisterClassW, HMENU, WM_APP, WM_CONTEXTMENU,
+    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
 };
 
 /// True while the modal tray context menu is open. The main loop is inside
@@ -35,6 +37,14 @@ static TRAY_EVENT: AtomicU32 = AtomicU32::new(0);
 /// Active tray window handle for notifications emitted while the runner is
 /// blocked in the firmware wizard (no Tray reference is available there).
 static ACTIVE_TRAY: AtomicIsize = AtomicIsize::new(0);
+static TASKBAR_CREATED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+static REINSTALL: AtomicBool = AtomicBool::new(false);
+const RETRY_TIMER: usize = 1;
+const RETRY_DELAYS: [u32; 3] = [500, 1000, 2000];
+
+pub(crate) fn available() -> bool {
+    ACTIVE_TRAY.load(Ordering::Acquire) != 0
+}
 const WM_LBUTTONUP_EVENT: u32 = WM_LBUTTONUP;
 const NIN_SELECT: u32 = 0x0400;
 const NIN_KEYSELECT: u32 = 0x0401;
@@ -51,6 +61,53 @@ const IDI_APPLICATION: usize = 32512;
 
 const ID_EXIT: u32 = 109;
 const ID_CONTROL_CENTER: u32 = 118;
+const ID_REPLAY: u32 = 120;
+static REPLAY_OWNER: AtomicIsize = AtomicIsize::new(0);
+static MEDIA: std::sync::Mutex<Option<Media>> = std::sync::Mutex::new(None);
+#[derive(Clone, PartialEq, Eq)]
+struct Media {
+    plain: bool,
+    status: String,
+    save: String,
+    exit: String,
+    session: Option<u64>,
+}
+pub(crate) const SAVE_REPLAY: u32 = WM_APP + 43;
+pub(crate) fn media_state(frame: isize, app: &silune_desktop::App) {
+    let (label, session) = app.capture_badge();
+    let plain = app.high_contrast() || app.opaque();
+    let save = app.t("rec.saveNow");
+    let exit = app.t("rec.exitApp");
+    REPLAY_OWNER.store(frame, Ordering::Release);
+    if let Ok(mut current) = MEDIA.lock() {
+        if current.as_ref().is_some_and(|s| {
+            s.plain == plain
+                && s.status == label
+                && s.session == session
+                && s.save == save
+                && s.exit == exit
+        }) {
+            return;
+        }
+        *current = Some(Media {
+            plain,
+            status: label.into(),
+            save: save.into(),
+            exit: exit.into(),
+            session,
+        });
+    }
+}
+pub(crate) fn clear_media(frame: isize) {
+    if REPLAY_OWNER
+        .compare_exchange(frame, 0, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        if let Ok(mut s) = MEDIA.lock() {
+            *s = None;
+        }
+    }
+}
 
 // Cached runner state for the status label. Updated by Runner::sync_tray_state
 // before every render; the tray does not keep a second copy of session state.
@@ -123,13 +180,25 @@ fn wide(text: &str) -> Vec<u16> {
 
 fn copy_wide<const N: usize>(dst: &mut [u16; N], text: &str) {
     dst.fill(0);
-    for (slot, ch) in dst
-        .iter_mut()
-        .take(N.saturating_sub(1))
-        .zip(text.encode_utf16())
-    {
-        *slot = ch;
+    let mut at = 0;
+    for ch in text.chars() {
+        let end = at + ch.len_utf16();
+        if end >= N {
+            break;
+        }
+        ch.encode_utf16(&mut dst[at..end]);
+        at = end;
     }
+}
+
+#[test]
+fn tray_labels_preserve_complete_utf16_characters_and_the_terminator() {
+    let mut dst = [0; 5];
+    copy_wide(&mut dst, "A🎞B");
+    assert_eq!(String::from_utf16(&dst[..4]).unwrap(), "A🎞B");
+    assert_eq!(dst[4], 0);
+    copy_wide(&mut dst, "Abi🎞");
+    assert_eq!(dst, [65, 98, 105, 0, 0]);
 }
 
 unsafe extern "system" fn wnd_proc(
@@ -138,6 +207,21 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // SAFETY: USER32 supplies the typed owner-draw notifications synchronously.
+    if wparam == 0 && unsafe { glass::event(msg, lparam) } {
+        return 1;
+    }
+    if (msg != 0 && TASKBAR_CREATED.get() == Some(&msg))
+        || (msg == WM_TIMER && wparam == RETRY_TIMER)
+    {
+        // Explorer discards all notification icons when its taskbar restarts.
+        // Reinstall outside the callback: Shell_NotifyIconW can send messages.
+        KillTimer(hwnd, RETRY_TIMER);
+        ACTIVE_TRAY.store(0, Ordering::Release);
+        REINSTALL.store(true, Ordering::Release);
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        return 0;
+    }
     if msg == TRAY_CALLBACK {
         let event = (lparam & 0xFFFF) as u32;
         if matches!(
@@ -150,36 +234,11 @@ unsafe extern "system" fn wnd_proc(
                 | NIN_KEYSELECT
         ) {
             TRAY_EVENT.store(event, Ordering::SeqCst);
+            PostMessageW(hwnd, WM_NULL, 0, 0);
         }
         return 0;
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
-}
-
-/// Ask uxtheme (Windows 10 1903+/11) to render classic menu popups in dark
-/// mode. The release exe has no manifest dark-mode opt-in, so on a dark Windows
-/// theme TrackPopupMenu otherwise stays light. Undocumented ordinals fail
-/// gracefully on older Windows builds (menu simply stays system-default).
-fn enable_dark_menus() {
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-    type SetPreferredAppMode = unsafe extern "system" fn(i32) -> i32;
-    type FlushMenuThemes = unsafe extern "system" fn();
-    unsafe {
-        let name = wide("uxtheme.dll");
-        let module = LoadLibraryW(name.as_ptr());
-        if module.is_null() {
-            return;
-        }
-        // uxtheme ordinals: 135 = SetPreferredAppMode, 136 = FlushMenuThemes.
-        if let Some(proc) = GetProcAddress(module, 135usize as *const u8) {
-            let set_mode: SetPreferredAppMode = std::mem::transmute(proc);
-            let _ = set_mode(2); // ForceDark
-        }
-        if let Some(proc) = GetProcAddress(module, 136usize as *const u8) {
-            let flush: FlushMenuThemes = std::mem::transmute(proc);
-            flush();
-        }
-    }
 }
 
 pub struct Tray {
@@ -187,12 +246,13 @@ pub struct Tray {
     icon: isize,
     tooltip: String,
     installed: bool,
+    retries: usize,
 }
 
 impl Tray {
     pub fn new() -> Result<Self, String> {
-        enable_dark_menus();
         unsafe {
+            TASKBAR_CREATED.get_or_init(|| RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
             let module = GetModuleHandleW(std::ptr::null());
             let class = wide(CLASS_NAME);
             let wc = WNDCLASSW {
@@ -208,7 +268,7 @@ impl Tray {
                 lpszClassName: class.as_ptr(),
             };
             RegisterClassW(&wc);
-            let title = wide("Silune");
+            let title = wide("Silune · tray");
             let hwnd = CreateWindowExW(
                 0,
                 class.as_ptr(),
@@ -224,6 +284,7 @@ impl Tray {
                 std::ptr::null(),
             );
             if hwnd.is_null() {
+                UnregisterClassW(class.as_ptr(), module);
                 return Err("CreateWindowExW failed".into());
             }
             // Our own icon resource (ID 1) compiled into the exe by build.rs;
@@ -237,10 +298,11 @@ impl Tray {
             let mut tray = Self {
                 hwnd,
                 icon,
-                tooltip: tooltip.clone(),
+                tooltip,
                 installed: false,
+                retries: 0,
             };
-            tray.install(&tooltip)?;
+            tray.install()?;
             Ok(tray)
         }
     }
@@ -259,19 +321,31 @@ impl Tray {
         data
     }
 
-    fn install(&mut self, tooltip: &str) -> Result<(), String> {
-        self.tooltip = tooltip.to_string();
+    fn install(&mut self) -> Result<(), String> {
         let data = self.notify_data(NIF_MESSAGE | NIF_ICON | NIF_TIP);
-        let ok = unsafe { Shell_NotifyIconW(NIM_ADD, &data) };
-        if ok == 0 {
+        // A duplicate TaskbarCreated broadcast can arrive after a successful add.
+        // SAFETY: data owns all strings and the receiver window is still alive.
+        let ok = unsafe {
+            Shell_NotifyIconW(NIM_ADD, &data) != 0 || Shell_NotifyIconW(NIM_MODIFY, &data) != 0
+        };
+        if !ok {
             return Err("Shell_NotifyIconW(NIM_ADD) failed".into());
         }
         self.installed = true;
+        self.retries = 0;
         ACTIVE_TRAY.store(self.hwnd as isize, Ordering::SeqCst);
         Ok(())
     }
 
+    pub(crate) fn status_change(&self, label: &str) -> Option<String> {
+        (self.tooltip.split_once(" · ").map(|(_, text)| text) != Some(label))
+            .then(|| format!("Silune {} · {label}", crate::VERSION))
+    }
+
     pub fn update_tooltip(&mut self, tooltip: &str) {
+        if self.tooltip == tooltip {
+            return;
+        }
         let trimmed: String = tooltip.chars().take(115).collect();
         if trimmed == self.tooltip {
             return;
@@ -340,6 +414,29 @@ impl Tray {
                 DispatchMessageW(&msg);
             }
         }
+        self.event()
+    }
+    pub(crate) fn event(&mut self) -> Option<TrayCommand> {
+        if REINSTALL.swap(false, Ordering::AcqRel) {
+            self.installed = false;
+            if self.install().is_err() {
+                // Only a taskbar restart needs retries. Do not poll while idle.
+                // SAFETY: the tray owns this timer and cancels it on drop.
+                let retry = RETRY_DELAYS.get(self.retries).is_some_and(|delay| unsafe {
+                    SetTimer(self.hwnd, RETRY_TIMER, *delay, None) != 0
+                });
+                if retry {
+                    self.retries += 1;
+                } else {
+                    self.retries = 0;
+                    let frame = REPLAY_OWNER.load(Ordering::Acquire);
+                    // SAFETY: IsWindowVisible checks the handle without borrowing it.
+                    if frame != 0 && unsafe { IsWindowVisible(frame as HWND) } == 0 {
+                        return Some(TrayCommand::ControlCenter);
+                    }
+                }
+            }
+        }
         let event = TRAY_EVENT.swap(0, Ordering::SeqCst);
         if matches!(
             event,
@@ -378,15 +475,37 @@ impl Tray {
         } else {
             "Открыть Silune"
         };
-        Self::append(menu, MF_STRING, ID_CONTROL_CENTER, label);
-        Self::append(menu, MF_SEPARATOR, 0, "");
-        Self::append(menu, MF_STRING, ID_EXIT, "STOP и выход");
+        let media = MEDIA.lock().ok().and_then(|state| state.clone());
+        let target = REPLAY_OWNER.load(Ordering::Acquire);
+        if let Some(s) = media.as_ref() {
+            Self::append(
+                menu,
+                MF_STRING,
+                ID_CONTROL_CENTER,
+                &format!("Silune   ·   {}", s.status),
+            );
+            if s.session.is_some() {
+                Self::append(menu, MF_STRING, ID_REPLAY, &format!("↻    {}", s.save));
+            }
+            if menu_state & MENU_STOP_UNCONFIRMED != 0 {
+                Self::append(menu, MF_STRING | 1, 0, label);
+            }
+            Self::append(menu, MF_SEPARATOR, 0, "");
+            Self::append(menu, MF_STRING, ID_EXIT, &s.exit);
+        } else {
+            Self::append(menu, MF_STRING, ID_CONTROL_CENTER, label);
+            Self::append(menu, MF_SEPARATOR, 0, "");
+            Self::append(menu, MF_STRING, ID_EXIT, "STOP и выход");
+        }
 
         let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
         GetCursorPos(&mut point);
+        let _menu_look = media
+            .as_ref()
+            .filter(|s| !s.plain && menu_state & MENU_STOP_UNCONFIRMED == 0)
+            .and_then(|s| glass::prepare(self.hwnd, menu, s));
         SetForegroundWindow(self.hwnd);
         MENU_OPEN.store(true, Ordering::SeqCst);
-        crate::sounds::play(crate::sounds::Sound::MenuOpen);
         let selected = TrackPopupMenu(
             menu,
             TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
@@ -397,10 +516,17 @@ impl Tray {
             std::ptr::null(),
         ) as u32;
         MENU_OPEN.store(false, Ordering::SeqCst);
-        crate::sounds::play(crate::sounds::Sound::MenuClose);
         DestroyMenu(menu);
         PostMessageW(self.hwnd, WM_NULL, 0, 0);
         match selected {
+            ID_REPLAY => {
+                if target != 0 && REPLAY_OWNER.load(Ordering::Acquire) == target {
+                    if let Some(session) = media.and_then(|m| m.session) {
+                        PostMessageW(target as _, SAVE_REPLAY, session as usize, 0);
+                    }
+                }
+                None
+            }
             ID_CONTROL_CENTER => Some(TrayCommand::ControlCenter),
             ID_EXIT => Some(TrayCommand::Exit),
             _ => None,
@@ -411,6 +537,9 @@ impl Tray {
 impl Drop for Tray {
     fn drop(&mut self) {
         unsafe {
+            KillTimer(self.hwnd, RETRY_TIMER);
+            REINSTALL.store(false, Ordering::Release);
+            TRAY_EVENT.store(0, Ordering::Release);
             if self.installed {
                 let data = self.notify_data(0);
                 Shell_NotifyIconW(NIM_DELETE, &data);
@@ -484,10 +613,4 @@ pub fn hide_console_window() {
             }
         }
     }
-}
-
-// Keep imported constants referenced even when only some menu entries are used.
-#[allow(dead_code)]
-fn _unused_message_helpers() {
-    let _ = (GetMessageW, NIIF_INFO, NIIF_WARNING, NIIF_ERROR);
 }

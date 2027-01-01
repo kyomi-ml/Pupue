@@ -493,6 +493,10 @@ impl View<'_> {
                 d.camera_title()
             } else if d.sending() {
                 d.stream_label()
+            } else if live && d.state["stats"]["paused"] == true {
+                "rec.pause"
+            } else if live && d.length() > 0 && d.state["replay"]["also_record"] == false {
+                "rec.replayReady"
             } else if live {
                 "rec.recording"
             } else {
@@ -501,7 +505,9 @@ impl View<'_> {
             font(19).strong(),
             WHITE,
         );
-        let label = if d.camera_only() {
+        let label = if live && d.length() > 0 {
+            "⟲"
+        } else if d.camera_only() {
             "NV12"
         } else if d.state["video"]["encoder"] == "software" {
             "CPU"
@@ -551,6 +557,18 @@ impl View<'_> {
             Main,
             enabled,
         );
+        let replay_active = live && d.length() > 0;
+        if replay_active {
+            let progress = (n(&d.state["stats"]["replay_ms"]) as f32 / (1000. * d.length() as f32))
+                .clamp(0., 1.);
+            let track = rect(a.x, a.y + block + 44., a.w, 2.);
+            self.f.fill(track, 1., RULE);
+            self.f.fill(
+                rect(track.x, track.y, track.w * progress, track.h),
+                1.,
+                MILK,
+            );
+        }
         let item = preset_height / 3.;
         let disabled = !d.busy();
         let mut row = rect(a.x - 6., a.bottom() - preset_height, a.w + 12., item);
@@ -559,7 +577,13 @@ impl View<'_> {
             .as_str()
             .or_else(|| d.state["source"]["label"].as_str())
             .unwrap_or(self.a.t("rec.pick"));
-        let replay = if d.length() == 0 {
+        let replay = if replay_active {
+            format!(
+                "{} / {}",
+                crate::app::time(n(&d.state["stats"]["replay_ms"]), false),
+                crate::app::time(d.length() * 1000, false)
+            )
+        } else if d.length() == 0 {
             self.t("rec.off")
         } else {
             crate::app::time(d.length() * 1000, false)
@@ -580,7 +604,11 @@ impl View<'_> {
                 d.switch_source(),
             ),
             (
-                "rec.replay",
+                if replay_active {
+                    "rec.saveNow"
+                } else {
+                    "rec.replay"
+                },
                 "History",
                 replay.as_str(),
                 Panel::Replay,
@@ -596,8 +624,16 @@ impl View<'_> {
                 name,
                 icon,
                 value,
-                Command::Show(p),
-                ok,
+                if i == 2 && replay_active {
+                    Command::Rec(json!({"op":"clip","short":false}))
+                } else {
+                    Command::Show(p)
+                },
+                if i == 2 && replay_active {
+                    self.a.capture_badge().1.is_some()
+                } else {
+                    ok
+                },
             );
             if i < 2 {
                 self.rule(row.inset(6., 0.));

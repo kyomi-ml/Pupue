@@ -92,6 +92,7 @@ struct WindowState {
     timer: Option<Instant>,
     redraw: bool,
     composed: bool,
+    has_tray: bool,
 }
 thread_local! {static STATE: RefCell<Option<WindowState>> =const { RefCell::new(None) };}
 fn hwnd(id: isize) -> HWND {
@@ -168,6 +169,7 @@ unsafe fn resize(h: HWND) {
         s.app.set_visible(visible);
         if !visible {
             s.renderer = None;
+            s.frame = Frame::default();
             s.composed = false;
         }
     });
@@ -334,6 +336,15 @@ unsafe fn schedule(h: HWND) {
         }
     });
 }
+fn minimize_to_tray() -> bool {
+    crate::tray::available()
+        && STATE.with(|slot| {
+            slot.try_borrow().ok().is_some_and(|s| {
+                s.as_ref()
+                    .is_some_and(|state| state.has_tray && state.app.minimize_to_tray())
+            })
+        })
+}
 unsafe fn window_command(h: HWND, op: WindowOp) {
     match op {
         WindowOp::Quit => {
@@ -343,11 +354,27 @@ unsafe fn window_command(h: HWND, op: WindowOp) {
             let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
         WindowOp::Minimize => {
-            let _ = ShowWindow(h, SW_MINIMIZE);
+            let _ = ShowWindow(
+                h,
+                if minimize_to_tray() {
+                    SW_HIDE
+                } else {
+                    SW_MINIMIZE
+                },
+            );
+            resize(h);
         }
         WindowOp::Maximize => toggle_fullscreen(h),
         WindowOp::Hide => {
-            let _ = ShowWindow(h, SW_HIDE);
+            // Keep a taskbar entry while Explorer is rebuilding its tray.
+            let _ = ShowWindow(
+                h,
+                if crate::tray::available() {
+                    SW_HIDE
+                } else {
+                    SW_MINIMIZE
+                },
+            );
             resize(h);
         }
         WindowOp::Drag => {
@@ -414,7 +441,10 @@ unsafe fn dispatch_ready(h: HWND) {
         let Some(s) = slot else {
             return (None, None, false);
         };
-        if !s.app.is_dirty() {
+        if s.has_tray {
+            crate::tray::media_state(h.0 as isize, &s.app);
+        }
+        if !s.app.is_dirty() || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
             return (None, None, false);
         }
         let (w, h, dpi) = s.size;
@@ -442,6 +472,9 @@ unsafe fn draw(h: HWND) {
             return false;
         };
         let Some(s) = slot.as_mut() else { return false };
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+            return false;
+        }
         let (w, h, _) = s.size;
         if w < 1 || h < 1 || s.frame.w < 1. {
             return false;
@@ -486,7 +519,20 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
             return LRESULT(0);
         }
-        WM_SIZE | WM_SHOWWINDOW => {
+        WM_SYSCOMMAND if wp.0 as u32 & 0xfff0 == SC_MINIMIZE && minimize_to_tray() => {
+            window_command(h, WindowOp::Hide);
+            return LRESULT(0);
+        }
+        WM_SIZE => {
+            resize(h);
+        }
+        // WM_SHOWWINDOW arrives *before* WS_VISIBLE changes. Use the final
+        // window position so the first show keeps the prepared frame.
+        WM_WINDOWPOSCHANGED
+            if lp.0 != 0
+                && (*(lp.0 as *const WINDOWPOS)).flags.0 & (SWP_SHOWWINDOW | SWP_HIDEWINDOW).0
+                    != 0 =>
+        {
             resize(h);
         }
         WM_DPICHANGED if lp.0 != 0 => {
@@ -566,6 +612,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
         }
         WM_SETTINGCHANGE => change(h, |s| platform::preferences(&mut s.app)),
+        crate::tray::SAVE_REPLAY => {
+            change(h, |s| s.app.save_from_tray(wp.0 as u64));
+            return LRESULT(0);
+        }
         WM_CLOSE => {
             change(h, |s| s.app.request_close(false));
             return LRESULT(0);
@@ -756,6 +806,13 @@ unsafe fn run(
     let (send, requests) = mpsc::sync_channel::<Work>(24);
 
     let tray = link.is_some();
+    // The device runner owns its existing icon. Standalone recording needs
+    // neither the controller nor a background polling thread for its tray.
+    let mut local_tray = if !tray && !cfg!(test) && std::env::var_os("SILUNE_QUIET").is_none() {
+        crate::tray::Tray::new().ok()
+    } else {
+        None
+    };
     let replies = respond.clone();
     let (media, media_rx) = mpsc::sync_channel::<(u64, Value)>(24);
     let media_replies = respond.clone();
@@ -766,10 +823,11 @@ unsafe fn run(
     let library = std::thread::Builder::new()
         .name("silune-clips".into())
         .spawn(move || {
-            silune_studio::library::serve(
+            silune_studio::library::serve_with_window(
                 &crate::paths::app_data_dir(),
                 media_gate,
                 clip_rx,
+                id,
                 move |seq, result| {
                     answer(&library_replies, id, seq, result);
                 },
@@ -874,10 +932,10 @@ unsafe fn run(
             timer: None,
             redraw: false,
             composed: true,
+            has_tray: tray || local_tray.is_some(),
         });
     });
     dispatch_ready(h);
-    resize(h);
     // The test harness, screen readers and launchers can discover a window
     // by caption before ShowWindow. Do not expose it while Direct2D and the
     // custom UI Automation provider are still being created.
@@ -888,7 +946,27 @@ unsafe fn run(
     while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
         let _ = TranslateMessage(&msg);
         DispatchMessageW(&msg);
+        if let Some(local) = local_tray.as_mut() {
+            if msg.message == REDRAW {
+                let tip = STATE
+                    .with_borrow(|slot| local.status_change(slot.as_ref()?.app.capture_badge().0));
+                // Shell_NotifyIconW may synchronously dispatch window messages.
+                if let Some(tip) = tip {
+                    local.update_tooltip(&tip);
+                }
+            }
+            match local.event() {
+                Some(crate::tray::TrayCommand::ControlCenter) => signal(id, false),
+                Some(crate::tray::TrayCommand::Exit) => {
+                    signal(id, false);
+                    let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+                None => {}
+            }
+        }
     }
+    crate::tray::clear_media(id);
+    drop(local_tray);
     handle.store(-1, Ordering::Release);
     // Drop queue senders and the AccessKit provider outside any RefCell borrow.
     let state = STATE.with_borrow_mut(Option::take);

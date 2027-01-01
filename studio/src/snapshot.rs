@@ -7,6 +7,7 @@ use crate::{
     input::{surface, Frames},
 };
 use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use windows::{
     core::HSTRING,
@@ -17,14 +18,53 @@ use windows::{
     },
 };
 
+/// A selection made before handing the single-frame request to a worker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Guard {
+    pub(crate) display_key: Option<[u8; 32]>,
+    pub(crate) crop_size: Option<(u32, u32)>,
+}
+
+impl Guard {
+    pub(crate) fn empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn region(self, crop: Option<Crop>, (w, h): (u32, u32)) -> Result<Crop> {
+        ensure!(
+            crop.is_some() || self.crop_size.is_none(),
+            "Missing capture area"
+        );
+        crate::input::check_region(self.crop_size, (w, h))?;
+        crop.unwrap_or(Crop {
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+        })
+        .checked(w, h)
+    }
+}
+
 pub fn save(path: &Path, target: Target, crop: Option<Crop>, cursor: bool) -> Result<(u32, u32)> {
+    save_checked(path, target, crop, cursor, Guard::default())
+}
+
+pub(crate) fn save_checked(
+    path: &Path,
+    target: Target,
+    crop: Option<Crop>,
+    cursor: bool,
+    guard: Guard,
+) -> Result<(u32, u32)> {
     ensure!(
         path.extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("png")),
         "Expected a PNG path"
     );
     ensure!(!path.try_exists()?, "Screenshot already exists");
-    let (gpu, output, r) = acquire(target, crop, cursor)?;
+    let (gpu, output, r) = acquire(target, crop, cursor, guard)?;
     let tmp = tempfile::Builder::new()
         .prefix("Silune-")
         .suffix(".png.partial")
@@ -53,6 +93,7 @@ fn acquire(
     target: Target,
     crop: Option<Crop>,
     cursor: bool,
+    guard: Guard,
 ) -> Result<(Device, ID3D11Texture2D, Crop)> {
     target.check()?;
     let adapter = adapters()?
@@ -60,17 +101,12 @@ fn acquire(
         .next()
         .context("No graphics adapter")?;
     let gpu = Device::new(adapter)?;
-    let mut frames = Frames::start(&gpu, target, cursor, 30)?;
-    let ((w, h), texture) = frames.next(&gpu)?;
-    drop(frames);
-    let r = crop
-        .unwrap_or(Crop {
-            x: 0,
-            y: 0,
-            width: w,
-            height: h,
-        })
-        .checked(w, h)?;
+    let (size, texture) =
+        crate::capture::display::checked_open(Some(target), guard.display_key, || {
+            let mut frames = Frames::start(&gpu, target, cursor, 30)?;
+            frames.next(&gpu)
+        })?;
+    let r = guard.region(crop, size)?;
     let output = surface(&gpu, (r.width, r.height), true)?;
     let region = D3D11_BOX {
         left: r.x,
@@ -93,13 +129,22 @@ fn acquire(
 /// A single, explicitly requested frame. Do not retain capture resources
 /// across actions or communicate native window handles to the interface.
 pub fn preview(target: Target, crop: Option<Crop>, cursor: bool) -> Result<String> {
+    preview_checked(target, crop, cursor, Guard::default())
+}
+
+pub(crate) fn preview_checked(
+    target: Target,
+    crop: Option<Crop>,
+    cursor: bool,
+    guard: Guard,
+) -> Result<String> {
     let _runtime = crate::mf::MediaRuntime::start()?;
     // SAFETY: this call runs on a private short-lived preview thread.
     unsafe {
         use windows::Win32::UI::HiDpi::*;
         let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
-    let (gpu, output, r) = acquire(target, crop, cursor)?;
+    let (gpu, output, r) = acquire(target, crop, cursor, guard)?;
     let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
     // SAFETY: the checked crop has exactly the dimensions of the mapped
     // staging texture. Copy each selected BGR triple before unmapping.
@@ -201,6 +246,24 @@ unsafe fn encode(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changed_resolution_or_missing_crop_never_expands_a_snapshot() -> Result<()> {
+        let guard = Guard {
+            display_key: Some([1; 32]),
+            crop_size: Some((1920, 1080)),
+        };
+        let r = Crop {
+            x: 12,
+            y: 14,
+            width: 120,
+            height: 60,
+        };
+        assert_eq!(guard.region(Some(r), (1920, 1080))?, r);
+        assert!(guard.region(Some(r), (2560, 1440)).is_err());
+        assert!(guard.region(None, (1920, 1080)).is_err());
+        assert_eq!(Guard::default().region(None, (1920, 1080))?.width, 1920);
+        Ok(())
+    }
     #[test]
     fn inline_preview_bounds_and_padding() -> Result<()> {
         let mut pixels = vec![99u8; 4 * 1922 * 1080];

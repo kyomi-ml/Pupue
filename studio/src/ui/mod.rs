@@ -8,6 +8,7 @@ mod model;
 mod moments;
 mod remote;
 mod rules;
+mod screen;
 mod stage;
 mod stream_keys;
 use crate::{
@@ -33,6 +34,25 @@ use std::{
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
+    DiscoverGames {
+        game: Option<u64>,
+    },
+    AddGame {
+        token: u64,
+        choices: rules::Choices,
+    },
+    Remember {
+        enabled: bool,
+    },
+    StartupBuffer {
+        enabled: bool,
+    },
+    Borderless {
+        enabled: bool,
+    },
+    FastPoll {
+        enabled: bool,
+    },
     CameraComponent,
     CameraOutput {
         enabled: bool,
@@ -186,6 +206,7 @@ fn valid_crop(
     .transpose()
 }
 struct Menu {
+    screen: screen::State,
     free_space: Option<(PathBuf, Instant, Option<u64>)>,
     model: Model,
     stage: stage::Stage,
@@ -218,6 +239,7 @@ impl Menu {
         Ok(Self {
             model,
             free_space: None,
+            screen: Default::default(),
             stage: stage::Stage::new(dir),
             remote: remote::Hub::default(),
             stream_keys: stream_keys::Keys::new(dir),
@@ -276,7 +298,7 @@ impl Menu {
         let source = m.source.as_ref().map(|s| {
             json!({
                 "label":s.label,"window":matches!(s.target,Target::Window{..}),
-                "duplicate":matches!(s.target,Target::Duplicate{..}),
+                "single":s.target.display().is_some(),"auto":matches!(s.target,Target::Auto{..}),"duplicate":matches!(s.target,Target::Duplicate{..}),
                 "size":self.size,"crop":m.crop,"key":self.preview_key
             })
         });
@@ -301,6 +323,7 @@ impl Menu {
             "photo":m.photo.is_some(),"canSnapshot":m.available(Control::Snapshot)});
         let program = m.scene.as_deref().filter(|_| m.game.is_none());
         let scene = program.and_then(|p| p.scenes.iter().find(|s| s.id == p.root));
+        view["screen"] = self.screen.view(m);
         view["scene"] = json!(scene.map(|s| &s.name));
         view["liveId"] = json!(program.map(|p| p.root));
         view["liveRevision"] = json!(program.and_then(|p| self.stage.live_revision(p)));
@@ -309,16 +332,16 @@ impl Menu {
         view["freeBytes"] = json!(self.free_space.as_ref().and_then(|v| v.2));
         view
     }
-    fn preview(&self, key: u64) -> Result<(Target, Option<Crop>, bool)> {
+    fn preview(&self, key: u64) -> Result<(Target, Option<Crop>, bool, crate::snapshot::Guard)> {
         ensure!(
             self.learning.is_none()
                 && self.model.available(Control::Snapshot)
                 && self.preview_key == key,
             "Preview unavailable"
         );
-        let target = self.preview_target.context("Select a capture source")?;
-        target.0.check()?;
-        Ok(target)
+        let (target, crop, cursor) = self.preview_target.context("Select a capture source")?;
+        let guard = self.model.snapshot_guard(target, crop)?;
+        Ok((target, crop, cursor, guard))
     }
     fn sources(&mut self) -> Result<Value> {
         let mut sources = capture::monitors()?;
@@ -331,6 +354,10 @@ impl Menu {
         }
         for i in 0..count {
             if let Target::Monitor { handle } = sources[i].target {
+                sources.push(Source {
+                    target: Target::Auto { handle },
+                    label: sources[i].label.clone(),
+                });
                 sources.push(Source {
                     target: Target::Duplicate { handle },
                     label: sources[i].label.clone(),
@@ -353,6 +380,7 @@ impl Menu {
                 .checked_add(1)
                 .context("Source list limit reached")?;
             let ty = match src.target {
+                Target::Auto { .. } => "auto",
                 Target::Monitor { .. } => "monitor",
                 Target::Duplicate { .. } => "duplicate",
                 Target::Displays { .. } => "displays",
@@ -365,6 +393,10 @@ impl Menu {
         Ok(json!({"items":items}))
     }
     fn request(&mut self, r: Request) -> Result<Value> {
+        if matches!(r, Request::DiscoverGames { game: Some(0) }) {
+            self.watch.clear_games();
+            return Ok(self.view());
+        }
         if matches!(r, Request::CameraComponent) {
             return Ok(json!({"component":crate::virtual_camera::component()}));
         }
@@ -445,6 +477,7 @@ impl Menu {
             "Finish assigning the shortcut first"
         );
         let old = m.prefs.clone();
+        let old_bound = self.screen.bound;
         let mut save = false;
         let mut cs2_export = None;
         match r {
@@ -455,8 +488,32 @@ impl Menu {
             Request::Scenes { command } => return self.scene_request(command),
             Request::Inspect { ru } => {
                 m.ru = ru;
+                self.screen.restore(m, &mut self.size);
                 self.watch.initialize();
             }
+            Request::Remember { enabled } => {
+                self.screen.remember(m, enabled)?;
+                save = true;
+            }
+            Request::StartupBuffer { enabled } => {
+                self.screen.startup(m, enabled)?;
+                save = true;
+            }
+            Request::Borderless { enabled } => {
+                if enabled {
+                    self.screen.ask()?;
+                } else {
+                    m.prefs.capture.borderless = false;
+                    self.screen.denied = false;
+                    save = true;
+                }
+            }
+            Request::FastPoll { enabled } => {
+                m.prefs.capture.fast_poll = enabled;
+                save = true;
+            }
+            Request::DiscoverGames { game } => self.watch.discover(game)?,
+            Request::AddGame { token, choices } => self.watch.add_game(m, token, choices)?,
             Request::AddRule { source, choices } => {
                 ensure!(source == self.preview_key, "The selected window changed");
                 self.watch.save(m, choices)?
@@ -478,7 +535,11 @@ impl Menu {
                 } else {
                     None
                 };
+                let had_app = matches!(m.sound, Sound::App | Sound::Split);
                 m.bind(source.clone(), crop)?;
+                if had_app && m.sound == Sound::Off {
+                    self.screen.audio_reset = true;
+                }
                 if m.selection.is_none() {
                     self.size = Some(size);
                 }
@@ -639,6 +700,7 @@ impl Menu {
                     m.sound = sound;
                     Ok(())
                 })?;
+                self.screen.audio_reset = false;
             }
             Request::Microphone { enabled } => m.rebuild_audio(|m| {
                 m.mic = enabled;
@@ -718,9 +780,13 @@ impl Menu {
             Request::Snapshot => m.snapshot()?,
             Request::Lab => m.start(true)?,
         }
+        if !self.watch.active() && m.selection.is_none() {
+            save |= self.screen.revoke_if_changed(m);
+        }
         if save {
             if let Err(e) = m.persist() {
                 m.prefs = old;
+                self.screen.bound = old_bound;
                 if let Some(config) = cs2_export {
                     if let Err(rollback) = config.rollback() {
                         return Err(e.context(format!("Could not undo CS2 export: {rollback}")));
@@ -754,7 +820,8 @@ impl Menu {
             return Ok(true);
         }
         let m = &mut self.model;
-        let mut changed = m.poll_recovery();
+        let mut changed = self.screen.poll(m)?;
+        changed |= m.poll_recovery();
         changed |= m.flush_index(false);
         let switching = m.selection.is_some();
         while m.busy() {
@@ -769,6 +836,9 @@ impl Menu {
         }
         if switching && m.selection.is_none() {
             self.size = m.source.as_ref().and_then(|s| s.target.dimensions().ok());
+            if self.screen.revoke_if_changed(m) {
+                m.persist()?;
+            }
         }
         if !m.active() {
             self.holding = None;
@@ -804,6 +874,15 @@ impl Menu {
             let KeyEvent::Fire(b) = event else {
                 continue;
             };
+            if b.command == Command::CopyLast {
+                m.library
+                    .as_ref()
+                    .context("Library unavailable")?
+                    .try_send(crate::library::Job::Request(0, json!({"op":"copy_last"})))
+                    .map_err(|_| anyhow::anyhow!("Library busy, try again"))?;
+                changed = true;
+                continue;
+            }
             let stop_take = b.command == Command::Record && m.active() && m.taking();
             if m.lab || (m.pending && !stop_take) || (m.source.is_none() && m.scene.is_none()) {
                 continue;
@@ -877,6 +956,7 @@ impl Menu {
                     .then_some(Duration::from_millis(150)),
             )
             .chain(self.remote.delay())
+            .chain(self.screen.delay())
             .min()
     }
     fn shutdown(&mut self) {
@@ -1036,7 +1116,7 @@ pub fn serve(
                     (&menu, FrameRequest::deserialize(&request))
                 {
                     let mut done = answer.clone();
-                    let work = m.preview(key).and_then(|(target, crop, cursor)| {
+                    let work = m.preview(key).and_then(|(target, crop, cursor, guard)| {
                         ensure!(
                             preview.as_ref().is_none_or(|job| job.is_finished()),
                             "Preview busy"
@@ -1045,9 +1125,11 @@ pub fn serve(
                             std::thread::Builder::new()
                                 .name("silune-frame".into())
                                 .spawn(move || {
-                                    let image = crate::snapshot::preview(target, crop, cursor)
-                                        .map(|image| json!({"key":key,"image":image}))
-                                        .map_err(|e| e.to_string());
+                                    let image = crate::snapshot::preview_checked(
+                                        target, crop, cursor, guard,
+                                    )
+                                    .map(|image| json!({"key":key,"image":image}))
+                                    .map_err(|e| e.to_string());
                                     done(seq, image);
                                 })?,
                         );

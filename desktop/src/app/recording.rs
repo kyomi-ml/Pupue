@@ -188,6 +188,7 @@ pub(crate) fn command_label(key: &str) -> &'static str {
         "clip" => "rec.clip",
         "mark" => "rec.marker",
         "snapshot" => "rec.screenshot",
+        "copy_last" => "rec.copyLast",
         "pause" => "rec.pause",
         _ => "rec.title",
     }
@@ -242,6 +243,47 @@ impl App {
     pub(super) fn recording(&mut self, data: Value) {
         self.request(json!({"action":"recording","request":data}))
     }
+    pub fn minimize_to_tray(&self) -> bool {
+        self.prefs["minimizeToTray"] == true
+    }
+    pub fn capture_badge(&self) -> (&str, Option<u64>) {
+        let m = &self.media;
+        let d = &m.state;
+        let key = if !m.active() {
+            "rec.title"
+        } else if d["stats"]["paused"] == true {
+            "rec.pause"
+        } else if m.camera_only() {
+            m.camera_title()
+        } else if m.sending() {
+            m.stream_label()
+        } else if d["started"] != true {
+            "rec.working"
+        } else if m.length() > 0 {
+            "rec.replayReady"
+        } else {
+            "rec.recordingNow"
+        };
+        let can_save = m.active()
+            && m.length() > 0
+            && d["started"] == true
+            && d["pending"] != true
+            && n(&d["stats"]["replay_ms"]) > 0
+            && !self.pending("recording", "clip");
+        (
+            self.t(key),
+            if can_save {
+                d["liveGuard"][2].as_u64()
+            } else {
+                None
+            },
+        )
+    }
+    pub fn save_from_tray(&mut self, expected: u64) {
+        if self.capture_badge().1 == Some(expected) {
+            self.recording(json!({"op":"clip","short":false}));
+        }
+    }
     pub(super) fn inspect(&mut self) {
         self.recording(json!({"op":"inspect","ru":self.tr.ru()}))
     }
@@ -260,6 +302,14 @@ impl App {
             && (self.media.state["error"] != true || v["status"] != self.media.state["status"])
         {
             self.note(format!("{} {}", s(&v["status"]), s(&v["detail"])), true);
+        }
+        let gain = n(&self.prefs["replayVolume"]).min(100) as u8;
+        if gain > 0
+            && self.media.active()
+            && n(&v["savedClips"]) > n(&self.media.state["savedClips"])
+        {
+            self.effects
+                .push_back(Effect::Feedback(Cue::ReplaySaved, gain));
         }
         self.media.state = v;
         self.media.failure.clear();
@@ -330,7 +380,7 @@ impl App {
                 }
                 if p.page == self.page
                     && self.panel() == Some(Panel::Rule)
-                    && matches!(p.op.as_str(), "add_rule" | "edit_rule")
+                    && matches!(p.op.as_str(), "add_rule" | "edit_rule" | "add_game")
                 {
                     self.leave_panel();
                 }

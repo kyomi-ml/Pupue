@@ -4,7 +4,10 @@
 //! network, no external player, no new window: WAV bytes live in the exe and
 //! Windows winmm plays them asynchronously via PlaySoundW(SND_MEMORY).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU8, Ordering},
+    Arc,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sound {
@@ -105,6 +108,7 @@ pub fn play_sync(sound: Sound) {
 pub(crate) struct Feedback {
     sender: Option<std::sync::mpsc::SyncSender<(silune_desktop::Cue, u8)>>,
     job: Option<std::thread::JoinHandle<()>>,
+    pending: Arc<AtomicU8>,
 }
 fn data_span(wav: &[u8]) -> Option<std::ops::Range<usize>> {
     if wav.get(..4)? != b"RIFF" || wav.get(8..12)? != b"WAVE" {
@@ -128,6 +132,7 @@ fn data_span(wav: &[u8]) -> Option<std::ops::Range<usize>> {
 fn pcm(cue: silune_desktop::Cue, percent: u8) -> Vec<u8> {
     use silune_desktop::Cue;
     let bytes: &[u8] = match cue {
+        Cue::ReplaySaved => include_bytes!("../assets/sounds/success.wav"),
         Cue::Tap => include_bytes!("../assets/sounds/tap.wav"),
         Cue::Toggle => include_bytes!("../assets/sounds/toggle.wav"),
         Cue::Navigate => include_bytes!("../assets/sounds/navigate.wav"),
@@ -145,40 +150,61 @@ fn pcm(cue: silune_desktop::Cue, percent: u8) -> Vec<u8> {
     wav
 }
 impl Feedback {
+    fn enqueue(&mut self, cue: silune_desktop::Cue, volume: u8) {
+        let Some(tx) = &self.sender else { return };
+        // A save often completes during the tap that requested it. Reserve
+        // one backlog slot for that confirmation. Drop ordinary stale taps.
+        let limit = if matches!(cue, silune_desktop::Cue::ReplaySaved) {
+            2
+        } else {
+            1
+        };
+        if self.pending.load(Ordering::Acquire) >= limit {
+            return;
+        }
+        // The window is the only sender. The worker can only decrease this.
+        self.pending.fetch_add(1, Ordering::AcqRel);
+        if tx.try_send((cue, volume)).is_err() {
+            self.pending.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
     pub fn play(&mut self, cue: silune_desktop::Cue, volume: u8) {
         if cfg!(test) || volume == 0 || std::env::var_os("SILUNE_QUIET").is_some() {
             return;
         }
-        if let Some(tx) = &self.sender {
-            let _ = tx.try_send((cue, volume));
+        if self.sender.is_some() {
+            self.enqueue(cue, volume);
             return;
         }
-        let (tx, rx) = std::sync::mpsc::sync_channel(0);
+        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        let pending = self.pending.clone();
         let job = std::thread::Builder::new()
             .name("silune-feedback".into())
             .spawn(move || {
                 use windows_sys::Win32::Media::Audio::{
                     PlaySoundW, SND_MEMORY, SND_NODEFAULT, SND_NOSTOP,
                 };
-                for (event, level) in std::iter::once((cue, volume)).chain(rx) {
+                for (event, level) in rx {
                     let clip = pcm(event, level);
-                    if clip.is_empty() {
-                        continue;
+                    if !clip.is_empty() {
+                        // SAFETY: playback is synchronous and the complete RIFF
+                        // buffer stays alive on this worker until PlaySoundW returns.
+                        unsafe {
+                            PlaySoundW(
+                                clip.as_ptr().cast(),
+                                std::ptr::null_mut(),
+                                SND_MEMORY | SND_NODEFAULT | SND_NOSTOP,
+                            );
+                        }
                     }
-                    // SAFETY: playback is synchronous and the complete RIFF buffer
-                    // stays alive on this worker until PlaySoundW returns.
-                    unsafe {
-                        PlaySoundW(
-                            clip.as_ptr().cast(),
-                            std::ptr::null_mut(),
-                            SND_MEMORY | SND_NODEFAULT | SND_NOSTOP,
-                        );
-                    }
+                    pending.fetch_sub(1, Ordering::AcqRel);
                 }
             });
         if let Ok(job) = job {
             self.sender = Some(tx);
             self.job = Some(job);
+            self.enqueue(cue, volume);
         }
     }
 }
@@ -195,9 +221,27 @@ impl Drop for Feedback {
 mod tests {
     use super::*;
     #[test]
+    fn a_replay_confirmation_can_wait_behind_a_tap_without_a_stale_feedback_queue() {
+        use silune_desktop::Cue;
+        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        let mut feedback = Feedback {
+            sender: Some(tx),
+            job: None,
+            pending: Default::default(),
+        };
+        feedback.enqueue(Cue::Tap, 32);
+        feedback.enqueue(Cue::Toggle, 64);
+        assert!(matches!(rx.try_recv(), Ok((Cue::Tap, 32))));
+        feedback.enqueue(Cue::ReplaySaved, 15);
+        feedback.enqueue(Cue::ReplaySaved, 30);
+        assert!(matches!(rx.try_recv(), Ok((Cue::ReplaySaved, 15))));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
     fn interface_gain_respects_pcm_header_and_silence() {
         use silune_desktop::Cue;
-        for cue in [Cue::Tap, Cue::Navigate, Cue::Toggle] {
+        for cue in [Cue::Tap, Cue::Navigate, Cue::Toggle, Cue::ReplaySaved] {
             let a = pcm(cue, 100);
             assert_eq!(&a[20..24], &[1, 0, 1, 0]);
             assert_eq!(&a[34..36], b"\x10\0");

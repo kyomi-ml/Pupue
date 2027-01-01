@@ -12,13 +12,17 @@ from array import array
 from pathlib import Path
 
 
-def test_worker(executable):
+def test_worker(executable, gpu=None, encoder="software", fps=30):
     with tempfile.TemporaryDirectory(prefix="silune-media-") as work:
         movie = Path(work) / "Lab media.mp4"
         request = {"version": 1, "seq": 1, "body": {
             "command": "reference", "path": str(movie), "seconds": 6,
             "video": {"width": 640, "height": 360, "kbps": 3000,
                       "fps": 30, "encoder": "software"}}}
+        if gpu is not None:
+            request["body"]["gpu"] = gpu["card"]
+            request["body"]["video"] = {"width": 1920, "height": 1080, "kbps": 20000,
+                                        "fps": fps, "encoder": encoder}
         data = json.dumps(request).encode()
         env = dict(os.environ, PUPUE_DATA_DIR=work, PUPUE_APP_DIR=work)
         p = subprocess.run([str(executable.resolve()), "--studio-worker-v1"],
@@ -38,12 +42,17 @@ def test_worker(executable):
         assert [m["seq"] for m in messages] == [1, 1]
         assert [m["body"]["event"] for m in messages] == ["started", "saved"]
         assert Path(messages[-1]["body"]["path"]) == movie
-        assert messages[-1]["body"]["stats"]["frames"] == 180
+        if gpu is not None:
+            backend = messages[0]["body"]["encoder"]
+            assert gpu["name"] in backend, (backend, gpu["name"])
+            print(f"PASS {backend} at 1080p{fps} ({encoder})")
+        assert messages[-1]["body"]["stats"]["frames"] == 6 * fps
         assert not movie.with_suffix(".mp4.partial").exists()
         assert not (Path(work) / "config.json").exists(), "Lab wrote the device profile"
-        test_pattern(movie, 6, 30)
-        test_audio(movie, 6, 3, 30)
-        shifted_timeline(movie)
+        test_pattern(movie, 6, fps)
+        test_audio(movie, 6, 3, fps)
+        if gpu is None:
+            shifted_timeline(movie)
 
 
 def decode(video, args, seek=0):
@@ -225,7 +234,18 @@ if __name__ == "__main__":
     parser.add_argument("--duration", default=6, type=int)
     parser.add_argument("--inputs", default=3, type=int)
     parser.add_argument("--window", action="store_true")
+    parser.add_argument("--adapter", type=int, help="Verify a hardware worker using an explicit bench101 adapter")
+    parser.add_argument("--bench", type=Path, default=Path("target/release/examples/bench101.exe"))
+    parser.add_argument("--encoder", choices=("hardware", "hevc", "hevc_hdr", "av1"))
     args = parser.parse_args()
+    if args.encoder or args.adapter is not None:
+        if not (args.worker and args.encoder and args.adapter is not None):
+            parser.error("Provide --worker, --adapter and --encoder together")
+        cards = json.loads(subprocess.check_output([args.bench, "cards"], timeout=15))
+        if not 0 <= args.adapter < len(cards):
+            parser.error("Unknown adapter index")
+        test_worker(args.worker, cards[args.adapter], args.encoder, args.fps)
+        raise SystemExit(0)
     if args.worker:
         test_worker(args.worker)
         raise SystemExit(0)

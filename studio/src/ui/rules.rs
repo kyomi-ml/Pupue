@@ -1,5 +1,7 @@
 //! Optional capture rules. Match an exact local executable and only its
 //! foreground window. Never activate an unrelated display or an audio device.
+mod fullscreen;
+mod games;
 use super::{
     mixing::MixState,
     model::{Model, Preferences, Sound},
@@ -25,7 +27,19 @@ const LIMIT: u64 = 128 * 1024;
 const INTERVAL: Duration = Duration::from_millis(350);
 const MAX_RULES: usize = 32;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// The editor can replace the snapshot without granting permission to start.
+/// Apply it once and store it in the existing Rule fields.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+    // Recording a whole session requires explicit null. A missing replay
+    // field in a malformed edit must never turn a buffer into a recording.
+    #[serde(deserialize_with = "Option::deserialize")]
+    replay: Option<Options>,
+    video: Option<Video>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Choices {
     pub name: String,
@@ -33,6 +47,12 @@ pub(super) struct Choices {
     pub away: u32,
     pub audio: bool,
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    fullscreen: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    excluded: bool,
+    #[serde(skip_serializing)]
+    profile: Option<Profile>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -49,6 +69,20 @@ struct Rule {
 }
 
 impl Rule {
+    fn apply(&mut self, mut choices: Choices) {
+        if let Some(profile) = choices.profile.take() {
+            self.replay = profile.replay;
+            if let Some(video) = profile.video {
+                self.video = video;
+            }
+        }
+        self.choices = choices;
+    }
+
+    fn enabled(&self) -> bool {
+        self.choices.enabled && !self.choices.excluded
+    }
+
     fn validate(&self) -> Result<()> {
         let c = &self.choices;
         let path = Path::new(&self.image);
@@ -71,6 +105,11 @@ impl Rule {
             (1..=15).contains(&c.delay) && (c.away == 0 || (2..=120).contains(&c.away)),
             "Invalid activation or stop delay"
         );
+        ensure!(
+            !c.excluded || (!c.enabled && !c.audio),
+            "An excluded game cannot start capture"
+        );
+        ensure!(c.profile.is_none(), "Unexpected game profile");
         self.video.validate()?;
         if let Some(opt) = self.replay {
             opt.validate(self.video, usize::from(c.audio))?;
@@ -116,6 +155,16 @@ impl Book {
             );
         }
         Ok(())
+    }
+    fn matching(&self, image: &str) -> Option<&Rule> {
+        if self
+            .rules
+            .iter()
+            .any(|r| r.choices.excluded && r.image.eq_ignore_ascii_case(image))
+        {
+            return None;
+        }
+        self.rules.iter().find(|r| r.enabled() && r.image == image)
     }
     fn save(&self, file: &Path) -> Result<()> {
         self.validate()?;
@@ -174,6 +223,8 @@ struct Match {
     instance: Instance,
     handle: usize,
     id: u32,
+    // Used only to debounce movement between monitors, never as a target.
+    monitor: Option<usize>,
 }
 impl Match {
     fn target(self) -> Target {
@@ -222,15 +273,17 @@ fn foreground(book: &Book) -> Option<Match> {
 }
 fn matched_window(book: &Book, target: Target) -> Option<Match> {
     let (path, instance, handle) = selected(target).ok()?;
-    let id = book
-        .rules
-        .iter()
-        .find(|r| r.choices.enabled && r.image == path)?
-        .id;
+    let rule = book.matching(&path)?;
+    let monitor = if rule.choices.fullscreen {
+        Some(fullscreen::monitor(handle)?)
+    } else {
+        None
+    };
     Some(Match {
         instance,
         handle,
-        id,
+        id: rule.id,
+        monitor,
     })
 }
 
@@ -284,7 +337,12 @@ impl Schedule {
         false
     }
     fn stop(&mut self, active: Match, front: Option<Match>, away: u32, now: Instant) -> bool {
-        if away == 0 || front.is_some_and(|m| m.instance == active.instance) {
+        if away == 0
+            || front.is_some_and(|m| {
+                m.instance == active.instance
+                    && (active.monitor.is_none() || m.handle == active.handle)
+            })
+        {
             self.lost = None;
             return false;
         }
@@ -341,6 +399,7 @@ pub(super) struct Watch {
     next: Instant,
     previous: Option<Previous>,
     initialized: bool,
+    games: games::Library,
 }
 impl Watch {
     pub fn new(dir: &Path) -> Self {
@@ -354,6 +413,7 @@ impl Watch {
             previous: None,
             next: Instant::now(),
             initialized: false,
+            games: Default::default(),
         }
     }
     pub fn initialize(&mut self) {
@@ -363,12 +423,19 @@ impl Watch {
         let pending = self.schedule.candidate.map(|(m, _)| m.id);
         json!({"items":self.book.rules.iter().map(Rule::view).collect::<Vec<_>>(),
             "active":self.previous.as_ref().map(|p|p.hit.id),"pending":pending,
-            "suppressed":!self.schedule.blocked.is_empty(),"valid":self.valid})
+            "suppressed":!self.schedule.blocked.is_empty(),"valid":self.valid,
+            "games":self.games.view()})
     }
     pub fn delay(&self) -> Option<Duration> {
+        self.capture_delay()
+            .into_iter()
+            .chain(self.games.delay())
+            .min()
+    }
+    fn capture_delay(&self) -> Option<Duration> {
         (self.initialized
             && (!self.schedule.saturated || self.previous.is_some())
-            && self.book.rules.iter().any(|r| r.choices.enabled))
+            && self.book.rules.iter().any(Rule::enabled))
         .then(|| {
             self.next
                 .saturating_duration_since(Instant::now())
@@ -393,6 +460,28 @@ impl Watch {
                 .context("Select a window first")?
                 .target,
         )?;
+        self.insert(model, image, model.crop, choices)
+    }
+    pub fn discover(&mut self, game: Option<u64>) -> Result<()> {
+        self.games.discover(game)
+    }
+    pub fn clear_games(&mut self) {
+        self.games.clear();
+    }
+    pub fn add_game(&mut self, model: &Model, token: u64, choices: Choices) -> Result<()> {
+        let image = self.games.image(token)?;
+        ensure!(choices.profile.is_some(), "Review the game recording mode");
+        self.insert(model, image, None, choices)?;
+        self.clear_games();
+        Ok(())
+    }
+    fn insert(
+        &mut self,
+        model: &Model,
+        image: String,
+        crop: Option<Crop>,
+        choices: Choices,
+    ) -> Result<()> {
         self.update(|items| {
             let id = items
                 .iter()
@@ -402,19 +491,21 @@ impl Watch {
                 .checked_add(1)
                 .context("ID overflow")?;
             ensure!(
-                !items.iter().any(|r| r.image == image),
+                !items.iter().any(|r| r.image.eq_ignore_ascii_case(&image)),
                 "A rule for this application already exists"
             );
-            items.push(Rule {
+            let mut rule = Rule {
                 id,
                 image,
-                choices,
+                choices: Default::default(),
                 video: model.prefs.video,
                 gpu: model.prefs.gpu,
-                crop: model.crop,
+                crop,
                 cursor: model.prefs.cursor,
                 replay: model.prefs.replay,
-            });
+            };
+            rule.apply(choices);
+            items.push(rule);
             Ok(())
         })
     }
@@ -425,7 +516,7 @@ impl Watch {
                 .position(|r| r.id == id)
                 .context("Capture rule unavailable")?;
             if let Some(value) = choices {
-                items[i].choices = value;
+                items[i].apply(value);
             } else {
                 items.remove(i);
             }
@@ -451,7 +542,8 @@ impl Watch {
         size: &mut Option<(u32, u32)>,
         learning: bool,
     ) -> Result<bool> {
-        self.tick_with(model, size, learning, foreground)
+        let scanned = self.games.poll()?;
+        Ok(self.tick_with(model, size, learning, foreground)? || scanned)
     }
     fn tick_with(
         &mut self,
@@ -465,7 +557,7 @@ impl Watch {
             return Ok(true);
         }
         let now = Instant::now();
-        if self.delay().is_none() || now < self.next {
+        if self.capture_delay().is_none() || now < self.next {
             return Ok(false);
         }
         self.next = now + INTERVAL;
@@ -563,6 +655,7 @@ mod tests {
             instance: Instance { pid: 31, born: 42 },
             handle: 255,
             id: 2,
+            monitor: None,
         }
     }
     fn rule() -> Rule {
@@ -575,6 +668,7 @@ mod tests {
                 away: 4,
                 audio: false,
                 enabled: true,
+                ..Default::default()
             },
             video: Video::default(),
             gpu: None,
@@ -616,6 +710,83 @@ mod tests {
         s.reset();
         assert!(!s.ready(Some(a), 1, at(25101)));
         assert!(s.ready(Some(a), 1, at(26101)));
+    }
+    #[test]
+    fn fullscreen_monitor_change_restarts_delay_and_dialog_cannot_keep_session_alive() {
+        let mut schedule = Schedule::default();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let first = Match {
+            monitor: Some(1),
+            ..hit()
+        };
+        let second = Match {
+            monitor: Some(2),
+            ..first
+        };
+        assert!(!schedule.ready(Some(first), 2, at(0)));
+        assert!(!schedule.ready(Some(second), 2, at(1)));
+        assert!(!schedule.ready(Some(second), 2, at(2)));
+        assert!(schedule.ready(Some(second), 2, at(3)));
+        assert_eq!(
+            second.target(),
+            Target::Window {
+                handle: 255,
+                pid: 31
+            }
+        );
+        let dialog = Match {
+            handle: 888,
+            ..second
+        };
+        assert!(!schedule.stop(second, Some(dialog), 2, at(4)));
+        assert!(schedule.stop(second, Some(dialog), 2, at(6)));
+    }
+
+    #[test]
+    fn exact_path_exclusion_persists_without_polling_or_grants() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut watch = Watch::new(dir.path());
+        watch.initialize();
+        watch.update(|v| {
+            v.push(rule());
+            Ok(())
+        })?;
+        assert!(watch.book.matching(r"C:\Games\Demo.exe").is_some());
+        assert!(watch.book.matching(r"C:\Private\Demo.exe").is_none());
+        let mut c = rule().choices;
+        c.excluded = true;
+        assert!(watch.edit(2, Some(c.clone())).is_err());
+        c.enabled = false;
+        watch.edit(2, Some(c))?;
+        let mut restored = Watch::new(dir.path());
+        restored.initialize();
+        assert!(restored.delay().is_none());
+        assert!(restored.book.matching(r"C:\Games\Demo.exe").is_none());
+        assert_eq!(restored.view()["items"][0]["choices"]["excluded"], true);
+        Ok(())
+    }
+
+    #[test]
+    fn game_profile_is_applied_once_and_never_implicitly_enables_recording() -> Result<()> {
+        let mut v = serde_json::to_value(rule().choices)?;
+        v["profile"] = json!({});
+        assert!(serde_json::from_value::<Choices>(v.clone()).is_err());
+        v["profile"] = json!({"replay":{"seconds":30,"storage":"ssd","also_record":false}});
+        let mut changed = rule();
+        changed.apply(serde_json::from_value(v.clone())?);
+        changed.validate()?;
+        assert_eq!(changed.replay, Some(Options::default()));
+        assert!(changed.view()["choices"].get("profile").is_none());
+        v["profile"]["replay"]["storage"] = json!("ram");
+        v["profile"]["replay"]["seconds"] = json!(1200);
+        changed.apply(serde_json::from_value(v.clone())?);
+        assert!(changed.validate().is_err());
+        v["profile"]["replay"] = Value::Null;
+        changed.apply(serde_json::from_value(v)?);
+        changed.validate()?;
+        assert!(changed.replay.is_none());
+        Ok(())
     }
     #[test]
     fn suppression_reclaims_only_exited_instances_and_fails_closed_when_full() {

@@ -6,6 +6,7 @@ import release from "./release.json" with { type: "json" };
 const { version, files, authenticode, archiveTag } = release;
 const studio = !archiveTag;
 export const stable = studio && release.channel === "stable";
+const update101 = stable && version !== "1.0.0";
 export const introduced = (minor, patch) => {
   const [a, b, c] = version.split(".").map(Number);
   return studio && (a > 0 || b > minor || (b === minor && c >= patch));
@@ -24,8 +25,8 @@ export const liveTools = [
     ["Check the destination and mix before you start. Twitch and YouTube presets fill in the server address. RTMP, RTMPS and SRT were tested on local servers only.",
      "Проверьте адрес и общий микс перед началом эфира. Профили Twitch и YouTube подставят адрес сервера. RTMP, RTMPS и SRT проверены только на локальных серверах."]],
   ["camera", ["Experimental virtual camera", "Экспериментальная виртуальная камера"],
-    ["Experimental in 1.0.0. Windows Server blocked the camera session (0x80070005). Delivery to calling apps is unverified. On Windows 11, open Recording → Virtual camera. Installing the optional component needs administrator approval (UAC). Start the camera in Silune, then select Silune in your calling app.",
-     "Экспериментальная функция 1.0.0. Windows Server отклонила запуск сеанса (0x80070005). Передача видео в приложения для звонков не подтверждена. В Windows 11 откройте «Запись → Виртуальная камера». Установку компонента нужно отдельно подтвердить в окне UAC. Запустите камеру в Silune и выберите её в приложении для звонков."]],
+    ["Experimental in " + edition + ". Windows Server blocked the camera session (0x80070005). Delivery to calling apps is unverified. On Windows 11, open Recording → Virtual camera. Installing the optional component needs administrator approval (UAC). Start the camera in Silune, then select Silune in your calling app.",
+     "Экспериментальная функция " + edition + ". Windows Server отклонила запуск сеанса (0x80070005). Передача видео в приложения для звонков не подтверждена. В Windows 11 откройте «Запись → Виртуальная камера». Установку компонента нужно отдельно подтвердить в окне UAC. Запустите камеру в Silune и выберите её в приложении для звонков."]],
 ];
 
 // Copy and links are translated together. Claims attached to a specific build
@@ -59,7 +60,15 @@ export const information = {
            ["Select the game window, open App rules and set a focus delay. Enable automatic recording and choose separately whether to include the app’s audio.",
             "Выберите окно игры, откройте «Правила приложений» и задайте задержку после переключения на игру. Включите автозапись и отдельно разрешите захват звука игры."]],
         ] : []),
-        ...(stable ? liveTools.map(([, title, body]) => [title, body]) : []),
+        ...(update101 ? [
+        [["Display capture and replay", "Экран и повторы"],
+         ["Choose Auto for an unrotated SDR display with pointer capture off to try DXGI first. For a window, Windows may keep the border. Remember one display and enable automatic replay only if it is safe to capture from launch.",
+          "Для одного неповёрнутого SDR-экрана без курсора выберите «Авто», чтобы сначала попробовать DXGI. Для окна Windows может сохранить рамку. Включайте автоматический буфер только для экрана, который можно записывать сразу после запуска."]],
+        [["Share a smaller file", "Как уменьшить клип"],
+         ["Open a clip and set a size limit in Compact MP4. Copy the file with its first audio track, then paste it into your chat. Check the mix before sending.",
+          "Откройте клип и задайте лимит в разделе «Компактный MP4». Скопируйте файл с первой звуковой дорожкой и вставьте в чат. Перед отправкой проверьте микс."]],
+      ] : []),
+      ...(stable ? liveTools.map(([, title, body]) => [title, body]) : []),
         ...(introduced(8, 4) ? [
           [["Watch a recent clip", "Посмотреть недавний клип"],
            ["Open Clips, select a video and press Play. The player starts muted. Use Add to index a local folder. Files stay where they are.",
@@ -108,6 +117,7 @@ export const information = {
     ],
     links: [
       ...(studio ? [[["Studio guide", "Руководство по Studio"], source("docs/STUDIO.md")]] : []),
+      ...(update101 ? [[["Replay, games and compact files", "Повторы, игры и компактные файлы"], source("docs/STUDIO-1.0.1.md")]] : []),
       ...(stable ? [[["Import from OBS and local WebSocket control", "Импорт из OBS и локальное управление через WebSocket"], source("docs/STUDIO-INTEROP.md")]] : []),
       [["Silune Lab 2.0 guide", "Руководство Silune Lab 2.0"], source("docs/LAB.md")],
       [["Silune 7 guide", "Руководство Silune 7"], source("docs/SILUNE-7.md")],
@@ -125,6 +135,11 @@ export const information = {
     ],
     rows: [
       ...(stable ? [
+        ...(update101 ? [
+          [["Silune 1.0.1 · Game replay and compact clips", "Silune 1.0.1 · Игровые повторы и компактные клипы"],
+           ["Remember a display, create rules for Steam and Epic games and save a replay from the tray. Check audio interruptions in the mixer. Copy a size-limited MP4 or extract all AAC tracks to M4A.",
+            "Запомните дисплей, настройте правила для игр Steam и Epic и сохраняйте повтор из трея. Следите за обрывами звука в микшере. Скопируйте MP4 с лимитом размера или извлеките все дорожки AAC в M4A."]],
+        ] : []),
         [["Silune 1.0.0 · Scenes and live streaming", "Silune 1.0.0 · Сцены и прямые эфиры"],
          ["Build scenes, apply layer filters and lower game audio while speaking. Stream to RTMP, RTMPS or SRT. Import supported OBS settings. The Windows 11 virtual camera is experimental. Video delivery to calling apps remains unverified.",
           "Собирайте сцены, применяйте фильтры к слоям и приглушайте игру во время речи. Ведите эфир по RTMP, RTMPS или SRT. Переносите поддерживаемые настройки OBS. Виртуальная камера Windows 11 пока экспериментальная. Передача видео в приложения для звонков не подтверждена."]],

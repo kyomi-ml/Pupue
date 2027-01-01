@@ -47,6 +47,7 @@ pub enum Effect {
 }
 #[derive(Debug, Clone, Copy)]
 pub enum Cue {
+    ReplaySaved,
     Navigate,
     Toggle,
     Tap,
@@ -274,7 +275,14 @@ impl App {
         if self.pending(&action, &op)
             && !matches!(
                 op.as_str(),
-                "list" | "close" | "thumbnail" | "inspect" | "learn" | "editor" | "edit_sources"
+                "list"
+                    | "close"
+                    | "discover_games"
+                    | "thumbnail"
+                    | "inspect"
+                    | "learn"
+                    | "editor"
+                    | "edit_sources"
             )
             && !matches!(
                 action.as_str(),
@@ -306,6 +314,9 @@ impl App {
         if seq == 0 {
             match result {
                 Ok(data) => {
+                    if data["compact"].is_object() {
+                        self.compact_reply(data["compact"].clone());
+                    }
                     if data["render"].is_object() {
                         self.accept_render(&data["render"], true);
                     }
@@ -501,7 +512,7 @@ impl App {
                 Panel::Player => self.close_player(),
                 Panel::Editor => self.close_editor(),
                 Panel::Keys => self.end_learn(),
-                Panel::Rules => self.media.confirm_rule = None,
+                Panel::Rules => self.close_rules(),
                 Panel::Rule => self.media.rule = Default::default(),
                 Panel::Display | Panel::Pixel => self.close_display(),
                 _ => {}
@@ -707,17 +718,14 @@ impl App {
         }
     }
     pub fn set_visible(&mut self, visible: bool) {
+        let changed = self.visible != visible;
         self.visible = visible;
-        if visible {
-            self.next_thumbnail();
-        }
-        if !visible {
-            self.editor.playing = None;
+        if changed && visible {
+            self.restore_clips();
+        } else if changed {
             self.blur();
             self.media.preview = None;
-            if self.clips.playback.playing {
-                self.effects.push_back(Effect::Player(PlayerAction::Pause));
-            }
+            self.suspend_clips();
         }
         self.dirty = true;
     }

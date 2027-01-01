@@ -27,6 +27,7 @@ pub enum Command {
     Pause,
     Snapshot,
     Clip,
+    CopyLast,
     Mark,
     Scene,
 }

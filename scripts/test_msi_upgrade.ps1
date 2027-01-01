@@ -208,7 +208,7 @@ function Test-SiluneProfileMigration([string]$FromVersion) {
 
 function Test-SiluneUpgradedEditor([string]$PreviousMinor, [string]$ExistingCheckpoint) {
     if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0) { throw 'An interactive desktop is required.' }
-    $minor = ([version]$target).ToString(2)
+    $minor = if ([version]$target -ge [version]'1.0.1' -and $target -like '1.*') { ([version]$target).ToString(3) } else { ([version]$target).ToString(2) }
     $checkpoint = Join-Path $data "upgrade-backups/before-v$minor"
     if ($ExistingCheckpoint -and $PreviousMinor -eq $minor) {
         if ((Test-SiluneCheckpoint $checkpoint $backup) -ne $ExistingCheckpoint) { throw 'The original checkpoint changed on upgrade.' }

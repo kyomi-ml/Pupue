@@ -4,7 +4,7 @@ use crate::{
     codec,
     video::{Video, AAC_FRAMES, RATE, SECOND},
 };
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use std::io::Write;
 
 #[derive(Clone, Debug)]
@@ -98,7 +98,7 @@ impl Boxes {
         });
     }
 
-    fn track(&mut self, id: u32, name: &str, f: &Format) {
+    fn track(&mut self, id: u32, name: &str, f: &Format, lead: u32) {
         let video = id == 1;
         self.atom(b"trak", |b| {
             b.atom(b"tkhd", |b| {
@@ -116,6 +116,20 @@ impl Boxes {
                 b.u32(if video { f.video.width << 16 } else { 0 });
                 b.u32(if video { f.video.height << 16 } else { 0 });
             });
+            if video && lead != 0 {
+                // All composition offsets stay nonnegative. One open-ended
+                // edit trims the decoder lead from the movie timeline so
+                // both Media Foundation and FFmpeg present frame zero at 0.
+                b.atom(b"edts", |b| {
+                    b.atom(b"elst", |b| {
+                        b.u32(0);
+                        b.u32(1);
+                        b.u32(0);
+                        b.u32(lead);
+                        b.u32(1 << 16);
+                    });
+                });
+            }
             b.atom(b"mdia", |b| {
                 b.atom(b"mdhd", |b| {
                     b.u32(0);
@@ -174,6 +188,17 @@ impl Format {
         self.header().map(|(data, _)| data)
     }
     pub(crate) fn header(&self) -> Result<(Vec<u8>, Timing)> {
+        self.header_with_lead(0)
+    }
+    pub(crate) fn export_header(&self) -> Result<(Vec<u8>, Timing)> {
+        ensure!(
+            self.video.encoder == crate::video::Acceleration::Software
+                && (15..=60).contains(&self.video.fps),
+            "Unsupported offline AVC format"
+        );
+        self.header_with_lead(composition_lead(self.video.fps))
+    }
+    fn header_with_lead(&self, lead: u32) -> Result<(Vec<u8>, Timing)> {
         self.video.validate()?;
         ensure!(
             self.audio.len() <= 6
@@ -189,7 +214,10 @@ impl Format {
             b.u32(512);
             b.push(b"iso6isommp41avc1");
         });
-        let mut timing = Timing::default();
+        let mut timing = Timing {
+            lead,
+            ..Timing::default()
+        };
         b.atom(b"moov", |b| {
             b.atom(b"mvhd", |b| {
                 b.u32(0);
@@ -204,9 +232,9 @@ impl Format {
                 b.zeros(24);
                 b.u32(self.audio.len() as u32 + 2);
             });
-            b.track(1, "Silune", self);
+            b.track(1, "Silune", self, lead);
             for (i, name) in self.audio.iter().enumerate() {
-                b.track(i as u32 + 2, name, self);
+                b.track(i as u32 + 2, name, self, 0);
             }
             b.atom(b"mvex", |b| {
                 b.atom(b"mehd", |b| {
@@ -234,6 +262,7 @@ impl Format {
 pub(crate) struct Timing {
     movie: u64,
     fragmented: u64,
+    lead: u32,
     duration: u64,
     skip: u32,
     entries: Vec<(u64, u64)>,
@@ -258,7 +287,7 @@ impl Timing {
             self.skip += 1;
         }
         if (sequence - 1) & ((1 << self.skip) - 1) == 0 {
-            self.entries.push((start, offset));
+            self.entries.push((start + u64::from(self.lead), offset));
         }
     }
     pub(crate) fn finish(&self, out: &mut (impl Write + std::io::Seek)) -> Result<()> {
@@ -299,6 +328,12 @@ impl Timing {
     }
 }
 
+// Offline AVC runs at 15–60 fps with at most four pictures of reorder.
+pub(crate) const MAX_REORDER: u64 = 4;
+pub(crate) fn composition_lead(fps: u32) -> u32 {
+    (MAX_REORDER as u32 * SECOND as u32).div_ceil(fps)
+}
+
 /// Timing and sizes for a contiguous track. Only the small fragment header
 /// must be rewritten to move an intact fragment into another timeline.
 #[derive(Clone, Debug, Default)]
@@ -307,6 +342,9 @@ pub struct Run {
     pub durations: Vec<u32>,
     pub sizes: Vec<u32>,
     pub data: Vec<u8>,
+    /// PTS - DTS plus decoder lead in 100 ns units, only for offline AVC.
+    /// Recording and replay leave this empty and use their original trun.
+    pub(crate) composition: Vec<u32>,
 }
 
 impl Run {
@@ -333,6 +371,72 @@ impl Run {
     pub fn end(&self) -> u64 {
         self.base + self.durations.iter().map(|n| u64::from(*n)).sum::<u64>()
     }
+
+    fn validate_composition(&self) -> Result<()> {
+        if self.composition.is_empty() {
+            return Ok(());
+        }
+        let lead = self.composition[0];
+        ensure!(
+            self.composition.len() == self.sizes.len()
+                && self.composition.len() == self.durations.len()
+                && (1..=composition_lead(15)).contains(&lead),
+            "Invalid composition table"
+        );
+        // An independently decodable closed GOP must present exactly one
+        // picture on every frame boundary, including the final drained GOP.
+        let mut dts = self.base;
+        let mut pts = Vec::with_capacity(self.sizes.len());
+        for (&duration, &offset) in self.durations.iter().zip(&self.composition) {
+            ensure!(
+                duration > 0 && offset <= 2 * lead,
+                "Invalid composition offset or duration"
+            );
+            pts.push(
+                dts.checked_add_signed(i64::from(offset) - i64::from(lead))
+                    .context("Invalid presentation timestamp")?,
+            );
+            dts = dts
+                .checked_add(u64::from(duration))
+                .context("Invalid decode timestamp")?;
+        }
+        pts.sort_unstable();
+        let mut expected = self.base;
+        for (time, duration) in pts.into_iter().zip(&self.durations) {
+            ensure!(
+                time == expected,
+                "Missing, duplicate or cross-GOP presentation timestamp"
+            );
+            expected += u64::from(*duration);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn composition_requires_every_display_boundary_once_within_its_gop() -> Result<()> {
+    let mut fragment = Fragment::empty(0);
+    for (time, duration) in [(0, 3), (3, 3), (6, 4), (10, 3)] {
+        fragment.video.add(time, duration, &[1])?;
+    }
+    // Display order 0, 3, 6, 10. Decode order 0, 10, 3, 6.
+    fragment.video.composition = vec![10, 17, 7, 6];
+    let mut output = Vec::new();
+    fragment.write(&mut output, 1, 0, 0)?;
+    assert!(!output.is_empty());
+    for invalid in [
+        vec![10, 17, 7],
+        vec![13, 7, 10, 10],
+        vec![10, 17, 7, 3],
+        vec![10, 20, 7, 6],
+        vec![10, 17, 3, 6],
+    ] {
+        output.clear();
+        fragment.video.composition = invalid;
+        assert!(fragment.write(&mut output, 1, 0, 0).is_err());
+        assert!(output.is_empty());
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug)]
@@ -365,6 +469,7 @@ impl Fragment {
             !self.video.sizes.is_empty() && self.audio.len() <= 6,
             "Empty video fragment or too many tracks"
         );
+        self.video.validate_composition()?;
         let mut b = Boxes::default();
         let mut offsets = vec![];
         let mut position = 0;
@@ -392,7 +497,8 @@ impl Fragment {
                         }));
                     });
                     b.atom(b"trun", |b| {
-                        b.u32(0x701);
+                        let composition = video && !run.composition.is_empty();
+                        b.u32(if composition { 0xf01 } else { 0x701 });
                         b.u32(run.sizes.len() as u32);
                         offsets.push((b.0.len(), position));
                         b.u32(0);
@@ -405,6 +511,9 @@ impl Fragment {
                             } else {
                                 0x02000000
                             });
+                            if composition {
+                                b.u32(run.composition[i]);
+                            }
                         }
                     });
                 });

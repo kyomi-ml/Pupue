@@ -34,6 +34,9 @@ function Get-SiluneUpgradeSources {
     if ($Target -ceq '1.0.0' -and (!$studioSource -or $studioSource.version -cne '0.8.6')) {
         throw 'The first stable MSI requires the signed 0.8.6 installer and executable.'
     }
+    if ($Target -ceq '1.0.1' -and (!$studioSource -or $studioSource.version -cne '1.0.0')) {
+        throw 'Silune 1.0.1 must be tested over the signed 1.0.0 MSI and executable.'
+    }
     if ($studioSource) {
         $previous.Add($studioSource.version, $studioSource.msi)
         $previousExe.Add($studioSource.version, $studioSource.exe)

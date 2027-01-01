@@ -57,7 +57,7 @@ fn header() -> Vec<u8> {
     b.0.extend_from_slice(&0x18538067u32.to_be_bytes());
     b.0
 }
-fn directory(duration: u64, cues: u64) -> Vec<u8> {
+fn directory(duration: u64, cues: u64, unit: u64) -> Vec<u8> {
     let mut b = Ebml::default();
     b.master(0x114d9b74, |h| {
         h.master(0x4dbb, |s| {
@@ -66,8 +66,8 @@ fn directory(duration: u64, cues: u64) -> Vec<u8> {
         })
     });
     b.master(0x1549a966, |i| {
-        i.uint(0x2ad7b1, NS);
-        i.bytes(0x4489, &(duration as f64).to_be_bytes());
+        i.uint(0x2ad7b1, NS * unit);
+        i.bytes(0x4489, &(duration as f64 / unit as f64).to_be_bytes());
         i.bytes(0x4d80, b"Silune");
         i.bytes(0x5741, b"Silune");
     });
@@ -143,8 +143,8 @@ fn tracks(info: &Layout, duration: u64, meta: Option<&Metadata>) -> Result<Vec<u
     Ok(b.0)
 }
 
-// One timed BlockGroup per cluster keeps the signed 16-bit block offset zero
-// even at 100 ns precision. Reuse scratch buffers for all samples.
+// One timed BlockGroup per cluster. Use decode order and a signed relative
+// timecode for reordered AVC. The ordinary recording format retains 100 ns.
 #[derive(Default)]
 struct Packet {
     cluster: Ebml,
@@ -152,7 +152,7 @@ struct Packet {
     inner: Ebml,
 }
 impl Packet {
-    fn header(&mut self, s: &Sample, prev: u64) -> &[u8] {
+    fn header(&mut self, s: &Sample, prev: u64, unit: u64) -> Result<&[u8]> {
         let Self {
             cluster,
             block,
@@ -161,19 +161,24 @@ impl Packet {
         cluster.0.clear();
         block.0.clear();
         inner.0.clear();
-        inner.uint(0x9b, s.duration);
+        let pts = s.pts / unit;
+        let dts = s.dts / unit;
+        let delta = i16::try_from(pts as i64 - dts as i64)?;
+        inner.uint(0x9b, (s.pts + s.duration) / unit - pts);
         if !s.key {
-            inner.bytes(0xfb, &((prev as i64) - (s.pts as i64)).to_be_bytes());
+            inner.bytes(0xfb, &((prev / unit) as i64 - pts as i64).to_be_bytes());
         }
         let size = s.size as usize;
         inner.header(0xa1, 4 + size);
-        inner.0.extend_from_slice(&[0x80 | s.track, 0, 0, 0]);
-        block.uint(0xe7, s.pts);
+        inner.0.push(0x80 | s.track);
+        inner.0.extend_from_slice(&delta.to_be_bytes());
+        inner.0.push(0);
+        block.uint(0xe7, dts);
         block.header(0xa0, inner.0.len() + size);
         block.0.extend_from_slice(&inner.0);
         cluster.header(0x1f43b675, block.0.len() + size);
         cluster.0.extend_from_slice(&block.0);
-        &cluster.0
+        Ok(&cluster.0)
     }
 }
 
@@ -192,7 +197,9 @@ pub(super) fn write(
     let header = header();
     out.write_all(&header)?;
     out.write_all(&[0; 8])?;
-    let dirs = directory(0, 0);
+    // At 100 microseconds per tick an offset of ±3.27 seconds fits i16.
+    let unit = if reader.composition() { 1_000 } else { 1 };
+    let dirs = directory(0, 0, unit);
     let fields = tracks(&info, frame.duration, meta)?;
     out.write_all(&dirs)?;
     out.write_all(&fields)?;
@@ -206,6 +213,9 @@ pub(super) fn write(
     let mut key = 0u64;
     let mut stride = 1;
     loop {
+        if reader.composition() {
+            samples.sort_unstable_by_key(|s| (s.dts, s.track));
+        }
         for s in &samples {
             running(stop)?;
             if s.track == 1 && s.key {
@@ -218,11 +228,11 @@ pub(super) fn write(
                     stride *= 2;
                 }
                 if key % stride == 0 {
-                    cues.push((s.pts, pos));
+                    cues.push((s.pts / unit, pos));
                 }
                 key += 1;
             }
-            let prefix = packet.header(s, video_pts);
+            let prefix = packet.header(s, video_pts, unit)?;
             out.write_all(prefix)?;
             input.seek(SeekFrom::Start(s.offset))?;
             let mut left = s.size as usize;
@@ -236,7 +246,7 @@ pub(super) fn write(
             pos += (prefix.len() + s.size as usize) as u64;
             if s.track == 1 {
                 video_pts = s.pts;
-                video_end = s.pts + s.duration;
+                video_end = video_end.max(s.pts + s.duration);
             }
             end = end.max(s.pts + s.duration);
         }
@@ -262,6 +272,97 @@ pub(super) fn write(
     ensure!(size < (1 << 56) - 1, "Matroska size limit");
     out.seek(SeekFrom::Start(header.len() as u64))?;
     out.write_all(&(size | (1 << 56)).to_be_bytes())?;
-    out.write_all(&directory(end, pos))?;
+    out.write_all(&directory(end, pos, unit))?;
+    Ok(())
+}
+
+#[test]
+fn offline_avc_roundtrips_in_decode_order() -> Result<()> {
+    use crate::{
+        mf::MediaRuntime,
+        mux::Movie,
+        session::{reference, Pipeline},
+        video::{Acceleration, Video},
+    };
+    use std::{fs::File, os::windows::process::CommandExt};
+    let _runtime = MediaRuntime::start()?;
+    let dir = tempfile::tempdir()?;
+    let mp4 = dir.path().join("quality.mp4");
+    let mkv = dir.path().join("quality.mkv");
+    let v = Video {
+        width: 1280,
+        height: 720,
+        fps: 30,
+        kbps: 6000,
+        encoder: Acceleration::Software,
+    };
+    let movie = reference(Pipeline::export(v)?, 3, 1, Movie::create(&mp4)?)?;
+    assert_eq!(movie.frames(), 90);
+    let mut input = File::open(&mp4)?;
+    let layout = Layout::read(&mut input)?;
+    let mut reader = Fragments::new(&layout, input.metadata()?.len());
+    let mut samples = vec![];
+    let mut count = 0;
+    let mut inverted = false;
+    while reader.read(&mut input, &mut samples)? {
+        for sample in samples.iter().filter(|s| s.track == 1) {
+            assert_eq!(sample.pts, crate::video::ticks(count, v.fps) as u64);
+            inverted |= sample.pts < sample.dts;
+            count += 1;
+        }
+    }
+    assert_eq!(count, 90);
+    assert_eq!(inverted, reader.composition());
+    write(
+        &mut input,
+        &mut File::create(&mkv)?,
+        None,
+        &AtomicBool::new(false),
+    )?;
+    if let Some(ffmpeg) = std::env::var_os("FFMPEG") {
+        for path in [&mp4, &mkv] {
+            let result = std::process::Command::new(&ffmpeg)
+                .creation_flags(0x08000000)
+                .args(["-nostdin", "-hide_banner", "-xerror", "-i"])
+                .arg(path)
+                .args([
+                    "-vf",
+                    "showinfo",
+                    "-fps_mode",
+                    "passthrough",
+                    "-f",
+                    "null",
+                    "-",
+                ])
+                .output()?;
+            let log = String::from_utf8_lossy(&result.stderr);
+            ensure!(result.status.success(), "Independent decode failed");
+            let rows = log
+                .lines()
+                .filter(|line| line.contains("Parsed_showinfo") && line.contains("pts_time:"))
+                .collect::<Vec<_>>();
+            assert_eq!(rows.len(), 90);
+            let b_frames = rows.iter().filter(|line| line.contains("type:B")).count();
+            assert_eq!(b_frames > 0, inverted);
+            println!(
+                "{:?}: 90 decoded pictures, {b_frames} B-frames",
+                path.extension().unwrap()
+            );
+            for (index, line) in rows.iter().enumerate() {
+                let time = line
+                    .split_once("pts_time:")
+                    .unwrap()
+                    .1
+                    .split_whitespace()
+                    .next()
+                    .unwrap()
+                    .parse::<f64>()?;
+                ensure!(
+                    (time - index as f64 / 30.).abs() < 0.001,
+                    "Unexpected timestamp at frame {index}: {time}"
+                );
+            }
+        }
+    }
     Ok(())
 }

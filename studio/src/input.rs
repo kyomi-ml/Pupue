@@ -56,6 +56,7 @@ type Captured = ((u32, u32), ID3D11Texture2D);
 
 pub(crate) struct Frames {
     duplicate: Option<crate::duplication::Display>,
+    fallback: Option<(usize, [u8; 32], u32, crate::capture::CaptureOptions)>,
     tiles: Vec<Tile>,
     surface: Option<ID3D11Texture2D>,
     size: (u32, u32),
@@ -122,9 +123,35 @@ pub(crate) fn colour_surface(
 
 impl Frames {
     pub fn start(gpu: &Device, target: Target, cursor: bool, fps: u32) -> Result<Self> {
-        Self::open(gpu, target, cursor, fps, false)
+        Self::open(gpu, target, cursor, fps, false, Default::default())
     }
-    fn open(gpu: &Device, target: Target, cursor: bool, fps: u32, pq: bool) -> Result<Self> {
+    fn open(
+        gpu: &Device,
+        target: Target,
+        cursor: bool,
+        fps: u32,
+        pq: bool,
+        options: crate::capture::CaptureOptions,
+    ) -> Result<Self> {
+        // Never change a selected window or a set of displays into a whole-screen capture.
+        let target = if let Target::Auto { handle } = target {
+            let wgc = Target::Monitor { handle };
+            if !cursor && !pq && !crate::capture::hdr::enabled(wgc) {
+                if let Ok(d) = crate::duplication::Display::open(gpu, handle) {
+                    return Ok(Self {
+                        size: d.size,
+                        duplicate: Some(d),
+                        tiles: vec![],
+                        surface: None,
+                        fallback: crate::capture::display::identity(handle)
+                            .map(|id| (handle, id, fps, options)),
+                    });
+                }
+            }
+            wgc
+        } else {
+            target
+        };
         ensure!(
             !pq || matches!(target, Target::Monitor { .. } | Target::Window { .. }),
             "Choose one HDR window or display with Windows Graphics Capture"
@@ -134,6 +161,7 @@ impl Frames {
             return Ok(Self {
                 size: d.size,
                 duplicate: Some(d),
+                fallback: None,
                 tiles: vec![],
                 surface: None,
             });
@@ -144,7 +172,7 @@ impl Frames {
             let surface = Some(surface(gpu, l.size, false)?);
             let mut tiles = Vec::new();
             for ((target, _), dest) in rects.into_iter().zip(l.positions) {
-                let capture = Capture::start(gpu, target, cursor, fps)?;
+                let capture = Capture::open(gpu, target, cursor, fps, false, options)?;
                 tiles.push(Tile {
                     capture,
                     dest,
@@ -153,12 +181,13 @@ impl Frames {
             }
             return Ok(Self {
                 duplicate: None,
+                fallback: None,
                 tiles,
                 surface,
                 size: l.size,
             });
         }
-        let capture = Capture::open(gpu, target, cursor, fps, pq)?;
+        let capture = Capture::open(gpu, target, cursor, fps, pq, options)?;
         let size = (capture.size.Width as u32, capture.size.Height as u32);
         let dest = Crop {
             x: 0,
@@ -168,6 +197,7 @@ impl Frames {
         };
         Ok(Self {
             duplicate: None,
+            fallback: None,
             tiles: vec![Tile {
                 capture,
                 dest,
@@ -197,11 +227,25 @@ impl Frames {
             Duration::from_secs(3)
         };
         loop {
-            if let Some(frame) = self.poll(gpu)? {
-                return Ok(frame);
-            }
-            if start.elapsed() > timeout {
-                bail!("The selected source stopped delivering video");
+            match self.poll(gpu) {
+                Ok(Some(frame)) => {
+                    self.fallback = None;
+                    return Ok(frame);
+                }
+                Ok(None) if start.elapsed() <= timeout => {}
+                result => {
+                    if let Some((handle, id, fps, options)) = self.fallback.take() {
+                        self.duplicate.take();
+                        let target = Target::Monitor { handle };
+                        *self =
+                            crate::capture::display::checked_open(Some(target), Some(id), || {
+                                Self::open(gpu, target, false, fps, false, options)
+                            })?;
+                        return self.next(gpu);
+                    }
+                    result?;
+                    bail!("The selected source stopped delivering video");
+                }
             }
             std::thread::sleep(Duration::from_millis(4));
         }
@@ -209,7 +253,9 @@ impl Frames {
 
     pub fn poll(&mut self, gpu: &Device) -> Result<Option<Captured>> {
         if let Some(d) = &mut self.duplicate {
-            return Ok(d.poll(gpu)?.map(|frame| (self.size, frame)));
+            let frame = d.poll(gpu)?;
+            self.size = d.size;
+            return Ok(frame.map(|frame| (self.size, frame)));
         }
         let mut ready = true;
         for tile in &mut self.tiles {
@@ -251,7 +297,7 @@ impl Frames {
 }
 
 enum Feed {
-    Plain(Frames),
+    Plain(Box<Frames>),
     Scene(Box<crate::scenes::Player>),
 }
 pub struct VideoInput {
@@ -262,11 +308,45 @@ pub struct VideoInput {
     output: Option<crate::virtual_camera::Output>,
     graphics: Option<Hardware>,
     crop: Option<Crop>,
+    crop_size: Option<(u32, u32)>,
+}
+
+pub(crate) fn check_region(expected: Option<(u32, u32)>, source: (u32, u32)) -> Result<()> {
+    ensure!(
+        expected.is_none_or(|size| size == source),
+        "Review the capture area after the resolution change"
+    );
+    Ok(())
 }
 
 impl VideoInput {
     pub fn start(p: &Pipeline, target: Target, crop: Option<Crop>, cursor: bool) -> Result<Self> {
-        Self::open(p.hardware(), p.config(), Some(target), crop, cursor, None)
+        Self::open(
+            p.hardware(),
+            p.config(),
+            Some(target),
+            crop,
+            cursor,
+            None,
+            Default::default(),
+        )
+    }
+
+    /// Same path as an interactive capture. The timing fixture supplies
+    /// its own synthetic HWND and never requests borderless permission.
+    pub fn timed(p: &Pipeline, target: Target, fast_poll: bool) -> Result<Self> {
+        Self::open(
+            p.hardware(),
+            p.config(),
+            Some(target),
+            None,
+            false,
+            None,
+            crate::capture::CaptureOptions {
+                fast_poll,
+                borderless: false,
+            },
+        )
     }
 
     pub(crate) fn configured(p: &Pipeline, settings: &crate::recorder::Settings) -> Result<Self> {
@@ -281,15 +361,20 @@ impl VideoInput {
             !cfg.encoder.hdr() || !settings.overlay.enabled(),
             "Turn off overlays for HDR recording"
         );
-        let mut v = Self::open(
-            hw,
-            cfg,
-            settings.target,
-            settings.crop,
-            settings.cursor,
-            settings.scene.as_deref(),
-        )?;
+        let mut v =
+            crate::capture::display::checked_open(settings.target, settings.display_key, || {
+                Self::open(
+                    hw,
+                    cfg,
+                    settings.target,
+                    settings.crop,
+                    settings.cursor,
+                    settings.scene.as_deref(),
+                    settings.capture,
+                )
+            })?;
         if settings.scene.is_none() {
+            v.crop_size = settings.crop_size;
             v.decorate(
                 settings.overlay,
                 settings.target.context("Missing capture input")?,
@@ -333,11 +418,15 @@ impl VideoInput {
         crop: Option<Crop>,
         cursor: bool,
         scene: Option<&crate::scenes::Program>,
+        options: crate::capture::CaptureOptions,
     ) -> Result<Self> {
         let graphics = if hw.is_none() {
+            let owner = target
+                .and_then(|t| t.display())
+                .and_then(|(h, _)| gpu::owner(h));
             let adapter = gpu::adapters()?
                 .into_iter()
-                .next()
+                .min_by_key(|a| Some(a.luid) != owner)
                 .context("No graphics adapter")?;
             let device = Device::new(adapter)?;
             let pool = device.surfaces(cfg)?;
@@ -365,13 +454,14 @@ impl VideoInput {
                 None,
             ),
             None => (
-                Feed::Plain(Frames::open(
+                Feed::Plain(Box::new(Frames::open(
                     &hw.device,
                     target.context("Select a capture source")?,
                     cursor,
                     cfg.fps,
                     cfg.encoder.hdr(),
-                )?),
+                    options,
+                )?)),
                 crop,
             ),
         };
@@ -383,6 +473,7 @@ impl VideoInput {
             output: None,
             graphics,
             crop,
+            crop_size: None,
         })
     }
 
@@ -390,6 +481,17 @@ impl VideoInput {
         match &self.frames {
             Feed::Plain(f) => f.received(),
             Feed::Scene(s) => s.received(),
+        }
+    }
+
+    pub(crate) fn capture_status(&self) -> (bool, bool, u32) {
+        match &self.frames {
+            Feed::Plain(f) => (
+                f.duplicate.is_some(),
+                f.tiles.iter().any(|t| t.capture.border_declined),
+                f.duplicate.as_ref().map_or(0, |d| d.recovered),
+            ),
+            Feed::Scene(_) => (false, false, 0),
         }
     }
 
@@ -455,6 +557,12 @@ impl VideoInput {
             Feed::Plain(f) => f.next(&hw.device)?,
             Feed::Scene(s) => ((cfg.width, cfg.height), s.compose(&hw.device, ms)?),
         };
+        // Validate the region before a single pixel reaches an overlay, a
+        // camera-only session, or the encoder, even on the first resumed frame.
+        if self.crop.is_some() {
+            check_region(self.crop_size, source)?;
+            self.crop_size = Some(source);
+        }
         let texture = if let Some(layers) = &mut self.layers {
             match layers.compose(&hw.device, source, self.crop, &texture) {
                 Ok(frame) => frame,
@@ -487,6 +595,13 @@ impl VideoInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn crop_checks_resolution_even_before_camera_only_output() {
+        assert!(check_region(Some((1920, 1080)), (1920, 1080)).is_ok());
+        assert!(check_region(Some((1920, 1080)), (2560, 1440)).is_err());
+        assert!(check_region(Some((1920, 1080)), (1080, 1920)).is_err());
+        assert!(check_region(None, (1080, 1920)).is_ok());
+    }
     #[test]
     fn multi_display_negative_origin_and_gaps() {
         let screens = [

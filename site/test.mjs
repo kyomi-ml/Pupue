@@ -221,9 +221,13 @@ test("the archive keeps its signed MSI and release history stops at the public v
     assert.equal(roadmap.includes(lang === "ru" ? "После Silune 1.0.0" : "After Silune 1.0.0"), stable);
     const history = await readFile(new URL(route(lang, "changelog"), output), "utf8");
     assert.equal(history.includes("Silune 1.0.0 · "), stable);
-    if (stable && release.version === "1.0.0") {
+    const update101 = stable && release.version !== "1.0.0";
+    assert.equal(history.includes("Silune 1.0.1 · "), update101);
+    if (stable) {
       const guide = await readFile(new URL(route(lang, "docs"), output), "utf8");
       assert.ok(guide.includes("0x80070005"), lang + " camera session error");
+      assert.equal(guide.includes("/docs/STUDIO-1.0.1.md"), update101);
+      if (update101) assert.ok(guide.includes("DXGI"));
       for (const html of [guide, history]) {
         assert.match(html, lang === "ru" ? /экспериментальная/i : /experimental/i);
         assert.match(html, lang === "ru" ? /не подтверждена/i : /unverified/i);
@@ -287,7 +291,7 @@ test("the public download matches a signed record and modified records are refus
 });
 
 for (const [version, windowsVersion, channel] of [["0.8.0", "8.0.0", "preview"],
-    ["0.9.9", "8.1.9", "preview"], ["1.0.0", "8.2.0", "stable"]])
+    ["0.9.9", "8.1.9", "preview"], ["1.0.0", "8.2.0", "stable"], ["1.0.1", "8.2.1", "stable"]])
 test("only one correctly addressed MSI on the intended channel can advertise " + version, () => {
   const name = "Silune-" + version + "-windows-x64.msi";
   const files = { msi: { name, size: 12, sha256: "a".repeat(64) } };

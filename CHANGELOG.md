@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+
+- Added automatic DXGI selection for compatible displays, optional WGC border consent and faster polling, explicit display and crop recall, replay on launch and tray controls. Recording status now distinguishes fresh frames, repeats and encoder pressure.
+- Added local Steam and Epic game discovery with explicit executable selection, full-screen start rules and exclusions. Added higher frame rate presets and storage estimates.
+- Restored eligible audio devices and unambiguous extra application inputs after an interruption. Added input diagnostics and fixed delayed sound surviving a mute cycle.
+- Added size-limited H.264 export, local file copy, a shortcut for the latest saved replay and lossless multitrack AAC extraction. Fixed presentation timing for reordered frames. Added replay filtering and size sorting.
+- Windows x64, per-user MSI 8.2.1. The optional camera remains experimental. See the [usage guide](docs/STUDIO-1.0.1.md) and [tested hardware](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/STUDIO-GPU-101.md).
+
 ## 1.0.0
 
 - Choose H.264, HEVC or AV1 under Recording → Quality. Silune tests HEVC and AV1 encoding and playback before saving the selected profile. Standard profiles convert HDR input to SDR. HEVC HDR preserves Main 10 video with BT.2020 and PQ for a single Windows Graphics Capture window or display with HDR enabled. Turn off scenes, overlays, streaming and the virtual camera for this profile.

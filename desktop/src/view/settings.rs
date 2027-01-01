@@ -177,6 +177,7 @@ impl View<'_> {
             Panel::Moments => "rec.moments",
             Panel::Overlays => "rec.layers",
             Panel::GameSetup => "Counter-Strike 2",
+            Panel::Rule if a.media.rule.game.is_some() => "clip.game",
             Panel::Rule => {
                 if a.media.rule.id.is_some() {
                     "rec.changeRule"
@@ -432,6 +433,14 @@ impl View<'_> {
                     true,
                 );
                 self.number("volume", "studio.volume", 0., 100., 5.);
+                self.number("replayVolume", "rec.noticeVolume", 0., 100., 5.);
+                self.toggle(
+                    "pref.minimize",
+                    "rec.minTray",
+                    a.prefs["minimizeToTray"] == true,
+                    Command::TogglePref("minimizeToTray"),
+                    true,
+                );
                 self.gap(16.);
                 self.pill(
                     "appearance.apply",

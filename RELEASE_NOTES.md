@@ -1,54 +1,25 @@
-## Silune 1.0.0 · Windows x64
+## Silune 1.0.1 · Windows x64
 
-[**Скачать для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v1.0.0/Silune-1.0.0-windows-x64.msi) · [Руководство](https://github.com/kyomi-ml/Silune/blob/v1.0.0/docs/STUDIO.md) · [Проверки и ограничения](https://github.com/kyomi-ml/Silune/blob/v1.0.0/docs/engineering/STUDIO-TESTS.md)
+[**Скачать для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v1.0.1/Silune-1.0.1-windows-x64.msi) · [Как настроить запись](https://github.com/kyomi-ml/Silune/blob/v1.0.1/docs/STUDIO-1.0.1.md#ru) · [English guide](https://github.com/kyomi-ml/Silune/blob/v1.0.1/docs/STUDIO-1.0.1.md#en) · [Проверки на видеокартах](https://github.com/kyomi-ml/Silune/blob/v1.0.1/docs/engineering/STUDIO-GPU-101.md)
 
-**Сохраните последние секунды игры, соберите клип и выйдите в эфир из одного окна.**
+Silune записывает игры и сохраняет последние секунды матча по горячей клавише. Запись, монтаж и подготовка клипа к отправке работают локально без аккаунта.
 
-1. В **Записи** выберите окно или экран и включите мгновенный повтор. Одной клавише можно назначить две длины клипа. Например, нажатие сохранит 15 секунд, а удержание 600 мс — до 90 секунд при буфере такой длины.
-2. В **Микшере** разделите звук игры, голосового чата и микрофона. Для монтажа сохраните отдельные дорожки вместе с общим миксом.
-3. В **Сценах** добавьте слои, настройте переход и проверьте кадр перед переключением. Можно импортировать поддерживаемые элементы коллекций OBS.
-4. Откройте **Клипы → Сведения** и сохраните MP4 или MKV без перекодирования. В MKV остаются все звуковые дорожки, а метки становятся главами. Для обрезки, титров и экспорта нового MP4 откройте **Монтаж**.
-5. В **Записи** запустите эфир. По умолчанию ключ не сохраняется. Для Twitch и YouTube можно включить сохранение ключа с защитой Windows DPAPI для текущего пользователя. Виртуальная камера 720p30 устанавливается отдельной кнопкой с подтверждением Windows. Звук выберите в приложении для звонка.
+### Что попробовать
 
-**Ограничение камеры.** Виртуальная камера в 1.0.0 экспериментальная. На Windows Server в GitHub Actions компонент установился и передал кадры напрямую через COM. При запуске системного видеосеанса Windows вернула «Доступ запрещён» (`IMFVirtualCamera::Start`, `0x80070005`). Передача видео в приложения для звонков пока не подтверждена.
+- **Запись без жёлтой рамки.** В выборе источника укажите «Экран · Авто». Для одного неповёрнутого SDR-экрана с отключённым курсором Silune сначала попробует DXGI. Можно выбрать DXGI вручную. В кадр попадёт весь выбранный участок экрана, включая уведомления. Для захвата окна доступен запрос на отключение рамки WGC. Windows может оставить её.
+- **Повтор при запуске.** Запомните один экран, выберите мгновенный повтор без непрерывной записи и включите «Запускать буфер вместе с Silune». Проверьте область и звук. Сохраняйте повтор с главной страницы, из трея или по горячей клавише.
+- **Игры.** В «Запись → Правила приложений» найдите игру Steam или Epic Games, проверьте её EXE и разрешите автозапись. Выберите полную запись, буфер или оба режима. Можно ограничить запуск полноэкранными окнами.
+- **Клип для чата.** Откройте запись в «Клипах», задайте лимит в «Компактном MP4» и нажмите «Копировать файл». Вставьте готовый файл в чат. В него попадёт только первая звуковая дорожка. Для монтажа можно извлечь все дорожки AAC в один M4A без перекодирования.
+- **Качество и звук.** Появились профили 120 и 144 FPS, оценка места для буфера, счётчики свежих и повторённых кадров. Микшер показывает обрывы и повторные подключения. Исправлены запоздалый звук после выключения канала и сдвиг кадров при экспорте.
 
-**Кодеки и HDR.** Откройте **Запись → Качество** и выберите H.264, HEVC или AV1. Silune проверяет запись и воспроизведение HEVC и AV1 перед сохранением профиля. Обычные профили преобразуют HDR в SDR. Для **HEVC HDR** включите HDR в Windows, выберите одно окно или один дисплей через Windows Graphics Capture и отключите сцены, наложения, эфир и виртуальную камеру.
+### Установка и ограничения
 
-**Если работа прервалась.** Оставьте `.mp4.partial` в папке записи. Silune попробует автоматически восстановить целые фрагменты последней записи в отдельный MP4. Редактор хранит одно задание экспорта в локальной очереди SQLite и после сбоя может запустить его заново. Отменённое задание не повторится.
+Завершите запись и закройте Silune через трей. Запустите MSI для установки или обновления текущего профиля. Перед обновлением сохраните копию `%LOCALAPPDATA%\Pupue`. Прошивка и USB-идентификаторы платы остаются без изменений.
 
-**Субтитры.** Укажите дорожку фрагмента длиной до трёх минут и нажмите **Распознать**. Нужен локальный распознаватель Windows SAPI. На тестовом ПК его не было, поэтому распознавание реальной записи не проверялось. Текст можно ввести вручную.
+На NVIDIA GeForce RTX 5060 Ti прошли все 12 тестов 1080p с H.264, HEVC, HEVC Main 10 и AV1 при 60, 120 и 144 FPS. На встроенной AMD Radeon прошли 9 из 12, кроме AV1. На проверенной RX 580 аппаратный тест не прошёл. В тестах использованы короткие синтетические ролики. Длительная запись игры при 144 FPS, физические видеокарты Intel, HDR-дисплей и 240–540 Гц не проверялись. При проблемах попробуйте другой адаптер или 720p30 на CPU. Протоколы RTMP, RTMPS и SRT проверены только локально.
 
-**Перед установкой** остановите запись и завершите Silune через меню в трее. Сохраните копию профиля. Установите один MSI и откройте Silune через «Пуск». Обычная установка выполняется для текущего пользователя. Плата для записи не нужна. Прошивка в комплект не входит. В **Silune Lab → Проверить запись** можно проверить кодировщик без доступа к экрану и микрофону.
+**Виртуальная камера экспериментальная.** На Windows Server запуск сеанса камеры вернул `0x80070005`. Передача изображения в приложения для звонков не подтверждена. Установка компонента камеры требует отдельного согласия администратора.
 
-**Совместимость.** Рекомендуется Windows 11 x64 с Media Foundation. Аппаратное кодирование H.264 проверено на встроенной AMD Radeon Graphics. На тестовой Radeon RX 580 кодировщик не запустился. В этом случае выберите другой адаптер или CPU. Для HEVC и HEVC HDR проверены синтетические ролики. Аппаратное кодирование AV1, физические видеокарты NVIDIA и Intel, захват с HDR-дисплея и частоты 240–540 Гц не проверялись. Для Twitch и YouTube есть профили. RTMP, RTMPS и SRT проверены только на локальных серверах. Облачной ленты и публикации клипов по ссылке в этой версии нет.
-
-**Проверка загрузки.** Версия Silune 1.0.0 соответствует номеру пакета Windows Installer 8.2.0. У MSI нет подписи издателя Authenticode. Сверьте SHA-256 и происхождение сборки GitHub.
+**Проверка загрузки.** Silune 1.0.1 соответствует версии Windows Installer 8.2.1. У MSI нет подписи издателя Authenticode. Сверьте SHA-256 и происхождение сборки GitHub.
 
 <!-- msi-sha256 -->
-
-```powershell
-gh attestation verify .\Silune-1.0.0-windows-x64.msi --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v1.0.0
-```
-
-### English
-
-**Save a replay, cut a clip and go live in one window.**
-
-- In **Recording**, select a window or display, set your replay length and choose a press or hold shortcut. Use **Mixer** to keep a mix and separate game, chat and microphone tracks.
-- In **Scenes**, arrange sources, import supported OBS collection items and check a transition before putting it on air.
-- In **Clips → Details**, save an MP4 or MKV without re-encoding. MKV preserves all audio tracks and turns markers into chapters. Open **Video editor** to trim, title and export a new MP4 while keeping the originals.
-- In **Recording**, start a broadcast. Saving keys is off by default. Twitch and YouTube presets offer optional per-user storage with Windows DPAPI. The 720p30 virtual camera installs separately with a Windows elevation prompt. Choose audio in the calling application.
-
-**Camera limitation.** The virtual camera is experimental in 1.0.0. Installation and direct COM frame delivery passed on Windows Server in GitHub Actions. Windows denied the system session at `IMFVirtualCamera::Start` (`0x80070005`). Video delivery to calling apps remains unverified.
-
-**Codecs and HDR.** Choose H.264, HEVC or AV1 under **Recording → Quality**. Silune tests HEVC and AV1 encoding and playback before saving the profile. Standard profiles convert HDR input to SDR. For **HEVC HDR**, enable Windows HDR, select a single window or display with Windows Graphics Capture and turn off scenes, overlays, streaming and the virtual camera.
-
-**Recovery.** Leave a `.mp4.partial` file in the recording folder after a crash. Silune automatically tries to recover complete fragments of the last recording to a separate MP4. The editor keeps one job in a local SQLite queue and can restart an interrupted export. Canceling removes the job.
-
-**Subtitles.** Choose a track on a segment of up to three minutes and select **Transcribe**. You need a local Windows SAPI speech recognizer. The test PC lacked one, so transcription of an actual recording remains untested. You can also type captions manually.
-
-Stop recording, exit Silune from the tray and back up your profile before upgrading. Run the per-user MSI, open Silune from Start and try **Silune Lab → Test recording** without capturing your screen or microphone. Recording does not require a controller.
-
-Recommended system is Windows 11 x64 with Media Foundation. The integrated AMD Radeon Graphics encoder passed H.264 tests. The tested RX 580 encoder failed to start. Choose another adapter or CPU in that case. HEVC and HEVC HDR tests used synthetic video. Hardware AV1 encoding, physical NVIDIA and Intel adapters, HDR display capture and 240–540 Hz displays remain untested. Twitch and YouTube presets are included. RTMP, RTMPS and SRT were tested only against local servers. Accounts, cloud sharing and social feeds are outside this release.
-
-Silune 1.0.0 uses Windows Installer version 8.2.0. The MSI has no Authenticode publisher signature. Check its SHA-256 and GitHub build provenance before installation.

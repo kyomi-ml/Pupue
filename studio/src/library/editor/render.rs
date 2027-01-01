@@ -83,6 +83,9 @@ impl Sink for OutputFile {
     fn init(&mut self, format: &Format) -> Result<()> {
         self.movie.init(format)
     }
+    fn init_reordered(&mut self, format: &Format) -> Result<()> {
+        self.movie.init_reordered(format)
+    }
     fn fragment(&mut self, part: Fragment) -> Result<()> {
         self.movie.fragment(part)
     }
@@ -160,7 +163,11 @@ impl Plan {
         let v = self.project.output.format(false)?;
         let count = self.layout.frames(v.fps);
         progress(0, count)?;
-        let pipeline = Pipeline::create(v, None)?;
+        let pipeline = if self.project.output.side >= 720 {
+            Pipeline::export(v)?
+        } else {
+            Pipeline::create(v, None)?
+        };
         let has_audio = self.project.parts.iter().any(Part::audible);
         let mixer = Mixer::new(
             if has_audio {

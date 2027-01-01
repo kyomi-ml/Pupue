@@ -2,7 +2,7 @@
 
 Review status: approved
 
-Reviewed product: 1.0.0
+Reviewed product: 1.0.1
 
 This decision covers only the Windows desktop package selected by `packaging/distribution.txt`. The project owner selected this scope on 2026-12-27. It records a technical packaging decision. It does not resolve the [pending review for the combined AVR bundle](DISTRIBUTION-REVIEW.md) or authorize a new bundled release.
 
@@ -20,6 +20,12 @@ The trigger-only build removes the desktop movement modules and their commands. 
 ## 0.8.0 Studio preview
 
 The native Rust worker uses Windows Graphics Capture, D3D11, WASAPI and the Media Foundation codecs installed by Windows. The installer does not add a driver, audio hook, screen hook, virtual device, FFmpeg or additional codec runtime. The independent FFmpeg decoder is installed only in a temporary test directory. The Studio crate shares existing Cargo dependencies, listed in the signed SBOM. The local desktop-only EXE passed the embedded-resource and distribution checks. Studio does not require the device profile. Initial runtime evidence and limitations are in the [Studio verification report](STUDIO-TESTS.md).
+
+## 1.0.1 desktop payload
+
+The Windows x64 release build passed `node scripts/check_distribution.mjs` as Silune 1.0.1, desktop-only, with the expected Windows version and embedded camera installer. This selection continues to exclude the firmware image and writer. The user's installed camera and controller are not required for recording. The per-user MSI does not register a camera. The embedded component is an explicit, separate elevated operation. The [camera limitation](STUDIO-TESTS.md#candidate-101) is disclosed in the release notes.
+
+The lockfile changes product versions only. Recording, GPU probing, compact H.264 output and AAC extraction use Windows and the existing dependencies. The optional benchmark driver, FFmpeg and comparison data are developer test tools outside the package. The file inventory includes the [new recording guide](../STUDIO-1.0.1.md). The local package fixture, dependency license checks and independent decoding of the release EXE's synthetic recording passed. The Windows publisher channel remains unsigned. The tagged build must repeat payload validation and pass installer and public download checks.
 
 ## 1.0.0 desktop payload
 

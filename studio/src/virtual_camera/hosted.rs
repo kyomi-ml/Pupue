@@ -31,10 +31,13 @@ fn denied_creation(error: &anyhow::Error) -> bool {
     error.is::<CameraCreation>() && access_denied(error)
 }
 
-// The experimental 1.0.0 session has one recorded exception on hosted Windows Server.
+// Experimental releases 1.0.0 and 1.0.1 share one documented hosted Server limitation.
 // A client OS, another API, another HRESULT or a later release remains a hard failure.
 fn server_start_denied(error: &anyhow::Error, product_type: &str, version: &str) -> bool {
-    product_type == "3" && version == "1.0.0" && error.is::<CameraStart>() && access_denied(error)
+    product_type == "3"
+        && matches!(version, "1.0.0" | "1.0.1")
+        && error.is::<CameraStart>()
+        && access_denied(error)
 }
 
 #[test]
@@ -44,7 +47,14 @@ fn server_exception_requires_the_exact_version_stage_platform_and_hresult() {
     let failure = denied().context(CameraStart);
     assert!(server_start_denied(&failure, "3", "1.0.0"));
     assert!(!server_start_denied(&failure, "1", "1.0.0"));
-    assert!(!server_start_denied(&failure, "3", "1.0.1"));
+    assert!(server_start_denied(&failure, "3", "1.0.1"));
+    assert!(!server_start_denied(&failure, "1", "1.0.1"));
+    assert!(!server_start_denied(&failure, "3", "1.0.2"));
+    assert!(!server_start_denied(
+        &denied().context("ReadSample"),
+        "3",
+        "1.0.1"
+    ));
     assert!(!server_start_denied(
         &denied().context("ReadSample"),
         "3",
@@ -53,6 +63,7 @@ fn server_exception_requires_the_exact_version_stage_platform_and_hresult() {
     let invalid =
         anyhow::Error::from(windows::core::Error::from(E_INVALIDARG)).context(CameraStart);
     assert!(!server_start_denied(&invalid, "3", "1.0.0"));
+    assert!(!server_start_denied(&invalid, "3", "1.0.1"));
 }
 
 #[test]

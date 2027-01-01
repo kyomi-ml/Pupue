@@ -148,6 +148,51 @@ fn import_edit_find_restore_and_relocate_without_losing_metadata() {
 }
 
 #[test]
+fn replay_filter_and_size_sort_apply_before_pagination() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Catalog::open(dir.path())?;
+    let root = db.folder(dir.path())?;
+    let tx = db.db.transaction()?;
+    for n in 0..28 {
+        let entry = files::Entry {
+            root: dir.path().to_owned(),
+            file: format!("Replay {n}.mp4"),
+            signature: [7; 32],
+            identity: vec![],
+            bytes: 1000 - n / 2,
+            changed: 1_740_000_000_000 + n,
+            duration: 15_000,
+            markers: 0,
+        };
+        let origin = match n {
+            2 => "import",
+            3 => "recording",
+            _ => "replay",
+        };
+        store::put(&tx, root, 1, &entry, origin)?;
+    }
+    tx.commit()?;
+    let all = db.query(serde_json::from_value(json!({}))?)?;
+    assert_eq!(all["total"], 28);
+    assert_eq!(all["items"][0]["file"], "Replay 27.mp4");
+    let page = |offset| {
+        db.query(serde_json::from_value(json!({
+            "largest":true, "replays":true, "offset":offset
+        }))?)
+    };
+    let first = page(0)?;
+    assert_eq!(first["total"], 26);
+    assert_eq!(first["items"][0]["file"], "Replay 1.mp4");
+    assert_eq!(first["items"][1]["file"], "Replay 0.mp4");
+    assert_eq!(first["items"][2]["file"], "Replay 5.mp4");
+    let second = page(24)?;
+    assert_eq!(second["items"].as_array().unwrap().len(), 2);
+    assert_eq!(second["items"][0]["file"], "Replay 27.mp4");
+    assert_eq!(second["items"][1]["file"], "Replay 26.mp4");
+    Ok(())
+}
+
+#[test]
 fn ten_thousand_rows_are_indexed_and_paged_without_reading_media() {
     let dir = tempfile::tempdir().unwrap();
     let mut db = Catalog::open(dir.path()).unwrap();

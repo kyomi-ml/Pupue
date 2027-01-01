@@ -4,11 +4,15 @@
 //! intervals in which Windows delivers no loopback packets.
 pub mod catalog;
 pub mod monitor;
+mod recovery;
+mod restart;
 use crate::{
     audio::{AudioBlock, Strip, MAX_INPUTS},
     video::{RATE, SECOND},
 };
 use anyhow::{bail, ensure, Context, Result};
+pub use recovery::{InputStats, Issue};
+use recovery::{Retry, Target};
 use serde::{Deserialize, Serialize};
 use std::{
     mem::{size_of, ManuallyDrop},
@@ -59,7 +63,8 @@ impl Source {
 
 /// Process loopback includes descendants. Reject overlapping trees even
 /// when two visible windows have different PIDs.
-fn process_tree() -> Result<std::collections::BTreeMap<u32, u32>> {
+type ProcessTree = std::collections::BTreeMap<u32, u32>;
+fn process_tree(mut inspect: impl FnMut(&PROCESSENTRY32W)) -> Result<ProcessTree> {
     let mut list = std::collections::BTreeMap::new();
     // SAFETY: the snapshot is used only while valid and closed exactly once.
     unsafe {
@@ -68,15 +73,19 @@ fn process_tree() -> Result<std::collections::BTreeMap<u32, u32>> {
             dwSize: size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
-        if Process32FirstW(snap, &mut entry).is_ok() {
-            loop {
-                list.insert(entry.th32ProcessID, entry.th32ParentProcessID);
-                if Process32NextW(snap, &mut entry).is_err() {
-                    break;
-                }
-            }
+        let mut result = Process32FirstW(snap, &mut entry);
+        while result.is_ok() {
+            list.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+            inspect(&entry);
+            result = Process32NextW(snap, &mut entry);
         }
         CloseHandle(snap)?;
+        if let Err(e) = result {
+            ensure!(
+                e.code() == HRESULT::from_win32(ERROR_NO_MORE_FILES.0),
+                "Incomplete process snapshot"
+            );
+        }
     }
     Ok(list)
 }
@@ -147,14 +156,22 @@ pub(crate) fn validate_config(sources: &[Source], check_live: bool) -> Result<()
     if apps.is_empty() || !check_live {
         return Ok(());
     }
-    let tree = process_tree()?;
-    for &pid in &apps {
+    let tree = process_tree(|_| {})?;
+    distinct_apps(&apps, &tree)
+}
+
+fn distinct_apps(apps: &[u32], tree: &ProcessTree) -> Result<()> {
+    for (index, &pid) in apps.iter().enumerate() {
+        ensure!(
+            !apps[..index].contains(&pid),
+            "Audio source already selected"
+        );
         ensure!(
             pid > 4 && tree.contains_key(&pid),
             "Audio application unavailable"
         );
         let mut current = pid;
-        for _ in 0..tree.len().min(128) {
+        for _ in 0..tree.len() {
             let Some(&next) = tree.get(&current) else {
                 break;
             };
@@ -293,6 +310,11 @@ struct Buffer {
     stereo: Vec<[f32; 2]>,
     cursor: i64,
     tail: i64,
+    received: bool,
+    packets: u64,
+    gaps: u32,
+    missing: u64,
+    gap_end: Option<i64>,
 }
 
 impl Buffer {
@@ -301,15 +323,41 @@ impl Buffer {
             stereo: vec![[0.0; 2]; CAPACITY],
             cursor: 0,
             tail: 0,
+            received: false,
+            packets: 0,
+            gaps: 0,
+            missing: 0,
+            gap_end: None,
         }
     }
 
-    fn put(&mut self, mut pos: i64, len: usize, pcm: Option<&[u8]>) {
+    // Merge consecutive blocks in a single outage. The final packet timestamp
+    // can refine a partially counted outage without counting the overlap twice.
+    fn gap(&mut self, from: i64, to: i64) {
+        let start = from.max(self.gap_end.unwrap_or(0));
+        if to <= start {
+            return;
+        }
+        if self.gap_end.is_none_or(|end| end < start) {
+            self.gaps = self.gaps.saturating_add(1);
+        }
+        self.missing += (to - start) as u64;
+        self.gap_end = Some(to);
+    }
+
+    fn put(&mut self, mut pos: i64, len: usize, pcm: Option<&[u8]>, continuous: bool) {
         // Device timestamps can jitter by a few samples between adjacent
         // packets. Retain packet continuity up to 2 ms, then resynchronise.
         if (pos - self.tail).abs() <= i64::from(RATE / 500) {
             pos = self.tail;
         }
+        // Loopback can legitimately stop sending packets while an app is
+        // silent. Count timestamp holes there only on a reported discontinuity.
+        if continuous && self.received {
+            self.gap(self.tail, pos);
+        }
+        self.received = true;
+        self.packets += 1;
         let end = pos + len as i64;
         for i in pos.max(self.cursor)..end.min(self.cursor + CAPACITY as i64) {
             let offset = (i - pos) as usize * 8;
@@ -337,6 +385,8 @@ impl Buffer {
         self.stereo.fill([0.; 2]);
         self.cursor = cursor;
         self.tail = cursor;
+        self.received = false;
+        self.gap_end = None;
     }
 }
 
@@ -355,66 +405,22 @@ fn stereo() -> WAVEFORMATEX {
 struct Stream {
     capture: IAudioCaptureClient,
     client: IAudioClient,
-    buffer: Buffer,
     active: bool,
-    packets: u64,
 }
 
 impl Stream {
-    fn open(source: &Source, opened: &mut Vec<String>) -> Result<Self> {
-        let (client, loopback) = match &source.endpoint {
-            Endpoint::Application { pid } => (process_client(*pid, false)?, true),
-            Endpoint::OtherApplications { exclude_pid } => {
-                (process_client(*exclude_pid, true)?, true)
-            }
-            Endpoint::Output { id } | Endpoint::Input { id } => {
-                let loopback = matches!(source.endpoint, Endpoint::Output { .. });
-                let device = physical(id.as_deref(), if loopback { eRender } else { eCapture })?;
-                let id = endpoint_id(&device)?;
-                ensure!(
-                    !opened.contains(&id),
-                    "Audio device already in use by another track"
-                );
-                opened.push(id);
-                // SAFETY: request the system audio client for this exact device.
-                (
-                    unsafe { device.Activate::<IAudioClient>(CLSCTX_ALL, None)? },
-                    loopback,
-                )
-            }
-        };
-        let format = stereo();
-        let mut flags =
-            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-        if loopback {
-            flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
-        }
-        // SAFETY: only shared-mode 48 kHz stereo PCM is requested. Windows
-        // performs any endpoint conversion. No data is read before Start.
-        let capture = unsafe {
-            client
-                .Initialize(
-                    AUDCLNT_SHAREMODE_SHARED,
-                    flags,
-                    SECOND / 5,
-                    0,
-                    &format,
-                    None,
-                )
-                .context("Cannot start 48 kHz shared audio on this source")?;
-            client.GetService::<IAudioCaptureClient>()?
-        };
+    fn new(client: IAudioClient) -> Result<Self> {
+        // SAFETY: the capture interface is created and released on the same
+        // recording thread, including after a background reactivation.
+        let capture = unsafe { client.GetService::<IAudioCaptureClient>()? };
         Ok(Self {
             capture,
             client,
-            buffer: Buffer::empty(),
             active: false,
-            packets: 0,
         })
     }
 
-    fn start(&mut self, cursor: i64) -> Result<()> {
-        self.buffer.reset(cursor);
+    fn start(&mut self) -> Result<()> {
         // SAFETY: accessed exclusively on the media thread.
         unsafe {
             self.client.Start()?;
@@ -435,7 +441,7 @@ impl Stream {
         Ok(())
     }
 
-    fn poll(&mut self, epoch: i64, now: i64) -> Result<()> {
+    fn poll(&mut self, buffer: &mut Buffer, microphone: bool, epoch: i64, now: i64) -> Result<()> {
         // SAFETY: the shared PCM format has eight bytes per frame. Data is
         // read only until ReleaseBuffer, on the same thread that acquired it.
         unsafe {
@@ -466,9 +472,9 @@ impl Stream {
                 } else {
                     Some(std::slice::from_raw_parts(ptr, count as usize * 8))
                 };
-                self.buffer.put(pos, count as usize, bytes);
+                let discontinuity = flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0;
+                buffer.put(pos, count as usize, bytes, microphone || discontinuity);
                 self.capture.ReleaseBuffer(count)?;
-                self.packets += 1;
             }
         }
         Ok(())
@@ -486,58 +492,192 @@ impl Drop for Stream {
     }
 }
 
-// Keep stable mixer indices. Dropping a failed stream also stops a client
-// whose pause failed. Other channels still need to complete the operation.
-fn visit_inputs<T>(
-    streams: &mut [Option<T>],
-    lost: &mut Vec<usize>,
-    mut visit: impl FnMut(&mut T) -> Result<()>,
-) {
-    for (index, input) in streams.iter_mut().enumerate() {
-        if input.as_mut().is_some_and(|s| visit(s).is_err()) {
-            *input = None;
-            lost.push(index);
+// The ring and its cursor outlive every WASAPI client in the slot. Disconnecting
+// a channel must never compact the mixer or move the other inputs in time.
+struct Track<T> {
+    target: Target,
+    stream: Option<T>,
+    buffer: Buffer,
+    retry: Retry,
+    last_packet: Option<i64>,
+}
+
+impl<T> Track<T> {
+    fn new(target: Target, stream: Option<T>) -> Self {
+        Self {
+            target,
+            stream,
+            buffer: Buffer::empty(),
+            retry: Retry::default(),
+            last_packet: None,
+        }
+    }
+
+    fn fail(&mut self, issue: Issue, now: i64) {
+        self.stream = None;
+        self.last_packet = None;
+        if matches!(issue, Issue::Denied | Issue::Ended) {
+            // Permission may have been revoked or an exclusion mix changed
+            // during this poll. Discard every still-buffered frame.
+            self.buffer.reset(self.buffer.cursor);
+        }
+        self.retry.failed(issue, now);
+    }
+
+    fn take<'a>(&mut self, block: &'a mut AudioBlock) -> Option<&'a AudioBlock> {
+        let start = self.buffer.cursor;
+        self.buffer.take(block);
+        if self.retry.issue.is_some() {
+            let from = if self.target.microphone() {
+                self.buffer.tail
+            } else {
+                // Idle loopback intervals before a fault are normal.
+                start.max(self.buffer.tail)
+            };
+            self.buffer.gap(from, self.buffer.cursor);
+            if start >= self.buffer.tail {
+                return None;
+            }
+        }
+        Some(block)
+    }
+
+    fn stats(&self, running: bool, meter: (bool, bool)) -> InputStats {
+        let microphone = self.target.microphone();
+        let healthy_mic = microphone && running && self.retry.issue.is_none();
+        InputStats {
+            microphone,
+            packets: self.buffer.packets,
+            gaps: self.buffer.gaps,
+            gap_ms: self.buffer.missing / u64::from(RATE / 1000),
+            reconnects: self.retry.reconnects,
+            issue: self.retry.issue,
+            retrying: running && self.retry.issue.is_some_and(Issue::retryable),
+            clipping: healthy_mic && meter.0,
+            silent: healthy_mic && meter.1,
         }
     }
 }
 
-#[test]
-fn disconnected_channel_does_not_skip_later_inputs_or_return() {
-    let mut streams = [Some(1), Some(2), Some(3)];
-    let mut lost = vec![];
-    for _ in 0..2 {
-        visit_inputs(&mut streams, &mut lost, |s| {
-            ensure!(*s != 2, "Unplugged");
-            *s += 10;
-            Ok(())
-        });
+impl Track<Stream> {
+    fn open(target: Target) -> Result<Self> {
+        match target.prepare().and_then(Stream::new) {
+            Ok(stream) => Ok(Self::new(target, Some(stream))),
+            Err(error) => {
+                // A missing default with no known ID, an invalid selection or a
+                // denied initial permission is still a startup error.
+                let Some(issue) = Issue::transient(&error) else {
+                    return Err(error);
+                };
+                let mut track = Self::new(target, None);
+                track.fail(issue, timestamp()?);
+                Ok(track)
+            }
+        }
     }
-    assert_eq!(streams, [Some(21), None, Some(23)]);
-    assert_eq!(lost, [1]);
+
+    fn reconnect(retry: &mut Retry, target: &mut Target, peers: &[u32]) -> Result<Option<Stream>> {
+        let Some(client) = retry.poll(target, peers)? else {
+            return Ok(None);
+        };
+        let mut stream = Stream::new(client)?;
+        ensure!(target.alive(), "Audio application exited");
+        stream.start()?;
+        Ok(Some(stream))
+    }
+}
+
+impl<T> Track<T> {
+    fn poll(
+        &mut self,
+        now: i64,
+        reopen: impl FnOnce(&mut Retry, &mut Target) -> Result<Option<T>>,
+        read: impl FnOnce(&mut T, &mut Buffer, bool) -> Result<()>,
+    ) -> Result<()> {
+        if self.retry.issue.is_some_and(|issue| !issue.retryable()) {
+            return Ok(());
+        }
+        if !self.target.alive() && (self.stream.is_some() || self.retry.restart.is_none()) {
+            self.fail(Issue::Ended, now);
+            return Ok(());
+        }
+        let microphone = self.target.microphone();
+        if self.stream.is_none() {
+            if !self.retry.ready(now) {
+                return Ok(());
+            }
+            let Some(stream) = reopen(&mut self.retry, &mut self.target)? else {
+                return Ok(());
+            };
+            self.stream = Some(stream);
+            if microphone {
+                // The very first packet after a busy startup also closes the
+                // gap between the last silent block and its own timestamp.
+                self.buffer.received = true;
+            } else {
+                // Idle applications can deliver zero packets indefinitely.
+                self.retry.restored();
+                self.buffer.received = false;
+            }
+        }
+        let packets = self.buffer.packets;
+        if let Some(stream) = &mut self.stream {
+            let result = read(stream, &mut self.buffer, microphone);
+            if !self.target.alive() {
+                self.fail(Issue::Ended, now);
+                return Ok(());
+            }
+            result?;
+        }
+        if microphone {
+            if self.buffer.packets != packets {
+                self.last_packet = Some(now);
+                self.retry.restored();
+            } else if now.saturating_sub(*self.last_packet.get_or_insert(now)) >= 2 * SECOND {
+                self.fail(Issue::Stalled, now);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn suspend_inputs<T>(
+    tracks: &mut [Track<T>],
+    now: i64,
+    mut stop: impl FnMut(&mut T) -> Result<()>,
+) {
+    for track in tracks {
+        track.retry.cancel_restart();
+        if let Some(stream) = &mut track.stream {
+            if let Err(error) = stop(stream) {
+                track.fail(Issue::during_capture(&error), now);
+            }
+        }
+    }
 }
 
 fn resume_inputs<T>(
-    streams: &mut [Option<T>],
-    lost: &mut Vec<usize>,
+    tracks: &mut [Track<T>],
+    cursor: i64,
+    now: i64,
     mut start: impl FnMut(&mut T) -> Result<()>,
     stop: impl FnMut(&mut T) -> Result<()>,
 ) -> Result<()> {
-    for (index, slot) in streams.iter_mut().enumerate() {
-        let Some(stream) = slot else { continue };
+    for track in tracks.iter_mut() {
+        track.buffer.reset(cursor);
+        track.last_packet = None;
+        if !track.target.alive() && track.retry.issue != Some(Issue::Denied) {
+            track.fail(Issue::Ended, now);
+            continue;
+        }
+        let Some(stream) = &mut track.stream else {
+            continue;
+        };
         if let Err(error) = start(stream) {
-            if error
-                .downcast_ref::<windows::core::Error>()
-                .is_some_and(|e| {
-                    matches!(
-                        e.code(),
-                        AUDCLNT_E_DEVICE_INVALIDATED | AUDCLNT_E_RESOURCES_INVALIDATED
-                    )
-                })
-            {
-                *slot = None;
-                lost.push(index);
+            if let Some(issue) = Issue::transient(&error) {
+                track.fail(issue, now);
             } else {
-                visit_inputs(streams, lost, stop);
+                suspend_inputs(tracks, now, stop);
                 return Err(error);
             }
         }
@@ -545,79 +685,91 @@ fn resume_inputs<T>(
     Ok(())
 }
 
-#[test]
-fn failed_resume_rolls_back_except_for_invalidated_devices() {
-    let mut lost = vec![];
-    for disconnected in [false, true] {
-        let mut streams = [Some(0), Some(1), Some(2)];
-        let result = resume_inputs(
-            &mut streams,
-            &mut lost,
-            |i| {
-                if *i == 1 {
-                    if disconnected {
-                        return Err(windows::core::Error::from_hresult(
-                            AUDCLNT_E_DEVICE_INVALIDATED,
-                        )
-                        .into());
-                    }
-                    bail!("Other start failure");
-                }
-                *i += 10;
-                Ok(())
-            },
-            |i| {
-                *i %= 10;
-                Ok(())
-            },
-        );
-        if disconnected {
-            assert!(result.is_ok());
-            assert_eq!(streams, [Some(10), None, Some(12)]);
-            assert_eq!(lost, [1]);
-        } else {
-            assert!(result.is_err());
-            assert_eq!(streams, [Some(0), Some(1), Some(2)]);
-            assert!(lost.is_empty());
-        }
-    }
-}
-
 pub struct Inputs {
-    streams: Vec<Option<Stream>>,
+    tracks: Vec<Track<Stream>>,
     blocks: Vec<Box<AudioBlock>>,
     epoch: i64,
+    running: bool,
     lost: Vec<usize>,
+    window_pid: Option<u32>,
 }
 impl Inputs {
+    pub(crate) fn for_recording(
+        sources: &[Source],
+        window: Option<crate::capture::Target>,
+    ) -> Result<Self> {
+        let mut inputs = Self::open(sources)?;
+        let split = sources
+            .iter()
+            .any(|s| matches!(s.endpoint, Endpoint::OtherApplications { .. }));
+        for (track, source) in inputs.tracks.iter_mut().zip(sources) {
+            if restart::allowed(source, window, split) {
+                track.retry.restart = restart::Image::capture(&track.target).ok();
+            }
+        }
+        // Two selected instances of one program must never exchange tracks.
+        for index in 0..inputs.tracks.len() {
+            if let Some(image) = inputs.tracks[index].retry.restart.clone() {
+                if inputs
+                    .tracks
+                    .iter()
+                    .filter(|t| t.retry.restart.as_ref() == Some(&image))
+                    .count()
+                    > 1
+                {
+                    for t in &mut inputs.tracks {
+                        if t.retry.restart.as_ref() == Some(&image) {
+                            t.retry.restart = None;
+                        }
+                    }
+                }
+            }
+        }
+        inputs.bind_window(window);
+        Ok(inputs)
+    }
+
+    pub(crate) fn bind_window(&mut self, window: Option<crate::capture::Target>) {
+        self.window_pid = match window {
+            Some(crate::capture::Target::Window { pid, .. }) => Some(pid),
+            _ => None,
+        };
+        for track in &mut self.tracks {
+            track.retry.cancel_restart();
+            if self.window_pid.is_some() && self.window_pid == track.target.pid() {
+                track.retry.restart = None;
+            }
+        }
+    }
     pub fn open(sources: &[Source]) -> Result<Self> {
         validate(sources)?;
         let mut opened = vec![];
-        let mut streams = Vec::new();
-        for (i, s) in sources.iter().enumerate() {
-            let stream =
-                Stream::open(s, &mut opened).with_context(|| format!("Audio input {}", i + 1))?;
-            streams.push(Some(stream));
+        let mut tracks = Vec::with_capacity(sources.len());
+        // Pin every target before the first potentially slow activation.
+        let targets = sources
+            .iter()
+            .map(|source| Target::pin(source, &mut opened))
+            .collect::<Result<Vec<_>>>()?;
+        for (i, target) in targets.into_iter().enumerate() {
+            let track = Track::open(target).with_context(|| format!("Audio input {}", i + 1))?;
+            tracks.push(track);
         }
         let blocks = (0..sources.len())
             .map(|_| Box::new([0.; crate::audio::BLOCK]))
             .collect();
-        Ok(Self {
-            streams,
+        let mut inputs = Self {
+            tracks,
             blocks,
             epoch: 0,
-            lost: vec![],
-        })
+            running: false,
+            lost: Vec::with_capacity(sources.len()),
+            window_pid: None,
+        };
+        inputs.refresh_lost();
+        Ok(inputs)
     }
     pub fn start(&mut self, epoch: i64, cursor: u64) -> Result<()> {
-        self.epoch = epoch;
-        for stream in self.streams.iter_mut().flatten() {
-            if let Err(error) = stream.start(cursor as i64) {
-                self.suspend();
-                return Err(error);
-            }
-        }
-        Ok(())
+        self.resume(epoch, cursor)
     }
     pub fn pause(&mut self) -> Result<()> {
         let count = self.lost.len();
@@ -629,74 +781,97 @@ impl Inputs {
         Ok(())
     }
     pub(crate) fn suspend(&mut self) {
-        visit_inputs(&mut self.streams, &mut self.lost, Stream::pause);
+        self.running = false;
+        suspend_inputs(
+            &mut self.tracks,
+            timestamp().unwrap_or(self.epoch),
+            Stream::pause,
+        );
+        self.refresh_lost();
     }
     pub(crate) fn resume(&mut self, epoch: i64, cursor: u64) -> Result<()> {
         self.epoch = epoch;
-        resume_inputs(
-            &mut self.streams,
-            &mut self.lost,
-            |s| s.start(cursor as i64),
+        let result = resume_inputs(
+            &mut self.tracks,
+            cursor as i64,
+            timestamp()?,
+            Stream::start,
             Stream::pause,
-        )
+        );
+        self.running = result.is_ok();
+        self.refresh_lost();
+        result
     }
     pub fn poll(&mut self, now: i64) {
-        visit_inputs(&mut self.streams, &mut self.lost, |s| {
-            s.poll(self.epoch, now)
-        });
+        if !self.running {
+            return;
+        }
+        // Serialize process rebindings so the worker checks every new tree
+        // against the committed choices. Ordinary device retries are independent.
+        let mut owner = self.tracks.iter().position(|t| t.retry.restarting());
+        let mut pids = [None; MAX_INPUTS];
+        for (pid, track) in pids.iter_mut().zip(&self.tracks) {
+            *pid = track.target.pid();
+        }
+        for (index, track) in self.tracks.iter_mut().enumerate() {
+            let reopen = |retry: &mut Retry, target: &mut Target| {
+                if retry.restart.is_none() {
+                    return Track::reconnect(retry, target, &[]);
+                }
+                if *owner.get_or_insert(index) != index {
+                    return Ok(None);
+                }
+                let mut peers = Vec::new();
+                for (i, pid) in pids.iter().copied().enumerate() {
+                    if i != index {
+                        peers.extend(pid);
+                    }
+                }
+                if let Some(pid) = self.window_pid.filter(|pid| !peers.contains(pid)) {
+                    peers.push(pid);
+                }
+                Track::reconnect(retry, target, &peers)
+            };
+            if let Err(error) = track.poll(now, reopen, |stream, buffer, mic| {
+                stream.poll(buffer, mic, self.epoch, now)
+            }) {
+                track.fail(Issue::during_capture(&error), now);
+            }
+        }
+        self.refresh_lost();
+    }
+    fn refresh_lost(&mut self) {
+        self.lost.clear();
+        self.lost.extend(
+            self.tracks
+                .iter()
+                .enumerate()
+                .filter_map(|(index, track)| track.retry.issue.map(|_| index)),
+        );
     }
     pub fn lost(&self) -> &[usize] {
         &self.lost
     }
+    pub fn stats(&self, mixer: &crate::audio::Mixer) -> Vec<InputStats> {
+        self.tracks
+            .iter()
+            .enumerate()
+            .map(|(i, track)| track.stats(self.running, mixer.mic_status(i)))
+            .collect()
+    }
     pub fn packets(&self, index: usize) -> u64 {
-        self.streams
+        self.tracks
             .get(index)
-            .and_then(Option::as_ref)
-            .map_or(0, |s| s.packets)
+            .map_or(0, |track| track.buffer.packets)
     }
     pub fn take(&mut self) -> Vec<Option<&AudioBlock>> {
-        self.streams
+        self.tracks
             .iter_mut()
             .zip(&mut self.blocks)
-            .map(|(stream, block)| {
-                stream.as_mut().map(|s| {
-                    s.buffer.take(block);
-                    &**block
-                })
-            })
+            .map(|(track, block)| track.take(block))
             .collect()
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn clipped_packets_and_gaps_are_silent() {
-        let mut b = Buffer::empty();
-        let mut out = [0.0; crate::audio::BLOCK];
-        let stereo = [0.5f32.to_le_bytes(), (-1f32).to_le_bytes()]
-            .concat()
-            .repeat(500);
-        b.put(-250, 500, Some(&stereo));
-        b.put(400, 100, Some(&stereo));
-        b.take(&mut out);
-        assert_eq!(&out[498..502], &[0.5, -1., 0., 0.]);
-        assert_eq!(&out[798..802], &[0., 0., 0.5, -1.]);
-        assert_eq!(&out[1000..], &[0.0; 1048]);
-        for _ in 0..28 {
-            b.take(&mut out);
-            assert_eq!(out, [0.0; crate::audio::BLOCK]);
-        }
-    }
-    #[test]
-    fn never_duplicate_application_audio() {
-        let pid = std::process::id();
-        let game = Source::new("Game", Endpoint::Application { pid });
-        let system = Source::new("Speakers", Endpoint::Output { id: None });
-        let other = Source::new("Other", Endpoint::OtherApplications { exclude_pid: pid });
-        assert!(validate(&[game.clone(), game.clone()]).is_err());
-        assert!(validate(&[game.clone(), system]).is_err());
-        assert!(validate(&[game, other]).is_ok());
-    }
-}
+mod tests;

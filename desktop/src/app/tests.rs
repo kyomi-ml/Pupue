@@ -1780,3 +1780,55 @@ fn automatic_language_follows_windows_after_skipping_the_tour() {
     let legacy = App::with_appearance(false, "de", json!({"scale":100}), false);
     assert_eq!(legacy.tr.code, "ru");
 }
+
+#[test]
+fn tray_saves_only_the_same_armed_replay_and_audio_is_opt_in() {
+    let mut app = configured("ru", false);
+    take_requests(&mut app);
+    let first = json!({"revision":812,"active":true,"started":true,"liveGuard":[0,0,9,1,0],"replay":{"seconds":30,"also_record":false},"savedClips":0,"stats":{"replay_ms":5000}});
+    app.accept_media(first.clone());
+    assert_eq!(app.capture_badge().1, Some(9));
+    let home = frame(&mut app);
+    assert!(home
+        .find("home.rec.2")
+        .unwrap()
+        .title
+        .contains(app.t("rec.saveNow")));
+    app.save_from_tray(8);
+    assert!(take_requests(&mut app).is_empty());
+    app.save_from_tray(9);
+    assert_eq!(
+        take_requests(&mut app)[0]["request"],
+        json!({"op":"clip","short":false})
+    );
+    assert_eq!(app.capture_badge().1, None);
+    let mut update = first;
+    update["revision"] = json!(813);
+    update["savedClips"] = json!(1);
+    app.accept_media(update.clone());
+    assert!(!app
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::Feedback(Cue::ReplaySaved, _))));
+    app.prefs["replayVolume"] = json!(15);
+    update["revision"] = json!(814);
+    update["savedClips"] = json!(2);
+    app.accept_media(update.clone());
+    app.accept_media(update);
+    assert_eq!(
+        app.effects
+            .iter()
+            .filter(|e| matches!(e, Effect::Feedback(Cue::ReplaySaved, 15)))
+            .count(),
+        1
+    );
+}
+#[test]
+fn hiding_the_window_releases_preview_and_poster_cache() {
+    let mut app = configured("en", false);
+    app.clips.posters.insert(9, std::sync::Arc::from("poster"));
+    app.set_visible(false);
+    assert!(app.clips.posters.is_empty());
+    assert!(app.media.preview.is_none());
+    assert!(!app.minimize_to_tray());
+}

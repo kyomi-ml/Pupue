@@ -1,5 +1,8 @@
 //! Scale and convert BGRA to NV12 or Rec.2020 PQ RGB10 to P010 without a CPU roundtrip
 //! on a hardware path. Use a single mapped staging texture for software.
+mod p010;
+#[cfg(test)]
+mod p010_tests;
 use crate::{
     gpu::{Device, Surfaces},
     mf,
@@ -60,6 +63,7 @@ pub struct Converter {
     context: ID3D11VideoContext,
     enumeration: ID3D11VideoProcessorEnumerator,
     processor: ID3D11VideoProcessor,
+    pq_fallback: Option<p010::Mapper>,
     staging: Option<ID3D11Texture2D>,
     bytes: Vec<u8>,
     source: (u32, u32),
@@ -114,24 +118,28 @@ impl Converter {
                 false,
                 &D3D11_VIDEO_COLOR::default(),
             );
+            let mut pq_fallback = None;
             if v.encoder.hdr() {
                 let input = DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
                 let output = DXGI_COLOR_SPACE_YCBCR_STUDIO_G2084_LEFT_P2020;
-                ensure!(
-                    enumeration
-                        .cast::<ID3D11VideoProcessorEnumerator1>()?
-                        .CheckVideoProcessorFormatConversion(
+                let direct = enumeration
+                    .cast::<ID3D11VideoProcessorEnumerator1>()
+                    .and_then(|caps| {
+                        caps.CheckVideoProcessorFormatConversion(
                             DXGI_FORMAT_R10G10B10A2_UNORM,
                             input,
                             DXGI_FORMAT_P010,
-                            output
-                        )?
-                        .as_bool(),
-                    "GPU cannot convert HDR to P010"
-                );
-                let ctx = context.cast::<ID3D11VideoContext1>()?;
-                ctx.VideoProcessorSetStreamColorSpace1(&processor, 0, input);
-                ctx.VideoProcessorSetOutputColorSpace1(&processor, output);
+                            output,
+                        )
+                    })
+                    .is_ok_and(|supported| supported.as_bool());
+                if direct {
+                    let ctx = context.cast::<ID3D11VideoContext1>()?;
+                    ctx.VideoProcessorSetStreamColorSpace1(&processor, 0, input);
+                    ctx.VideoProcessorSetOutputColorSpace1(&processor, output);
+                } else {
+                    pq_fallback = Some(p010::Mapper::new(gpu, source, crop, dest, v)?);
+                }
             } else if let Ok(ctx) = context.cast::<ID3D11VideoContext1>() {
                 ctx.VideoProcessorSetStreamColorSpace1(
                     &processor,
@@ -169,6 +177,7 @@ impl Converter {
                 context,
                 enumeration,
                 processor,
+                pq_fallback,
                 staging,
                 source,
                 bytes,
@@ -210,6 +219,12 @@ impl Converter {
         texture: &ID3D11Texture2D,
     ) -> Result<IMFSample> {
         let surface = pool.next_surface()?;
+        if let Some(mapper) = &self.pq_fallback {
+            mapper
+                .draw(gpu, texture, &surface.texture)
+                .context("GPU conversion to P010")?;
+            return Ok(surface.sample);
+        }
         // SAFETY: views reference textures on this processor's D3D11 device.
         // pInputSurface is the only non-empty ManuallyDrop field in the
         // stream. Release it exactly once even when VideoProcessorBlt fails.

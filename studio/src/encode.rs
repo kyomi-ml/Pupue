@@ -1,5 +1,6 @@
 //! H.264, HEVC, AV1 and AAC Media Foundation transforms. Both asynchronous hardware
 //! and synchronous software paths emit the same elementary stream packets.
+mod export;
 use crate::mf;
 use crate::video::{Acceleration, Packet, Video, RATE};
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -30,6 +31,7 @@ pub struct Encoder {
     events: Option<IMFMediaEventGenerator>,
     input_slots: u32,
     video: bool,
+    pub(crate) reordered: bool,
     instance: Instance,
 }
 
@@ -125,10 +127,10 @@ impl Encoder {
         device: Option<&IMFDXGIDeviceManager>,
         luid: Option<u64>,
     ) -> Result<Self> {
-        Self::open(Some(v.validate()?), device, luid)
+        Self::open(Some(v.validate()?), device, luid, false)
     }
     pub fn audio() -> Result<Self> {
-        Self::open(None, None, None)
+        Self::open(None, None, None, false)
     }
     pub fn name(&self) -> String {
         mf::name(&self.instance.activation)
@@ -137,6 +139,7 @@ impl Encoder {
         video: Option<Video>,
         device: Option<&IMFDXGIDeviceManager>,
         luid: Option<u64>,
+        reordered: bool,
     ) -> Result<Self> {
         let hw = video.is_some_and(|v| v.encoder != Acceleration::Software);
         let mut failures = vec![];
@@ -144,7 +147,7 @@ impl Encoder {
         let candidates = mf::encoders_by_type(video.is_some(), hw, luid, codec)?;
         for activation in candidates {
             let name = mf::name(&activation);
-            match Self::activate(video, activation, device) {
+            match Self::activate(video, activation, device, reordered) {
                 Ok(enc) => return Ok(enc),
                 Err(err) => failures.push(format!("{name}: {err:#}")),
             }
@@ -163,6 +166,7 @@ impl Encoder {
         video: Option<Video>,
         activation: IMFActivate,
         device: Option<&IMFDXGIDeviceManager>,
+        reordered: bool,
     ) -> Result<Self> {
         // SAFETY: all COM objects are created and used on this media thread.
         // Set types before streaming. Keep the device manager alive for the lifetime of the MFT.
@@ -189,7 +193,7 @@ impl Encoder {
             };
             if let Some(v) = video {
                 if let Some(attrs) = attrs {
-                    let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
+                    let _ = attrs.SetUINT32(&MF_LOW_LATENCY, u32::from(!reordered));
                     if let Some(device) = device {
                         ensure!(
                             attrs.GetUINT32(&MF_SA_D3D11_AWARE).unwrap_or_default() == 1,
@@ -199,7 +203,14 @@ impl Encoder {
                             .context("D3D manager")?;
                     }
                 }
-                if let Ok(codec) = t.cast::<ICodecAPI>() {
+                if reordered {
+                    let codec = t.cast::<ICodecAPI>()?;
+                    let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(false));
+                    codec.SetValue(&CODECAPI_AVEncMPVDefaultBPictureCount, &VARIANT::from(2u32))?;
+                    let _ =
+                        codec.SetValue(&CODECAPI_AVEncCommonQualityVsSpeed, &VARIANT::from(75u32));
+                    let _ = codec.SetValue(&CODECAPI_AVEncMPVGOPSize, &VARIANT::from(v.fps * 2));
+                } else if let Ok(codec) = t.cast::<ICodecAPI>() {
                     // Optional driver hints. Packet validation still enforces a monotonic timeline.
                     let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
                     let _ = codec
@@ -225,6 +236,7 @@ impl Encoder {
                 events,
                 input_slots: 0,
                 video: video.is_some(),
+                reordered,
             })
         }
     }
