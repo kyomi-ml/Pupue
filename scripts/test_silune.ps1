@@ -14,6 +14,8 @@ if ($Recording -and ($UpgradeProfile -or $appVersion -lt [version]'8.0.1' -or
 }
 $triggerOnly = $appVersion -ge [version]'7.1.0'
 $optionalInput = $appVersion -ge [version]'8.0.4'
+$compact = $appVersion -ge [version]'8.2.2'
+$homePage = if ($compact) { 'Запись' } else { 'Обзор' }
 $frameClass = if ($optionalInput) { 'Silune.Native.1' } else { 'Silune.WebView2.1' }
 $originalUi = $null
 $previousData = $env:PUPUE_DATA_DIR
@@ -150,7 +152,7 @@ try {
      }
      $h=Wait-SiluneWindow
      $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
-     function Find-SiluneControl([string]$name) {
+     function Find-SiluneControl([string]$name, [switch]$Enabled) {
         $q=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)
         $clock=[Diagnostics.Stopwatch]::StartNew()
         $limit=if ($name -in @('Триггер','Запись','Воспроизвести') -or $UpgradeProfile) {30000} else {8000}
@@ -159,7 +161,7 @@ try {
           try {
             $current=[System.Windows.Automation.AutomationElement]::FromHandle($h)
             $item=$current.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$q)
-            if ($null -ne $item -and ($name -notin @('Проверить запись','Воспроизвести','Формат','Отменить правку','Повторить правку','Экспорт MP4','Открыть результат') -or $item.Current.IsEnabled)) {
+            if ($null -ne $item -and ($item.Current.IsEnabled -or (!$Enabled -and $name -notin @('Проверить запись','Воспроизвести','Формат','Отменить правку','Повторить правку','Экспорт MP4','Открыть результат')))) {
               if ($name -eq 'Триггер') {Write-Host "Desktop controls ready after $($clock.ElapsedMilliseconds) ms"}
               return $item
             }
@@ -198,7 +200,7 @@ try {
         throw "The editor did not persist $Key in $File"
      }
      function Invoke-SiluneClick([string]$name) {
-        $el=Find-SiluneControl $name
+        $el=Find-SiluneControl $name -Enabled
         $pattern=$null
         if ($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
             $pattern.Invoke()
@@ -221,6 +223,25 @@ try {
             throw "No supported action on $name ($($el.Current.ControlType.ProgrammaticName), $available)"
         }
         Start-Sleep -Milliseconds 200
+     }
+     function Open-SiluneDevelopers {
+        $settings = Find-SiluneControl 'Настройки'
+        $invoke = $settings.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        for ($press=0;$press -lt 10;$press++) { $invoke.Invoke(); Start-Sleep -Milliseconds 80 }
+        [void](Find-SiluneControl 'Показывать раздел «Триггер»')
+     }
+     function Assert-SiluneRecordingMenu([string]$ready) {
+        [void](Find-SiluneControl $ready)
+        $current=[System.Windows.Automation.AutomationElement]::FromHandle($h)
+        foreach ($absent in 'Обзор','Silune Lab','Сцены','Виртуальная камера','Прямой эфир','Ключ трансляции',
+                 'Слои записи','Микшер','Локальное управление · WebSocket','Показывать раздел «Триггер»') {
+            $condition = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::NameProperty,$absent)
+            if ($current.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)) {
+                throw "Unexpected control in the recording interface ($ready): $absent"
+            }
+        }
+        [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
      }
      function Test-SiluneCorners([bool]$FullScreen = $false) {
         $size = $root.Current.BoundingRectangle
@@ -262,11 +283,8 @@ try {
          throw 'Startup changed preferences before the user opted in.'
        }
        if (!$Recording) {
-         $settings = Find-SiluneControl 'Настройки'
-         $invoke = $settings.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-         for ($press=0;$press -lt 10;$press++) { $invoke.Invoke(); Start-Sleep -Milliseconds 80 }
+         Open-SiluneDevelopers
          $label='Показывать раздел «Триггер»'
-         [void](Find-SiluneControl $label)
          # A cold launch can initially return the generic Win32 provider.
          # Refresh the root after the application has published its controls.
          $root=[System.Windows.Automation.AutomationElement]::FromHandle($h)
@@ -309,8 +327,20 @@ try {
          throw 'Startup replaced an unreadable controller profile.'
        }
        Invoke-SiluneClick 'Запись'
-       [void](Find-SiluneControl 'Показывать курсор')
-       if ($appVersion -ge [version]'8.2.0') {
+       if ($compact) {
+         Assert-SiluneRecordingMenu 'Начать запись'
+         Invoke-SiluneClick 'Выбрать источник'
+         Invoke-SiluneClick 'Дополнительно'
+         [void](Find-SiluneControl 'Показывать курсор')
+         Invoke-SiluneClick 'Назад'
+         Invoke-SiluneClick 'Настройки'
+         Assert-SiluneRecordingMenu 'Горячие клавиши'
+         [void](Find-SiluneControl 'Папки и место')
+         Write-Host 'PASS recording and settings expose capture controls without broadcast or developer actions'
+       } else {
+         [void](Find-SiluneControl 'Показывать курсор')
+       }
+       if (!$compact -and $appVersion -ge [version]'8.2.0') {
          # Check navigation and persistence without granting camera access,
          # selecting a personal source or starting an external stream.
          [void](Find-SiluneControl 'Виртуальная камера')
@@ -331,7 +361,9 @@ try {
          Write-Host 'PASS optional camera entry, broadcast settings, colour scene and source release in the installed app'
        }
        if ($appVersion -ge [version]'8.0.5') {
-         foreach ($sheet in @('Правила приложений','Слои записи','Моменты и клипы')) {
+         $sheets = @('Правила приложений')
+         if (!$compact) { $sheets += 'Слои записи','Моменты и клипы' }
+         foreach ($sheet in $sheets) {
            Invoke-SiluneClick $sheet
            if ($appVersion -ge [version]'8.2.1' -and $sheet -eq 'Правила приложений') {
              [void](Find-SiluneControl 'Установленные игры')
@@ -347,7 +379,7 @@ try {
          if (Test-Path -LiteralPath (Join-Path $work 'recording-rules-v1.json')) {
            throw 'Viewing capture rules must not create one.'
          }
-         Write-Host 'PASS installed app rules, layers and highlight options in the same window'
+         Write-Host ('PASS installed options in one window: ' + ($sheets -join ', '))
        }
        if ($appVersion -ge [version]'8.0.2') {
          Invoke-SiluneClick 'Горячие клавиши'
@@ -369,6 +401,7 @@ try {
          Write-Host 'PASS installed shortcut editor and retained video folder'
        }
        [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
+       if ($compact) { Open-SiluneDevelopers }
        Invoke-SiluneClick 'Silune Lab'
        Invoke-SiluneClick 'Проверить запись'
        $watch=[Diagnostics.Stopwatch]::StartNew()
@@ -381,6 +414,13 @@ try {
        [void](Find-SiluneControl 'Проверить запись')
        if ($optionalInput) {
          Invoke-SiluneClick 'Клипы'
+         if ($compact) {
+           Assert-SiluneRecordingMenu 'Фильтры'
+           Invoke-SiluneClick 'Фильтры'
+           [void](Find-SiluneControl 'Только повторы')
+           [void](Find-SiluneControl 'Сначала большие')
+           Invoke-SiluneClick 'Назад'
+         }
          Invoke-SiluneClick ('Воспроизвести · ' + $outputs[0].BaseName)
          Invoke-SiluneClick 'Воспроизвести'
          [void](Find-SiluneControl 'Пауза')
@@ -436,7 +476,7 @@ try {
            }
          }
        }
-       Invoke-SiluneClick 'Обзор'
+       Invoke-SiluneClick $homePage
        if ($optionalInput) { [void](Find-SiluneControl 'Начать запись') }
        else { [void](Find-SiluneControl 'Цветовой триггер') }
        [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
@@ -464,9 +504,9 @@ try {
        if ($launch.Current.IsEnabled) { throw 'Offline Lab must keep the board test disabled.' }
      }
      Write-Host "Lab ready without device access"
-     Invoke-SiluneClick 'Обзор'
+     Invoke-SiluneClick $homePage
      $homeReady=if($optionalInput){'Начать запись'}else{'Цветовой триггер'}
-     Assert-No3DButtons 'Обзор' $homeReady
+     Assert-No3DButtons $homePage $homeReady
      Invoke-SiluneClick 'Триггер'
      Assert-No3DButtons 'Триггер / Захват' 'Выбрать центр зоны на мониторе'
      $i=Find-SiluneControl 'Применить'
@@ -497,7 +537,7 @@ try {
      }
      $distribution = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../packaging/distribution.txt')).Trim()
      if ($distribution -eq 'bundled') { $pages += 'Прошивка' }
-     foreach($page in ($pages + @('Настройки','Обзор'))) {
+     foreach($page in ($pages + @('Настройки',$homePage))) {
       Invoke-SiluneClick $page
       if ($optionalInput -and $page -in @('Профили','Диагностика')) {
         # Native detail sheets temporarily replace navigation in the accessibility tree.
@@ -511,6 +551,7 @@ try {
           Invoke-SiluneClick 'Вернуться'
           Test-SiluneCorners
         } else {
+          if ($compact) { Invoke-SiluneClick 'Персонализация' }
           [void](Find-SiluneControl 'Уменьшить движение')
           [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
           foreach ($removed in 'Компактное окно','Вернуться') {
@@ -537,6 +578,7 @@ try {
         }
         if (!$toggled) {throw 'Failed to find the motion switch'}
         [void](Wait-SiluneSetting 'silune-ui.json' 'still' $true)
+        if ($compact) { Invoke-SiluneClick 'Назад' }
       }
       Write-Host "Visited $page"
      }

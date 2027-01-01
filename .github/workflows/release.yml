@@ -30,7 +30,7 @@ env:
 jobs:
   release:
     runs-on: windows-latest
-    # The final MSI repeats all eight install/rollback scenarios in sequence.
+    # The final MSI repeats the complete install/rollback matrix in sequence.
     timeout-minutes: 90
     outputs:
       tag: ${{ steps.review.outputs.tag }}

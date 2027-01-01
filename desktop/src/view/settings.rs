@@ -6,6 +6,14 @@ impl View<'_> {
         self.title("Настройки");
         if a.dev {
             self.section("clip.developers");
+            self.row(
+                "pref.lab",
+                "Silune Lab",
+                "FlaskConical",
+                "",
+                Command::Page(Tab::Lab),
+                true,
+            );
             self.toggle(
                 "pref.showTrigger",
                 "clip.reveal",
@@ -31,65 +39,14 @@ impl View<'_> {
             }
             self.gap(12.);
         }
-        let left = self.x;
-        let all = self.w;
-        let pad = 18.;
-        let first = self.y;
-        let w = (all - 12.) / 2.;
-        let first_card = rect(left, first, w, 330.);
-        self.card(first_card, 20.);
-        self.x += pad;
-        self.w = w - pad * 2.;
-        self.gap(11.);
-        self.section("studio.personalise");
-        self.row(
-            "pref.lang",
-            "studio.language",
-            "Languages",
-            a.tr.name(),
-            Command::Show(Panel::Languages),
-            true,
-        );
-        self.row(
-            "pref.scale",
-            "Масштаб интерфейса",
-            "Maximize2",
-            &format!("{} %", a.prefs["scale"].as_u64().unwrap_or(100)),
-            Command::Show(Panel::Scale),
-            true,
-        );
-        for (k, name) in [
-            ("still", "Уменьшить движение"),
-            ("opaque", "Уменьшить прозрачность"),
-            ("highContrast", "Высокая контрастность"),
-        ] {
-            self.toggle(
-                &format!("pref.{k}"),
-                name,
-                a.prefs[k] == true,
-                Command::TogglePref(k),
-                true,
-            );
-        }
-        self.row(
-            "appearance",
-            "Прозрачность",
-            "SlidersHorizontal",
-            &format!("{} %", a.prefs["transparency"].as_u64().unwrap_or(68)),
-            do_it("appearance.open"),
-            true,
-        );
-        self.y = first + 11.;
-        self.x = left + w + 12. + pad;
-        self.card(first_card.shift(w + 12., 0.), 20.);
-        self.section("Silune");
-        self.toggle(
-            "pref.start",
-            "Запускать вместе с Windows",
-            a.initial["autostart"] == true,
-            Command::Main(json!({"action":"autostart","enabled":a.initial["autostart"]!=true})),
-            !a.pending("autostart", ""),
-        );
+        let (left, all, top) = (self.x, self.w, self.y);
+        let width = (all - 14.) * 0.5;
+        let card = rect(left, top, width, 246.);
+        self.card(card, 20.);
+        self.x += 16.;
+        self.w = width - 32.;
+        self.gap(12.);
+        self.section("rec.title");
         self.row(
             "pref.folder",
             "rec.folder",
@@ -102,8 +59,16 @@ impl View<'_> {
             "pref.keys",
             "rec.keys",
             "Keyboard",
-            &rows(&a.media.state["bindings"]).len().to_string(),
+            "",
             Command::Show(Panel::Keys),
+            !a.media.busy(),
+        );
+        self.row(
+            "pref.rules",
+            "rec.rules",
+            "AppWindow",
+            "",
+            Command::Show(Panel::Rules),
             !a.media.busy(),
         );
         self.row(
@@ -114,6 +79,33 @@ impl View<'_> {
             Command::Show(Panel::Library),
             true,
         );
+        self.x += width + 14.;
+        self.y = top + 12.;
+        self.card(card.shift(width + 14., 0.), 20.);
+        self.section("Silune");
+        self.toggle(
+            "pref.start",
+            "Запускать вместе с Windows",
+            a.initial["autostart"] == true,
+            Command::Main(json!({"action":"autostart","enabled":a.initial["autostart"]!=true})),
+            !a.pending("autostart", ""),
+        );
+        self.row(
+            "pref.lang",
+            "studio.language",
+            "Languages",
+            a.tr.name(),
+            Command::Show(Panel::Languages),
+            true,
+        );
+        self.row(
+            "appearance",
+            "studio.personalise",
+            "SlidersHorizontal",
+            "",
+            do_it("appearance.open"),
+            true,
+        );
         self.row(
             "pref.updates",
             "updates.updates",
@@ -122,40 +114,10 @@ impl View<'_> {
             Command::Show(Panel::Custom("updates")),
             true,
         );
-        self.row(
-            "pref.tour",
-            "studio.tour",
-            "BookOpen",
-            a.t("studio.show"),
-            Command::Show(Panel::Custom("tour")),
-            true,
-        );
         self.w = all;
         self.x = left;
-        self.y = first_card.bottom() + 14.;
-        let integration = self.take(51.);
-        self.card(integration, 18.);
-        self.row_at(
-            "pref.remote",
-            integration.inset(13., 3.),
-            "remote.setup",
-            "Cable",
-            a.t(a.remote_label()),
-            Command::Show(Panel::Custom("remote.setup")),
-            true,
-        );
-        self.gap(12.);
-        self.f.text(
-            rect(self.x + 6., self.y, self.w - 12., 31.),
-            format!(
-                "Silune  {}   ·   {}",
-                s(&a.initial["version"]),
-                a.t("studio.local")
-            ),
-            font(13),
-            SOFT,
-        );
-        self.gap(34.);
+        self.y = card.bottom() + 10.;
+        self.detail("studio.local");
     }
     pub(super) fn sheet(&mut self, p: Panel) {
         let a = self.a;
@@ -240,6 +202,9 @@ impl View<'_> {
         };
         let desired = match p {
             Panel::Player => (w - 70., h - 62.),
+            Panel::Quality if !a.media.quality_more => (572., 324.),
+            Panel::Replay if !a.media.history => (485., 220.),
+            Panel::Replay if !a.media.replay_more => (500., 380.),
             Panel::Editor => (1190., 826.),
             Panel::Custom("live.setup") if !a.media.sending() => (
                 572.,
@@ -417,6 +382,27 @@ impl View<'_> {
                 );
             }
             Panel::Custom("appearance") => {
+                self.row(
+                    "pref.scale",
+                    "Масштаб интерфейса",
+                    "Maximize2",
+                    &format!("{} %", a.prefs["scale"].as_u64().unwrap_or(100)),
+                    Command::Show(Panel::Scale),
+                    true,
+                );
+                for (key, name) in [
+                    ("still", "Уменьшить движение"),
+                    ("opaque", "Уменьшить прозрачность"),
+                    ("highContrast", "Высокая контрастность"),
+                ] {
+                    self.toggle(
+                        &format!("pref.{key}"),
+                        name,
+                        a.prefs[key] == true,
+                        Command::TogglePref(key),
+                        true,
+                    );
+                }
                 self.toggle(
                     "pref.pauseWave",
                     "Остановить фоновую волну",

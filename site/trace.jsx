@@ -142,8 +142,8 @@ export function Trace({ lang, id }) {
       </a>
       {hasRun && !active && (readout.moves || readout.clicks || readout.wheel) > 0 && (
         <p className="lab-next">{t(
-          "To compare runs and export charts, open Silune Lab on Windows.",
-          "Чтобы сравнить тесты и сохранить графики, откройте Silune Lab в Windows.",
+          "To compare runs and export charts in Silune, open Lab in developer settings.",
+          "Чтобы сравнить тесты и сохранить графики в Silune, откройте Lab в настройках разработчика.",
         )} <a className="text-link" href={links(lang, id).link("download")}>
           {t("Download Silune", "Скачать Silune")} <ArrowUpRight />
         </a></p>

@@ -20,9 +20,9 @@ pub(super) fn gesture(h: HWND, step: usize) {
         let home = s.frame.find("page.Home").map(|control| control.rect);
         let settings = s.frame.find("page.Settings").map(|control| control.rect);
         match step {
-            0 => s.app.command(Command::Page(Tab::Record)),
-            1 => s.app.command(Command::Page(Tab::Clips)),
-            2 => s.app.command(Command::Page(Tab::Lab)),
+            0 => s.app.command(Command::Page(Tab::Clips)),
+            1 => s.app.command(Command::Page(Tab::Settings)),
+            2 => s.app.command(Command::Page(Tab::Home)),
             3..=17 => s.app.command(Command::Page(if step % 2 == 0 {
                 Tab::Settings
             } else {

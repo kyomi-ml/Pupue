@@ -4,37 +4,7 @@ impl View<'_> {
     pub(super) fn clips_page(&mut self) {
         let a = self.a;
         let c = &a.clips;
-        let r = self.take(53.);
-        self.f.text(
-            rect(r.x, r.y, r.w - 606., r.h),
-            a.t("rec.clips"),
-            font(27).strong(),
-            WHITE,
-        );
-        for (key, label, left, w) in [
-            ("replays", "rec.replaysOnly", 596., 185.),
-            ("largest", "rec.largestFirst", 403., 205.),
-        ] {
-            self.toggle_at(
-                &format!("clips.{key}"),
-                rect(r.right() - left, r.cy() - 18., w, 36.),
-                label,
-                "",
-                c.query[key] == true,
-                choose("clip.quick", key),
-                true,
-            );
-        }
-        self.button(
-            "folder.manage",
-            rect(r.right() - 185., r.cy() - 17., 185., 34.),
-            "clip.folders",
-            "Folder",
-            Command::Show(Panel::Library),
-            Quiet,
-            true,
-        );
-        self.gap(5.);
+        self.gap(10.);
         let r = self.take(38.);
         let w = (r.w * 0.343).clamp(270., 406.);
         self.f.pill(rect(r.x, r.y, w, r.h), Ink(0x9d080808), RULE);
@@ -597,6 +567,19 @@ impl View<'_> {
                     ("filter.apply", "rec.apply", do_it("clip.applyFilters")),
                     true,
                 );
+                self.gap(10.);
+                for (key, label) in [
+                    ("replays", "rec.replaysOnly"),
+                    ("largest", "rec.largestFirst"),
+                ] {
+                    self.toggle(
+                        &format!("clips.{key}"),
+                        label,
+                        c.filter[key] == true,
+                        choose("clip.quick", key),
+                        true,
+                    );
+                }
                 self.field("filter.day", "clip.date");
                 self.detail("YYYY-MM-DD");
                 for (id, key, list) in [

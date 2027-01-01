@@ -557,74 +557,110 @@ impl View<'_> {
                     Glass,
                     ready("sources"),
                 );
+                self.toggle(
+                    "sources.more",
+                    "rec.more",
+                    m.sources_more,
+                    do_it("rec.more"),
+                    true,
+                );
                 let sc = &d["screen"];
-                if d["source"]["single"] == true || sc["remember"] == true {
-                    let checked = sc["remember"] == true;
+                if m.sources_more {
+                    let cursor = d["cursor"] == true;
                     self.toggle(
-                        "remember",
-                        "rec.keepMonitor",
-                        checked,
-                        Command::Rec(json!({"op":"remember","enabled":!checked})),
-                        ready("remember") && ok,
+                        "cursor",
+                        "rec.cursor",
+                        cursor,
+                        Command::Rec(json!({"op":"cursor","enabled":!cursor})),
+                        ok && ready("cursor"),
                     );
-                    if checked {
-                        let startup = sc["startup"] == true;
-                        self.toggle(
-                            "startup_buffer",
-                            "rec.startReplay",
-                            startup,
-                            Command::Rec(json!({"op":"startup_buffer","enabled":!startup})),
-                            ready("startup_buffer") && ok && (startup || sc["canStart"] == true),
+                    if d["source"].is_object() {
+                        let crop = &d["source"]["crop"];
+                        let value = if crop.is_object() {
+                            format!("{} × {}", crop["width"], crop["height"])
+                        } else {
+                            self.t("rec.whole")
+                        };
+                        self.row(
+                            "source.crop",
+                            "rec.area",
+                            "Crop",
+                            &value,
+                            Command::Show(Panel::Crop),
+                            m.switch_source(),
                         );
-                        if sc["unavailable"] == true {
-                            self.detail("rec.displayGone");
-                        } else if !startup && sc["canStart"] != true {
-                            self.detail("rec.replayNeeds");
-                        } else if d["sound"] == "output" {
-                            self.detail("rec.replaySound");
+                    }
+                    if d["source"]["single"] == true || sc["remember"] == true {
+                        let checked = sc["remember"] == true;
+                        self.toggle(
+                            "remember",
+                            "rec.keepMonitor",
+                            checked,
+                            Command::Rec(json!({"op":"remember","enabled":!checked})),
+                            ready("remember") && ok,
+                        );
+                        if checked {
+                            let startup = sc["startup"] == true;
+                            self.toggle(
+                                "startup_buffer",
+                                "rec.startReplay",
+                                startup,
+                                Command::Rec(json!({"op":"startup_buffer","enabled":!startup})),
+                                ready("startup_buffer")
+                                    && ok
+                                    && (startup || sc["canStart"] == true),
+                            );
+                            if sc["unavailable"] == true {
+                                self.detail("rec.displayGone");
+                            } else if !startup && sc["canStart"] != true {
+                                self.detail("rec.replayNeeds");
+                            } else if d["sound"] == "output" {
+                                self.detail("rec.replaySound");
+                            }
+                        }
+                    }
+                    self.section("WGC");
+                    for (id, key, label) in [
+                        ("borderless", "borderless", "rec.noBorder"),
+                        ("fast_poll", "fast_poll", "rec.freshFrames"),
+                    ] {
+                        let checked = sc["options"][key] == true;
+                        self.toggle(
+                            id,
+                            label,
+                            checked,
+                            Command::Rec(json!({"op":id,"enabled":!checked})),
+                            ok && ready(id) && sc["pending"] != true,
+                        );
+                        if id == "borderless" {
+                            if sc["pending"] == true {
+                                self.detail("rec.working");
+                            }
+                            if sc["denied"] == true {
+                                self.detail("rec.borderDenied");
+                            }
                         }
                     }
                 }
                 if matches!(d["sound"].as_str(), Some("app" | "split")) {
                     self.detail("rec.willReset");
                 }
-                self.section("WGC");
-                for (id, key, label) in [
-                    ("borderless", "borderless", "rec.noBorder"),
-                    ("fast_poll", "fast_poll", "rec.freshFrames"),
-                ] {
-                    let checked = sc["options"][key] == true;
-                    self.toggle(
-                        id,
-                        label,
-                        checked,
-                        Command::Rec(json!({"op":id,"enabled":!checked})),
-                        ok && ready(id) && sc["pending"] != true,
-                    );
-                    if id == "borderless" {
-                        if sc["pending"] == true {
-                            self.detail("rec.working");
-                        }
-                        if sc["denied"] == true {
-                            self.detail("rec.borderDenied");
-                        }
-                    }
-                }
                 let filter = a.field("window").to_lowercase();
                 let list = rows(&m.sources);
                 if !ready("sources") {
                     self.detail("rec.working");
                 }
-                if ready("sources") && list.is_empty() {
-                    self.detail("rec.empty");
-                }
+                let mut found = false;
                 for (kind, title, icon) in [
-                    ("auto", "rec.autoDisplay", "Monitor"),
+                    ("duplicate", "DXGI", "MonitorPlay"),
                     ("monitor", "WGC", "Monitor"),
                     ("displays", "rec.displays", "ScreenShare"),
-                    ("duplicate", "DXGI", "MonitorPlay"),
+                    ("auto", "rec.autoDisplay", "Monitor"),
                     ("window", "rec.windows", "AppWindow"),
                 ] {
+                    if !m.sources_more && !matches!(kind, "auto" | "window") {
+                        continue;
+                    }
                     let mut first = true;
                     for src in list.iter().filter(|v| {
                         v["kind"] == kind && s(&v["label"]).to_lowercase().contains(&filter)
@@ -632,6 +668,7 @@ impl View<'_> {
                         if first {
                             self.section(title);
                             first = false;
+                            found = true;
                         }
                         let name = if kind == "displays" {
                             format!("{} · {}", a.t(title), s(&src["label"]))
@@ -652,153 +689,167 @@ impl View<'_> {
                         );
                     }
                 }
+                if ready("sources") && !found {
+                    self.detail(if filter.is_empty() {
+                        "rec.empty"
+                    } else {
+                        "clip.noResults"
+                    });
+                }
             }
             Panel::Quality => {
-                self.choices(
-                    "preset",
-                    vec![
-                        (
-                            "720p · 30",
-                            choose("rec.size", json!([1280, 720, 30, 8000])),
-                            a.field("height") == "720" && a.field("fps") == "30",
-                        ),
-                        (
-                            "1080p · 60",
-                            choose("rec.size", json!([1920, 1080, 60, 20000])),
-                            a.field("height") == "1080" && a.field("fps") == "60",
-                        ),
-                        (
-                            "1440p · 60",
-                            choose("rec.size", json!([2560, 1440, 60, 35000])),
-                            a.field("height") == "1440" && a.field("fps") == "60",
-                        ),
-                        (
-                            "4K · 60",
-                            choose("rec.size", json!([3840, 2160, 60, 60000])),
-                            a.field("height") == "2160" && a.field("fps") == "60",
-                        ),
-                    ],
+                let standard = [
+                    ("720p · 30", [1280, 720, 30, 8000]),
+                    ("1080p · 60", [1920, 1080, 60, 20000]),
+                    ("1440p · 60", [2560, 1440, 60, 35000]),
+                    ("4K · 60", [3840, 2160, 60, 60000]),
+                ];
+                let fast = [
+                    ("1080p · 120", [1920, 1080, 120, 35000]),
+                    ("1080p · 144", [1920, 1080, 144, 45000]),
+                    ("1440p · 120", [2560, 1440, 120, 50000]),
+                ];
+                let fields = ["width", "height", "fps", "kbps"].map(|key| a.number(key));
+                let mut preset = false;
+                for (id, formats) in [
+                    ("preset", standard.as_slice()),
+                    ("preset.fast", fast.as_slice()),
+                ] {
+                    self.choices(
+                        id,
+                        formats
+                            .iter()
+                            .map(|(label, values)| {
+                                let selected = fields
+                                    .iter()
+                                    .zip(values)
+                                    .all(|(field, value)| field == value);
+                                preset |= selected;
+                                (*label, choose("rec.size", json!(values)), selected)
+                            })
+                            .collect(),
+                    );
+                }
+                self.toggle(
+                    "quality.more",
+                    "rec.more",
+                    m.quality_more,
+                    do_it("rec.more"),
+                    true,
                 );
-                self.choices(
-                    "preset.fast",
-                    vec![
-                        (
-                            "1080p · 120",
-                            choose("rec.size", json!([1920, 1080, 120, 35000])),
-                            a.field("height") == "1080" && a.field("fps") == "120",
-                        ),
-                        (
-                            "1080p · 144",
-                            choose("rec.size", json!([1920, 1080, 144, 45000])),
-                            a.field("height") == "1080" && a.field("fps") == "144",
-                        ),
-                        (
-                            "1440p · 120",
-                            choose("rec.size", json!([2560, 1440, 120, 50000])),
-                            a.field("height") == "1440" && a.field("fps") == "120",
-                        ),
-                    ],
-                );
-                self.number("width", "rec.width", 128., 4096., 2.);
-                self.number("height", "rec.height", 128., 4096., 2.);
-                self.number("fps", "FPS", 1., 240., 1.);
-                self.number("kbps", "rec.rate", 128., 200000., 1000.);
-                if let Some(kbps) = a
-                    .number("kbps")
-                    .as_u64()
-                    .filter(|v| (128..=200000).contains(v))
-                {
-                    let rate =
-                        (kbps + 160 * (rows(&d["mixer"]["outputs"]).len().min(6) as u64)) * 125;
-                    let cap = n(&d["freeBytes"]);
-                    let bytes = crate::app::clips::size;
+                if !m.quality_more && !preset {
                     self.detail(&format!(
-                        "MP4 · ~{} / 60 s · ~{} / 1 h",
-                        bytes(rate * 60),
-                        bytes(rate * 3600)
+                        "{} × {} · {} FPS · {} {}",
+                        a.field("width"),
+                        a.field("height"),
+                        a.field("fps"),
+                        a.field("kbps"),
+                        a.t("rec.rate")
                     ));
-                    if cap > 0 {
+                }
+                if m.quality_more {
+                    self.number("width", "rec.width", 128., 4096., 2.);
+                    self.number("height", "rec.height", 128., 4096., 2.);
+                    self.number("fps", "FPS", 1., 240., 1.);
+                    self.number("kbps", "rec.rate", 128., 200000., 1000.);
+                    if let Some(kbps) = a
+                        .number("kbps")
+                        .as_u64()
+                        .filter(|v| (128..=200000).contains(v))
+                    {
+                        let rate =
+                            (kbps + 160 * (rows(&d["mixer"]["outputs"]).len().min(6) as u64)) * 125;
+                        let cap = n(&d["freeBytes"]);
+                        let bytes = crate::app::clips::size;
                         self.detail(&format!(
-                            "{} · {} · ~{}",
-                            a.t("rec.freeDisk"),
-                            bytes(cap),
-                            time(cap / rate * 1000, true)
+                            "MP4 · ~{} / 60 s · ~{} / 1 h",
+                            bytes(rate * 60),
+                            bytes(rate * 3600)
                         ));
-                    }
-                    if m.length() > 0 {
-                        let need = rate * (m.length() + n(&d["replayBudget"]["padding_seconds"]));
-                        self.detail(&format!(
-                            "{} · ~{} {}",
-                            a.t("rec.replay"),
-                            bytes(need),
-                            s(&d["replay"]["storage"]).to_uppercase()
-                        ));
-                        if d["replay"]["storage"] == "ram"
-                            && need > n(&d["replayBudget"]["ram_bytes"])
-                        {
-                            self.detail("rec.ramOver");
+                        if cap > 0 {
+                            self.detail(&format!(
+                                "{} · {} · ~{}",
+                                a.t("rec.freeDisk"),
+                                bytes(cap),
+                                time(cap / rate * 1000, true)
+                            ));
+                        }
+                        if m.length() > 0 {
+                            let need =
+                                rate * (m.length() + n(&d["replayBudget"]["padding_seconds"]));
+                            self.detail(&format!(
+                                "{} · ~{} {}",
+                                a.t("rec.replay"),
+                                bytes(need),
+                                s(&d["replay"]["storage"]).to_uppercase()
+                            ));
+                            if d["replay"]["storage"] == "ram"
+                                && need > n(&d["replayBudget"]["ram_bytes"])
+                            {
+                                self.detail("rec.ramOver");
+                            }
                         }
                     }
-                }
-                self.section("rec.encoder");
-                self.choices(
-                    "codec",
-                    vec![
-                        (
-                            "H.264 · GPU",
-                            choose("rec.encoder", "hardware"),
-                            m.encoder == "hardware",
-                        ),
-                        (
-                            "H.264 · CPU",
-                            choose("rec.encoder", "software"),
-                            m.encoder == "software",
-                        ),
-                    ],
-                );
-                self.choices(
-                    "codec.extra",
-                    vec![
-                        ("HEVC", choose("rec.encoder", "hevc"), m.encoder == "hevc"),
-                        (
-                            "HEVC HDR",
-                            choose("rec.encoder", "hevc_hdr"),
-                            m.encoder == "hevc_hdr",
-                        ),
-                        ("AV1", choose("rec.encoder", "av1"), m.encoder == "av1"),
-                    ],
-                );
-                if m.encoder != "software" {
-                    if m.encoder == "hevc_hdr" {
-                        self.detail("rec.hdrSingle");
-                    }
-                    if m.optional_codec() {
-                        self.detail("rec.codecTest");
-                    }
-                    self.section("rec.card");
-                    self.row(
-                        "gpu.auto",
-                        "rec.autoCard",
-                        if m.gpu.is_null() { "Check" } else { "Monitor" },
-                        "",
-                        choose("rec.gpu", Value::Null),
-                        true,
+                    self.section("rec.encoder");
+                    self.choices(
+                        "codec",
+                        vec![
+                            (
+                                "H.264 · GPU",
+                                choose("rec.encoder", "hardware"),
+                                m.encoder == "hardware",
+                            ),
+                            (
+                                "H.264 · CPU",
+                                choose("rec.encoder", "software"),
+                                m.encoder == "software",
+                            ),
+                        ],
                     );
-                    for (i, gpu) in rows(&m.gpus).iter().enumerate() {
+                    self.choices(
+                        "codec.extra",
+                        vec![
+                            ("HEVC", choose("rec.encoder", "hevc"), m.encoder == "hevc"),
+                            (
+                                "HEVC HDR",
+                                choose("rec.encoder", "hevc_hdr"),
+                                m.encoder == "hevc_hdr",
+                            ),
+                            ("AV1", choose("rec.encoder", "av1"), m.encoder == "av1"),
+                        ],
+                    );
+                    if m.encoder != "software" {
+                        if m.encoder == "hevc_hdr" {
+                            self.detail("rec.hdrSingle");
+                        }
+                        if m.optional_codec() {
+                            self.detail("rec.codecTest");
+                        }
+                        self.section("rec.card");
                         self.row(
-                            &format!("gpu.{i}"),
-                            s(&gpu["name"]),
-                            if m.gpu == gpu["key"] {
-                                "Check"
-                            } else {
-                                "Monitor"
-                            },
-                            s(&gpu["brand"]),
-                            choose("rec.gpu", gpu["key"].clone()),
+                            "gpu.auto",
+                            "rec.autoCard",
+                            if m.gpu.is_null() { "Check" } else { "Monitor" },
+                            "",
+                            choose("rec.gpu", Value::Null),
                             true,
                         );
+                        for (i, gpu) in rows(&m.gpus).iter().enumerate() {
+                            self.row(
+                                &format!("gpu.{i}"),
+                                s(&gpu["name"]),
+                                if m.gpu == gpu["key"] {
+                                    "Check"
+                                } else {
+                                    "Monitor"
+                                },
+                                s(&gpu["brand"]),
+                                choose("rec.gpu", gpu["key"].clone()),
+                                true,
+                            );
+                        }
+                        self.detail("rec.driver");
                     }
-                    self.detail("rec.driver");
                 }
                 self.gap(6.);
                 self.pill(
@@ -866,30 +917,43 @@ impl View<'_> {
                 );
                 if m.history {
                     self.number("seconds", "rec.seconds", 15., 1200., 5.);
-                    self.section("rec.storage");
-                    self.choices(
-                        "storage",
-                        vec![
-                            (
-                                "SSD",
-                                if m.ram {
-                                    do_it("rec.ram")
-                                } else {
-                                    do_it("noop")
-                                },
-                                !m.ram,
-                            ),
-                            (
-                                "RAM",
-                                if m.ram {
-                                    do_it("noop")
-                                } else {
-                                    do_it("rec.ram")
-                                },
-                                m.ram,
-                            ),
-                        ],
+                    self.toggle("full", "rec.full", m.full, do_it("rec.full"), true);
+                    if !m.full {
+                        self.detail("rec.bufferOnly");
+                    }
+                    self.toggle(
+                        "replay.more",
+                        "rec.more",
+                        m.replay_more,
+                        do_it("rec.more"),
+                        true,
                     );
+                    if m.replay_more {
+                        self.section("rec.storage");
+                        self.choices(
+                            "storage",
+                            vec![
+                                (
+                                    "SSD",
+                                    if m.ram {
+                                        do_it("rec.ram")
+                                    } else {
+                                        do_it("noop")
+                                    },
+                                    !m.ram,
+                                ),
+                                (
+                                    "RAM",
+                                    if m.ram {
+                                        do_it("noop")
+                                    } else {
+                                        do_it("rec.ram")
+                                    },
+                                    m.ram,
+                                ),
+                            ],
+                        );
+                    }
                     let seconds = a.number("seconds").as_u64().unwrap_or_default();
                     if !(15..=1200).contains(&seconds) {
                         valid = false;
@@ -897,7 +961,7 @@ impl View<'_> {
                     } else {
                         let estimate = m.replay_estimate(seconds);
                         let size = estimate.bytes as f64 / 1048576.;
-                        if m.ram {
+                        if m.ram && (m.replay_more || estimate.bytes > estimate.ram_bytes) {
                             self.detail(&format!(
                                 "{} ≈ {size:.1} / {} MiB  ·  RAM ≈ {}",
                                 a.t("rec.storage"),
@@ -915,13 +979,9 @@ impl View<'_> {
                                     ));
                                 }
                             }
-                        } else {
+                        } else if m.replay_more {
                             self.detail(&format!("{} ≈ {size:.1} MiB", a.t("rec.storage")));
                         }
-                    }
-                    self.toggle("full", "rec.full", m.full, do_it("rec.full"), true);
-                    if !m.full {
-                        self.detail("rec.bufferOnly");
                     }
                 }
                 self.gap(11.);
@@ -993,22 +1053,6 @@ impl View<'_> {
                 "",
                 choose("rec.keyCommand", "copy_last"),
                 true,
-            );
-            let switch = b["command"] == "scene";
-            let name = rows(&a.scenes.doc["active"]["scenes"])
-                .iter()
-                .find(|t| t["id"] == b["scene"])
-                .map_or_else(
-                    || format!("#{}", n(&b["scene"])),
-                    |t| s(&t["name"]).to_string(),
-                );
-            self.row(
-                "key.scene",
-                "scene.keys",
-                if switch { "Check" } else { "Layers" },
-                if switch { &name } else { "" },
-                Command::Show(Panel::Custom("scene.keys")),
-                !locked && !m.busy(),
             );
             self.section("rec.gesture");
             let mut list = vec![
@@ -1109,15 +1153,15 @@ impl View<'_> {
             self.detail(err);
         }
         for (i, key) in m.shortcuts.iter().enumerate() {
+            if key["command"] == "scene" {
+                continue;
+            }
             let gesture = a.t(match s(&key["gesture"]) {
                 "hold" => "rec.hold",
                 "while_held" => "rec.while",
                 _ => "rec.tap",
             });
             let mut label = format!("{} · {gesture}", a.t(command_label(s(&key["command"]))));
-            if key["command"] == "scene" {
-                label += &format!(" · #{}", n(&key["scene"]));
-            }
             if n(&key["seconds"]) > 0 {
                 label += &format!(" · {} s", key["seconds"]);
             }
@@ -1148,17 +1192,49 @@ impl View<'_> {
                     ("app", "AppWindow"),
                     ("split", "SlidersVertical"),
                 ] {
+                    if matches!(key, "app" | "split") && d["source"]["window"] != true {
+                        continue;
+                    }
                     self.row(
                         &format!("sound.{key}"),
                         &format!("rec.{key}"),
                         if d["sound"] == key { "Check" } else { icon },
-                        "",
+                        if key == "split" {
+                            a.t("rec.separate")
+                        } else {
+                            ""
+                        },
                         Command::Rec(json!({"op":"sound","sound":key})),
-                        ok && (matches!(key, "off" | "output") || d["source"]["window"] == true),
+                        ok && !a.pending("recording", "sound"),
                     );
                 }
-                if d["source"]["window"] != true {
-                    self.detail("rec.windows");
+                // Older profiles can mute a channel independently of the source.
+                // Only an explicit user action can re-enable such a channel.
+                for (i, channel) in list.iter().enumerate() {
+                    let strip = &channel["settings"];
+                    let muted = strip["volume"].as_f64() == Some(0.);
+                    if strip["mute"] != true && !muted {
+                        continue;
+                    }
+                    let role = match s(&strip["name"]) {
+                        "System" => "rec.output",
+                        "Application" => "rec.app",
+                        "Other" => "rec.other",
+                        "Microphone" => "rec.microphone",
+                        _ => continue,
+                    };
+                    let mut audible = strip.clone();
+                    audible["mute"] = json!(false);
+                    if muted {
+                        audible["volume"] = json!(1.);
+                    }
+                    self.toggle(
+                        &format!("sound.silent.{i}"),
+                        &format!("{} · {}", a.t(role), a.t("rec.silent")),
+                        true,
+                        Command::Rec(json!({"op":"channel","index":i,"settings":audible})),
+                        ok && !a.pending("recording", "channel"),
+                    );
                 }
             }
             Panel::Mixer => {

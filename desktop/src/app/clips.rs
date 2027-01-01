@@ -36,6 +36,7 @@ impl Clips {
             .any(|k| !s(&self.query[*k]).is_empty())
             || !self.query["folder"].is_null()
             || self.query["replays"] == true
+            || self.query["largest"] == true
     }
 }
 // A successful export never exceeds the decimal MB limit. Round down so
@@ -452,10 +453,7 @@ impl App {
       }
       "clip.quick" if matches!(s(&v), "replays" | "largest") => {
           let key = s(&v);
-          c.query[key] = json!(c.query[key] != true);
-          c.query["offset"] = json!(0);
-          self.scroll = 0.;
-          self.refresh_clips();
+          c.filter[key] = json!(c.filter[key] != true);
       }
       "clip.page"=>{c.query["offset"]=v;self.scroll=0.;self.refresh_clips();}
       "clip.filterFolder"=>c.filter["folder"]=v,
@@ -463,9 +461,14 @@ impl App {
       "clip.applyFilters"|"clip.reset"=>{
          if k=="clip.reset"{c.query=json!({});self.fields.remove("clips.text");}
          else{
-           c.query["folder"]=c.filter["folder"].take();
+           for key in ["folder","replays","largest"] {
+              if let Some(value) = c.filter.get(key) { c.query[key] = value.clone(); }
+           }
            for key in ["game","tag","album","day"]{
-              c.query[key]=json!(self.fields.get(&format!("filter.{key}")).map_or("",|t|t.trim()));
+              let value=self.fields.get(&format!("filter.{key}")).map_or("",|t|t.trim());
+              if value.is_empty() {
+                  if let Some(obj)=c.query.as_object_mut() {obj.remove(key);}
+              } else {c.query[key]=json!(value);}
            }
            c.query["offset"]=json!(0);
          }
@@ -616,21 +619,27 @@ mod tests {
             a.tab = Tab::Clips;
             a.clips.query = json!({"favorites":true,"game":"Test","offset":24});
             let f = a.layout(710, 460, 96);
+            assert!(f.find("clips.replays").is_none());
+            assert!(f.find("clips.largest").is_none());
+            a.activate(f.find("filter").unwrap());
+            let f = a.layout(710, 460, 96);
             let replays = f.find("clips.replays").unwrap();
             let largest = f.find("clips.largest").unwrap();
-            assert!(replays.rect.right() <= largest.rect.x);
-            assert!(largest.rect.right() <= f.find("folder.manage").unwrap().rect.x);
+            assert!(replays.rect.bottom() <= largest.rect.y);
             for c in [replays, largest] {
                 assert!(matches!(c.kind, Kind::Switch(false)));
                 assert!(!c.title.starts_with("rec."));
                 a.activate(c);
             }
+            assert!(a.clips.query.get("replays").is_none());
+            a.activate(f.find("filter.apply").unwrap());
             assert_eq!(
                 a.waiting[&a.seq].request["query"],
                 json!({
                    "favorites":true,"game":"Test","replays":true,"largest":true,"offset":0
                 })
             );
+            a.command(Command::Show(Panel::Filters));
             let f = a.layout(710, 460, 96);
             assert!(matches!(
                 f.find("clips.replays").unwrap().kind,

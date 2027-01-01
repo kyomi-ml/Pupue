@@ -1305,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "pupue"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -1704,7 +1704,7 @@ dependencies = [
 
 [[package]]
 name = "silune-desktop"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -1720,7 +1720,7 @@ dependencies = [
 
 [[package]]
 name = "silune-studio"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "base64",

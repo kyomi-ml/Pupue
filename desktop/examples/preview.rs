@@ -71,6 +71,15 @@ fn run() -> Result<()> {
     let mut scrolled = 0;
     let mut problems = Vec::new();
     let clock = std::cell::Cell::new(0);
+    let activate = |ui: &mut App, id: &str| -> Result<()> {
+        let frame = ui.layout(w, h, dpi);
+        let control = frame
+            .find(id)
+            .with_context(|| format!("Missing control {id}"))?;
+        anyhow::ensure!(control.enabled, "Disabled control {id}");
+        ui.activate(control);
+        Ok(())
+    };
     let mut show = |ui: &mut App, r: &mut Renderer, name: &str| -> Result<()> {
         if selected != "all"
             && selected != name
@@ -143,18 +152,37 @@ fn run() -> Result<()> {
     show(&mut ui, &mut renderer, "home")?;
     populate(&mut ui, &mut rec, lang)?;
     show(&mut ui, &mut renderer, "recent")?;
+    if matches!(selected, "Sources" | "SourcesMore" | "all") {
+        activate(&mut ui, "stage.pick")?;
+        populate(&mut ui, &mut rec, lang)?;
+        show(&mut ui, &mut renderer, "Sources")?;
+        activate(&mut ui, "sources.more")?;
+        show(&mut ui, &mut renderer, "SourcesMore")?;
+        ui.command(Command::Page(Tab::Home));
+    }
+    // The legacy recording and scene layouts are also exercised directly.
+    // Only the ordinary controls below should expose user navigation.
     for (tab, name) in [
         (Tab::Record, "record"),
         (Tab::Clips, "library"),
-        (Tab::Lab, "lab"),
         (Tab::Settings, "settings"),
     ] {
         ui.command(Command::Page(tab));
         populate(&mut ui, &mut rec, lang)?;
         show(&mut ui, &mut renderer, name)?;
+        if tab == Tab::Clips && matches!(selected, "Filters" | "all") {
+            activate(&mut ui, "filter")?;
+            show(&mut ui, &mut renderer, "Filters")?;
+            ui.command(Command::Back);
+        }
         if tab == Tab::Clips && matches!(selected, "ClipCopy" | "all") {
             ui.command(choose("clip.detail", 1));
             show(&mut ui, &mut renderer, "ClipCopy")?;
+            ui.command(Command::Back);
+        }
+        if tab == Tab::Settings && matches!(selected, "Appearance" | "all") {
+            activate(&mut ui, "appearance")?;
+            show(&mut ui, &mut renderer, "Appearance")?;
             ui.command(Command::Back);
         }
     }
@@ -204,9 +232,11 @@ fn run() -> Result<()> {
         ui.command(Command::Back);
     }
     ui.command(Command::Back);
-    ui.command(Command::Page(Tab::Record));
+    ui.command(Command::Page(Tab::Home));
+    populate(&mut ui, &mut rec, lang)?;
     for p in [
         Panel::Quality,
+        Panel::Sound,
         Panel::Keys,
         Panel::Moments,
         Panel::Replay,
@@ -214,11 +244,27 @@ fn run() -> Result<()> {
         Panel::Mixer,
         Panel::Search,
     ] {
-        ui.command(Command::Show(p));
+        match p {
+            Panel::Quality => activate(&mut ui, "home.rec.0")?,
+            Panel::Replay => activate(&mut ui, "home.rec.2")?,
+            Panel::Sound => activate(&mut ui, "home.sound")?,
+            _ => ui.command(Command::Show(p)),
+        }
         if p == Panel::Keys {
             ui.command(do_it("rec.addKey"));
         }
         show(&mut ui, &mut renderer, &format!("{p:?}"))?;
+        if p == Panel::Quality {
+            activate(&mut ui, "quality.more")?;
+            populate(&mut ui, &mut rec, lang)?;
+            show(&mut ui, &mut renderer, "QualityMore")?;
+        }
+        if p == Panel::Replay {
+            activate(&mut ui, "history")?;
+            show(&mut ui, &mut renderer, "ReplayEnabled")?;
+            activate(&mut ui, "replay.more")?;
+            show(&mut ui, &mut renderer, "ReplayMore")?;
+        }
         ui.command(Command::Back);
     }
     if matches!(selected, "Rules" | "Rule" | "Overlays" | "all") {
@@ -247,11 +293,15 @@ fn run() -> Result<()> {
         ui.command(Command::Page(Tab::Settings));
     }
     show(&mut ui, &mut renderer, "developer")?;
+    activate(&mut ui, "pref.lab")?;
+    populate(&mut ui, &mut rec, lang)?;
+    show(&mut ui, &mut renderer, "lab")?;
     ui.command(Command::TogglePref("showTrigger"));
     ui.command(Command::Page(Tab::Extra));
     show(&mut ui, &mut renderer, "optional")?;
     ui.command(Command::TogglePref("showTrigger"));
     rec["revision"] = json!(12);
+    rec["liveGuard"] = json!([1, 1, 1, 1, 1]);
     rec["active"] = json!(true);
     rec["started"] = json!(true);
     rec["stats"]["elapsed_ms"] = json!(48000);
@@ -259,15 +309,25 @@ fn run() -> Result<()> {
     rec["sound"] = json!("split");
     rec["mic"] = json!(true);
     rec["mixer"]["outputs"] = json!(["Mix", "Game", "Music", "Mic"]);
-    rec["source"] = json!({"label":"Silune Lab · Motion test","key":1,"window":true,"crop":{"width":1000,"height":720}});
+    rec["source"] =
+        json!({"label":"Voyage","key":1,"window":true,"crop":{"width":1000,"height":720}});
     rec["replay"] = json!({"storage":"ssd","seconds":30,"also_record":true});
     rec["canSnapshot"] = json!(true);
     rec["status"] = json!("Silune.mp4");
     ui.reply(0, Ok(json!({"recording":rec})));
     ui.command(Command::Page(Tab::Record));
+    show(&mut ui, &mut renderer, "RecordActive")?;
+    ui.command(Command::Page(Tab::Home));
+    populate(&mut ui, &mut rec, lang)?;
     show(&mut ui, &mut renderer, "active")?;
+    let mut buffer = rec.clone();
+    buffer["revision"] = json!(13);
+    buffer["replay"]["also_record"] = json!(false);
+    ui.reply(0, Ok(json!({"recording":buffer})));
+    show(&mut ui, &mut renderer, "buffer")?;
     if selected.starts_with("Live") || selected == "all" {
-        rec["revision"] = json!(13);
+        ui.command(Command::Page(Tab::Record));
+        rec["revision"] = json!(14);
         rec["liveGuard"] = json!([1, 1, 1, 1, 1]);
         rec["tracks"] = if lang == "ru" {
             json!(["Игра", "Общение", "Микрофон"])
@@ -290,7 +350,7 @@ fn run() -> Result<()> {
         ui.command(do_it("live.review"));
         show(&mut ui, &mut renderer, "LiveReview")?;
         ui.command(Command::Page(Tab::Record));
-        rec["revision"] = json!(14);
+        rec["revision"] = json!(15);
         rec["stats"]["broadcast"] = json!({"state":"live","sent":5244,"frames":2878,
             "kbps":5764,"target_kbps":6000,"adaptive":true,"audio":true,"encrypted":true,"total_bytes":35710228});
         ui.reply(0, Ok(json!({"recording":rec})));
@@ -301,7 +361,7 @@ fn run() -> Result<()> {
     if selected.starts_with("Cast") || selected == "all" {
         ui.command(Command::Page(Tab::Record));
         rec["liveGuard"] = json!([1, 1, 1, 0, 1]);
-        rec["revision"] = json!(15);
+        rec["revision"] = json!(16);
         rec["active"] = json!(false);
         rec["started"] = json!(false);
         rec["stats"]["broadcast"] = Value::Null;
@@ -333,14 +393,14 @@ fn run() -> Result<()> {
             )?;
             ui.command(Command::Page(Tab::Record));
         }
-        rec["revision"] = json!(16);
+        rec["revision"] = json!(17);
         rec["active"] = json!(true);
         rec["started"] = json!(true);
         rec["cameraOnly"] = json!(true);
         rec["stats"]["virtual_camera"] = json!("ready");
         ui.reply(0, Ok(json!({"recording":rec})));
         show(&mut ui, &mut renderer, "CastOnly")?;
-        rec["revision"] = json!(17);
+        rec["revision"] = json!(18);
         rec["remote"] = json!({"connected":true});
         rec["cameraOnly"] = json!(false);
         rec["stats"]["virtual_camera"] = json!("sending");
@@ -435,9 +495,9 @@ fn motion(app: &mut App, r: &mut Renderer, w: i32, h: i32, dpi: u32) -> Result<(
             let at = std::time::Instant::now();
             app.advance(now);
             match test {
-                "switch" if n % 60 == 0 => {
-                    app.command(Command::Page([Tab::Record, Tab::Clips, Tab::Lab][n / 60]))
-                }
+                "switch" if n % 60 == 0 => app.command(Command::Page(
+                    [Tab::Clips, Tab::Settings, Tab::Home][n / 60],
+                )),
                 "reverse" if n % 9 == 0 => app.command(Command::Page(if n % 18 == 0 {
                     Tab::Settings
                 } else {
@@ -562,6 +622,12 @@ fn populate(ui: &mut App, rec: &mut Value, lang: &str) -> Result<()> {
         };
         let req = &data["request"];
         let result = match req["op"].as_str() {
+            Some("sources") => json!({"items":[
+                {"token":1,"kind":"auto","label":"Display 1"},
+                {"token":2,"kind":"window","label":"Voyage"},
+                {"token":3,"kind":"monitor","label":"Display 1"},
+                {"token":4,"kind":"duplicate","label":"Display 1"}
+            ]}),
             Some("list") => {
                 let items=(1..=6).map(|id|json!({
                    "file":format!("Silune Clip {id}.mp4"),"bytes":17624064,"revision":1,
@@ -596,6 +662,7 @@ fn populate(ui: &mut App, rec: &mut Value, lang: &str) -> Result<()> {
             }
             Some("scene_preview") => json!({"revision":8,"image":poster(2)?}),
             Some("inspect") => rec.clone(),
+            _ if data["action"] == "preferences" => data["prefs"].clone(),
             _ if data["action"] == "labLoad" => json!([]),
             _ => json!({}),
         };

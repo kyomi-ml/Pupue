@@ -1,5 +1,18 @@
 # Studio verification on Windows
 
+## 1.0.2 recording controls
+
+The local Windows x64 release binary encoded a six-second synthetic sequence using the worker in `scripts/test_studio_media.py`. Each MP4 decoded in presentation order. All four audio tracks contained the expected isolated impulses. Maximum onset error was 11.38 ms across the seven hardware checks.
+
+| Adapter | 1920 × 1080 formats | Requested rate | Unique frames per file |
+| --- | --- | --- | --- |
+| NVIDIA GeForce RTX 5060 Ti | H.264, HEVC, HEVC Main 10, AV1 | 144 FPS | 864 |
+| AMD Radeon(TM) Graphics | H.264, HEVC, HEVC Main 10 | 60 FPS | 360 |
+
+The CPU control sample had 180 unique frames at 640 × 360 and 30 FPS. The decoder also rejected a deliberately delayed video track. The tests used generated frames. They do not measure sustained game capture, actual HDR display output or capture latency. Intel hardware and AMD AV1 were not exercised in this run.
+
+The desktop tests exercise the three visible tabs, accessible names, search, source and quality controls, paused recording, saving replays and editing shortcuts without overwriting hidden scene assignments. See the [1.0.2 guide](../STUDIO-1.0.2.md#en).
+
 <a id="candidate-101"></a>
 ## 1.0.1 verification
 

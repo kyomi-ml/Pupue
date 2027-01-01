@@ -88,7 +88,11 @@ try {
   await page.getByRole("switch", {name: "Silver wave"}).click();
   assert.equal(await page.locator(".strands").count(), 0);
   await go(page, "en", "home");
-  await page.getByRole("button", {name: "Watch demo"}).click();
+  assert.equal(await page.locator("video").count(), 0);
+  await page.getByRole("link", {name: "Quick start"}).click();
+  await page.waitForURL(/docs\/index.html$/);
+  await go(page, "ru", "changelog");
+  await page.getByRole("button", {name: "Смотреть демо · 1.0.0"}).click();
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > .1);
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector("video").paused);
@@ -124,7 +128,11 @@ try {
   await page.locator("#editor:focus").waitFor();
   assert.equal(await wave.getAttribute("aria-checked"), "false");
   await go(page, "en", "features");
-  await page.getByRole("button", {name: "Watch demo"}).click();
+  assert.equal(await page.locator("video").count(), 0);
+  await page.getByRole("link", {name: "Quick start"}).click();
+  await page.waitForURL(/docs\/index.html$/);
+  await go(page, "en", "changelog");
+  await page.getByRole("button", {name: "Watch demo · 1.0.0"}).click();
   await page.waitForFunction(() => document.querySelector("#film video")?.currentTime > .2);
   const film = page.locator("#film video");
   assert.ok(await film.evaluate((v) => !v.muted && Math.abs(v.duration - 14.6) < .05 &&
@@ -138,7 +146,7 @@ try {
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector("#film video").paused);
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("data-open")), "film");
-  console.log("Demo plays, pauses and returns focus OK");
+  console.log("Quick start links and archived 1.0.0 video playback, pause and focus return OK");
 
   // A real touch sequence keeps implicit pointer capture outside the pad.
   const touchPage = await browser.newPage({

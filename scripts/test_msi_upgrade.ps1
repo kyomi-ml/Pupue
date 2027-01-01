@@ -314,10 +314,25 @@ function Test-PupueUpgrade($Source) {
         $legacyEditor = $Version -like '7.0.*'
         $fixture = Write-SiluneUpgradeFixture $data $sameName $legacyEditor
         if (Test-SiluneStudioVersion $Version) {
-            # Include the exact old v1 structure without optional fields added
-            # by later versions. It must survive all installs byte-for-byte.
+            # Keep the original minimal v1 profile for older releases. The
+            # preceding patch also exercises replay and per-action bindings
+            # through the simplified editor, restart, restore and rollback.
             $captureFile = Join-Path $data 'capture-v1.json'
-            [IO.File]::WriteAllText($captureFile, '{"video":{"width":1280,"height":720,"fps":30,"kbps":5000,"encoder":"software"},"cursor":true}')
+            $captureJson = if ($Version -ceq '1.0.1') {
+                [ordered]@{
+                    video = @{ width=1920; height=1080; fps=120; kbps=35000; encoder='hardware' }
+                    capture = @{ borderless=$false; fast_poll=$true }
+                    replay = @{ storage='ssd'; seconds=60; also_record=$false }
+                    bindings = @(
+                        @{ command='clip'; key=124; modifiers=2; gesture='press'; hold_ms=0; seconds=15 }
+                        @{ command='clip'; key=124; modifiers=2; gesture='hold'; hold_ms=600; seconds=60 }
+                    )
+                    cursor = $false
+                } | ConvertTo-Json -Depth 4 -Compress
+            } else {
+                '{"video":{"width":1280,"height":720,"fps":30,"kbps":5000,"encoder":"software"},"cursor":true}'
+            }
+            [IO.File]::WriteAllText($captureFile, $captureJson)
             $fixture = @($fixture) + 'capture-v1.json'
             Invoke-SiluneCatalogFixture $data create
             Copy-Item -LiteralPath (Join-Path $data 'clips-v1.sqlite3') -Destination $backup

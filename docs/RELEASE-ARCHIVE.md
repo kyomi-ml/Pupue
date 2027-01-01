@@ -1,8 +1,8 @@
 # Silune · архив выпусков / release archive
 
-Все семь выпусков имеют статус **Pre-release**. В GitHub действует новая нумерация. В Windows, именах файлов, манифестах и истории изменений сохранены номера исходных сборок. Например, **0.7.3** устанавливает **7.1.0**. Если 7.1.0 уже установлена, повторная установка не требуется. Запись экрана и трансляции входят в [план 1.0.0](SILUNE-1.0.md).
+Семь архивных выпусков ниже имеют статус **Pre-release**. В Windows, именах файлов и подписанных манифестах сохранены номера исходных сборок. Например, **0.7.3** устанавливает **7.1.0**. Для записи экрана выберите [актуальную стабильную версию](https://github.com/kyomi-ml/Silune/releases/latest).
 
-All seven GitHub releases are pre-releases. The original installers, checksums and signed records retain the Windows build numbers. If you have 7.1.0, you already have the build published as 0.7.3. Use a versioned link below while there is no stable release. Older in-app update checks and links in packaged guides may no longer work.
+The seven archived releases below are pre-releases. The original installers, checksums and signed records retain the Windows build numbers. If you have 7.1.0, you already have the build published as 0.7.3. For screen recording, use the [latest stable release](https://github.com/kyomi-ml/Silune/releases/latest). Older in-app update checks and links in packaged guides may no longer work.
 
 | GitHub | Windows | x64 | Source | SHA-256 · MSI |
 | --- | --- | --- | --- | --- |

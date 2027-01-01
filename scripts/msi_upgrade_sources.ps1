@@ -28,18 +28,22 @@ function Get-SiluneUpgradeSources {
         '7.1.0' = '017af731a1c432b7715c6ec4f79ea05e7291495946a92f4f22e304f076e3f9c1'
     }
 
-    $studioJson = node (Join-Path $PSScriptRoot 'previous_studio.mjs') $Target
-    if ($LASTEXITCODE) { throw 'Cannot authenticate the previous Studio installer.' }
-    $studioSource = $studioJson | ConvertFrom-Json
-    if ($Target -ceq '1.0.0' -and (!$studioSource -or $studioSource.version -cne '0.8.6')) {
-        throw 'The first stable MSI requires the signed 0.8.6 installer and executable.'
-    }
-    if ($Target -ceq '1.0.1' -and (!$studioSource -or $studioSource.version -cne '1.0.0')) {
-        throw 'Silune 1.0.1 must be tested over the signed 1.0.0 MSI and executable.'
-    }
-    if ($studioSource) {
-        $previous.Add($studioSource.version, $studioSource.msi)
-        $previousExe.Add($studioSource.version, $studioSource.exe)
+    # Keep a direct upgrade from the first stable release alongside the preceding
+    # patch. Authenticate each fixture against its own signed record.
+    $required = @{ '1.0.0' = '0.8.6'; '1.0.1' = '1.0.0'; '1.0.2' = '1.0.1' }
+    $targets = if ($Target -ceq '1.0.2') { '1.0.1', $Target } else { $Target }
+    foreach ($release in $targets) {
+        $studioJson = node (Join-Path $PSScriptRoot 'previous_studio.mjs') $release
+        if ($LASTEXITCODE) { throw 'Cannot authenticate the previous Studio installer.' }
+        $studioSource = $studioJson | ConvertFrom-Json
+        $expected = $required[$release]
+        if ($expected -and (!$studioSource -or $studioSource.version -cne $expected)) {
+            throw "Silune $Target must be tested over the signed $expected MSI and executable."
+        }
+        if ($studioSource) {
+            $previous.Add($studioSource.version, $studioSource.msi)
+            $previousExe.Add($studioSource.version, $studioSource.exe)
+        }
     }
 
     $targetBuild = [version](Get-SiluneWindowsVersion $Target)

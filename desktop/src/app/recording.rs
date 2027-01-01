@@ -25,6 +25,9 @@ pub(crate) struct Recorder {
     pub voice: bool,
     pub gpu: Value,
     pub encoder: String,
+    pub sources_more: bool,
+    pub quality_more: bool,
+    pub replay_more: bool,
     pub history: bool,
     pub full: bool,
     pub ram: bool,
@@ -431,6 +434,7 @@ impl App {
                 });
             }
             Panel::Sources => {
+                m.sources_more = false;
                 self.fields.remove("window");
                 self.recording(json!({"op":"sources"}));
             }
@@ -439,12 +443,13 @@ impl App {
                     .insert("directory".into(), s(&d["folder"]).into());
             }
             Panel::Quality => {
+                m.quality_more = false;
                 for k in ["width", "height", "fps", "kbps"] {
                     self.fields.insert(k.into(), strval(&d["video"][k]));
                 }
                 m.encoder = s(&d["video"]["encoder"]).into();
                 m.gpu = d["gpu"].clone();
-                self.recording(json!({"op":"gpus"}));
+                m.gpus = Value::Null;
             }
             Panel::Crop => {
                 for (k, v) in [
@@ -460,6 +465,7 @@ impl App {
                 }
             }
             Panel::Replay => {
+                m.replay_more = false;
                 m.history = d["replay"].is_object();
                 m.full = d["replay"]["also_record"] == true;
                 m.ram = d["replay"]["storage"] == "ram";
@@ -496,7 +502,13 @@ impl App {
             }
             Panel::Keys => {
                 m.shortcuts = rows(&d["bindings"]).to_vec();
-                m.selected = 0;
+                // Keep old scene bindings in the saved list, but never select one
+                // as the target of an edit to a recording shortcut.
+                m.selected = m
+                    .shortcuts
+                    .iter()
+                    .position(|b| b["command"] != "scene")
+                    .unwrap_or(m.shortcuts.len());
             }
             _ => {}
         }
@@ -569,31 +581,26 @@ impl App {
                 m.shortcuts.push(json!({"command":"clip","key":free,"modifiers":3,"gesture":"press","hold_ms":0,"seconds":null}));
                 m.selected = m.shortcuts.len() - 1;
             }
-            "rec.sceneKey"
-                if i < m.shortcuts.len()
-                    && n(&v) > 0
-                    && rows(&self.scenes.doc["active"]["scenes"])
-                        .iter()
-                        .any(|entry| entry["id"] == v) =>
-            {
-                let b = &mut m.shortcuts[i];
-                b["command"] = json!("scene");
-                b["scene"] = v;
-                b["seconds"] = Value::Null;
-                if b["gesture"] == "while_held" {
-                    b["gesture"] = json!("press");
-                    b["hold_ms"] = json!(0);
+            "rec.keyIndex" => {
+                let index = n(&v) as usize;
+                if m.shortcuts
+                    .get(index)
+                    .is_some_and(|b| b["command"] != "scene")
+                {
+                    m.selected = index;
                 }
-                self.leave_panel();
             }
-            "rec.keyIndex" => m.selected = n(&v) as usize,
             "rec.keyLearn" | "rec.pttLearn" => {
                 self.input.chord = Some(if op == "rec.pttLearn" { usize::MAX } else { i });
                 self.recording(json!({"op":"learn","enabled":true}));
             }
             "rec.removeKey" if i < m.shortcuts.len() => {
                 m.shortcuts.remove(i);
-                m.selected = i.saturating_sub(1);
+                m.selected = m.shortcuts[..i]
+                    .iter()
+                    .rposition(|b| b["command"] != "scene")
+                    .or_else(|| m.shortcuts.iter().position(|b| b["command"] != "scene"))
+                    .unwrap_or(m.shortcuts.len());
             }
             "rec.bind" => {
                 if let Some(k) = self.key_problem() {
@@ -635,6 +642,20 @@ impl App {
     }
     pub(super) fn media_do(&mut self, k: &str, v: Value) {
         match k {
+            "rec.more" => {
+                match self.panel() {
+                    Some(Panel::Sources) => self.media.sources_more = !self.media.sources_more,
+                    Some(Panel::Replay) => self.media.replay_more = !self.media.replay_more,
+                    Some(Panel::Quality) => {
+                        self.media.quality_more = !self.media.quality_more;
+                        if self.media.quality_more && self.media.gpus.is_null() {
+                            self.recording(json!({"op":"gpus"}));
+                        }
+                    }
+                    _ => return,
+                }
+                self.scroll = 0.;
+            }
             "rec.camera" => self.media.layers["camera"] = v,
             "rec.left" => self.media.layers["left"] = v,
             "rec.pad" => self.media.layers["keys"] = json!(self.media.layers["keys"] != true),
@@ -759,6 +780,115 @@ const DYNAMICS: [(&str, i64); 7] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sheet(a: &mut App) -> Frame {
+        a.layout(832, 520, 96)
+    }
+
+    #[test]
+    fn only_automatic_displays_and_windows_are_offered_until_expanded() {
+        let mut a = App::new(false, "ru");
+        a.media.state = json!({"source":{"single":true,"size":[1920,1080]}});
+        a.command(Command::Show(Panel::Sources));
+        a.media.sources = json!([
+            {"kind":"auto","token":1,"label":"A"},
+            {"kind":"monitor","token":2,"label":"A"},
+            {"kind":"duplicate","token":3,"label":"A"},
+            {"kind":"window","token":4,"label":"B"}
+        ]);
+        let f = sheet(&mut a);
+        assert!(f.find("source.1").is_some() && f.find("source.4").is_some());
+        let hidden = [
+            "source.2",
+            "source.3",
+            "cursor",
+            "borderless",
+            "fast_poll",
+            "remember",
+            "source.crop",
+        ];
+        assert!(hidden.iter().all(|id| f.find(id).is_none()));
+        a.activate(f.find("sources.more").unwrap());
+        let f = sheet(&mut a);
+        assert!(hidden.iter().all(|id| f.find(id).is_some()));
+        a.activate(f.find("source.crop").unwrap());
+        assert_eq!(a.panel(), Some(Panel::Crop));
+        a.command(Command::Back);
+        assert!(sheet(&mut a).find("source.crop").is_some());
+        a.command(Command::Back);
+        a.command(Command::Show(Panel::Sources));
+        assert!(sheet(&mut a).find("source.crop").is_none());
+    }
+
+    #[test]
+    fn quality_editor_defers_adapter_scan_and_preserves_custom_input_across_toggles() {
+        let mut a = App::new(false, "ru");
+        a.media.state = json!({"video":{"width":1920,"height":1080,"fps":60,"kbps":20000,"encoder":"hardware"}});
+        a.command(Command::Show(Panel::Quality));
+        let f = sheet(&mut a);
+        assert!(f.find("kbps").is_none() && f.find("codec.0").is_none());
+        assert!(!a.pending("recording", "gpus"));
+        a.activate(f.find("preset.fast.1").unwrap());
+        assert_eq!(a.field("fps"), "144");
+        a.activate(f.find("quality.more").unwrap());
+        assert!(a.pending("recording", "gpus"));
+        let f = sheet(&mut a);
+        a.field_set(f.find("kbps").unwrap(), "48000");
+        let save = f.find("video.save").unwrap();
+        a.make_visible(&f, save);
+        let scrolled = sheet(&mut a);
+        assert!(scrolled.find("video.save").unwrap().rect.bottom() <= scrolled.content.bottom());
+        a.command(do_it("rec.more"));
+        let f = sheet(&mut a);
+        assert_eq!(a.field("kbps"), "48000");
+        assert_eq!(a.scroll, 0.);
+        assert!(f.find("video.save").unwrap().rect.bottom() <= f.content.bottom());
+        a.activate(f.find("video.save").unwrap());
+        assert!(a.pending("recording", "video"));
+    }
+
+    #[test]
+    fn hidden_storage_never_changes_a_ram_choice_or_skips_its_budget() {
+        let mut a = App::new(false, "ru");
+        a.media.state = json!({"replay":{"seconds":30,"storage":"ram","also_record":true},
+            "replayBudget":{"bytes_per_second":1000,"ram_bytes":31000}});
+        a.command(Command::Show(Panel::Replay));
+        let f = sheet(&mut a);
+        assert!(f.find("storage.0").is_none());
+        assert!(f.find("replay.save").unwrap().enabled);
+        a.field_set(f.find("seconds").unwrap(), "60");
+        assert!(!sheet(&mut a).find("replay.save").unwrap().enabled);
+        a.activate(f.find("replay.more").unwrap());
+        let open = sheet(&mut a);
+        a.activate(open.find("storage.0").unwrap());
+        a.activate(open.find("replay.more").unwrap());
+        assert!(!a.media.ram && a.media.full);
+        assert_eq!(a.field("seconds"), "60");
+        assert!(sheet(&mut a).find("replay.save").unwrap().enabled);
+    }
+
+    #[test]
+    fn muted_legacy_tracks_require_explicit_recovery_in_the_sound_sheet() {
+        let mut a = App::new(false, "ru");
+        a.media.state = json!({"source":{"window":false}, "sound":"output",
+            "mixer":{"channels":[{"settings":{"name":"System","mute":true,"volume":0.4,"delay_ms":42}}]}});
+        a.command(Command::Show(Panel::Sound));
+        let f = sheet(&mut a);
+        assert!(f.find("sound.split").is_none());
+        let Command::Rec(command) = &f.find("sound.silent.0").unwrap().command else {
+            panic!()
+        };
+        assert_eq!(
+            command["settings"],
+            json!({"name":"System","mute":false,"volume":0.4,"delay_ms":42})
+        );
+        assert!(!a.pending("recording", "channel"));
+        a.media.state["source"]["window"] = json!(true);
+        assert!(sheet(&mut a).find("sound.split").unwrap().enabled);
+        a.activate(f.find("sound.silent.0").unwrap());
+        assert!(a.pending("recording", "channel"));
+    }
+
     #[test]
     fn replay_ram_capacity_includes_audio_and_allows_gop_delay() {
         let mut m = Recorder {

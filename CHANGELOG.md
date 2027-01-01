@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.2
+
+- Recording, Clips and Settings share a single window. Choose a source, start or pause recording, and save a replay from the first page.
+- Advanced capture options, manual encoder settings and buffer storage appear on request. Replay filtering and size sorting moved into Clips → Filters.
+- The main interface and search no longer expose broadcasting, scenes, the studio mixer, virtual camera or remote control. Previous preferences remain on disk. Scene-only shortcuts no longer reserve keys. Lab is available in developer settings.
+- Windows x64, per-user MSI 8.2.2. See the [recording and replay guide](docs/STUDIO-1.0.2.md#en).
+
 ## 1.0.1
 
 - Added automatic DXGI selection for compatible displays, optional WGC border consent and faster polling, explicit display and crop recall, replay on launch and tray controls. Recording status now distinguishes fresh frames, repeats and encoder pressure.

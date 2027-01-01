@@ -39,9 +39,12 @@ try {
         if ($LASTEXITCODE) { throw 'Direct2D preview failed.' }
     }
 
+    # Keep rendering internal layouts directly, but also check that the visible
+    # navigation and collapsed sheets cannot expose them in any locale.
     $requiredViews = @(
-        'home','recent','record','active','settings','developer','optional','library','lab','ClipCopy',
+        'home','recent','record','RecordActive','active','buffer','settings','developer','optional','library','lab','ClipCopy',
         'Keys','Mixer','Rules','Rule','Moments','Overlays','Quality','Replay','Languages','Search',
+        'Sources','SourcesMore','Sound','Appearance','QualityMore','ReplayEnabled','ReplayMore','Filters',
         'Editor','EditOutput','EditPart','EditMix','EditLook','EditCrop','EditCaptions',
         'scenes','SceneIdle','SceneAdd','SceneGrid','SceneLayer','SceneLayers','SceneEffects',
         'Live','LiveBar','LiveOptions','LiveReview','LiveStatus',
@@ -58,6 +61,52 @@ try {
         $views = Get-Content -LiteralPath $index -Raw -Encoding utf8 | ConvertFrom-Json -AsHashtable
         foreach ($view in $requiredViews) {
             if (!$views.ContainsKey($view)) { throw "Missing $view for $case" }
+        }
+        foreach ($view in 'home','recent','active','buffer','settings','library','developer','lab','optional') {
+            $ids = $views[$view]
+            $tabs = @($ids -clike 'page.*')
+            $expected = @('page.Home','page.Clips','page.Settings')
+            if ($view -eq 'optional') { $expected += 'page.Extra' }
+            if (Compare-Object -ReferenceObject $expected -DifferenceObject $tabs -CaseSensitive) {
+                throw "Unexpected tabs in $view for $case ($tabs)"
+            }
+            foreach ($id in 'pref.remote','header.live','header.cast','header.remote','live.open','cast.open','layers','home.mix') {
+                if ($ids -ccontains $id) { throw "Unexpected $id in $view for $case" }
+            }
+        }
+        foreach ($id in 'rec.primary','stage.pick','home.rec.0','home.rec.1','home.rec.2','home.sound','home.mic') {
+            if ($views.home -cnotcontains $id) { throw "Missing $id on home for $case" }
+        }
+        foreach ($id in 'pref.keys','pref.rules','appearance','pref.folder','pref.library') {
+            if ($views.settings -cnotcontains $id) { throw "Missing $id in settings for $case" }
+        }
+        if ($views.library -ccontains 'folder.manage' -or $views.library -cnotcontains 'filter') {
+            throw "Unexpected clip library toolbar for $case"
+        }
+        foreach ($id in 'clips.replays','clips.largest') {
+            if ($views.library -ccontains $id -or $views.Filters -cnotcontains $id) {
+                throw "Expected $id in clip filters only for $case"
+            }
+        }
+        if ($views.settings -ccontains 'pref.lab' -or $views.settings -ccontains 'pref.showTrigger' -or
+            $views.developer -cnotcontains 'pref.lab' -or $views.developer -cnotcontains 'pref.showTrigger' -or
+            $views.lab -cnotcontains 'lab.video' -or $views.Appearance -cnotcontains 'pref.still' -or
+            $views['Keys'] -ccontains 'key.scene') {
+            throw "Incorrect developer or preference controls for $case"
+        }
+        foreach ($id in 'source.1','source.2','sources.more') {
+            if ($views.Sources -cnotcontains $id) { throw "Missing $id in source picker for $case" }
+        }
+        foreach ($id in 'source.3','source.4','cursor') {
+            if ($views.Sources -ccontains $id -or $views.SourcesMore -cnotcontains $id) {
+                throw "Expected $id only in advanced source settings for $case"
+            }
+        }
+        if ($views.Quality -cnotcontains 'video.save' -or $views.Quality -ccontains 'fps' -or
+            $views.QualityMore -cnotcontains 'fps' -or $views.Replay -ccontains 'seconds' -or
+            $views.ReplayEnabled -cnotcontains 'seconds' -or $views.ReplayEnabled -ccontains 'storage.0' -or
+            $views.ReplayMore -cnotcontains 'storage.0') {
+            throw "Unexpected basic or advanced quality and replay controls for $case"
         }
         if ($views.scenes -cnotcontains 'sc.list' -or
             $views.SceneLayers -cnotcontains 'sc.layer.8' -or $views['Keys'] -cnotcontains 'key.duration' -or

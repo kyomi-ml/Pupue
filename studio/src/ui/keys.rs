@@ -251,7 +251,16 @@ pub struct Keys {
 }
 impl Keys {
     pub fn install(&mut self, list: &[Binding], save: impl FnOnce() -> Result<()>) -> Result<()> {
+        // Keep legacy scene assignments on disk, but never reserve a global
+        // shortcut for a control absent from the recording interface.
         let mut buttons = Button::groups(list)?;
+        buttons.retain(|button| {
+            button
+                .tap
+                .iter()
+                .chain(&button.hold)
+                .any(|b| b.command != Command::Scene)
+        });
         let mut added = Vec::new();
         for button in &mut buttons {
             let chord = button.chord;
@@ -361,6 +370,19 @@ mod tests {
             scene: None,
             seconds: Some(if hold_ms == 0 { 15 } else { 90 }),
         }
+    }
+    #[test]
+    fn inactive_scene_keys_do_not_poll_or_reserve_shortcuts() {
+        let scene = Binding {
+            command: Command::Scene,
+            scene: Some(1),
+            seconds: None,
+            ..clip(0)
+        };
+        let mut keys = Keys::default();
+        keys.install(&[scene], || Ok(())).unwrap();
+        assert_eq!(keys.delay(), None);
+        assert!(keys.registered.is_empty());
     }
     #[test]
     fn tap_and_hold_are_exclusive_and_never_repeat() {

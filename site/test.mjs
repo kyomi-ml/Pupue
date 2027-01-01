@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
@@ -11,6 +12,7 @@ import { artwork, widths, file } from "./illustrations.mjs";
 const output = new URL("dist/", import.meta.url);
 const downloadTag = release.archiveTag ?? "v" + release.version;
 const stable = release.channel === "stable" && !release.archiveTag;
+const update102 = stable && !["1.0.0", "1.0.1"].includes(release.version);
 
 test("search handles alternate spacing, Russian device types and evidence filters", () => {
   assert.deepEqual(filterDevices("rival3").map((d) => d.slug), ["rival-3"]);
@@ -82,13 +84,15 @@ test("all built pages have localized markup, local resources and working interna
   }
 });
 
-test("the help page separates current Silune and legacy package names", async () => {
+test("the guide covers local recording and leaves archived commands in release history", async () => {
   for (const lang of languages) {
     const guide = await readFile(new URL(route(lang, "docs"), output), "utf8");
-    assert.ok(guide.includes(".\\Silune.exe --silune"));
-    assert.ok(guide.includes(".\\pupue.exe --silune"));
+    const history = await readFile(new URL(route(lang, "changelog"), output), "utf8");
+    for (const cmd of [".\\Silune.exe --silune", ".\\pupue.exe --silune", "/blob/master/docs/SILUNE-6.md"]) {
+      assert.ok(history.includes(cmd));
+      assert.ok(!guide.includes(cmd));
+    }
     assert.ok(guide.includes("%LOCALAPPDATA%\\Pupue"));
-    assert.ok(guide.includes("/blob/master/docs/SILUNE-6.md"));
     const footer = guide.match(/<footer\b[^>]*>([\s\S]+?)<\/footer>/)?.[1];
     assert.match(footer, /Silune (on|на) GitHub/);
     assert.ok(footer.includes('href="https://github.com/kyomi-ml/Silune"'));
@@ -117,6 +121,8 @@ test("the recording overview and short film match the checked-in assets and olde
     assert.ok((await readFile(new URL("assets/"+asset,output))).equals(await readFile(new URL("../media/"+asset,import.meta.url))));
   }
   const movie = await readFile(new URL("assets/silune-short.mp4", output));
+  assert.equal(createHash("sha256").update(movie).digest("hex"),
+    "716b705efc8df678dccab3ca5fc61f216e8972f090b32388c801fa8c81088426", "Original 1.0.0 film");
   assert.ok(movie.indexOf("moov") > 0 && movie.indexOf("moov") < movie.indexOf("mdat"), "MP4 fast start");
   for (const tag of ["avc1", "mp4a", "Silune 1.0.0", "Scenes / Clip editor / Recording / Audio mixer / Overview"]) {
     assert.ok(movie.includes(tag), "Missing video tag " + tag);
@@ -126,24 +132,29 @@ test("the recording overview and short film match the checked-in assets and olde
   for (const lang of languages) {
     for (const page of ["home", "features"]) {
       const html = await readFile(new URL(route(lang, page), output), "utf8");
-      assert.equal(html.match(/<video /g)?.length, 1);
-      assert.match(html, /<video [^>]*src="[^"]*silune-short\.mp4"/);
-      assert.ok(html.includes("Silune 1.0.0 ·"));
-      assert.match(html, /<video [^>]*preload="none"[^>]*width="1920" height="1080"/);
-      assert.doesNotMatch(html, /silune-[56]\.mp4|candidate|кандидат/i);
+      assert.doesNotMatch(html, /<video |data-open="film"|silune-(?:[56]|short)\.mp4|candidate|кандидат/i);
+      assert.ok(html.includes(lang === "ru" ? "Быстрый старт" : "Quick start"));
     }
     const history = await readFile(new URL(route(lang, "changelog"), output), "utf8");
+    assert.equal(history.match(/<video /g)?.length ?? 0, stable ? 1 : 0);
+    if (stable) {
+      assert.match(history, /<video [^>]*src="[^"]*silune-short\.mp4"/);
+      assert.ok(history.includes("Silune 1.0.0 ·"));
+      assert.match(history, /<video [^>]*preload="none"[^>]*width="1920" height="1080"/);
+      assert.match(history, /data-open="film"[^>]*>[\s\S]*?1\.0\.0/);
+    }
     assert.ok(history.includes("/releases/download/v0.5.0/silune.mp4"));
   }
 });
 
 // The static site build requires only Node. Media builds also set FFMPEG to
-// compare the decoded film with the actual UI and check audio without playback.
-if (process.env.FFMPEG) test("the demo has five moving shots of the current UI and audible sound in each", () => {
+// compare the decoded archive with its own tagged UI and check audio without playback.
+if (process.env.FFMPEG) test("the archived film has five moving shots of 1.0.0 and sound in each", () => {
   const film = new URL("assets/silune-short.mp4", output);
   const decode = (file, args) => execFileSync(process.env.FFMPEG, [
-    "-nostdin", "-loglevel", "error", "-xerror", "-threads", "2", "-i", fileURLToPath(file), ...args, "pipe:1",
-  ], { windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
+    "-nostdin", "-loglevel", "error", "-xerror", "-threads", "2", "-i",
+    Buffer.isBuffer(file) ? "pipe:0" : fileURLToPath(file), ...args, "pipe:1",
+  ], { input: Buffer.isBuffer(file) ? file : undefined, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
   const image = (file, crop = "") => decode(file, [
     "-map", "0:v:0", "-vf", crop + "scale=111:72:flags=area,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo",
   ]);
@@ -158,10 +169,12 @@ if (process.env.FFMPEG) test("the demo has five moving shots of the current UI a
   let start = 0;
   for (const [name,end] of [["studio-scenes-ru",168],["studio-editor-ru",336],["recording-active-ru",516],
       ["recording-mixer-ru",696],["studio-en",876]]) {
-    const source = image(new URL("../media/" + name + ".png", import.meta.url));
+    const source = image(execFileSync("git", ["show", "v1.0.0:media/" + name + ".png"], {
+      cwd: fileURLToPath(new URL("../", import.meta.url)), windowsHide: true, maxBuffer: 8 * 1024 * 1024,
+    }));
     const still = frame(end - 9);
     const error = diff(still,source);
-    assert.ok(error < 3, name + " frame differs from current UI by " + error);
+    assert.ok(error < 3, name + " frame differs from tagged 1.0.0 UI by " + error);
     assert.ok(diff(frame(start + 10),still) > 3, name + " has no camera movement");
     const samples = audio.subarray(Math.floor(start * 8000/60)*2, Math.floor(end * 8000/60)*2);
     let sum = 0;
@@ -188,7 +201,7 @@ test("the sole MSI, its copyable digest and verification instructions agree acro
     assert.equal(html.includes("Pre-release"), Boolean(release.archiveTag) || release.channel === "preview");
     if (!release.archiveTag) {
       assert.ok(html.includes(release.windowsVersion));
-      assert.ok(html.includes("/blob/master/docs/STUDIO.md"));
+      assert.ok(html.includes("/blob/master/docs/" + (update102 ? "STUDIO-1.0.2.md" : "STUDIO.md")));
     }
     assert.ok(html.includes('dateTime="' + release.publishedAt + '"'));
     assert.equal(html.split('href="' + url + '"').length - 1, 1);
@@ -214,24 +227,24 @@ test("the archive keeps its signed MSI and release history stops at the public v
   }
   for (const lang of languages) {
     const roadmap = await readFile(new URL(route(lang, "roadmap"), output), "utf8");
-    assert.ok(roadmap.includes("/blob/master/docs/SILUNE-1.0.md"));
-    assert.match(roadmap, /1\.0\.0/);
+    assert.ok(roadmap.includes("Silune " + downloadTag.slice(1)));
     assert.match(roadmap, /Rust/);
-    assert.ok(roadmap.includes(lang === "ru" ? "локальных серверах" : "local servers"));
-    assert.equal(roadmap.includes(lang === "ru" ? "После Silune 1.0.0" : "After Silune 1.0.0"), stable);
+    assert.ok(roadmap.includes("NVIDIA") && roadmap.includes("AMD"));
+    assert.ok(roadmap.includes(lang === "ru" ? "Синхронизация звука" : "Audio sync"));
     const history = await readFile(new URL(route(lang, "changelog"), output), "utf8");
     assert.equal(history.includes("Silune 1.0.0 · "), stable);
     const update101 = stable && release.version !== "1.0.0";
     assert.equal(history.includes("Silune 1.0.1 · "), update101);
+    assert.equal(history.includes("Silune 1.0.2 · "), update102);
     if (stable) {
       const guide = await readFile(new URL(route(lang, "docs"), output), "utf8");
-      assert.ok(guide.includes("0x80070005"), lang + " camera session error");
-      assert.equal(guide.includes("/docs/STUDIO-1.0.1.md"), update101);
+      assert.ok(history.includes("0x80070005"), lang + " camera session error");
+      assert.ok(history.includes("RTMPS") && history.includes(lang === "ru" ? "только на локальных серверах" : "local servers only"));
+      assert.equal(guide.includes("/docs/STUDIO-1.0.1.md"), update101 && !update102);
+      assert.equal(guide.includes("/docs/STUDIO-1.0.2.md"), update102);
       if (update101) assert.ok(guide.includes("DXGI"));
-      for (const html of [guide, history]) {
-        assert.match(html, lang === "ru" ? /экспериментальная/i : /experimental/i);
-        assert.match(html, lang === "ru" ? /не подтверждена/i : /unverified/i);
-      }
+      assert.match(history, lang === "ru" ? /экспериментальная/i : /experimental/i);
+      assert.match(history, lang === "ru" ? /не подтверждена/i : /unverified/i);
     }
     if (!release.archiveTag) {
       const current = release.version.split(".").map(Number);
@@ -247,14 +260,13 @@ test("the archive keeps its signed MSI and release history stops at the public v
   }
 });
 
-test("the demo and the available installer remain distinct until stable release sync", async () => {
+test("the recorder pages match the current installer and keep old tools in history", async () => {
   for (const lang of languages) {
     const page = name => readFile(new URL(route(lang, name), output), "utf8");
     const home = await page("home");
     const features = await page("features");
     const download = await page("download");
     const guide = await page("docs");
-    const privacy = await page("privacy");
     const label = lang === "ru" ? "Стабильный выпуск" : "Stable release";
     for (const html of [home, download]) {
       assert.equal(html.includes(label), stable);
@@ -262,22 +274,23 @@ test("the demo and the available installer remain distinct until stable release 
     }
     for (const html of [home, features]) {
       assert.ok(html.includes((lang === "ru" ? "Скачать " : "Download ") + downloadTag.slice(1)));
-      const demo = lang === "ru" ? "1.0.0 в разработке" : "1.0.0 in development";
-      assert.equal(html.includes(demo), !stable);
-      for (const section of ["scenes", "stream", "camera"]) {
-        assert.equal(html.includes("/docs/STUDIO.md#" + section + "-" + lang), stable);
-      }
     }
-    for (const html of [home, features, guide]) {
-      assert.equal(html.includes("RTMPS"), stable);
-      if (stable) assert.ok(html.includes(lang === "ru" ? "только на локальных серверах" : "local servers only"));
+    for (const name of Object.keys(pages).filter(name => name !== "changelog")) {
+      const html = await page(name);
+      assert.doesNotMatch(html, /RTMPS?|WebSocket|Silune Camera|virtual camera|live stream|\bOBS\b|\bmixer\b|\bscenes\b|\bstreaming\b|\bTwitch\b|STUDIO-INTEROP|#(?:scenes|stream|camera)-/i, lang + "/" + name);
+      assert.doesNotMatch(html, /виртуальн\S* камер|сцен[ауые]|эфир|трансляци|микшер|удалённое управление/i, lang + "/" + name);
     }
-    assert.equal(features.includes("WebSocket"), stable);
-    assert.equal(download.includes("UAC"), stable);
-    assert.equal(privacy.includes("Silune Camera"), stable);
     if (release.version === "0.8.6" || stable) {
       assert.ok(guide.includes("NVIDIA") && guide.includes("AMD"));
-      assert.ok(home.includes("/docs/STUDIO.md#edit-" + lang));
+      assert.ok(home.includes((update102 ? "/docs/STUDIO-1.0.2.md#" : "/docs/STUDIO.md#edit-") + lang));
+    }
+    if (update102) {
+      for (const html of [features, guide]) {
+        assert.ok(html.includes(lang === "ru" ? "Настройки → Горячие клавиши" : "Settings → Shortcuts"));
+      }
+      assert.ok(guide.includes(lang === "ru" ? "Дополнительно" : "Advanced"));
+      assert.ok(guide.includes(lang === "ru" ? "Настройки → Правила приложений" : "Settings → App rules"));
+      assert.ok((await page("lab")).includes(lang === "ru" ? "десять раз" : "ten times"));
     }
   }
 });
@@ -291,7 +304,7 @@ test("the public download matches a signed record and modified records are refus
 });
 
 for (const [version, windowsVersion, channel] of [["0.8.0", "8.0.0", "preview"],
-    ["0.9.9", "8.1.9", "preview"], ["1.0.0", "8.2.0", "stable"], ["1.0.1", "8.2.1", "stable"]])
+    ["0.9.9", "8.1.9", "preview"], ["1.0.0", "8.2.0", "stable"], ["1.0.1", "8.2.1", "stable"], ["1.0.2", "8.2.2", "stable"]])
 test("only one correctly addressed MSI on the intended channel can advertise " + version, () => {
   const name = "Silune-" + version + "-windows-x64.msi";
   const files = { msi: { name, size: 12, sha256: "a".repeat(64) } };

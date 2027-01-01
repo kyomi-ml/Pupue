@@ -87,8 +87,22 @@ fn language_scale_sheets_and_focusable_controls() {
                     .iter()
                     .filter(|c| matches!(c.kind, Kind::Tab(_)))
                     .collect::<Vec<_>>();
-                assert_eq!(tabs.len(), 6);
-                assert!(f.find("page.Scenes").is_some());
+                assert_eq!(
+                    tabs.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+                    ["page.Home", "page.Clips", "page.Settings"]
+                );
+                for id in [
+                    "page.Record",
+                    "page.Scenes",
+                    "page.Lab",
+                    "header.live",
+                    "header.cast",
+                    "header.remote",
+                    "pref.remote",
+                    "home.mix",
+                ] {
+                    assert!(f.find(id).is_none(), "{lang}: {id}");
+                }
                 assert!(f.find("page.Extra").is_none());
                 for pair in tabs.windows(2) {
                     assert!(pair[0].rect.right() <= pair[1].rect.x + 0.01);
@@ -114,7 +128,7 @@ fn language_scale_sheets_and_focusable_controls() {
         ] {
             a.command(Command::Show(p));
             let f = frame(&mut a);
-            assert!(f.find("page.Record").is_none());
+            assert!(f.find("page.Home").is_none());
             assert!(f.find("sheet.back").is_some());
             a.key(&f, 27, 0, false);
             assert_eq!(a.panel(), None);
@@ -163,15 +177,20 @@ fn developer_gesture_does_not_open_a_device() {
     }
     activate(&mut a, "pref.showTrigger");
     assert!(!a.trigger_visible());
-    activate(&mut a, "page.Record");
-    assert_eq!(a.tab(), Tab::Record);
+    activate(&mut a, "page.Home");
+    assert_eq!(a.tab(), Tab::Home);
     activate(&mut a, "page.Settings");
     assert!(frame(&mut a).find("pref.showTrigger").is_none());
 }
 #[test]
 fn lab_has_no_dependency_on_an_optional_profile() {
     let mut a = configured("ru", true);
-    activate(&mut a, "page.Lab");
+    for i in 0..10 {
+        a.advance(130 * i);
+        assert!(frame(&mut a).find("pref.lab").is_none());
+        activate(&mut a, "page.Settings");
+    }
+    activate(&mut a, "pref.lab");
     assert!(frame(&mut a).find("lab.video").unwrap().enabled);
     a.command(do_it("lab.screen"));
     assert_eq!(a.panel(), Some(Panel::Display));
@@ -187,7 +206,7 @@ fn lab_has_no_dependency_on_an_optional_profile() {
     assert!(!a.tools.display);
     a.command(do_it("lab.start"));
     assert!(a.lab_active());
-    a.advance(15001);
+    a.advance(a.now + 15001);
     assert!(!a.lab_active());
     assert_eq!(a.tools.report["conditions"]["ended"], "timeout");
     let requests = take_requests(&mut a);
@@ -443,8 +462,8 @@ fn draft_recovery_only_prompts_for_unapplied_edits() {
 fn app_rules_require_consent_and_the_original_selected_window() {
     let mut a = configured("ru", false);
     a.media.state["rules"] = json!({"valid":true,"items":[]});
-    a.command(Command::Page(Tab::Record));
-    activate(&mut a, "rules");
+    activate(&mut a, "page.Settings");
+    activate(&mut a, "pref.rules");
     assert!(frame(&mut a).find("rule.add").is_none());
     a.media.state["source"] = json!({"key":7,"window":true,"label":"Demo"});
     activate(&mut a, "rule.add");
@@ -596,7 +615,7 @@ fn recording_status_and_time_follow_every_tab_without_moving_navigation() {
             a.media.state["replay"] = json!({"also_record":!buffer});
             let f = frame(&mut a);
             assert_eq!(nav(&f), positions);
-            let name = &f.find("page.Record").unwrap().title;
+            let name = &f.find("page.Home").unwrap().title;
             assert!(name.starts_with(a.t(key)) && name.ends_with("01:01:05"));
         }
     }
@@ -881,7 +900,7 @@ fn scenes_open_inert_and_submit_once_against_the_inspected_revision() {
          "recording":{"revision":2+revision+u64::from(armed),"active":false,"scene":selected}})
     }
     let mut a = configured("ru", false);
-    activate(&mut a, "page.Scenes");
+    a.command(Command::Page(Tab::Scenes));
     let list = take_requests(&mut a);
     assert_eq!(list.len(), 1);
     assert_eq!(
@@ -1105,23 +1124,22 @@ fn changing_service_or_source_requires_fresh_consent() {
 }
 
 #[test]
-fn scene_shortcut_uses_a_stable_id_and_a_hold_threshold() {
+fn legacy_scene_shortcut_survives_edits_without_becoming_a_visible_action() {
     let mut a = configured("ru", false);
+    let legacy = json!({"command":"scene","scene":60,"key":118,"modifiers":3,"gesture":"hold","hold_ms":500,"seconds":null});
+    a.media.state["bindings"] = json!([legacy]);
     a.command(Command::Show(Panel::Keys));
+    assert!(frame(&mut a).find("key.gesture.1").is_none());
     activate(&mut a, "add.key");
-    activate(&mut a, "key.scene");
-    let inspect = take_requests(&mut a).pop().unwrap();
-    assert_eq!(inspect["request"]["command"]["kind"], "inspect");
-    a.reply(n(&inspect["seq"]),Ok(json!({"stage":{"active":{"selected":5,"scenes":[{"id":5,"name":"A"},{"id":60,"name":"B"}]},"revision":88}})));
-    activate(&mut a, "scene.hotkey.60");
+    assert!(frame(&mut a).find("key.scene").is_none());
     assert_eq!(a.panel(), Some(Panel::Keys));
     activate(&mut a, "key.gesture.1");
-    assert_eq!(a.media.shortcuts[0]["hold_ms"], 500);
+    assert_eq!(a.media.shortcuts[1]["hold_ms"], 500);
     activate(&mut a, "bind");
     let saved = take_requests(&mut a).pop().unwrap();
-    let b = &saved["request"]["bindings"][0];
-    assert_eq!(b["command"], "scene");
-    assert_eq!(b["scene"], 60);
+    assert_eq!(saved["request"]["bindings"][0], legacy);
+    let b = &saved["request"]["bindings"][1];
+    assert_eq!(b["command"], "clip");
     assert_eq!(b["gesture"], "hold");
     assert_eq!(b["seconds"], Value::Null);
 }
@@ -1130,7 +1148,8 @@ fn scene_shortcut_uses_a_stable_id_and_a_hold_threshold() {
 fn websocket_password_and_permissions_are_session_only() {
     let mut a = configured("ru", false);
     a.command(Command::Page(Tab::Settings));
-    activate(&mut a, "pref.remote");
+    assert!(frame(&mut a).find("pref.remote").is_none());
+    a.command(Command::Show(Panel::Custom("remote.setup")));
     let f = frame(&mut a);
     let secret = "qa-password-for-remote-test";
     assert!(!f.find("remote.start").unwrap().enabled);
@@ -1158,7 +1177,7 @@ fn websocket_password_and_permissions_are_session_only() {
 #[test]
 fn obs_import_requires_an_explicit_review_in_the_current_sheet() {
     let mut a = configured("ru", false);
-    activate(&mut a, "page.Scenes");
+    a.command(Command::Page(Tab::Scenes));
     let inspect = take_requests(&mut a).pop().unwrap();
     let mut v = json!({"stage":{"revision":3,"active":{"id":1,"name":"Silune","selected":2,"scenes":[{"id":2,"name":"01","layers":[]}]},
     "collections":[{"id":1,"name":"Silune"}]},"recording":{"revision":2,"active":false}});
@@ -1196,7 +1215,7 @@ fn obs_import_requires_an_explicit_review_in_the_current_sheet() {
 #[test]
 fn filter_import_is_a_draft_until_effects_are_applied() {
     let mut a = configured("en", false);
-    activate(&mut a, "page.Scenes");
+    a.command(Command::Page(Tab::Scenes));
     let inspect = take_requests(&mut a).pop().unwrap();
     let v = json!({"stage":{"revision":3,"active":{"id":1,"name":"Silune","selected":2,"scenes":[{"id":2,"name":"01","layers":[{"id":4,"item":{"id":3,"kind":"source"},"pose":{"opacity":100}}]}],
         "sources":[{"name":"Card","id":3,"media":{"kind":"color","rgb":0x112233}}]}},"recording":{"revision":2,"active":false}});
@@ -1315,7 +1334,8 @@ fn camera_requires_current_consent_and_can_stop_independently() {
     a.command(Command::Page(Tab::Record));
     assert_eq!(a.media.label(), "rec.stop");
     assert_eq!(a.media.camera_title(), "cast.sending");
-    activate(&mut a, "header.cast");
+    assert!(frame(&mut a).find("header.cast").is_none());
+    a.command(Command::Show(Panel::Custom("cast.panel")));
     let (status, _) = camera_request(&mut a, "camera_component");
     // A component status probe cannot block a request to stop sharing.
     activate(&mut a, "cast.off");
@@ -1331,35 +1351,41 @@ fn camera_requires_current_consent_and_can_stop_independently() {
     a.command(Command::Back);
     let f = frame(&mut a);
     assert!(f.find("header.cast").is_none());
-    assert!(f.find("header.live").is_some());
+    assert!(f.find("header.live").is_none());
 }
 
 #[test]
-fn camera_only_header_controls_and_search_work_in_all_languages() {
+fn hidden_tools_stay_out_of_search_and_header_even_in_a_legacy_camera_session() {
     for &(lang, _) in &LANGUAGES[1..] {
         let mut a = camera_form(lang, true);
         a.command(Command::Back);
         a.search = a.t("cast.panel").to_owned();
-        assert!(a
+        assert!(!a
             .search_entries()
             .iter()
             .any(|(_, _, cmd)| matches!(cmd, Command::Show(Panel::Custom("cast.panel")))));
+        a.command(Command::Page(Tab::Home));
         a.media.state = json!({"revision":2,"active":true,"started":true,"cameraOnly":true,"remote":{"connected":true},"liveGuard":[1,1,1,0,2],"replay":{"seconds":120},"stats":{"virtual_camera":"ready"}});
         assert_eq!(a.media.length(), 0);
         assert_eq!(a.media.label(), "cast.off");
         assert!(!a.media.can_publish());
         for (w, h, dpi) in [(710, 460, 96), (888, 576, 96), (1332, 864, 144)] {
             let f = a.layout(w, h, dpi);
-            let cam = f.find("header.cast").unwrap();
-            assert!(cam.enabled && !cam.title.starts_with("cast."));
-            assert!(cam.rect.right() <= f.find("header.remote").unwrap().rect.x);
-            assert!(f.find("page.Settings").unwrap().rect.right() <= cam.rect.x);
-            assert!(f.find("rec.pause").is_none());
-            assert!(f.find("buffer.0").is_none());
-            assert!(!f.find("live.open").unwrap().enabled);
-            assert!(f.find("cast.stop").unwrap().enabled);
+            for id in [
+                "header.cast",
+                "header.remote",
+                "header.live",
+                "rec.pause",
+                "buffer.0",
+                "live.open",
+                "cast.stop",
+            ] {
+                assert!(f.find(id).is_none());
+            }
+            assert!(f.find("rec.primary").unwrap().enabled);
         }
-        activate(&mut a, "cast.stop");
+        assert!(take_requests(&mut a).iter().all(|r| r["action"] == "clips"));
+        activate(&mut a, "rec.primary");
         assert_eq!(camera_request(&mut a, "camera_output").1["enabled"], false);
     }
 }
@@ -1508,8 +1534,8 @@ fn desktop_matrix_keyboard_focus_input_and_return() {
             let f = a.layout(w, h, dpi);
             a.focus_control(f.find("page.Home").unwrap(), false);
             assert!(a.key(&f, 39, 0, false));
-            assert_eq!(a.tab(), Tab::Record);
-            assert_eq!(a.focus(), "page.Record");
+            assert_eq!(a.tab(), Tab::Clips);
+            assert_eq!(a.focus(), "page.Clips");
             let f = a.layout(w, h, dpi);
             assert!(a.key(&f, 37, 0, false));
             assert_eq!(a.tab(), Tab::Home);
@@ -1576,7 +1602,7 @@ fn desktop_matrix_system_reduced_motion_interrupts_a_reversal() {
         a.accessibility(false, false, false);
         a.command(Command::Page(Tab::Home));
         layout(&mut a);
-        a.command(Command::Page(Tab::Record));
+        a.command(Command::Page(Tab::Clips));
         layout(&mut a);
         a.advance(a.now + 16);
         a.command(Command::Page(Tab::Settings));
@@ -1588,7 +1614,7 @@ fn desktop_matrix_system_reduced_motion_interrupts_a_reversal() {
         assert!(stopped.reflection.is_none());
         assert_eq!(a.input.lens.pos, stopped.lens);
         assert_eq!(a.next_delay(), None);
-        for tab in [Tab::Clips, Tab::Home, Tab::Scenes] {
+        for tab in [Tab::Clips, Tab::Home, Tab::Settings] {
             a.command(Command::Page(tab));
             let still = layout(&mut a);
             assert!(still.reflection.is_none());
@@ -1831,4 +1857,69 @@ fn hiding_the_window_releases_preview_and_poster_cache() {
     assert!(app.clips.posters.is_empty());
     assert!(app.media.preview.is_none());
     assert!(!app.minimize_to_tray());
+}
+
+#[test]
+fn normal_routes_are_recording_clips_and_preferences_in_every_locale() {
+    for &(lang, _) in &LANGUAGES[1..] {
+        let mut a = configured(lang, false);
+        for (_, _, cmd) in a.search_entries() {
+            assert!(matches!(
+                cmd,
+                Command::Page(Tab::Home | Tab::Clips | Tab::Settings)
+                    | Command::Show(
+                        Panel::Sources
+                            | Panel::Quality
+                            | Panel::Sound
+                            | Panel::Replay
+                            | Panel::Keys
+                            | Panel::Rules
+                            | Panel::Folder
+                            | Panel::Library
+                            | Panel::Import
+                            | Panel::Scale
+                            | Panel::Languages
+                    )
+                    | Command::Do("appearance.open", _)
+            ));
+        }
+        for tab in [Tab::Home, Tab::Settings, Tab::Clips] {
+            a.command(Command::Page(tab));
+            let f = frame(&mut a);
+            for id in [
+                "pref.lab",
+                "pref.remote",
+                "page.Scenes",
+                "page.Lab",
+                "page.Record",
+                "home.mix",
+                "live.open",
+                "cast.open",
+                "moments",
+                "layers",
+                "key.scene",
+            ] {
+                assert!(f.find(id).is_none(), "{tab:?} {id} {lang}");
+            }
+            assert_eq!(f.max_scroll, 0., "{tab:?} {lang}");
+        }
+        activate(&mut a, "page.Settings");
+        activate(&mut a, "appearance");
+        assert!(frame(&mut a).find("pref.still").is_some());
+        a.command(Command::Back);
+        activate(&mut a, "page.Home");
+        take_requests(&mut a);
+        a.media.state["source"] = json!({"key":7, "label":"Test"});
+        activate(&mut a, "rec.primary");
+        assert_eq!(take_requests(&mut a)[0]["request"]["op"], "start");
+        let mut a = configured(lang, false);
+        a.media.state = json!({"active":true,"started":true,"stats":{"paused":false}});
+        activate(&mut a, "rec.pause");
+        assert_eq!(take_requests(&mut a)[0]["request"]["op"], "pause");
+        a.media.state["stats"]["paused"] = json!(true);
+        assert_eq!(
+            frame(&mut a).find("rec.pause").unwrap().title,
+            a.t("rec.resume")
+        );
+    }
 }

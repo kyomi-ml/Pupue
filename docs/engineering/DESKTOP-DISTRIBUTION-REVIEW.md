@@ -2,7 +2,7 @@
 
 Review status: approved
 
-Reviewed product: 1.0.1
+Reviewed product: 1.0.2
 
 This decision covers only the Windows desktop package selected by `packaging/distribution.txt`. The project owner selected this scope on 2026-12-27. It records a technical packaging decision. It does not resolve the [pending review for the combined AVR bundle](DISTRIBUTION-REVIEW.md) or authorize a new bundled release.
 
@@ -20,6 +20,12 @@ The trigger-only build removes the desktop movement modules and their commands. 
 ## 0.8.0 Studio preview
 
 The native Rust worker uses Windows Graphics Capture, D3D11, WASAPI and the Media Foundation codecs installed by Windows. The installer does not add a driver, audio hook, screen hook, virtual device, FFmpeg or additional codec runtime. The independent FFmpeg decoder is installed only in a temporary test directory. The Studio crate shares existing Cargo dependencies, listed in the signed SBOM. The local desktop-only EXE passed the embedded-resource and distribution checks. Studio does not require the device profile. Initial runtime evidence and limitations are in the [Studio verification report](STUDIO-TESTS.md).
+
+## 1.0.2 desktop payload
+
+The Windows x64 release binary passed `node scripts/check_distribution.mjs` as desktop-only 1.0.2, MSI version 8.2.2. The check compared the embedded camera installer against the input MSI and excluded the firmware and its writer. The camera has no entry in the recording interface. Upgrading does not register or remove that system component. The earlier Windows Server limitation remains documented. No recording control requires that component.
+
+This patch changes navigation, shortcuts and the [local recording guide](../STUDIO-1.0.2.md). Cargo.lock updates the three application versions without adding libraries. The release executable produced 180 ordered synthetic frames and four audio tracks in the independent decoder test. Keep the unsigned publisher disclosure and require the release workflow to verify the final package, upgrade paths and published download.
 
 ## 1.0.1 desktop payload
 

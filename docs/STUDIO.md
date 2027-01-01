@@ -1,4 +1,8 @@
-# Silune 1.0.1 · Запись и эфир / Recording and streaming
+# Silune 1.0.1 · Архив / Archive
+
+**[Актуальное руководство по записи и клипам для 1.0.2](STUDIO-1.0.2.md#ru)** · **[Current guide to recording and clips in 1.0.2](STUDIO-1.0.2.md#en)**
+
+Далее описан интерфейс 1.0.1. The sections below describe the 1.0.1 interface.
 
 [Русский](#ru) · [Кодеки и HDR](#formats-ru) · [Клавиши](#keys-ru) · [Микшер](#mixer-ru) · [Монтаж](#edit-ru) · [Сцены](#scenes-ru) · [Камера](#camera-ru) · [Эфир](#stream-ru)
 

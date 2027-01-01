@@ -6,7 +6,14 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $ffmpeg = if ($env:FFMPEG) { $env:FFMPEG } else { (Get-Command ffmpeg).Source }
 $preview = Join-Path ([IO.Path]::GetTempPath()) ('silune-render-'+[guid]::NewGuid().ToString('N'))
-$names = @{recent='studio';library='clips';Mixer='recording-mixer';active='recording-active';Editor='studio-editor';scenes='studio-scenes'}
+$names = @{
+    recent='studio'
+    library='clips'
+    settings='studio-settings'
+    active='recording-active'
+    buffer='recording-replay'
+    Editor='studio-editor'
+}
 $schema = $env:SILUNE_TEST_SCHEMA
 try {
     $env:SILUNE_TEST_SCHEMA = $null
