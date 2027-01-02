@@ -60,7 +60,7 @@ sha2 = "0.10"
 thiserror = "2.0"
 unicode-width = "0.2"
 winreg = "0.56"
-windows-sys = { version = "0.60", features = [
+windows-sys = { version = "0.101", features = [
   "Wdk_System_SystemServices",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
