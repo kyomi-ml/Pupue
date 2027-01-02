@@ -20,6 +20,7 @@ const publicRelease = repo + "/releases/tag/" + tag;
 export const update102 = update101 && version !== "1.0.1";
 export const update103 = update102 && version !== "1.0.2";
 const update104 = update103 && version !== "1.0.3";
+const update105 = update104 && version !== "1.0.4";
 export const recordingGuide = source(update102 ? "docs/STUDIO-" + version + ".md" : "docs/STUDIO.md");
 
 // Copy and links are translated together. Claims attached to a specific build
@@ -42,12 +43,18 @@ export const information = {
           ...(introduced(8, 1) ? [] : [".\\Silune.exe --studio"])],
         ...(introduced(8, 2) ? [
           [["Save a replay", "Сохранить повтор"],
-           ["In Instant replay, turn on Keep recent footage, choose a duration and press Apply. Start the buffer before you play. Press Save replay after a good moment. If you only run the buffer, unsaved footage disappears when you stop.",
+           update105 ? [
+             "Turn on Replay in RAM under Instant replay. Choose 120 seconds and leave Also save the full session off for clips only. Click Apply and start the buffer once. After a highlight, click Save replay or use your shortcut.",
+             "В «Мгновенном повторе» включите «Буфер в ОЗУ» и выберите 120 секунд. Для одних клипов оставьте «Также сохранять весь сеанс» выключенным. Нажмите «Применить» и один раз запустите буфер. После удачного момента нажмите «Сохранить повтор» или используйте свою горячую клавишу.",
+           ] : ["In Instant replay, turn on Keep recent footage, choose a duration and press Apply. Start the buffer before you play. Press Save replay after a good moment. If you only run the buffer, unsaved footage disappears when you stop.",
             "В «Мгновенном повторе» включите «Хранить последние кадры», задайте длительность и нажмите «Применить». Запустите буфер до начала игры. После удачного момента нажмите «Сохранить повтор». Если включён только буфер, при остановке останутся лишь сохранённые клипы."]],
         ] : []),
         ...(update104 ? [
           [["Save another replay without restarting", "Как сохранить ещё один повтор"],
-           ["A new SSD buffer keeps the last two minutes. When the readout reaches 02:00, new frames replace the oldest ones. Use your shortcut again for a separate clip. Settings → Personalisation lets you turn off the save notification or set its sound to 0%.",
+           update105 ? [
+             "At 02:00 the buffer keeps rolling. Each save writes a separate clip and its metadata. Low memory can shorten the available history. Check the counter before saving. In Settings → Personalisation you can hide the notification or set its sound to 0%.",
+             "На отметке 02:00 буфер продолжает работать. Каждое сохранение создаёт отдельный клип и файл меток. При нехватке памяти доступная история может стать короче. Проверяйте счётчик перед сохранением. В разделе «Настройки → Персонализация» можно скрыть уведомление или установить громкость на 0%.",
+           ] : ["A new SSD buffer keeps the last two minutes. When the readout reaches 02:00, new frames replace the oldest ones. Use your shortcut again for a separate clip. Settings → Personalisation lets you turn off the save notification or set its sound to 0%.",
             "Новый буфер на SSD хранит последние две минуты. Когда счётчик дойдёт до 02:00, новые кадры продолжат заменять старые. Снова нажмите назначенную клавишу или удерживайте её, чтобы сохранить отдельный клип. В разделе «Настройки → Персонализация» можно отключить уведомления или установить громкость сигнала на 0%."]],
           [["Use the Windows tray menu", "Меню в трее Windows"],
            ["Right-click the Silune icon in the notification area. Use the arrow keys to select a command, Enter to run it and Esc to dismiss the menu. While the replay buffer is running, you can save a replay here.",
@@ -125,6 +132,11 @@ export const information = {
     ],
     rows: [
       ...(stable ? [
+        ...(update105 ? [
+          [["Silune 1.0.5 · Replay in RAM", "Silune 1.0.5 · Повтор в ОЗУ"],
+           ["The rolling buffer keeps compressed video and sound in memory. Upgrades keep your duration and shortcuts. Start the buffer once, then use the shortcut shown in the main window whenever you want a clip.",
+            "Буфер хранит сжатое видео и звук в оперативной памяти. После обновления сохранятся длительность и горячие клавиши. Запустите буфер один раз и сохраняйте клипы сочетанием клавиш из главного окна."]],
+        ] : []),
         ...(update104 ? [
           [["Silune 1.0.4 · Instant replay", "Silune 1.0.4 · Мгновенный повтор"],
            ["The rolling buffer shows the available clip length. New buffers default to two minutes on SSD. Saving during a pause uses the last complete video segment. A short notification and a quiet sound confirm a successful save.",

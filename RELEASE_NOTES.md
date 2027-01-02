@@ -1,32 +1,26 @@
-## Silune 1.0.4 · Windows x64
+## Silune 1.0.5 · Windows x64
 
-[**Скачать Silune 1.0.4**](https://github.com/kyomi-ml/Silune/releases/download/v1.0.4/Silune-1.0.4-windows-x64.msi) · [Меню в трее](https://github.com/kyomi-ml/Silune/blob/v1.0.4/docs/STUDIO-1.0.4.md#tray-ru) · [English guide](https://github.com/kyomi-ml/Silune/blob/v1.0.4/docs/STUDIO-1.0.4.md#tray-en)
+[**Скачать Silune 1.0.5**](https://github.com/kyomi-ml/Silune/releases/download/v1.0.5/Silune-1.0.5-windows-x64.msi) · [Руководство](https://github.com/kyomi-ml/Silune/blob/v1.0.5/docs/STUDIO-1.0.5.md#ru) · [English guide](https://github.com/kyomi-ml/Silune/blob/v1.0.5/docs/STUDIO-1.0.5.md#en)
 
-### Тёмное меню в трее Windows
+### Последние две минуты в оперативной памяти
 
-Щёлкните правой кнопкой мыши по значку Silune рядом с часами. Теперь у меню стандартные строки Windows в тёмном оформлении. Мы убрали стеклянные плашки и декоративную стрелку у команды повтора. Все команды остались на своих местах.
+Запустите буфер один раз перед игрой. Когда счётчик дойдёт до **02:00**, новые кадры продолжат заменять старые. После каждого удачного момента можно сохранить отдельный клип.
 
-- Верхняя строка показывает состояние Silune. Нажмите на неё, чтобы открыть главное окно.
-- **Сохранить повтор** сохраняет клип прямо из трея. Команда появляется после первых кадров в буфере и скрывается на время сохранения.
-- **Остановить и выйти** завершает работу приложения. Сначала сохраните нужный фрагмент из буфера.
+1. В **Записи** выберите окно игры или экран. Откройте **Мгновенный повтор** и включите **Буфер в ОЗУ**.
+2. Укажите **120 секунд**. Если нужны только клипы, оставьте **Также сохранять весь сеанс** выключенным.
+3. Нажмите **Применить → Запустить буфер**. Используйте горячую клавишу из главного окна или нажмите **Сохранить повтор**. Дождитесь сообщения **Повтор сохранён**.
 
-Если включена высокая контрастность или тёмное меню недоступно, Windows использует системные цвета. В этом случае меню может быть светлым.
+Silune хранит сжатое видео и звук в памяти и записывает клип и его метки на диск при сохранении. Запись всего сеанса на диск включается отдельно. При нехватке памяти доступная история может стать короче. Счётчик покажет, сколько видео осталось. При остановке буфера несохранённые кадры пропадут.
 
-### Непрерывный буфер и уведомления
-
-Для нового буфера Silune предлагает **120 секунд на SSD**. Ваши настройки длительности и хранилища сохраняются. Рядом с **Сохранить повтор** видна длина доступного клипа. Когда буфер заполнится, новые кадры продолжат заменять старые. Сохраняйте ещё один повтор после каждого удачного момента. На паузе Silune сохраняет клип до последнего готового фрагмента. Исправили повторные нажатия горячей клавиши. Отсчёт удержания начинается заново при каждом нажатии.
-
-После успешного сохранения повтора или полной записи появится короткое [уведомление](https://github.com/kyomi-ml/Silune/blob/v1.0.4/docs/STUDIO-1.0.4.md#notice-ru). В игре оно видно в правом верхнем углу, если это позволяет полноэкранный режим. В **Настройки → Персонализация** можно отдельно выключить сообщения и звук. Начальная громкость сигнала — 10%. Если вы уже выбрали громкость, в том числе 0, Silune оставит её.
+Старые настройки SSD автоматически переходят на ОЗУ. Сохраняются длительность, правила приложений и горячие клавиши. Чтобы ускорить сохранение, Silune сразу запрашивает ключевой кадр у кодировщика. Если запись файла занимает больше 0,75 секунды, при включённых уведомлениях над игрой появится тихая плашка **Сохранение…**. Звук прозвучит только после успеха, если он включён. При высокой нагрузке возможны пропуски кадров.
 
 ### Обновление
 
-Остановите запись, дождитесь сохранения видео и выйдите из Silune через трей. Сохраните копию `%LOCALAPPDATA%\Pupue` и установите MSI поверх текущей версии. Windows Installer показывает номер **8.2.4**.
+Остановите запись, дождитесь сохранения видео и выйдите из Silune через трей. Сохраните копию `%LOCALAPPDATA%\Pupue` и установите MSI поверх текущей версии. Windows Installer показывает номер **8.2.5**.
 
-В Windows-версии нет образа прошивки и программы записи на плату. В диагностике можно проверить состав комплекта. Прошивка и USB-идентификаторы остаются без изменений.
+У MSI нет подписи издателя Authenticode. Перед запуском [проверьте загрузку](https://github.com/kyomi-ml/Silune#verify). Комплект не содержит образа прошивки или программы записи на плату. Экспериментальная камера скрыта, MSI не регистрирует и не удаляет её. На Windows Server запуск `IMFVirtualCamera::Start` ранее завершался ошибкой `0x80070005`.
 
-Виртуальная камера остаётся экспериментальной и скрыта в интерфейсе. MSI не регистрирует и не удаляет её. На Windows Server запуск `IMFVirtualCamera::Start` ранее завершался ошибкой `0x80070005`.
-
-У MSI нет подписи издателя Authenticode. Перед запуском [проверьте загрузку](https://github.com/kyomi-ml/Silune#verify). [Аппаратные проверки 1.0.1](https://github.com/kyomi-ml/Silune/blob/v1.0.4/docs/engineering/STUDIO-GPU-101.md) проводились на коротких синтетических записях. Длительная игровая запись при 144 FPS и физический HDR-дисплей не проверялись.
+Проверки записи на NVIDIA и AMD выполнялись на синтетическом видео. Длительная игровая запись при 144 FPS, физический HDR-дисплей и видеокарта Intel в этой версии не проверялись.
 
 **SHA-256 · MSI**
 
@@ -34,12 +28,10 @@
 
 ### English
 
-Right-click the Silune icon near the clock to open the dark Windows tray menu. Standard menu items replace the glass panels, and **Save replay** no longer has a decorative arrow. With high contrast enabled or dark menus unavailable, Windows uses the system colors.
+Instant replay now keeps compressed video and sound in RAM. Choose a window or display in **Recording**. Turn on **Instant replay → Replay in RAM**, choose **120 seconds** and leave **Also save the full session** off for clips only. Click **Apply**, then **Start buffer** once.
 
-All commands are still in place. Select the status line to open Silune. **Save replay** saves a clip directly from the tray once the buffer has footage and no save is in progress. Save any footage you want to keep before choosing **Stop and exit**.
+At **02:00** new frames keep replacing older ones. Use the shortcut shown in the main window or click **Save replay**. Silune requests an early keyframe, writes a separate clip and its metadata to disk and keeps the buffer running. For longer saves, a silent progress message can appear over the game. Wait for **Replay saved**. Low memory can shorten the available history. Stopping the buffer discards unsaved footage.
 
-New buffers default to **120 seconds on SSD**. Existing settings stay in place. The counter shows how much you can save. Once the buffer fills, you can keep saving highlights as new frames replace older ones.
+Your replay duration, game rules and shortcuts carry over. Old SSD settings automatically use RAM. Full-session recording still writes to disk. Recordings were tested with synthetic video on NVIDIA and AMD. Heavy loads can cause dropped frames. Sustained gameplay at 144 FPS, physical HDR displays and Intel GPUs remain untested in this version.
 
-After saving a replay or full recording, Silune shows a brief [notification](https://github.com/kyomi-ml/Silune/blob/v1.0.4/docs/STUDIO-1.0.4.md#notice-en). Exclusive fullscreen games may hide it. **Settings → Personalisation** lets you disable notifications and sound separately. The save sound defaults to 10% and respects existing settings, including mute.
-
-Stop recording, exit Silune and back up your profile before installing. Windows Installer reports **8.2.4**. This MSI has no Authenticode publisher signature. The package excludes the board image and programmer. The experimental camera stays unregistered by setup. Windows Server previously denied camera startup with `0x80070005`. Sustained gameplay at 144 FPS and physical HDR displays remain untested.
+Stop recording, exit Silune and back up your profile before installing. Windows Installer reports **8.2.5**. This MSI has no Authenticode publisher signature. The package excludes the board image and programmer. Setup leaves the experimental camera registration unchanged. Windows Server previously denied camera startup with `0x80070005`.

@@ -1421,9 +1421,10 @@ mod tests {
     fn replay_memory_is_rechecked_before_writing_quality() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut menu = Menu::new(dir.path())?;
+        menu.model.prefs.video.kbps = 8_000;
         let options = Options {
             storage: crate::replay::Storage::Ram,
-            seconds: 15,
+            seconds: 200,
             also_record: true,
         };
         menu.request(Request::Replay {
@@ -1456,18 +1457,20 @@ mod tests {
                 })
             })
             .is_err());
-        let mut o = Options {
+        let o = Options {
             seconds: 1200,
             storage: crate::replay::Storage::Ram,
             also_record: true,
         };
+        m.model.prefs.video.kbps = 200_000;
         assert!(m.request(Request::Replay { options: Some(o) }).is_err());
-        o.storage = crate::replay::Storage::Ssd;
+        m.model.prefs.video.kbps = 128;
         m.request(Request::Replay { options: Some(o) }).unwrap();
         let mut restored = Menu::new(dir.path()).unwrap();
         let state = restored.request(Request::Inspect { ru: true }).unwrap();
         assert_eq!(state["replay"]["seconds"], 1200);
-        assert_eq!(state["replayBudget"]["ram_bytes"], 96 * 1024 * 1024);
+        assert_eq!(state["replay"]["storage"], "ram");
+        assert!(state["replayBudget"]["ram_bytes"].as_u64().unwrap() >= 300 * 1024 * 1024);
         let seconds = 1200 + state["replayBudget"]["padding_seconds"].as_u64().unwrap();
         assert_eq!(
             state["replayBudget"]["bytes_per_second"].as_u64().unwrap() * seconds,

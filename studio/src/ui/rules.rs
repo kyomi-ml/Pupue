@@ -112,7 +112,7 @@ impl Rule {
         ensure!(c.profile.is_none(), "Unexpected game profile");
         self.video.validate()?;
         if let Some(opt) = self.replay {
-            opt.validate(self.video, usize::from(c.audio))?;
+            opt.validate_duration()?;
         }
         Ok(())
     }
@@ -505,6 +505,9 @@ impl Watch {
                 replay: model.prefs.replay,
             };
             rule.apply(choices);
+            if let Some(replay) = rule.replay {
+                replay.validate(rule.video, usize::from(rule.choices.audio))?;
+            }
             items.push(rule);
             Ok(())
         })
@@ -516,7 +519,13 @@ impl Watch {
                 .position(|r| r.id == id)
                 .context("Capture rule unavailable")?;
             if let Some(value) = choices {
+                let changed = value.profile.is_some();
                 items[i].apply(value);
+                if changed {
+                    if let Some(replay) = items[i].replay {
+                        replay.validate(items[i].video, usize::from(items[i].choices.audio))?;
+                    }
+                }
             } else {
                 items.remove(i);
             }
@@ -678,6 +687,23 @@ mod tests {
         }
     }
     #[test]
+    fn legacy_game_replay_can_open_even_if_the_requested_length_exceeds_current_memory() {
+        let mut stored = rule();
+        stored.video.kbps = 200_000;
+        let mut data = serde_json::to_value(stored).unwrap();
+        data["replay"] = json!({"storage":"ssd","seconds":1200,"also_record":false});
+        let loaded: Rule = serde_json::from_value(data).unwrap();
+        loaded.validate().unwrap();
+        let replay = loaded.replay.unwrap();
+        assert!(replay.validate(loaded.video, 0).is_err());
+        assert_eq!(
+            loaded.view()["replay"],
+            json!({"storage":"ram","seconds":1200,"also_record":false})
+        );
+        assert_eq!(loaded.video.kbps, 200_000);
+        assert!(loaded.enabled());
+    }
+    #[test]
     fn focus_bounces_never_start_duplicate_sessions_and_manual_stop_latches() {
         let mut s = Schedule::default();
         let start = Instant::now();
@@ -784,8 +810,9 @@ mod tests {
             })
         );
         assert!(changed.view()["choices"].get("profile").is_none());
+        assert_eq!(changed.view()["replay"]["storage"], "ram");
         v["profile"]["replay"]["storage"] = json!("ram");
-        v["profile"]["replay"]["seconds"] = json!(1200);
+        v["profile"]["replay"]["seconds"] = json!(1201);
         changed.apply(serde_json::from_value(v.clone())?);
         assert!(changed.validate().is_err());
         v["profile"]["replay"] = Value::Null;

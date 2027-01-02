@@ -175,11 +175,7 @@ fn run(exe: &Path, path: PathBuf, mode: &str, seconds: u32) -> Result<()> {
                 path: path.clone(),
                 options: Options {
                     seconds,
-                    storage: if mode == "combined" {
-                        Storage::Ssd
-                    } else {
-                        Storage::Ram
-                    },
+                    storage: Storage::Ram,
                     also_record: mode == "combined",
                 },
             }

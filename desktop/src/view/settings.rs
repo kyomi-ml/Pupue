@@ -219,7 +219,7 @@ impl View<'_> {
             Panel::Player => (w - 70., h - 62.),
             Panel::Quality if !a.media.quality_more => (572., 324.),
             Panel::Replay if !a.media.history => (485., 220.),
-            Panel::Replay if !a.media.replay_more => (500., 380.),
+            Panel::Replay => (488., 350.),
             Panel::Editor => (1190., 826.),
             Panel::Custom("live.setup") if !a.media.sending() => (
                 572.,

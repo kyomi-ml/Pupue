@@ -168,6 +168,9 @@ impl<S: Sink> Session<S> {
     pub fn position(&self) -> u64 {
         self.audio.position
     }
+    pub(crate) fn request_key_frame(&self) {
+        let _ = self.pipeline.encoder.key_frame();
+    }
     pub fn audio(&mut self, signals: &[Option<&AudioBlock>]) -> Result<()> {
         self.audio.push(self.mixer.mix(signals)?, &mut self.mux)
     }
@@ -175,7 +178,7 @@ impl<S: Sink> Session<S> {
         ensure!(index >= self.next_video, "Frame already processed");
         let v = self.pipeline.config;
         if index > 0 && index / self.key_frames > (self.next_video.max(1) - 1) / self.key_frames {
-            let _ = self.pipeline.encoder.key_frame();
+            self.request_key_frame();
         }
         let time = ticks(index, v.fps);
         if let Some(live) = self.mux.live.as_mut() {

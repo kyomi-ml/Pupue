@@ -551,7 +551,7 @@ impl Model {
             } else if let Some(target) = live {
                 Action::Uplink { settings, target }
             } else if let Some(options) = self.prefs.replay {
-                options.validate(settings.video, settings.tracks()?.len())?;
+                options.validate_duration()?;
                 Action::Buffered {
                     settings,
                     path,
@@ -561,7 +561,7 @@ impl Model {
                 Action::Start { settings, path }
             }
         };
-        if !uplink && !camera_only {
+        if !uplink && !camera_only && (lab || self.prefs.replay.is_none_or(|o| o.also_record)) {
             self.ensure_dir()?;
         }
         let executable = std::env::current_exe()?;

@@ -1,14 +1,11 @@
-//! Only the export thread reads stored samples. It never uses the movie
-//! writer's file cursor. Arcs pin the data until the last export completes.
-use super::{Fragment, Movie, Result, Storage, RAM_LIMIT, TICK};
+//! A rolling window of encoded packets. Cloning an Arc for a save keeps the
+//! original samples alive without making a second copy of the recording.
+use super::{memory_status, ram_capacity, Fragment, Result, MAX_BACKLOG, MIB, TICK};
 use crate::{mp4::Run, mux::audio_position};
-use anyhow::{ensure, Context};
+use anyhow::ensure;
 use std::{
     borrow::Cow,
     collections::VecDeque,
-    fs::File,
-    io::{Read, Seek, SeekFrom, Write},
-    path::Path,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -17,19 +14,26 @@ use std::{
 
 pub(super) struct Segment {
     table: Fragment,
-    disk: Option<(Arc<File>, u64)>,
-    reserved: Option<(Arc<AtomicUsize>, usize)>,
+    reserved: Arc<AtomicUsize>,
+    cost: usize,
 }
 impl Drop for Segment {
     fn drop(&mut self) {
-        if let Some((counter, bytes)) = self.reserved.take() {
-            counter.fetch_sub(bytes, Ordering::AcqRel);
-        }
+        self.reserved.fetch_sub(self.cost, Ordering::AcqRel);
     }
 }
-fn tracks(part: &mut Fragment) -> impl Iterator<Item = &mut Run> {
-    std::iter::once(&mut part.video).chain(&mut part.audio)
+
+fn compact(table: &mut Fragment) -> usize {
+    let mut cost = size_of::<Segment>() + table.audio.capacity() * size_of::<Run>();
+    for run in std::iter::once(&mut table.video).chain(&mut table.audio) {
+        run.data.shrink_to_fit();
+        cost += run.data.capacity()
+            + size_of::<u32>()
+                * (run.durations.capacity() + run.sizes.capacity() + run.composition.capacity());
+    }
+    cost
 }
+
 fn cut(track: &mut Run, until: u64, video: bool) {
     let mut time = track.base;
     let mut len = 0;
@@ -52,13 +56,10 @@ fn cut(track: &mut Run, until: u64, video: bool) {
     track.sizes.truncate(len);
     track.data.truncate(bytes);
 }
+
 impl Segment {
     pub fn bytes(&self) -> u64 {
-        std::iter::once(&self.table.video)
-            .chain(&self.table.audio)
-            .flat_map(|run| &run.sizes)
-            .map(|n| u64::from(*n))
-            .sum()
+        self.table.bytes() as u64
     }
     pub fn start(&self) -> u64 {
         self.table.video.base
@@ -68,20 +69,8 @@ impl Segment {
     }
     pub fn read(&self, until: u64) -> Result<Cow<'_, Fragment>> {
         ensure!(until > self.start(), "Empty replay range");
-        let mut part = if let Some((file, offset)) = &self.disk {
-            let mut reader = &**file;
-            reader.seek(SeekFrom::Start(*offset))?;
-            let mut part = self.table.clone();
-            for run in tracks(&mut part) {
-                let bytes = run.sizes.iter().map(|n| *n as usize).sum();
-                run.data.resize(bytes, 0);
-                reader.read_exact(&mut run.data)?;
-            }
-            Cow::Owned(part)
-        } else {
-            Cow::Borrowed(&self.table)
-        };
-        if self.end() >= until || part.audio.iter().any(|a| a.end() > audio_position(until)) {
+        let mut part = Cow::Borrowed(&self.table);
+        if self.end() > until || part.audio.iter().any(|a| a.end() > audio_position(until)) {
             let tail = part.to_mut();
             cut(&mut tail.video, until, true);
             for t in &mut tail.audio {
@@ -94,37 +83,45 @@ impl Segment {
 
 pub(super) struct Ring {
     entries: VecDeque<Arc<Segment>>,
-    storage: Storage,
     duration: u64,
-    reader: Option<Arc<File>>,
+    // Includes evicted fragments still held by a slow export.
     reserved: Arc<AtomicUsize>,
+    limit: usize,
 }
+
 impl Ring {
-    pub fn is_disk(&self) -> bool {
-        self.storage == Storage::Ssd
+    pub fn counter(&self) -> Arc<AtomicUsize> {
+        self.reserved.clone()
     }
-    pub fn new(storage: Storage, seconds: u32, movie: Option<&Movie>) -> Result<Self> {
-        let reader = match (storage, movie) {
-            (Storage::Ssd, Some(m)) => Some(Arc::new(File::open(&m.partial)?)),
-            _ => None,
-        };
-        Ok(Self {
+
+    // Don't let a queued snapshot pin the entire budget. Even if the exporter
+    // stalls, keep room for a maximum-sized incoming GOP and its sample tables.
+    fn snapshot_limit(&self) -> usize {
+        self.limit - (MAX_BACKLOG + 8 * MIB).min(self.limit / 5)
+    }
+
+    pub fn new(seconds: u32) -> Self {
+        Self {
             entries: VecDeque::new(),
-            storage,
             duration: u64::from(seconds) * TICK,
-            reader,
             reserved: Arc::default(),
-        })
+            limit: ram_capacity(),
+        }
     }
-    pub fn push(
-        &mut self,
-        mut table: Fragment,
-        folder: &Path,
-        movie: Option<&mut Movie>,
-    ) -> Result<()> {
+
+    pub fn push(&mut self, table: Fragment, saving: bool) -> Result<()> {
+        // Check once per GOP, off the video capture thread. If the machine is
+        // short on memory, return older history rather than spilling to disk.
+        let low = memory_status().is_some_and(|m| {
+            m.ullAvailPhys < 384 * MIB as u64 || m.ullAvailPageFile < 256 * MIB as u64
+        });
+        self.push_with_pressure(table, low, saving)
+    }
+
+    fn push_with_pressure(&mut self, mut table: Fragment, low: bool, saving: bool) -> Result<()> {
         let start = table.video.base;
-        // A request made just after the previous frame can be up to a GOP
-        // older than the new endpoint. Evict against the start, not the end.
+        let cost = compact(&mut table);
+        // Keep the preceding GOP for a request between the last two keyframes.
         while self
             .entries
             .get(1)
@@ -132,53 +129,40 @@ impl Ring {
         {
             self.entries.pop_front();
         }
-        let mut reserved = None;
-        let disk =
-            match self.storage {
-                Storage::Ram => {
-                    let mut cost = 0;
-                    for run in tracks(&mut table) {
-                        run.data.shrink_to_fit();
-                        cost += run.data.capacity()
-                            + 4 * (run.durations.capacity() + run.sizes.capacity());
-                    }
-                    while self.reserved.load(Ordering::Acquire) + cost > RAM_LIMIT
-                        && !self.entries.is_empty()
-                    {
-                        self.entries.pop_front();
-                    }
-                    ensure!(self.reserved.load(Ordering::Acquire)+cost<=RAM_LIMIT,
-                    "Pinned clips reached the 96 MiB replay limit. Choose SSD or reduce bitrate");
-                    self.reserved.fetch_add(cost, Ordering::AcqRel);
-                    reserved = Some((self.reserved.clone(), cost));
-                    None
-                }
-                Storage::Ssd => {
-                    let source = if let (Some(reader), Some(movie)) = (&self.reader, movie) {
-                        (reader.clone(), movie.payload_offset(table.bytes())?)
-                    } else {
-                        // This file is created exclusively and removed on last close,
-                        // including after process termination.
-                        let mut file = tempfile::tempfile_in(folder)
-                            .context("Replay cache is not writable")?;
-                        for run in tracks(&mut table) {
-                            file.write_all(&run.data)?;
-                        }
-                        (Arc::new(file), 0)
-                    };
-                    for run in tracks(&mut table) {
-                        run.data = vec![];
-                    }
-                    Some(source)
-                }
-            };
+        let used = self.reserved.load(Ordering::Acquire);
+        // Shrink gradually when Windows reports pressure. A slow export can
+        // temporarily use the headroom without throwing away live history.
+        // A queued save is waiting for this keyframe. Give the exporter the
+        // history visible at keypress before applying a soft trim on the next
+        // fragment. Both paths still enforce the same hard memory limit.
+        let target = if low && !saving {
+            used.saturating_sub(used / 8)
+                .max(64 * MIB)
+                .max(cost)
+                .min(self.snapshot_limit())
+        } else {
+            self.snapshot_limit()
+        };
+        while let Some(oldest) = self.entries.front() {
+            let next = self.reserved.load(Ordering::Acquire).saturating_add(cost);
+            if next <= target || (next <= self.limit && Arc::strong_count(oldest) > 1) {
+                break;
+            }
+            self.entries.pop_front();
+        }
+        ensure!(
+            self.reserved.load(Ordering::Acquire).saturating_add(cost) <= self.limit,
+            "Pinned clips reached the replay memory limit. Wait for the current export"
+        );
+        self.reserved.fetch_add(cost, Ordering::AcqRel);
         self.entries.push_back(Arc::new(Segment {
             table,
-            disk,
-            reserved,
+            reserved: self.reserved.clone(),
+            cost,
         }));
         Ok(())
     }
+
     pub(super) fn clear(&mut self) {
         self.entries.clear();
     }
@@ -189,6 +173,10 @@ impl Ring {
         )
     }
     pub fn snapshot(&self, end: u64, seconds: u32) -> Result<Vec<Arc<Segment>>> {
+        ensure!(
+            self.reserved.load(Ordering::Acquire) <= self.snapshot_limit(),
+            "Wait for the previous clip to finish saving"
+        );
         let from = end.saturating_sub(u64::from(seconds) * TICK);
         let index = self
             .entries
@@ -209,6 +197,7 @@ impl Ring {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mux::Movie;
     fn segment(n: u64) -> Fragment {
         let mut part = Fragment::empty(1);
         for i in 0..4 {
@@ -234,9 +223,9 @@ mod tests {
         use std::sync::mpsc::sync_channel;
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("primary.mp4");
-        let ring = Ring::new(Storage::Ram, 15, None)?;
-        // Model the pressure from a slow export without allocating 96 MiB.
-        ring.reserved.store(RAM_LIMIT, Ordering::Release);
+        let ring = Ring::new(15);
+        // Model the pressure from a slow export without allocating the whole budget.
+        ring.reserved.store(ring.limit, Ordering::Release);
         let (exports, _) = sync_channel(1);
         let (done, events) = sync_channel(1);
         let (tx, rx) = sync_channel(4);
@@ -286,12 +275,11 @@ mod tests {
 
     #[test]
     fn aac_packet_in_previous_gop_cannot_overrun_a_later_video_cut() {
-        let mut ring = Ring::new(Storage::Ram, 15, None).unwrap();
-        let dir = tempfile::tempdir().unwrap();
+        let mut ring = Ring::new(15);
         let mut head = Fragment::empty(1);
         head.video.add(0, 7 * TICK as u32, &[1]).unwrap();
         head.audio[0].add(335872, 1024, &[2]).unwrap();
-        ring.push(head, dir.path(), None).unwrap();
+        ring.push(head, false).unwrap();
         let until = 7 * TICK + TICK / 60;
         let part = ring.entries[0].read(until).unwrap();
         assert_eq!(part.video.end(), 7 * TICK);
@@ -299,68 +287,115 @@ mod tests {
     }
     #[test]
     fn pin_early_segments_across_twenty_minutes_and_cut_without_future_packets() {
-        for storage in [Storage::Ssd, Storage::Ram] {
-            let dir = tempfile::tempdir().unwrap();
-            let mut ring = Ring::new(storage, 15, None).unwrap();
-            for n in 0..20 {
-                ring.push(segment(n), dir.path(), None).unwrap();
-            }
-            let end = 19 * TICK + TICK / 2;
-            let clip = ring.snapshot(end, 15).unwrap();
-            assert_eq!(clip.len(), 16);
-            for n in 20..1221 {
-                ring.push(segment(n), dir.path(), None).unwrap();
-            }
-            assert!(ring.entries.len() <= 16);
-            assert_eq!(ring.range(), (1205 * TICK, 1221 * TICK));
-            assert_eq!(
-                clip[0].read(end).unwrap().video.data,
-                [4, 0, 4, 1, 4, 2, 4, 3]
-            );
-            let tail = clip.last().unwrap().read(end).unwrap();
-            assert_eq!(tail.video.data, [19, 0, 19, 1]);
-            assert!(tail.audio[0].end() <= audio_position(end));
-            drop(ring);
-            drop(tail);
-            drop(clip);
-            assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+        let mut ring = Ring::new(15);
+        for n in 0..20 {
+            ring.push(segment(n), false).unwrap();
         }
+        let end = 19 * TICK + TICK / 2;
+        let clip = ring.snapshot(end, 15).unwrap();
+        assert_eq!(clip.len(), 16);
+        for n in 20..1221 {
+            ring.push(segment(n), false).unwrap();
+        }
+        assert!(ring.entries.len() <= 16);
+        assert_eq!(ring.range(), (1205 * TICK, 1221 * TICK));
+        assert_eq!(
+            clip[0].read(end).unwrap().video.data,
+            [4, 0, 4, 1, 4, 2, 4, 3]
+        );
+        let tail = clip.last().unwrap().read(end).unwrap();
+        assert_eq!(tail.video.data, [19, 0, 19, 1]);
+        assert!(tail.audio[0].end() <= audio_position(end));
+        let clip_bytes = ring.reserved.clone();
+        drop(ring);
+        drop(tail);
+        drop(clip);
+        assert_eq!(clip_bytes.load(Ordering::Acquire), 0);
     }
     #[test]
     fn ram_duration_contracts_with_audio_bursts_and_recovers_after_export() {
-        let mut ring = Ring::new(Storage::Ram, 15, None).unwrap();
-        let dir = Path::new(".");
+        let mut ring = Ring::new(15);
+
         for n in 0..15 {
-            ring.push(segment(n), dir, None).unwrap();
+            ring.push(segment(n), false).unwrap();
         }
         let pinned = ring.snapshot(2 * TICK, 15).unwrap();
         // Simulate older exports filling the rest of the budget without
-        // allocating a full 96 MiB in this test.
-        let occupied = RAM_LIMIT - ring.reserved.load(Ordering::Acquire);
+        // allocating the full budget in this test.
+        let occupied = ring.snapshot_limit() - ring.reserved.load(Ordering::Acquire);
         ring.reserved.fetch_add(occupied, Ordering::AcqRel);
         let mut burst = segment(15);
         burst.audio[0]
             .add_aac(15 * 48000 + 47 * 1024, &[4; 4096])
             .unwrap();
-        ring.push(burst, dir, None).unwrap();
+        ring.push(burst, false).unwrap();
         let (first, end) = ring.range();
         assert_eq!(end, 16 * TICK);
-        assert!(first > 3 * TICK && end - first < 15 * TICK);
-        assert_eq!(ring.snapshot(end, 15).unwrap()[0].start(), first);
-        assert!(ring.reserved.load(Ordering::Acquire) <= RAM_LIMIT);
+        assert_eq!(first, 0);
+        assert!(ring.snapshot(end, 15).is_err());
+        assert!(ring.reserved.load(Ordering::Acquire) <= ring.limit);
         assert_eq!(pinned[0].read(2 * TICK).unwrap().audio[0].data[0], 1);
         drop(pinned);
+        ring.push(segment(16), false).unwrap();
+        let (first, end) = ring.range();
+        assert!(first > 3 * TICK && end - first < 15 * TICK);
+        assert_eq!(ring.snapshot(end, 15).unwrap()[0].start(), first);
         ring.reserved.fetch_sub(occupied, Ordering::AcqRel);
-        for n in 16..=31 {
-            ring.push(segment(n), dir, None).unwrap();
+        for n in 17..=31 {
+            ring.push(segment(n), false).unwrap();
         }
         assert_eq!(ring.snapshot(32 * TICK, 15).unwrap().len(), 15);
     }
     #[test]
+    fn memory_pressure_trims_only_the_oldest_history_and_then_refills() {
+        let mut ring = Ring::new(15);
+        for n in 0..15 {
+            ring.push_with_pressure(segment(n), false, false).unwrap();
+        }
+        let mut encoded = segment(15);
+        encoded.video.data.resize(MIB, 1);
+        // Model already committed packets while keeping the fixture small.
+        let simulated = 80 * MIB;
+        ring.reserved.fetch_add(simulated, Ordering::AcqRel);
+        ring.push_with_pressure(encoded, true, false).unwrap();
+        assert_eq!(ring.range(), (15 * TICK, 16 * TICK));
+        ring.reserved.fetch_sub(simulated, Ordering::AcqRel);
+        for n in 16..32 {
+            ring.push_with_pressure(segment(n), false, false).unwrap();
+        }
+        let clip = ring.snapshot(32 * TICK, 15).unwrap();
+        assert_eq!(clip.len(), 15);
+        assert_eq!(clip[0].start(), 17 * TICK);
+        let counter = ring.counter();
+        drop(clip);
+        drop(ring);
+        assert_eq!(counter.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn a_save_in_progress_gets_the_history_shown_at_keypress_before_soft_trimming() {
+        let mut ring = Ring::new(15);
+        for n in 0..15 {
+            ring.push_with_pressure(segment(n), false, false).unwrap();
+        }
+        let simulated = 80 * MIB;
+        ring.reserved.fetch_add(simulated, Ordering::AcqRel);
+        let end = 15 * TICK + TICK / 2;
+        ring.push_with_pressure(segment(15), true, true).unwrap();
+        let clip = ring.snapshot(end, 15).unwrap();
+        assert_eq!(clip[0].start(), 0);
+        assert!(ring.reserved.load(Ordering::Acquire) <= ring.limit);
+        drop(clip);
+        ring.push_with_pressure(segment(16), true, false).unwrap();
+        assert!(ring.range().0 > 0);
+        ring.reserved.fetch_sub(simulated, Ordering::AcqRel);
+    }
+
+    #[test]
     fn full_length_at_one_second_cadence() {
-        let mut ring = Ring::new(Storage::Ram, 1200, None).unwrap();
+        let mut ring = Ring::new(1200);
         for n in 0..1310 {
-            ring.push(segment(n), Path::new("."), None).unwrap();
+            ring.push(segment(n), false).unwrap();
         }
         let parts = ring.snapshot(1310 * TICK, 1200).unwrap();
         assert_eq!(parts.len(), 1200);

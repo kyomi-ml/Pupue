@@ -403,22 +403,18 @@ unsafe fn dispatch_ready(h: HWND) {
         match effect {
             Effect::SaveNotice(message) => {
                 if GetForegroundWindow() == h {
+                    notice::dismiss_progress();
                     change(h, |s| s.app.inline_save_notice(message));
-                } else if !cfg!(test) && std::env::var_os("SILUNE_QUIET").is_none() {
-                    // Do not hold a RefCell borrow while creating or removing windows.
-                    let old = STATE.with_borrow_mut(|s| s.as_mut()?.notice.take());
-                    drop(old);
-                    if let Some(notice) = notice::Overlay::show(h, &message) {
-                        STATE.with_borrow_mut(|s| {
-                            if let Some(state) = s {
-                                state.notice = Some(notice);
-                            }
-                        });
-                    } else {
-                        crate::tray::notify_global("Silune", &message, "INFO");
-                    }
+                } else {
+                    notice::present(h, &message, false);
                 }
             }
+            Effect::ReplayProgress(Some(message)) => {
+                if GetForegroundWindow() != h {
+                    notice::present(h, &message, true);
+                }
+            }
+            Effect::ReplayProgress(None) => notice::dismiss_progress(),
             Effect::Feedback(cue, volume) => STATE.with_borrow_mut(|slot| {
                 if let Some(s) = slot {
                     s.feedback.play(cue, volume);

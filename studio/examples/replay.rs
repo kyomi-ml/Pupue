@@ -13,10 +13,9 @@ fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let folder = PathBuf::from(args.next().context("Output folder")?);
     std::fs::create_dir(&folder)?;
-    let storage = match args.next().context("ssd or ram")?.to_str() {
-        Some("ram") => Storage::Ram,
-        Some("ssd") => Storage::Ssd,
-        _ => anyhow::bail!("Select ram or ssd"),
+    let storage = match args.next().context("ram")?.to_str() {
+        Some("ram" | "ssd") => Storage::Ram,
+        _ => anyhow::bail!("Select ram"),
     };
     let hw = args.next().as_deref() == Some(std::ffi::OsStr::new("hw"));
     let v = if hw {

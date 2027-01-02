@@ -32,7 +32,7 @@ function Get-SiluneUpgradeSources {
     # takes its Studio fixture from the preview channel.
     $required = [ordered]@{
         '1.0.0' = '0.8.6'; '1.0.1' = '1.0.0'; '1.0.2' = '1.0.1'; '1.0.3' = '1.0.2'
-        '1.0.4' = '1.0.3'
+        '1.0.4' = '1.0.3'; '1.0.5' = '1.0.4'
     }
     $targets = if ($Target -ceq '1.0.0' -or !$required.Contains($Target)) {
         $Target

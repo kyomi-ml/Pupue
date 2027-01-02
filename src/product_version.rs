@@ -29,6 +29,7 @@ mod tests {
             ("1.0.2", "8.2.2"),
             ("1.0.3", "8.2.3"),
             ("1.0.4", "8.2.4"),
+            ("1.0.5", "8.2.5"),
         ] {
             assert_eq!(windows_version(public).as_deref(), Some(package));
         }

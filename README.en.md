@@ -5,15 +5,15 @@
 <!-- stable-buttons -->
 <p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v1.0.4/Silune-1.0.4-windows-x64.msi"><strong>Download MSI 1.0.4 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
 
-<p align="center"><a href="#quick-start">Quick start</a>　·　<a href="docs/STUDIO-1.0.4.md#en">Recording guide</a>　·　<a href="https://kyomi-ml.github.io/Silune/">Website</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="#quick-start">Quick start</a>　·　<a href="docs/STUDIO-1.0.5.md#en">Recording guide</a>　·　<a href="https://kyomi-ml.github.io/Silune/">Website</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
 
 Record a whole match or save the last two minutes with one key. Trim the clip and make an MP4 for chat in the same window. **Silune** works offline and requires no account.
 
-<p align="center"><a href="docs/STUDIO-1.0.4.md#en"><img src="media/studio-en.png" width="832" alt="Silune main window with the source picker, recording controls, recent clips and audio"></a></p>
+<p align="center"><a href="docs/STUDIO-1.0.5.md#en"><img src="media/studio-en.png" width="832" alt="Silune main window with the source picker, recording controls, recent clips and audio"></a></p>
 
 **Silune** opens with three tabs by default — **Recording**, **Clips** and **Settings**. Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to find a command. Screenshots use sample data.
 
-**New in 1.0.4 — [a dark system tray menu](docs/STUDIO-1.0.4.md#tray-en).** Right-click the Silune icon near the clock to check recording status or save a replay. Windows now draws the menu and uses system colors when high contrast is on or dark menus are unavailable.
+**[Instant replay in 1.0.5](docs/STUDIO-1.0.5.md#en) runs in memory.** Start the buffer once before playing. Use your shortcut to save the last two minutes as often as you like.
 
 <!-- downloads -->
 ## Download MSI 1.0.4
@@ -49,11 +49,11 @@ To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyo
 
 ## Capture the right moment
 
-Before playing, open **Instant replay** and enable **Keep recent footage**. New buffers in 1.0.4 default to **120 seconds on SSD**. Silune keeps your existing duration and storage settings. Leave **Save full session** off if you only want clips, then click **Apply**.
+Open **Instant replay**, enable **Replay in RAM** and select **120 seconds**. For clips only, leave **Also save the full session** off. Click **Apply**. Silune switches old SSD settings to RAM and keeps your replay length and shortcuts.
 
-Click **Start buffer**. The time next to **Save replay** shows the length of the available clip. With a 120-second buffer, the counter stays at **02:00** while the buffer keeps rolling. Click **Save replay** after each highlight to save the latest footage to a separate file. Stopping the buffer discards unsaved footage.
+Choose **Start buffer**. When the counter reaches **02:00**, new frames keep replacing older ones. After a highlight, click **Save replay** or use your shortcut. Silune writes the clip and its metadata to disk while the buffer keeps running. Low memory can shorten the available history. Stopping the buffer discards unsaved footage.
 
-Silune shows a brief [notification](docs/STUDIO-1.0.4.md#notice-en) after saving a replay or a full recording. Turn off notifications and the save sound independently in **Settings → Personalisation**.
+Silune shows a brief [notification](docs/STUDIO-1.0.5.md#notice-en) after saving a replay or a full recording. Turn off notifications and the save sound independently in **Settings → Personalisation**.
 
 <p align="center"><img src="media/recording-active-en.png" width="48%" alt="Recording a match with pause and stop controls"> <img src="media/recording-replay-en.png" width="48%" alt="A full two-minute buffer with the Save replay button"></p>
 
@@ -72,7 +72,7 @@ Silune shows a brief [notification](docs/STUDIO-1.0.4.md#notice-en) after saving
 
 <p align="center"><img src="media/studio-settings-en.png" width="720" alt="Settings for the recording folder, shortcuts, app rules and appearance"></p>
 
-[How to remove the yellow border and start replay on launch](docs/STUDIO-1.0.4.md#en)
+[How to remove the yellow border and start replay on launch](docs/STUDIO-1.0.5.md#en)
 
 </details>
 
@@ -91,7 +91,7 @@ Click the scissors below a thumbnail to open **Video editor**. Use ← and → t
 ## Upgrade and recovery
 
 1. Stop recording, wait for the MP4 to finish and exit Silune from the tray. Keep your previous MSI and a private copy of `%LOCALAPPDATA%\Pupue`. Back up your videos separately.
-2. Run the verified MSI. The default installation folder is `%LOCALAPPDATA%\Programs\Silune`. Check the recording folder and shortcuts. Windows Installer reports **8.2.4** for Silune **1.0.4**.
+2. Run the verified MSI. The default installation folder is `%LOCALAPPDATA%\Programs\Silune`. Check the recording folder and shortcuts. Windows Installer reports **8.2.5** for Silune **1.0.5**.
 3. To roll back, exit Silune and keep a separate copy of newer data. Uninstall the current version, install the previous MSI and restore the original profile under the same Windows account.
 
 <details>
@@ -101,9 +101,9 @@ The backup includes preferences, shortcuts, app rules and the clip database with
 
 ```powershell
 $profileDir = "$env:LOCALAPPDATA\Pupue"
-$copy = "$env:USERPROFILE\Silune-restore-1.0.4"
+$copy = "$env:USERPROFILE\Silune-restore-1.0.5"
 Start-Process "$env:LOCALAPPDATA\Programs\Silune\Silune.exe" -Wait -ArgumentList @(
-    '--restore-desktop', "`"$profileDir\upgrade-backups\before-v1.0.4`"", "`"$copy`""
+    '--restore-desktop', "`"$profileDir\upgrade-backups\before-v1.0.5`"", "`"$copy`""
 )
 ```
 
@@ -117,7 +117,7 @@ Start-Process "$env:LOCALAPPDATA\Programs\Silune\Silune.exe" -Wait -ArgumentList
 - For a test with no screen or microphone capture, click **Settings** ten times in quick succession. Under **Developer settings**, choose **Silune Lab → Test recording**. Choose **Test GPU** to check the encoder.
 - If recording won't start, check free disk space and try 720p at 30 FPS with **H.264 · CPU**. The [1.0.1 NVIDIA and AMD report](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/STUDIO-GPU-101.md) covers short synthetic tests. Frame rates during gameplay depend on system load.
 - If playback stays black, seek to the middle of the clip and check the original file in another player.
-- If you use a board, see the [device diagnostics guide](docs/STUDIO-1.0.4.md#board-en). Recording works without a board.
+- If you use a board, see the [device diagnostics guide](docs/STUDIO-1.0.5.md#board-en). Recording works without a board.
 - If the main window won't open, exit the current session completely and run `Silune.exe --silune`.
 
 [Support](SUPPORT.md) · [CLI reference](docs/CLI.en.md) · [Privacy](PRIVACY.md) · [Report a bug](https://github.com/kyomi-ml/Silune/issues/new/choose) · [Security](SECURITY.md)

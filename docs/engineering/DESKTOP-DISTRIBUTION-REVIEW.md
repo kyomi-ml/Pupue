@@ -2,7 +2,7 @@
 
 Review status: approved
 
-Reviewed product: 1.0.4
+Reviewed product: 1.0.5
 
 This decision covers only the Windows desktop package selected by `packaging/distribution.txt`. The project owner selected this scope on 2026-12-27. It records a technical packaging decision. It does not resolve the [pending review for the combined AVR bundle](DISTRIBUTION-REVIEW.md) or authorize a new bundled release.
 
@@ -20,6 +20,10 @@ The trigger-only build removes the desktop movement modules and their commands. 
 ## 0.8.0 Studio preview
 
 The native Rust worker uses Windows Graphics Capture, D3D11, WASAPI and the Media Foundation codecs installed by Windows. The installer does not add a driver, audio hook, screen hook, virtual device, FFmpeg or additional codec runtime. The independent FFmpeg decoder is installed only in a temporary test directory. The Studio crate shares existing Cargo dependencies, listed in the signed SBOM. The local desktop-only EXE passed the embedded-resource and distribution checks. Studio does not require the device profile. Initial runtime evidence and limitations are in the [Studio verification report](STUDIO-TESTS.md).
+
+## 1.0.5 desktop payload
+
+The Windows x64 desktop-only EXE passed the embedded-resource and distribution checks for Silune 1.0.5 (Windows Installer 8.2.5). The replay ring uses in-process memory. The existing Windows bindings now also query available memory through GlobalMemoryStatusEx. Cargo dependency versions and the optional camera component are unchanged. The installer inventory includes the [updated recording guide](../STUDIO-1.0.5.md) and excludes firmware and the programmer. The release workflow checks the final MSI, twelve incoming upgrades and the published download.
 
 ## 1.0.4 desktop payload
 

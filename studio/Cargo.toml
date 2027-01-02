@@ -1,6 +1,6 @@
 [package]
 name = "silune-studio"
-version = "1.0.4"
+version = "1.0.5"
 edition = "2021"
 rust-version = "1.85"
 description = "Silune recording, replay and live production engine"
@@ -29,7 +29,7 @@ subtle = "2.4"
 rand = "0.8"
 rusqlite = { version = "0.39", default-features = false, features = ["bundled", "backup"] }
 windows-core = "0.62"
-windows-sys = { version = "0.60", features = ["Win32_Foundation","Win32_System_ApplicationInstallationAndServicing","Win32_Security_Cryptography"] }
+windows-sys = { version = "0.60", features = ["Win32_Foundation","Win32_System_ApplicationInstallationAndServicing","Win32_Security_Cryptography","Win32_System_SystemInformation"] }
 windows-numerics = "0.3"
 chrono = { version = "0.4", features = ["serde", "clock"] }
 windows = { version = "0.62", features = [

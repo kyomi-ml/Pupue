@@ -104,6 +104,9 @@ pub struct Stats {
     pub monitor_drops: u64,
     #[serde(default)]
     pub replay_ms: u64,
+    /// Retained compressed packets and sample tables, including pinned exports.
+    #[serde(default)]
+    pub replay_bytes: u64,
     #[serde(default)]
     pub pending_clips: usize,
     #[serde(default)]
@@ -200,6 +203,13 @@ impl<S: Sink> Recorder<S> {
     }
     pub fn endpoint(&self) -> u64 {
         ticks(self.next, self.settings.video.fps) as u64
+    }
+    /// Ask the encoder to close the open fragment at the next frame. The
+    /// regular one-second keyframes remain the fallback on unsupported MFTs.
+    pub(crate) fn expedite_replay(&self) {
+        if !self.stats.paused {
+            self.session.request_key_frame();
+        }
     }
     pub fn change_strip(&mut self, index: usize, settings: Strip) -> Result<()> {
         let cut = settings.monitor && (settings.mute || settings.volume == 0.);

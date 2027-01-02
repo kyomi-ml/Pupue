@@ -22,7 +22,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 const TICK: u64 = SECOND as u64;
-const RAM_LIMIT: usize = 96 * 1024 * 1024;
+const MIB: usize = 1024 * 1024;
 const MAX_REQUESTS: usize = 32;
 const MAX_MARKS: usize = 4096;
 const DISK_RESERVE: u64 = 512 * 1024 * 1024;
@@ -31,13 +31,16 @@ const MAX_BACKLOG: usize = 64 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Storage {
+    // Older profiles, game rules and v1 worker clients may still send "ssd".
+    // Normalize at the boundary. No disk-backed replay variant exists.
     #[default]
-    Ssd,
+    #[serde(alias = "ssd")]
     Ram,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Options {
+    #[serde(default)]
     pub storage: Storage,
     pub seconds: u32,
     pub also_record: bool,
@@ -45,12 +48,33 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
-            storage: Storage::Ssd,
+            storage: Storage::Ram,
             seconds: 120,
             also_record: false,
         }
     }
 }
+fn memory_status() -> Option<windows_sys::Win32::System::SystemInformation::MEMORYSTATUSEX> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut status = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: status is writable and advertises the size of the Windows type.
+    (unsafe { GlobalMemoryStatusEx(&mut status) } != 0).then_some(status)
+}
+
+fn capacity(physical: u64) -> usize {
+    // Leave most physical memory to the game and Windows. This is a ceiling,
+    // never a reservation. The ring grows only as compressed packets arrive.
+    (physical / 8).clamp((384 * MIB) as u64, 4096 * MIB as u64) as usize
+}
+
+fn ram_capacity() -> usize {
+    static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| memory_status().map_or(512 * MIB, |m| capacity(m.ullTotalPhys)))
+}
+
 /// Shared by the settings panel and the writer. Two extra seconds cover
 /// the GOP that straddles the cut and the one currently being assembled.
 #[derive(Serialize)]
@@ -64,7 +88,8 @@ impl Budget {
         Self {
             bytes_per_second: (u64::from(video.kbps) + 160 * tracks.min(6) as u64) * 125,
             padding_seconds: 2,
-            ram_bytes: RAM_LIMIT as u64,
+            // Allow encoded bursts, metadata and exports to overlap the live window.
+            ram_bytes: (ram_capacity() / 5 * 4) as u64,
         }
     }
 }
@@ -75,15 +100,19 @@ impl Options {
             .bytes_per_second
             .saturating_mul(u64::from(self.seconds) + budget.padding_seconds)
     }
-    pub fn validate(&self, video: Video, tracks: usize) -> Result<()> {
-        video.validate()?;
+    pub(crate) fn validate_duration(&self) -> Result<()> {
         ensure!(
             (15..=1200).contains(&self.seconds),
             "Select 15–1200 seconds for replay"
         );
+        Ok(())
+    }
+    pub fn validate(&self, video: Video, tracks: usize) -> Result<()> {
+        video.validate()?;
+        self.validate_duration()?;
         ensure!(
-            self.storage != Storage::Ram || self.estimate(video, tracks) <= RAM_LIMIT as u64,
-            "Replay exceeds 96 MiB. Choose SSD, fewer seconds or a lower bitrate"
+            self.estimate(video, tracks) <= Budget::new(video, tracks).ram_bytes,
+            "Replay exceeds available memory. Shorten the replay or reduce the bitrate"
         );
         Ok(())
     }
@@ -171,18 +200,23 @@ fn write_meta(path: &Path, start: u64, end: u64, marks: &[u64]) -> Result<usize>
     Ok(len)
 }
 impl Export {
-    fn run(&self) -> Result<Clip> {
+    fn run(self) -> Result<Clip> {
         let r = &self.request;
         let start = self.parts.first().context("Empty replay")?.start();
         let size = self.parts.iter().map(|p| p.bytes()).sum();
-        check_space(r.path.parent().context("Invalid clip folder")?, size)?;
+        let folder = r.path.parent().context("Invalid clip folder")?;
+        crate::library::local_parent(folder)?;
+        std::fs::create_dir_all(folder).context("Clip folder is unavailable")?;
+        crate::library::local_directory(folder)?;
+        check_space(folder, size)?;
         ensure!(
             !sidecar(&r.path).try_exists()?,
             "Metadata already exists for this clip"
         );
         let mut movie = Movie::create(&r.path)?;
         movie.init(&self.format)?;
-        for part in &self.parts {
+        // Release expired fragments as soon as the export has consumed them.
+        for part in self.parts {
             movie.append(part.read(r.end)?.as_ref())?;
         }
         movie.finish()?;
@@ -203,6 +237,7 @@ impl Export {
 #[derive(Default)]
 struct Progress {
     bytes: AtomicU64,
+    replay_bytes: Arc<AtomicUsize>,
     available_ms: AtomicU64,
     queued: AtomicUsize,
     disk_full: AtomicBool,
@@ -304,7 +339,7 @@ impl Writer {
                     }
                     // Stop accepting fragments before spending the space reserved
                     // for the movie index. Keep draining until Finish arrives.
-                    if self.movie.is_some() || self.ring.as_ref().is_some_and(Ring::is_disk) {
+                    if self.movie.is_some() {
                         if let Err(e) = space(&self.folder, part.bytes() as u64) {
                             full = true;
                             warning = Some(e.to_string());
@@ -319,13 +354,10 @@ impl Writer {
                         frames += part.video.sizes.len() as u64;
                         self.progress
                             .bytes
-                            .store(m.payload_offset(0)?, Ordering::Release);
+                            .store(m.written_bytes()?, Ordering::Release);
                     }
                     if let Some(ring) = &mut self.ring {
-                        if let Err(e) = ring.push(part, &self.folder, self.movie.as_mut()) {
-                            if ring.is_disk() {
-                                return Err(e);
-                            }
+                        if let Err(e) = ring.push(part, !self.waiting.is_empty()) {
                             // Pinned exports still own the old RAM segments.
                             // The next successful GOP starts a new continuous range.
                             ring.clear();
@@ -429,24 +461,25 @@ impl Outputs {
             .context("Missing destination folder")?
             .to_owned();
         if let Some(opt) = options {
-            opt.validate(video, tracks)?;
-            let bytes = if opt.storage == Storage::Ssd {
-                opt.estimate(video, tracks)
-            } else {
-                0
-            };
-            check_space(&folder, bytes)?;
-        } else {
-            check_space(&folder, 0)?;
+            // Legacy long presets may have been created on a larger machine.
+            // Enforce actual memory bounds in the ring and publish its true
+            // duration, rather than disabling the user's existing capture rules.
+            video.validate()?;
+            ensure!(tracks <= 6, "Up to six audio tracks");
+            opt.validate_duration()?;
         }
         let full = options
             .is_none_or(|o| o.also_record)
             .then(|| path.to_owned());
+        if full.is_some() {
+            check_space(&folder, 0)?;
+        }
         let movie = full.as_deref().map(Movie::create).transpose()?;
-        let ring = options
-            .map(|o| Ring::new(o.storage, o.seconds, movie.as_ref()))
-            .transpose()?;
-        let progress = Arc::<Progress>::default();
+        let ring = options.map(|o| Ring::new(o.seconds));
+        let progress = Arc::new(Progress {
+            replay_bytes: ring.as_ref().map(Ring::counter).unwrap_or_default(),
+            ..Default::default()
+        });
         let (tx, rx) = mpsc::sync_channel(MAX_REQUESTS + 8);
         let (exports, jobs) = mpsc::sync_channel::<Export>(MAX_REQUESTS);
         let (done, events) = mpsc::sync_channel(MAX_REQUESTS);
@@ -459,7 +492,6 @@ impl Outputs {
                         while let Ok(job) = jobs.recv() {
                             let seq = job.request.seq;
                             let result = job.run();
-                            drop(job);
                             if notify.send(Completed { seq, result }).is_err() {
                                 break;
                             }
@@ -609,6 +641,9 @@ impl Outputs {
     pub(crate) fn written_bytes(&self) -> u64 {
         self.progress.bytes.load(Ordering::Acquire)
     }
+    pub(crate) fn replay_bytes(&self) -> u64 {
+        self.progress.replay_bytes.load(Ordering::Acquire) as u64
+    }
     pub fn available_ms(&self) -> u64 {
         self.progress
             .available_ms
@@ -712,12 +747,76 @@ mod tests {
         }
     }
     #[test]
-    fn ssd_replay_keeps_rolling_between_saves_over_three_buffer_lengths() -> Result<()> {
+    fn legacy_ssd_and_new_profiles_buffer_two_minutes_in_memory() -> Result<()> {
+        let legacy: Options =
+            serde_json::from_str(r#"{"storage":"ssd","seconds":120,"also_record":false}"#)?;
+        assert_eq!(legacy, Options::default());
+        assert_eq!(serde_json::to_value(legacy)?["storage"], "ram");
+        legacy.validate(Video::default(), 6)?;
+        assert!(serde_json::from_str::<Options>(
+            r#"{"storage":"unknown","seconds":120,"also_record":false}"#
+        )
+        .is_err());
+        let (dir, mut out) = setup_with(legacy);
+        for n in 0..4 {
+            let mut f = fragment();
+            f.video.base = n * TICK;
+            out.fragment(f)?;
+        }
+        let at = Instant::now();
+        while out.available_ms() < 4000 {
+            ensure!(at.elapsed() < Duration::from_secs(3), "writer stalled");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(dir.path().read_dir()?.count(), 0);
+        assert_eq!(out.written_bytes(), 0);
+        assert!(out.replay_bytes() > 0);
+        out.finish()?;
+        assert_eq!(out.replay_bytes(), 0);
+        assert_eq!(dir.path().read_dir()?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn replay_only_needs_a_disk_only_when_exporting() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let offline = dir.path().join("offline");
+        let path = offline.join("session.mp4");
+        std::fs::write(&offline, b"blocked")?;
+        let mut out = Outputs::open(&path, Video::default(), 0, Some(Options::default()))?;
+        out.init(&Format {
+            video: Video::default(),
+            decoder: crate::codec::Config::H264(Parameters {
+                sps: vec![0x67, 0x4d, 0, 0x28],
+                pps: vec![0x68, 1, 2],
+            }),
+            audio: vec![],
+        })?;
+        out.fragment(fragment())?;
+        out.save(1, offline.join("missing.mp4"), 120, TICK)?;
+        assert!(wait_for_clip(&mut out, 1).is_err());
+        assert_eq!(out.available_ms(), 1000);
+        assert_eq!(std::fs::read(&offline)?, b"blocked");
+        assert!(!out.disk_full());
+        std::fs::remove_file(&offline)?;
+        let mut next = fragment();
+        next.video.base = TICK;
+        out.fragment(next)?;
+        out.save(2, offline.join("back.mp4"), 120, TICK * 2)?;
+        let clip = wait_for_clip(&mut out, 2)?;
+        assert_eq!((clip.frames, clip.start_ms, clip.end_ms), (2, 0, 2000));
+        out.finish()?;
+        assert!(clip.path.exists() && !path.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn ram_replay_keeps_rolling_between_saves_over_three_buffer_lengths() -> Result<()> {
         let options = Options::default();
         assert_eq!(
             options,
             Options {
-                storage: Storage::Ssd,
+                storage: Storage::Ram,
                 seconds: 120,
                 also_record: false
             }
@@ -882,7 +981,7 @@ mod tests {
     fn validates_storage_budgets_and_duration() {
         let mut o = Options::default();
         let v = Video::default();
-        for seconds in [15, 30, 1200] {
+        for seconds in [15, 30, 120] {
             o.seconds = seconds;
             assert!(o.validate(v, 6).is_ok());
         }
@@ -890,11 +989,12 @@ mod tests {
             o.seconds = seconds;
             assert!(o.validate(v, 0).is_err());
         }
-        o.storage = Storage::Ram;
-        o.seconds = 30;
-        assert!(o.validate(v, 6).is_ok());
-        o.seconds = 60;
-        assert!(o.validate(v, 0).is_err());
+        o.seconds = 1200;
+        assert!(o.validate(Video { kbps: 128, ..v }, 6).is_ok());
+        assert!(o.validate(Video { kbps: 200_000, ..v }, 0).is_err());
+        assert_eq!(capacity(8 * 1024 * MIB as u64), 1024 * MIB);
+        assert_eq!(capacity(16 * 1024 * MIB as u64), 2048 * MIB);
+        assert_eq!(capacity(u64::MAX) as u64, 4096 * MIB as u64);
     }
     #[test]
     fn simultaneous_inputs_share_a_cue_but_do_not_accept_older_frames() {

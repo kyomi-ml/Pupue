@@ -44,7 +44,7 @@ try {
     $requiredViews = @(
         'home','recent','record','RecordActive','active','buffer','settings','developer','optional','library','lab','ClipCopy',
         'Keys','Mixer','Rules','Rule','Moments','Overlays','Quality','Replay','Languages','Search',
-        'Sources','SourcesMore','Sound','Appearance','QualityMore','ReplayEnabled','ReplayMore','Filters',
+        'Sources','SourcesMore','Sound','Appearance','QualityMore','ReplayEnabled','ReplayCombined','Filters',
         'Editor','EditOutput','EditPart','EditMix','EditLook','EditCrop','EditCaptions',
         'scenes','SceneIdle','SceneAdd','SceneGrid','SceneLayer','SceneLayers','SceneEffects',
         'Live','LiveBar','LiveOptions','LiveReview','LiveStatus',
@@ -105,7 +105,8 @@ try {
         if ($views.Quality -cnotcontains 'video.save' -or $views.Quality -ccontains 'fps' -or
             $views.QualityMore -cnotcontains 'fps' -or $views.Replay -ccontains 'seconds' -or
             $views.ReplayEnabled -cnotcontains 'seconds' -or $views.ReplayEnabled -ccontains 'storage.0' -or
-            $views.ReplayMore -cnotcontains 'storage.0') {
+            $views.ReplayCombined -cnotcontains 'full' -or $views.ReplayEnabled -cnotcontains 'replay.save' -or
+            ($views.ReplayEnabled + $views.ReplayCombined + $views.Rule) -cmatch '^(replay\.more|(?:rule\.)?storage\.\d+)$') {
             throw "Unexpected basic or advanced quality and replay controls for $case"
         }
         if ($views.scenes -cnotcontains 'sc.list' -or

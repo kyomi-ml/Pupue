@@ -10,7 +10,16 @@ pub(crate) struct ReplayEstimate {
     pub lower_kbps: Option<u64>,
 }
 #[derive(Default)]
+enum ReplayProgress {
+    #[default]
+    Idle,
+    Waiting(u64),
+    Shown,
+}
+
+#[derive(Default)]
 pub(crate) struct Recorder {
+    progress: ReplayProgress,
     // Lifetime totals survive capture restarts. The first snapshot is a baseline,
     // so attaching a window never replays notices for earlier saves.
     saved_replays: Option<u64>,
@@ -35,10 +44,8 @@ pub(crate) struct Recorder {
     pub encoder: String,
     pub sources_more: bool,
     pub quality_more: bool,
-    pub replay_more: bool,
     pub history: bool,
     pub full: bool,
-    pub ram: bool,
     pub channel: usize,
     pub strip: Value,
     pub bus_page: usize,
@@ -80,10 +87,18 @@ impl Recorder {
             n(&self.state["replay"]["seconds"])
         }
     }
+    // Draft settings have not yet been applied to the worker's replay budget.
+    pub fn encoded_rate(kbps: u64, tracks: usize) -> u64 {
+        kbps.saturating_add(160 * tracks.min(6) as u64)
+            .saturating_mul(125)
+    }
     pub fn replay_estimate(&self, seconds: u64) -> ReplayEstimate {
+        let rate = n(&self.state["replayBudget"]["bytes_per_second"]);
+        self.estimate_at(seconds, rate, n(&self.state["video"]["kbps"]))
+    }
+    pub fn estimate_at(&self, seconds: u64, rate: u64, kbps: u64) -> ReplayEstimate {
         let budget = &self.state["replayBudget"];
         let ram_bytes = n(&budget["ram_bytes"]);
-        let rate = n(&budget["bytes_per_second"]);
         let padding = n(&budget["padding_seconds"]);
         let span = seconds.saturating_add(padding);
         let bytes = rate.saturating_mul(span);
@@ -94,9 +109,7 @@ impl Recorder {
             .min(1200);
         let lower_kbps = if bytes > ram_bytes {
             let excess = rate - ram_bytes / span;
-            n(&self.state["video"]["kbps"])
-                .checked_sub(excess.div_ceil(125))
-                .filter(|&v| v >= 128)
+            kbps.checked_sub(excess.div_ceil(125)).filter(|&v| v >= 128)
         } else {
             None
         };
@@ -114,8 +127,26 @@ impl Recorder {
         // keyframe and delayed audio before suggesting a smaller buffer.
         let delay = n(&self.state["replayBudget"]["padding_seconds"]) * 1000;
         let settled = n(&stats["elapsed_ms"]).saturating_sub(delay);
-        self.state["replay"]["storage"] == "ram" && ms > 0 && ms < settled.min(self.length() * 1000)
+        self.active() && ms > 0 && ms < settled.min(self.length() * 1000)
     }
+    pub fn saving_clip(&self) -> bool {
+        self.active() && self.length() != 0 && n(&self.state["stats"]["pending_clips"]) != 0
+    }
+
+    pub fn replay_key(&self) -> Option<(&str, String, u64)> {
+        let binding = rows(&self.state["bindings"]).iter().find(|b| {
+            b["command"] == "clip"
+                && (b["seconds"].is_null() || b["seconds"].as_u64() == Some(self.length()))
+                && valid_chord(n(&b["key"]), n(&b["modifiers"]))
+        })?;
+        let key = chord(n(&binding["key"]), n(&binding["modifiers"]));
+        match s(&binding["gesture"]) {
+            "hold" => Some(("rec.holdToSave", key, n(&binding["hold_ms"]))),
+            "press" => Some(("rec.pressToSave", key, 0)),
+            _ => None,
+        }
+    }
+
     pub fn time(&self) -> String {
         time(n(&self.state["stats"]["elapsed_ms"]), true)
     }
@@ -280,6 +311,7 @@ impl App {
             && d["started"] == true
             && d["pending"] != true
             && n(&d["stats"]["replay_ms"]) > 0
+            && !m.saving_clip()
             && !self.pending("recording", "clip");
         (
             self.t(key),
@@ -317,6 +349,31 @@ impl App {
                 .push_back(Effect::Feedback(Cue::ReplaySaved, gain));
         }
     }
+    // Worker revisions arrive during capture even while the window is hidden.
+    // Wait for a slow save before presenting a silent status, without a new timer.
+    fn update_replay_progress(&mut self, confirmed: bool) {
+        use ReplayProgress::*;
+        let enabled = self.save_notices();
+        if enabled && confirmed {
+            // The confirmation replaces an existing progress surface in place.
+            self.media.progress = Idle;
+        } else if !enabled || !self.media.saving_clip() || self.media.state["error"] == true {
+            if matches!(std::mem::take(&mut self.media.progress), Shown) {
+                self.effects.push_back(Effect::ReplayProgress(None));
+            }
+        } else {
+            match self.media.progress {
+                Idle => self.media.progress = Waiting(self.now),
+                Waiting(start) if self.now.saturating_sub(start) >= 750 => {
+                    self.media.progress = Shown;
+                    self.effects.push_back(Effect::ReplayProgress(Some(
+                        self.t("rec.savingClip").to_owned(),
+                    )));
+                }
+                _ => {}
+            }
+        }
+    }
     pub(super) fn accept_media(&mut self, v: Value) {
         if n(&v["revision"]) <= n(&self.media.state["revision"]) {
             return;
@@ -336,13 +393,15 @@ impl App {
         {
             self.note(format!("{} {}", s(&v["status"]), s(&v["detail"])), true);
         }
-        if save_confirmed(&mut self.media.saved_replays, &v["savedReplaysTotal"]) {
+        let replay_saved = save_confirmed(&mut self.media.saved_replays, &v["savedReplaysTotal"]);
+        if replay_saved {
             self.saved("rec.replaySaved");
         }
         if save_confirmed(&mut self.media.saved_recordings, &v["savedRecordingsTotal"]) {
             self.saved("rec.recordingSaved");
         }
         self.media.state = v;
+        self.update_replay_progress(replay_saved);
         self.media.failure.clear();
         if self.closing && !self.media.busy() {
             self.closing = false;
@@ -494,10 +553,8 @@ impl App {
                 }
             }
             Panel::Replay => {
-                m.replay_more = false;
                 m.history = d["replay"].is_object();
                 m.full = d["replay"]["also_record"] == true;
-                m.ram = d["replay"]["storage"] == "ram";
                 self.fields.insert(
                     "seconds".into(),
                     d["replay"]["seconds"]
@@ -677,7 +734,6 @@ impl App {
             "rec.more" => {
                 match self.panel() {
                     Some(Panel::Sources) => self.media.sources_more = !self.media.sources_more,
-                    Some(Panel::Replay) => self.media.replay_more = !self.media.replay_more,
                     Some(Panel::Quality) => {
                         self.media.quality_more = !self.media.quality_more;
                         if self.media.quality_more && self.media.gpus.is_null() {
@@ -741,11 +797,10 @@ impl App {
                 self.recording(json!({"op":"folder","path":self.field("directory").trim()}))
             }
             "rec.full" => self.media.full = !self.media.full,
-            "rec.ram" => self.media.ram = !self.media.ram,
             "rec.history" => self.media.history = !self.media.history,
             "rec.replay" => {
                 let options = if self.media.history {
-                    json!({"storage":if self.media.ram{"ram"}else{"ssd"},"seconds":self.number("seconds"),"also_record":self.media.full})
+                    json!({"storage":"ram","seconds":self.number("seconds"),"also_record":self.media.full})
                 } else {
                     Value::Null
                 };
@@ -891,23 +946,23 @@ mod tests {
     }
 
     #[test]
-    fn new_buffer_defaults_to_two_minutes_on_disk_and_keeps_saved_choices() {
+    fn new_buffer_defaults_to_two_minutes_in_ram_and_keeps_saved_choices() {
         let mut a = App::new(false, "ru");
         a.command(Command::Show(Panel::Replay));
         let controls = sheet(&mut a);
         assert!(!a.media.history);
         a.activate(controls.find("history").unwrap());
         assert_eq!(a.field("seconds"), "120");
-        assert!(!a.media.ram && !a.media.full);
+        assert!(!a.media.full);
         let controls = sheet(&mut a);
         a.activate(controls.find("replay.save").unwrap());
         assert!(a.effects.iter().any(|e| matches!(e, Effect::Request {data,..}
-            if data["request"] == json!({"op":"replay","options":{"seconds":120,"storage":"ssd","also_record":false}}))));
+            if data["request"] == json!({"op":"replay","options":{"seconds":120,"storage":"ram","also_record":false}}))));
 
         a.command(Command::Back);
         a.media.state = json!({"replay":{"seconds":45,"storage":"ram","also_record":true}});
         a.command(Command::Show(Panel::Replay));
-        assert!(a.media.history && a.media.ram && a.media.full);
+        assert!(a.media.history && a.media.full);
         assert_eq!(a.field("seconds"), "45");
     }
 
@@ -932,9 +987,9 @@ mod tests {
     }
 
     #[test]
-    fn hidden_storage_never_changes_a_ram_choice_or_skips_its_budget() {
+    fn replay_has_no_storage_choice_and_checks_legacy_profiles() {
         let mut a = App::new(false, "ru");
-        a.media.state = json!({"replay":{"seconds":30,"storage":"ram","also_record":true},
+        a.media.state = json!({"replay":{"seconds":30,"storage":"ssd","also_record":true},
             "replayBudget":{"bytes_per_second":1000,"ram_bytes":31000}});
         a.command(Command::Show(Panel::Replay));
         let f = sheet(&mut a);
@@ -942,13 +997,14 @@ mod tests {
         assert!(f.find("replay.save").unwrap().enabled);
         a.field_set(f.find("seconds").unwrap(), "60");
         assert!(!sheet(&mut a).find("replay.save").unwrap().enabled);
-        a.activate(f.find("replay.more").unwrap());
-        let open = sheet(&mut a);
-        a.activate(open.find("storage.0").unwrap());
-        a.activate(open.find("replay.more").unwrap());
-        assert!(!a.media.ram && a.media.full);
-        assert_eq!(a.field("seconds"), "60");
-        assert!(sheet(&mut a).find("replay.save").unwrap().enabled);
+        assert!(f.find("replay.more").is_none());
+        assert!(f.find("storage.1").is_none());
+        assert!(a.media.full);
+        a.field_set(f.find("seconds").unwrap(), "25");
+        let sheet = sheet(&mut a);
+        a.activate(sheet.find("replay.save").unwrap());
+        assert!(a.effects.iter().any(|e| matches!(e, Effect::Request { data, .. }
+            if data["request"]["options"] == json!({"seconds":25,"storage":"ram","also_record":true}))));
     }
 
     #[test]
@@ -976,7 +1032,7 @@ mod tests {
     #[test]
     fn replay_ram_capacity_includes_audio_and_allows_gop_delay() {
         let mut m = Recorder {
-            state: json!({"video":{"kbps":20000},
+            state: json!({"active":true,"video":{"kbps":20000},
                 "replay":{"seconds":30,"storage":"ram"},
                 "replayBudget":{"bytes_per_second":2620000,"padding_seconds":2,"ram_bytes":100663296},
                 "stats":{"elapsed_ms":28000,"replay_ms":26000}}),
@@ -996,6 +1052,8 @@ mod tests {
         assert!(!m.replay_shortfall());
         m.state["replay"]["storage"] = json!("ssd");
         m.state["stats"]["replay_ms"] = json!(10000);
+        assert!(m.replay_shortfall());
+        m.state["active"] = json!(false);
         assert!(!m.replay_shortfall());
     }
     #[test]

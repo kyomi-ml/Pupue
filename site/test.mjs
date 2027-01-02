@@ -15,7 +15,8 @@ const stable = release.channel === "stable" && !release.archiveTag;
 const update102 = stable && !["1.0.0", "1.0.1"].includes(release.version);
 const update103 = update102 && release.version !== "1.0.2";
 const update104 = update103 && release.version !== "1.0.3";
-const guideName = update104 ? "STUDIO-1.0.4.md" : update103 ? "STUDIO-1.0.3.md" : update102 ? "STUDIO-1.0.2.md" : "STUDIO.md";
+const update105 = update104 && release.version !== "1.0.4";
+const guideName = update105 ? "STUDIO-1.0.5.md" : update104 ? "STUDIO-1.0.4.md" : update103 ? "STUDIO-1.0.3.md" : update102 ? "STUDIO-1.0.2.md" : "STUDIO.md";
 
 test("search handles alternate spacing, Russian device types and evidence filters", () => {
   assert.deepEqual(filterDevices("rival3").map((d) => d.slug), ["rival-3"]);
@@ -244,6 +245,7 @@ test("the archive keeps its signed MSI and release history stops at the public v
     assert.equal(history.includes("Silune 1.0.1 · "), update101);
     assert.equal(history.includes("Silune 1.0.2 · "), update102);
     assert.equal(history.includes("Silune 1.0.3 · "), update103);
+    assert.equal(history.includes("Silune 1.0.5 · "), update105);
     assert.equal(history.includes("Silune 1.0.4 · "), update104);
     if (update104) {
       assert.ok(history.indexOf("Silune 1.0.4 · ") < history.indexOf("Silune 1.0.3 · "));
@@ -257,12 +259,19 @@ test("the archive keeps its signed MSI and release history stops at the public v
     }
     if (stable) {
       const guide = await readFile(new URL(route(lang, "docs"), output), "utf8");
+      if (update105) {
+        assert.ok(history.indexOf("Silune 1.0.5 · ") < history.indexOf("Silune 1.0.4 · "));
+        assert.ok(guide.includes(lang === "ru" ? "Буфер в ОЗУ" : "Replay in RAM"));
+        assert.ok(guide.includes("02:00"));
+        assert.doesNotMatch(guide, /SSD|Хранить последние кадры|Keep recent footage/);
+      }
       assert.ok(history.includes("0x80070005"), lang + " camera session error");
       assert.ok(history.includes("RTMPS") && history.includes(lang === "ru" ? "только на локальных серверах" : "local servers only"));
       assert.equal(guide.includes("/docs/STUDIO-1.0.1.md"), update101 && !update102);
       assert.equal(guide.includes("/docs/STUDIO-1.0.2.md"), update102 && !update103);
       assert.equal(guide.includes("/docs/STUDIO-1.0.3.md"), update103 && !update104);
-      assert.equal(guide.includes("/docs/STUDIO-1.0.4.md"), update104);
+      assert.equal(guide.includes("/docs/STUDIO-1.0.4.md"), update104 && !update105);
+      assert.equal(guide.includes("/docs/STUDIO-1.0.5.md"), update105);
       assert.equal(guide.includes(lang === "ru" ? "Меню в трее Windows" : "Use the Windows tray menu"), update104);
       if (update104) assert.ok(guide.includes("Enter") && guide.includes("Esc"));
       if (update101) assert.ok(guide.includes("DXGI"));
@@ -351,7 +360,7 @@ test("the public download matches a signed record and modified records are refus
 
 for (const [version, windowsVersion, channel] of [["0.8.0", "8.0.0", "preview"],
     ["0.9.9", "8.1.9", "preview"], ["1.0.0", "8.2.0", "stable"], ["1.0.1", "8.2.1", "stable"], ["1.0.2", "8.2.2", "stable"],
-    ["1.0.3", "8.2.3", "stable"], ["1.0.4", "8.2.4", "stable"]])
+    ["1.0.3", "8.2.3", "stable"], ["1.0.4", "8.2.4", "stable"], ["1.0.5", "8.2.5", "stable"]])
 test("only one correctly addressed MSI on the intended channel can advertise " + version, () => {
   const name = "Silune-" + version + "-windows-x64.msi";
   const files = { msi: { name, size: 12, sha256: "a".repeat(64) } };

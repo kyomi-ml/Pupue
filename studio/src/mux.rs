@@ -297,13 +297,8 @@ impl Movie {
             .context("Movie already closed")?
             .get_ref())
     }
-    /// MP4 fragments end with a contiguous mdat payload. The replay reader
-    /// can borrow that byte range without a second write to the same drive.
-    pub(crate) fn payload_offset(&mut self, len: usize) -> Result<u64> {
-        self.writer()?
-            .stream_position()?
-            .checked_sub(len as u64)
-            .context("Missing segment data")
+    pub(crate) fn written_bytes(&mut self) -> Result<u64> {
+        Ok(self.writer()?.stream_position()?)
     }
     fn writer(&mut self) -> Result<&mut BufWriter<File>> {
         self.file.as_mut().context("Recording is closed")

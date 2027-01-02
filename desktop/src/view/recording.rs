@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::recording::{chord, command_label};
+use crate::app::recording::{chord, command_label, Recorder};
 impl View<'_> {
     pub(super) fn stop_action(&self) -> Command {
         if self.a.media.camera_only() {
@@ -206,12 +206,7 @@ impl View<'_> {
                 );
             }
             if m.replay_shortfall() {
-                self.detail(&format!(
-                    "{}  ·  {} ↓ {}",
-                    a.t("rec.limit"),
-                    a.t("rec.quality"),
-                    a.t("rec.rate")
-                ));
+                self.detail("rec.shortened");
             }
             self.gap(11.);
         }
@@ -229,9 +224,8 @@ impl View<'_> {
         let mut replay = self.t("rec.off");
         if m.length() > 0 {
             replay = format!(
-                "{} · {}{}",
+                "{} · RAM{}",
                 time(m.length() * 1000, false),
-                s(&d["replay"]["storage"]).to_uppercase(),
                 if d["replay"]["also_record"] == true {
                     " + MP4"
                 } else {
@@ -747,18 +741,25 @@ impl View<'_> {
                         a.t("rec.rate")
                     ));
                 }
+                let rates = a
+                    .number("kbps")
+                    .as_u64()
+                    .filter(|v| (128..=200000).contains(v))
+                    .map(|kbps| {
+                        (
+                            kbps,
+                            Recorder::encoded_rate(kbps, rows(&d["mixer"]["outputs"]).len()),
+                        )
+                    });
+                let replay = rates
+                    .filter(|_| m.length() > 0 && d["replayBudget"].is_object())
+                    .map(|(kbps, rate)| m.estimate_at(m.length(), rate, kbps));
                 if m.quality_more {
                     self.number("width", "rec.width", 128., 4096., 2.);
                     self.number("height", "rec.height", 128., 4096., 2.);
                     self.number("fps", "FPS", 1., 240., 1.);
                     self.number("kbps", "rec.rate", 128., 200000., 1000.);
-                    if let Some(kbps) = a
-                        .number("kbps")
-                        .as_u64()
-                        .filter(|v| (128..=200000).contains(v))
-                    {
-                        let rate =
-                            (kbps + 160 * (rows(&d["mixer"]["outputs"]).len().min(6) as u64)) * 125;
+                    if let Some((_, rate)) = rates {
                         let cap = n(&d["freeBytes"]);
                         let bytes = crate::app::clips::size;
                         self.detail(&format!(
@@ -774,20 +775,12 @@ impl View<'_> {
                                 time(cap / rate * 1000, true)
                             ));
                         }
-                        if m.length() > 0 {
-                            let need =
-                                rate * (m.length() + n(&d["replayBudget"]["padding_seconds"]));
+                        if let Some(estimate) = &replay {
                             self.detail(&format!(
-                                "{} · ~{} {}",
+                                "{} · RAM ≈ {}",
                                 a.t("rec.replay"),
-                                bytes(need),
-                                s(&d["replay"]["storage"]).to_uppercase()
+                                bytes(estimate.bytes)
                             ));
-                            if d["replay"]["storage"] == "ram"
-                                && need > n(&d["replayBudget"]["ram_bytes"])
-                            {
-                                self.detail("rec.ramOver");
-                            }
                         }
                     }
                     self.section("rec.encoder");
@@ -851,6 +844,10 @@ impl View<'_> {
                         self.detail("rec.driver");
                     }
                 }
+                let fits = replay.is_none_or(|estimate| estimate.bytes <= estimate.ram_bytes);
+                if !fits {
+                    self.detail("rec.ramOver");
+                }
                 self.gap(6.);
                 self.pill(
                     "video.save",
@@ -862,7 +859,7 @@ impl View<'_> {
                     "Check",
                     do_it("rec.video"),
                     Main,
-                    ok && ready("video") && ready("check_codec"),
+                    ok && rates.is_some() && fits && ready("video") && ready("check_codec"),
                 );
             }
             Panel::Crop => {
@@ -921,66 +918,33 @@ impl View<'_> {
                     if !m.full {
                         self.detail("rec.bufferOnly");
                     }
-                    self.toggle(
-                        "replay.more",
-                        "rec.more",
-                        m.replay_more,
-                        do_it("rec.more"),
-                        true,
-                    );
-                    if m.replay_more {
-                        self.section("rec.storage");
-                        self.choices(
-                            "storage",
-                            vec![
-                                (
-                                    "SSD",
-                                    if m.ram {
-                                        do_it("rec.ram")
-                                    } else {
-                                        do_it("noop")
-                                    },
-                                    !m.ram,
-                                ),
-                                (
-                                    "RAM",
-                                    if m.ram {
-                                        do_it("noop")
-                                    } else {
-                                        do_it("rec.ram")
-                                    },
-                                    m.ram,
-                                ),
-                            ],
-                        );
-                    }
                     let seconds = a.number("seconds").as_u64().unwrap_or_default();
                     if !(15..=1200).contains(&seconds) {
                         valid = false;
                         self.detail("rec.invalid");
                     } else {
                         let estimate = m.replay_estimate(seconds);
-                        let size = estimate.bytes as f64 / 1048576.;
-                        if m.ram && (m.replay_more || estimate.bytes > estimate.ram_bytes) {
-                            self.detail(&format!(
-                                "{} ≈ {size:.1} / {} MiB  ·  RAM ≈ {}",
+                        if estimate.bytes > estimate.ram_bytes {
+                            valid = false;
+                            self.detail("rec.limit");
+                            let mut hint = format!(
+                                "{} ≤ {}",
                                 a.t("rec.storage"),
-                                estimate.ram_bytes / 1048576,
                                 time(estimate.ram_seconds * 1000, false)
-                            ));
-                            if estimate.bytes > estimate.ram_bytes {
-                                valid = false;
-                                self.detail("rec.limit");
-                                if let Some(rate) = estimate.lower_kbps {
-                                    self.detail(&format!(
-                                        "{}  ·  ≤ {rate} {}",
-                                        a.t("rec.quality"),
-                                        a.t("rec.rate")
-                                    ));
-                                }
+                            );
+                            if let Some(rate) = estimate.lower_kbps {
+                                hint.push_str(&format!("  ·  ≤ {rate} {}", a.t("rec.rate")));
                             }
-                        } else if m.replay_more {
-                            self.detail(&format!("{} ≈ {size:.1} MiB", a.t("rec.storage")));
+                            self.detail(&hint);
+                        } else if estimate.bytes > 0 {
+                            self.detail(&format!(
+                                "{}  ·  {}",
+                                time(seconds * 1000, false),
+                                a.t("rec.memoryUse").replace(
+                                    "{mb}",
+                                    &estimate.bytes.div_ceil(1024 * 1024).to_string()
+                                )
+                            ));
                         }
                     }
                 }

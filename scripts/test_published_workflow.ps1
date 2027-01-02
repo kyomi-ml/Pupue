@@ -41,7 +41,7 @@ $downloads = @{
     '4.0.0' = 'v0.4.0'; '5.0.0' = 'v0.5.0'; '6.0.0' = 'v0.6.0'
     '7.0.0' = 'v0.7.0'; '7.0.1' = 'v0.7.1'; '7.0.2' = 'v0.7.2'; '7.1.0' = 'v0.7.3'
     '0.8.0' = 'v0.8.0'; '0.8.6' = 'v0.8.6'; '1.0.0' = 'v1.0.0'
-    '1.0.1' = 'v1.0.1'; '1.0.2' = 'v1.0.2'; '1.0.3' = 'v1.0.3'; '1.0.4' = 'v1.0.4'
+    '1.0.1' = 'v1.0.1'; '1.0.2' = 'v1.0.2'; '1.0.3' = 'v1.0.3'; '1.0.4' = 'v1.0.4'; '1.0.5' = 'v1.0.5'
 }
 foreach ($build in $downloads.Keys) {
     if ((Get-SiluneDownloadBase $build) -cne "https://github.com/kyomi-ml/Silune/releases/download/$($downloads[$build])") {
@@ -49,13 +49,13 @@ foreach ($build in $downloads.Keys) {
     }
 }
 Assert-Rejected { Get-SiluneDownloadBase '7.1.0/../invalid' }
-foreach ($version in '7.1.0', '0.8.6', '1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4') {
+foreach ($version in '7.1.0', '0.8.6', '1.0.0', '1.0.1', '1.0.2', '1.0.3', '1.0.4', '1.0.5') {
     $assets = @(Get-SilunePublicNames $version)
     if ($assets.Count -ne 1 -or $assets[0] -cne "Silune-$version-windows-x64.msi") {
         throw 'A release must publish just its original MSI under its download tag.'
     }
 }
-foreach ($key in @('0.8.0=8.0.0','0.8.6=8.0.6','0.9.9=8.1.9','1.0.0=8.2.0','1.0.1=8.2.1','1.0.2=8.2.2','1.0.3=8.2.3','1.0.4=8.2.4')) {
+foreach ($key in @('0.8.0=8.0.0','0.8.6=8.0.6','0.9.9=8.1.9','1.0.0=8.2.0','1.0.1=8.2.1','1.0.2=8.2.2','1.0.3=8.2.3','1.0.4=8.2.4','1.0.5=8.2.5')) {
     $app,$msiVersion = $key.Split('=')
     if ((Get-SiluneWindowsVersion $app) -cne $msiVersion) { throw 'Incorrect MSI upgrade ordering.' }
     $meta = @{ schema_version=3; version=$app; windows_version=$msiVersion; release_channel=$(if ($app.StartsWith('0.')) {'preview'} else {'stable'}) }
@@ -148,6 +148,20 @@ $ci = Get-Content -LiteralPath (Join-Path $root '.github/workflows/ci.yml') -Raw
     }
     Assert-Rejected { Get-SiluneUpgradeSources -Target '1.0.4' -FromTag 'v1.0.4' }
     Write-Host "PASS stable and legacy MSI upgrades to 1.0.4: $($trayPatch.Tag -join ',')"
+    $ramPatch = @(Get-SiluneUpgradeSources -Target '1.0.5')
+    if (($ramPatch.Tag -join ',') -cne (($trayPatch.Tag -join ',') + ',v1.0.4') -or
+        $ramPatch[-1].MsiSha256 -cne '6439a4a3f9f3e42cb28933cb8f282cd76b8afd59c7a15bf25eecb78c0602f950' -or
+        $ramPatch[-1].ExeSha256 -cne 'f92134f78e1a4909fd90ec2a548fa317ca9aefb7e65d70fdafc22ecc2fc6ad99') {
+        throw 'Silune 1.0.5 must upgrade all five signed stable installers and every archive.'
+    }
+    foreach ($case in $ramPatch[-5,-4,-3,-2,-1]) {
+        $selected = @(Get-SiluneUpgradeSources -Target '1.0.5' -FromTag $case.Tag)
+        if ($selected.Count -ne 1 -or ($selected[0] | ConvertTo-Json) -cne ($case | ConvertTo-Json)) {
+            throw "Mismatched signed installer for $($case.Tag)."
+        }
+    }
+    Assert-Rejected { Get-SiluneUpgradeSources -Target '1.0.5' -FromTag 'v1.0.5' }
+    Write-Host "PASS stable and legacy MSI upgrades to 1.0.5: $($ramPatch.Tag -join ',')"
     $sources = @(Get-SiluneUpgradeSources -Target '1.0.0')
     $expected = 'v0.4.0,v0.5.0,v0.6.0,v0.7.0,v0.7.1,v0.7.2,v0.7.3,v0.8.6'
     if (($sources.Tag -join ',') -cne $expected) { throw 'Incomplete first stable upgrade matrix.' }

@@ -35,7 +35,10 @@ fn denied_creation(error: &anyhow::Error) -> bool {
 // A client OS, another API, another HRESULT or a later release remains a hard failure.
 fn server_start_denied(error: &anyhow::Error, product_type: &str, version: &str) -> bool {
     product_type == "3"
-        && matches!(version, "1.0.0" | "1.0.1" | "1.0.2" | "1.0.3" | "1.0.4")
+        && matches!(
+            version,
+            "1.0.0" | "1.0.1" | "1.0.2" | "1.0.3" | "1.0.4" | "1.0.5"
+        )
         && error.is::<CameraStart>()
         && access_denied(error)
 }
@@ -49,7 +52,7 @@ fn server_exception_requires_the_exact_version_stage_platform_and_hresult() {
     let create = denied().context(CameraCreation);
     let invalid =
         anyhow::Error::from(windows::core::Error::from(E_INVALIDARG)).context(CameraStart);
-    for version in ["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4"] {
+    for version in ["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5"] {
         assert!(server_start_denied(&failure, "3", version));
         assert!(!server_start_denied(&failure, "1", version));
         assert!(!server_start_denied(&failure, "2", version));
@@ -57,7 +60,7 @@ fn server_exception_requires_the_exact_version_stage_platform_and_hresult() {
         assert!(!server_start_denied(&create, "3", version));
         assert!(!server_start_denied(&invalid, "3", version));
     }
-    assert!(!server_start_denied(&failure, "3", "1.0.5"));
+    assert!(!server_start_denied(&failure, "3", "1.0.6"));
 }
 
 #[test]

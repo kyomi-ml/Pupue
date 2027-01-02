@@ -16,7 +16,6 @@ pub(crate) struct RuleForm {
     pub excluded: bool,
     pub history: bool,
     pub full: bool,
-    pub ram: bool,
     pub preset: u64,
     pub video: Value,
     replay: Value,
@@ -37,17 +36,16 @@ impl RuleForm {
 impl App {
     pub(crate) fn rule_ram_overflow(&self) -> bool {
         let form = &self.media.rule;
-        if form.excluded || !form.history || !form.ram {
+        if form.excluded || !form.history {
             return false;
         }
         let preset = form.quality();
-        let rate = n(&preset.as_ref().unwrap_or(&form.video)["kbps"]);
-        let budget = &self.media.state["replayBudget"];
-        let seconds = n(&self.number("rule.seconds")).saturating_add(n(&budget["padding_seconds"]));
-        rate.saturating_add(u64::from(form.audio) * 160)
-            .saturating_mul(125)
-            .saturating_mul(seconds)
-            > n(&budget["ram_bytes"])
+        let kbps = n(&preset.as_ref().unwrap_or(&form.video)["kbps"]);
+        let rate = super::recording::Recorder::encoded_rate(kbps, usize::from(form.audio));
+        let estimate = self
+            .media
+            .estimate_at(n(&self.number("rule.seconds")), rate, kbps);
+        estimate.bytes > estimate.ram_bytes
     }
 
     pub(super) fn close_rules(&mut self) {
@@ -119,7 +117,7 @@ impl App {
             if !(15..=1200).contains(&seconds) {
                 return None;
             }
-            json!({"storage":if form.ram {"ram"} else {"ssd"},"seconds":seconds,"also_record":form.full})
+            json!({"storage":"ram","seconds":seconds,"also_record":form.full})
         } else {
             Value::Null
         };
@@ -197,7 +195,7 @@ impl App {
                 let editing = !installed && v.is_u64();
                 let profile = if editing { item } else { d };
                 let replay = if installed {
-                    json!({"seconds":DEFAULT_REPLAY_SECONDS,"storage":"ssd","also_record":false})
+                    json!({"seconds":DEFAULT_REPLAY_SECONDS,"storage":"ram","also_record":false})
                 } else {
                     profile["replay"].clone()
                 };
@@ -223,7 +221,6 @@ impl App {
                     excluded: choices["excluded"] == true,
                     history: replay.is_object(),
                     full: replay["also_record"] == true,
-                    ram: replay["storage"] == "ram",
                     preset: 0,
                     video: profile["video"].clone(),
                     replay,
@@ -269,7 +266,6 @@ impl App {
                 self.media.rule.history = v != "record";
                 self.media.rule.full = v == "both";
             }
-            "rule.ram" => self.media.rule.ram = v == true,
             "rule.quality" => self.media.rule.preset = n(&v),
             "rule.apply" => {
                 if let Some(r) = self.rule_payload() {
@@ -289,7 +285,7 @@ impl App {
 fn game_picker_keeps_both_grants_off_and_rejects_stale_file_choices() {
     let mut a = App::new(false, "ru");
     a.media.state = json!({"revision":1,"video":{"width":1920,"height":1080,"fps":60,"kbps":20000,"encoder":"hardware"},
-        "replayBudget":{"ram_bytes":100663296,"padding_seconds":2},
+        "replayBudget":{"ram_bytes":536870912,"padding_seconds":2},
         "rules":{"valid":true,"items":[],"games":{"name":"Sample","files":[{"token":88,"app":"bin\\sample.exe"}]}}});
     a.show(Panel::Rules);
     let activate = |a: &mut App, id: &str| {
@@ -308,12 +304,13 @@ fn game_picker_keeps_both_grants_off_and_rejects_stale_file_choices() {
     assert_eq!(r["choices"]["fullscreen"], true);
     assert_eq!(
         r["choices"]["profile"]["replay"],
-        json!({"storage":"ssd","seconds":120,"also_record":false})
+        json!({"storage":"ram","seconds":120,"also_record":false})
     );
     activate(&mut a, "rule.auto");
     activate(&mut a, "rule.audio");
     activate(&mut a, "rule.mode.2");
-    activate(&mut a, "rule.storage.1");
+    assert!(a.layout(832, 520, 96).find("rule.storage.1").is_none());
+    a.media.state["replayBudget"]["ram_bytes"] = json!(100663296);
     a.fields.insert("rule.seconds".into(), "60".into());
     assert!(a.rule_payload().is_none());
     activate(&mut a, "rule.quality.1");

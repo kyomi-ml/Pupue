@@ -23,6 +23,7 @@ try {
                 @($map.Keys -match '^assets/screenshots/').Count -ne 3 -or
                 !$map.ContainsKey('docs/STUDIO-1.0.3.md') -or
                 !$map.ContainsKey('docs/STUDIO-1.0.4.md') -or
+                !$map.ContainsKey('docs/STUDIO-1.0.5.md') -or
                 $map.ContainsKey('scripts/install.ps1') -eq $qa -or
                 $map.ContainsKey('pupue.release.json') -eq $qa -or
                 $map.ContainsKey('pupue.sbom.json') -eq $qa) { throw 'Unsafe or incorrect package payload.' }

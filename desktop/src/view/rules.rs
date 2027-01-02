@@ -78,13 +78,6 @@ impl View<'_> {
             );
             if rule.history {
                 self.number("rule.seconds", "rec.seconds", 15., 1200., 5.);
-                self.choices(
-                    "rule.storage",
-                    vec![
-                        ("SSD", choose("rule.ram", false), !rule.ram),
-                        ("RAM", choose("rule.ram", true), rule.ram),
-                    ],
-                );
                 if !rule.full {
                     self.detail("rec.bufferOnly");
                 }

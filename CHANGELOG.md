@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.5
+
+- Instant replay now keeps compressed video and sound in RAM. Existing SSD settings automatically use memory, including game rules. Recording the whole session to disk remains optional.
+- Start the buffer once. Save successive highlights with the shortcut, the main window or the tray. The main window shows the configured shortcut, available history and save progress. When a save takes longer than 750 ms, the existing notification can show progress over the game. The sound plays only on success.
+- Silune requests an earlier keyframe when saving, shares encoded samples with the writer and releases older footage under memory pressure. The replay counter tracks the available duration.
+- With replay alone, the output folder and free space are checked when saving a clip. A failed save leaves the buffer running.
+
 ## 1.0.4
 
 - A replay requested just before or during a pause uses the last complete video segment. Consecutive presses of a replay shortcut now have independent hold timers.

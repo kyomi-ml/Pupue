@@ -194,7 +194,11 @@ fn check_output(path: &Path) -> Result<()> {
     Ok(())
 }
 fn begin(settings: Settings, path: PathBuf, options: Option<Options>) -> Result<Recorder<Outputs>> {
-    check_output(&path)?;
+    if options.is_some_and(|o| !o.also_record) {
+        check_path(&path)?;
+    } else {
+        check_output(&path)?;
+    }
     let tracks = settings.tracks()?.len();
     let sink = Outputs::open(&path, settings.video, tracks, options)?;
     Recorder::start(settings, sink)
@@ -205,6 +209,7 @@ fn state(rec: &mut Recorder<Outputs>) -> Stats {
     let output = rec.sink();
     stats.written_bytes = output.written_bytes();
     stats.replay_ms = output.available_ms();
+    stats.replay_bytes = output.replay_bytes();
     stats.pending_clips = output.pending();
     stats.markers = output.markers();
     stats
@@ -502,6 +507,8 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
     let mut feedback = Instant::now();
     let mut pacing = pacing::Adaptive::default();
     let mut taking = PendingTake::default();
+    let mut pending = 0;
+    let mut last_cut = None;
     let mut warning = None;
     let mut stop = 0;
     loop {
@@ -524,13 +531,17 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
         {
             break;
         }
-        if feedback.elapsed() >= Duration::from_millis(250) {
+        let periodic = feedback.elapsed() >= Duration::from_millis(250);
+        if periodic || pending != recorder.sink().pending() {
             let stats = state(&mut recorder);
-            pacing.update(&stats);
+            pending = stats.pending_clips;
+            if periodic {
+                pacing.update(&stats);
+                feedback = Instant::now();
+            }
             if send(w, 0, Event::State { stats }).is_err() {
                 break;
             }
-            feedback = Instant::now();
         }
         let msg = match wait_command(&rx, sleep.saturating_sub(after_step.elapsed())) {
             Ok(m) => m,
@@ -555,10 +566,21 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
                 }
                 Action::Clip { seconds, path } => {
                     let at = recorder.endpoint();
-                    match check_output(&path)
+                    // Pin the media timestamp immediately. Directory checks and
+                    // creation run on the exporter, never on this media thread.
+                    match check_path(&path)
                         .and_then(|_| recorder.sink().save(last, path, seconds, at))
                     {
-                        Ok(()) => continue, // exactly one reply after atomic publication
+                        Ok(()) => {
+                            // Coalesce bursts from keys, tray and game events.
+                            if last_cut.is_none_or(|t| {
+                                at.saturating_sub(t) >= crate::video::SECOND as u64 / 4
+                            }) {
+                                recorder.expedite_replay();
+                                last_cut = Some(at);
+                            }
+                            continue; // exactly one reply after atomic publication
+                        }
                         Err(e) => Err(e),
                     }
                 }

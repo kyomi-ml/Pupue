@@ -49,7 +49,7 @@ fn run() -> Result<()> {
         init["values"] = fields["values"].clone();
     }
     let mut rec = json!({"revision":1,"video":{"width":1920,"height":1080,"fps":60,"kbps":20000,"encoder":"hardware"},
-   "source":null,"sound":"off","mic":false,"cursor":true,"folder":r"D:\Video\Silune","bindings":[],"mixer":{"channels":[],"outputs":[]},
+   "source":null,"sound":"off","mic":false,"cursor":true,"folder":r"D:\Video\Silune","replayBudget":{"bytes_per_second":2500000,"ram_bytes":1610612736u64,"padding_seconds":2},"bindings":[],"mixer":{"channels":[],"outputs":[]},
    "active":false,"canSnapshot":false,"stats":{"elapsed_ms":0,"levels":[],"frames":0,"paused":false}});
     while let Some(effect) = ui.effect() {
         if let Effect::Request { seq, data } = effect {
@@ -262,8 +262,8 @@ fn run() -> Result<()> {
         if p == Panel::Replay {
             activate(&mut ui, "history")?;
             show(&mut ui, &mut renderer, "ReplayEnabled")?;
-            activate(&mut ui, "replay.more")?;
-            show(&mut ui, &mut renderer, "ReplayMore")?;
+            activate(&mut ui, "full")?;
+            show(&mut ui, &mut renderer, "ReplayCombined")?;
         }
         ui.command(Command::Back);
     }
@@ -311,7 +311,7 @@ fn run() -> Result<()> {
     rec["mixer"]["outputs"] = json!(["Mix", "Game", "Music", "Mic"]);
     rec["source"] =
         json!({"label":"Voyage","key":1,"window":true,"crop":{"width":1000,"height":720}});
-    rec["replay"] = json!({"storage":"ssd","seconds":30,"also_record":true});
+    rec["replay"] = json!({"storage":"ram","seconds":30,"also_record":true});
     rec["canSnapshot"] = json!(true);
     rec["status"] = json!("Silune.mp4");
     ui.reply(0, Ok(json!({"recording":rec})));
@@ -324,6 +324,7 @@ fn run() -> Result<()> {
     buffer["revision"] = json!(13);
     buffer["stats"]["elapsed_ms"] = json!(168000);
     buffer["stats"]["replay_ms"] = json!(120000);
+    buffer["bindings"] = json!([{"command":"clip","key":120,"modifiers":0,"gesture":"hold","hold_ms":500,"seconds":null}]);
     buffer["replay"]["seconds"] = json!(120);
     buffer["replay"]["also_record"] = json!(false);
     ui.reply(0, Ok(json!({"recording":buffer})));

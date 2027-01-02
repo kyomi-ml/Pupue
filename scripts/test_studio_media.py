@@ -55,6 +55,92 @@ def test_worker(executable, gpu=None, encoder="software", fps=30):
             shifted_timeline(movie)
 
 
+def test_ram_replay(executable):
+    """Send an older disk profile and verify the actual installed worker in isolation."""
+    with tempfile.TemporaryDirectory(prefix="silune-ram-") as work:
+        root = Path(work)
+        # An absent destination is intentional. The buffer must start without it.
+        output = root / "clips"
+        scene = {"root": 1, "bindings": [], "sources": [
+            {"id": 2, "name": "Lab", "media": {"kind": "color", "rgb": 0x9ACF94}}],
+            "scenes": [{"id": 1, "name": "Lab", "layers": [
+                {"id": 3, "item": {"kind": "source", "id": 2},
+                 "pose": {"fit": "stretch"}, "group": None, "hidden": False, "locked": False}]}]}
+        settings = {"video": {"width": 640, "height": 360, "kbps": 3000,
+                              "fps": 30, "encoder": "software"},
+                    "scene": scene, "target": None, "sources": [], "cursor": False,
+                    "headphones": None}
+        env = dict(os.environ, PUPUE_DATA_DIR=work, PUPUE_APP_DIR=work,
+                   SILUNE_QUIET="1", TEMP=work, TMP=work)
+        with subprocess.Popen([str(executable.resolve()), "--studio-worker-v1"], cwd=work, env=env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              creationflags=subprocess.CREATE_NO_WINDOW) as child:
+            timer = Timer(65, child.kill)
+            timer.start()
+
+            def send(seq, command, **fields):
+                data = json.dumps({"version": 1, "seq": seq,
+                                   "body": {"command": command, **fields}}).encode()
+                child.stdin.write(struct.pack("<I", len(data)) + data)
+                child.stdin.flush()
+
+            try:
+                send(1, "buffered", path=str(output / "session.mp4"), settings=settings,
+                     options={"seconds": 15, "storage": "ssd", "also_record": False})
+                clips = []
+                sent = 0
+                stopping = False
+                while True:
+                    head = child.stdout.read(4)
+                    assert len(head) == 4, "Replay worker exited early"
+                    length, = struct.unpack("<I", head)
+                    assert 0 < length <= 65536
+                    message = json.loads(child.stdout.read(length))
+                    assert message["version"] == 1
+                    body = message["body"]
+                    event = body["event"]
+                    if event == "started":
+                        assert message["seq"] == 1 and not output.exists()
+                    elif event == "state":
+                        stats = body["stats"]
+                        assert stats["written_bytes"] == 0
+                        if not sent:
+                            assert not output.exists(), "Replay-only mode used a disk cache"
+                        if stats["replay_ms"] < 15000:
+                            continue
+                        assert stats["replay_ms"] == 15000 and stats["replay_bytes"] > 0
+                        if sent < 2 and sent == len(clips) and stats["elapsed_ms"] >= 17500 + sent * 4500:
+                            sent += 1
+                            send(sent + 1, "clip", seconds=15, path=str(output / f"clip{sent}.mp4"))
+                        elif len(clips) == 2 and stats["elapsed_ms"] > clips[-1]["end_ms"] + 1500 and not stopping:
+                            send(4, "stop")
+                            stopping = True
+                    elif event == "clip_saved":
+                        clip = body["clip"]
+                        assert message["seq"] == len(clips) + 2 and not clip["warning"]
+                        assert 15000 <= clip["end_ms"] - clip["start_ms"] <= 17000
+                        assert Path(clip["path"]) == output / f"clip{len(clips) + 1}.mp4"
+                        clips.append(clip)
+                    elif event == "ended":
+                        assert stopping and message["seq"] == 4 and not body["warning"]
+                        break
+                    else:
+                        raise AssertionError(body)
+                assert child.wait(timeout=10) == 0
+            finally:
+                timer.cancel()
+                if child.poll() is None:
+                    child.kill()
+        assert clips[0]["start_ms"] < clips[1]["start_ms"] < clips[0]["end_ms"] < clips[1]["end_ms"]
+        assert {file.name for file in output.iterdir()} == {
+            f"clip{n}.mp4{suffix}" for n in (1, 2) for suffix in ("", ".silune.json")}
+        for clip in clips:
+            decoded = decode(clip["path"], ["-map", "0:v:0", "-vf", "scale=1:1",
+                                            "-fps_mode", "passthrough", "-pix_fmt", "gray", "-f", "rawvideo"])
+            assert len(decoded) == clip["frames"] and min(decoded) > 40
+        print("PASS RAM-only replay, legacy profile, delayed folder creation and two decoded overlapping clips")
+
+
 def decode(video, args, seek=0):
     pre = ["-ss", str(seek)] if seek else []
     return subprocess.check_output(
@@ -230,6 +316,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("movie", type=Path, nargs="?")
     parser.add_argument("--worker", type=Path)
+    parser.add_argument("--replay", action="store_true", help="Check RAM replay on worker versions 1.0.5 and newer")
     parser.add_argument("--fps", default=60, type=int)
     parser.add_argument("--duration", default=6, type=int)
     parser.add_argument("--inputs", default=3, type=int)
@@ -238,6 +325,11 @@ if __name__ == "__main__":
     parser.add_argument("--bench", type=Path, default=Path("target/release/examples/bench101.exe"))
     parser.add_argument("--encoder", choices=("hardware", "hevc", "hevc_hdr", "av1"))
     args = parser.parse_args()
+    if args.replay:
+        if not args.worker or args.encoder or args.adapter is not None:
+            parser.error("--replay requires --worker with the software encoder")
+        test_ram_replay(args.worker)
+        raise SystemExit(0)
     if args.encoder or args.adapter is not None:
         if not (args.worker and args.encoder and args.adapter is not None):
             parser.error("Provide --worker, --adapter and --encoder together")

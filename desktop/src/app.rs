@@ -26,6 +26,7 @@ impl std::fmt::Debug for Effect {
         match self {
             Effect::Feedback(c, _) => f.debug_tuple("Feedback").field(c).finish(),
             Effect::SaveNotice(_) => f.write_str("SaveNotice"),
+            Effect::ReplayProgress(_) => f.write_str("ReplayProgress"),
             Effect::Request { seq, data } => f
                 .debug_struct("Request")
                 .field("seq", seq)
@@ -41,6 +42,7 @@ impl std::fmt::Debug for Effect {
 pub enum Effect {
     Feedback(Cue, u8),
     SaveNotice(String),
+    ReplayProgress(Option<String>),
     Request { seq: u64, data: Value },
     Window(WindowOp),
     Clipboard(String),

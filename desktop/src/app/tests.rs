@@ -1986,6 +1986,103 @@ fn save_notices_and_volume_are_independent_and_never_announce_failed_saves() {
 }
 
 #[test]
+fn slow_replay_progress_is_silent_and_success_is_confirmed_only_after_publication() {
+    let mut a = configured("ru", false);
+    let status = |revision, pending, total| {
+        json!({
+            "revision":revision,"active":true,"started":true,"replay":{"seconds":120,"also_record":false},
+            "stats":{"pending_clips":pending},"savedReplaysTotal":total
+        })
+    };
+    a.set_time(0);
+    a.accept_media(status(1, 0, 0));
+    a.accept_media(status(2, 1, 0));
+    a.set_time(740);
+    a.accept_media(status(3, 1, 0));
+    assert!(a.effect().is_none());
+    a.set_time(780);
+    a.accept_media(status(4, 1, 0));
+    assert!(
+        matches!(a.effect(), Some(Effect::ReplayProgress(Some(text))) if text == a.t("rec.savingClip"))
+    );
+    a.set_time(2900);
+    a.accept_media(status(5, 1, 0));
+    assert!(a.effect().is_none());
+    a.accept_media(status(6, 0, 1));
+    assert!(matches!(a.effect(), Some(Effect::SaveNotice(msg)) if msg == a.t("rec.replaySaved")));
+    assert!(matches!(
+        a.effect(),
+        Some(Effect::Feedback(Cue::ReplaySaved, _))
+    ));
+    assert!(a.effect().is_none());
+
+    a.accept_media(status(7, 1, 1));
+    a.set_time(3900);
+    a.accept_media(status(8, 1, 1));
+    assert!(matches!(a.effect(), Some(Effect::ReplayProgress(Some(_)))));
+    // A failed operation closes the pending indicator without a cue or a checkmark.
+    let mut failure = status(9, 0, 1);
+    failure["error"] = json!(true);
+    a.accept_media(failure);
+    assert!(matches!(a.effect(), Some(Effect::ReplayProgress(None))));
+    assert!(a.effect().is_none());
+    a.prefs["saveNotices"] = json!(false);
+    a.accept_media(status(10, 1, 1));
+    a.set_time(5900);
+    a.accept_media(status(11, 1, 1));
+    assert!(a.effect().is_none());
+    a.accept_media(status(12, 0, 1));
+    a.prefs["saveNotices"] = json!(true);
+    a.accept_media(status(13, 1, 1));
+    a.set_time(5910);
+    a.accept_media(status(14, 0, 2));
+    assert!(matches!(a.effect(), Some(Effect::SaveNotice(_))));
+    assert!(matches!(
+        a.effect(),
+        Some(Effect::Feedback(Cue::ReplaySaved, _))
+    ));
+    assert!(a.effect().is_none());
+}
+
+#[test]
+fn replay_hint_tracks_the_actual_binding_and_pending_save_across_versions() {
+    let mut a = configured("ru", false);
+    a.media.state = json!({
+        "active":true,"started":true,"liveGuard":[0,0,9,1,0],
+        "replay":{"seconds":120,"storage":"ssd","also_record":false},
+        "stats":{"elapsed_ms":500000,"replay_ms":120000},
+        "bindings":[
+            {"command":"clip","key":113,"gesture":"press","hold_ms":0,"seconds":15},
+            {"command":"clip","key":120,"gesture":"hold","hold_ms":500,"seconds":null}
+        ]
+    });
+    let has = |frame: &Frame, label: &str| {
+        frame
+            .paint
+            .iter()
+            .any(|op| matches!(op, Paint::Text(_, text, ..) if text.contains(label)))
+    };
+    let f = a.layout(710, 460, 96);
+    assert!(has(&f, "Удерживайте F9 500 мс, чтобы сохранить повтор.") && !has(&f, "F2"));
+    a.media.state["bindings"][1] = json!({"command":"clip","key":118,"modifiers":2,"gesture":"press","hold_ms":0,"seconds":120});
+    let changed = frame(&mut a);
+    assert!(has(&changed, "Нажмите Ctrl + F7, чтобы сохранить повтор.") && !has(&changed, "F9"));
+    a.media.state["stats"]["pending_clips"] = json!(1);
+    let saving = frame(&mut a);
+    assert!(has(&saving, a.t("rec.savingClip")));
+    assert!(!saving.find("home.rec.2").unwrap().enabled);
+    assert_eq!(a.capture_badge().1, None);
+    a.media.state["stats"]["pending_clips"] = json!(0);
+    a.media.state["stats"]["replay_ms"] = json!(54000);
+    let reduced = frame(&mut a);
+    assert!(has(&reduced, a.t("rec.shortened")) && has(&reduced, "00:54"));
+    assert!(reduced.find("home.rec.2").unwrap().enabled);
+    a.media.state["bindingConflict"] = json!(true);
+    let conflict = frame(&mut a);
+    assert!(has(&conflict, a.t("rec.conflict")) && !has(&conflict, a.t("rec.shortened")));
+}
+
+#[test]
 fn rolling_buffer_shows_available_time_and_never_covers_a_warning() {
     for &(lang, _) in &LANGUAGES[1..] {
         let mut a = configured(lang, false);

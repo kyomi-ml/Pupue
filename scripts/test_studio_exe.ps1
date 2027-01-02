@@ -14,3 +14,7 @@ if ($env:GITHUB_ACTIONS -ceq 'true') {
     $env:FFMPEG = $decoder[0].FullName
 }
 python -X utf8 (Join-Path $PSScriptRoot 'test_studio_media.py') --worker $Exe
+$version = (Get-Item -LiteralPath $Exe).VersionInfo
+if ([version]$version.FileVersion -ge [version]'8.2.5.0') {
+    python -X utf8 (Join-Path $PSScriptRoot 'test_studio_media.py') --worker $Exe --replay
+}

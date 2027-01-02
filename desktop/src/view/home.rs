@@ -414,13 +414,27 @@ impl View<'_> {
             Some("rec.conflict")
         } else if m.state["screen"]["audioReset"] == true {
             Some("rec.didReset")
+        } else if m.replay_shortfall() {
+            Some("rec.shortened")
         } else if stats["paused"] != true && self.a.capture_badge().1.is_some() {
             Some("rec.bufferHint")
         } else {
             None
         };
         if let Some(key) = message {
-            let note = self.a.t(key);
+            let shortcut;
+            let note = if let Some((gesture, binding, duration)) =
+                m.replay_key().filter(|_| key == "rec.bufferHint")
+            {
+                shortcut = self
+                    .a
+                    .t(gesture)
+                    .replace("{key}", &binding)
+                    .replace("{ms}", &duration.to_string());
+                &shortcut
+            } else {
+                self.a.t(key)
+            };
             let line = rect(top.x, r.bottom() - 48., top.w - 91., 40.);
             self.f
                 .text(line, note, fitted(note, 13, line.w * 2.).wrap(), MILK);
@@ -550,7 +564,9 @@ impl View<'_> {
                 d.switch_source(),
             ),
             (
-                if replay_active {
+                if d.saving_clip() {
+                    "rec.savingClip"
+                } else if replay_active {
                     "rec.saveNow"
                 } else {
                     "rec.replay"
