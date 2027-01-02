@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
+import {verificationSource} from "../site/catalog.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const release = JSON.parse(fs.readFileSync(path.join(root,"site","release.json"),"utf8"));
 const checking = process.argv[2] === "--check";
@@ -22,6 +23,8 @@ if (archiveTag !== undefined && (archiveTag !== "v0.7.3" || version !== "7.1.0")
 const tag = archiveTag ?? "v"+version;
 const base = "https://github.com/kyomi-ml/Silune/releases/download/"+tag+"/";
 const msi = "Silune-"+version+"-windows-x64.msi";
+// At package time release.yml substitutes the invoking SHA for a manual build.
+const provenance = packaging ? "--source-ref refs/tags/v"+version : verificationSource(version);
 if (!packaging && (Object.keys(files).length!==1 || files.msi?.name!==msi || !/^[a-f0-9]{64}$/.test(files.msi.sha256)))
   throw Error("Expected one verified MSI download");
 // An installer cannot embed its own final checksum. Installed copies read the
@@ -39,10 +42,11 @@ for (const name of ["README.md","README.en.md"]) {
   const blocks=original.slice(start,end).replace(/(<!-- stable-buttons -->\r?\n[^\n]+|<!-- downloads -->[\s\S]*$)/g,
     region=>region.replace(/\b\d+\.\d+\.\d+\b/g,version).replace(/\/v\d+\.\d+\.\d+\b/g,"/v"+version)
       .replaceAll("/releases/download/v"+version+"/","/releases/download/"+tag+"/")
+      .replace(/--source-ref refs\/(?:tags\/v\d+\.\d+\.\d+|heads\/master --source-digest [a-f0-9]{40})/g,provenance)
       .replace(/^\$expected = [^\r\n]+/m,()=>checksum));
   const links=blocks.match(/https:\/\/github\.com\/kyomi-ml\/Silune\/releases\/download\/v[\d.]+\/[^"\s)]+/g) ?? [];
   if (!blocks.includes("("+base+msi+")") || !blocks.includes('href="'+base+msi+'"') ||
-      !blocks.includes(checksum) || links.some(url=>url!==base+msi))
+      !blocks.includes(checksum) || !blocks.includes(provenance) || links.some(url=>url!==base+msi))
     throw Error(name+" must link to the verified MSI only");
   const next=original.slice(0,start)+blocks+original.slice(end);
   if(checking && next!==original) throw Error(name+" needs node scripts/sync_downloads.mjs --write");

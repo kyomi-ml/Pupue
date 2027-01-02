@@ -1,4 +1,4 @@
-import { source, repo, hardwareReport } from "./catalog.mjs";
+import { source, repo, hardwareReport, verificationSource } from "./catalog.mjs";
 import release from "./release.json" with { type: "json" };
 
 // GitHub uses the archive tag. Windows, signed files and attestations retain
@@ -267,7 +267,7 @@ export const information = {
          "Выполните команду в той же папке. В сведениях о сборке архива " + edition + " указан исходный тег v" + version + ". Оставьте его в команде.",
        ] : ["Run this GitHub CLI command in the same folder to check the MSI against the Silune release workflow.",
         "В той же папке выполните команду GitHub CLI, чтобы убедиться, что MSI собран процессом выпуска Silune."],
-       "gh attestation verify .\\" + files.msi.name + " --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v" + version],
+       "gh attestation verify .\\" + files.msi.name + " --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml " + verificationSource(version)],
       [["Archive 0.5.0 · Build 5.0.0", "Архив 0.5.0 · Сборка 5.0.0"],
        ["Run this GitHub CLI command in the folder containing the standalone 5.0.0 EXE. The build certificate records the original repository name, kyomi-ml/Pupue. Keep that name and the exact workflow revision in the command.",
         "Выполните команду GitHub CLI в папке с отдельным EXE версии 5.0.0. В сертификате сборки записано прежнее имя репозитория kyomi-ml/Pupue. Оставьте в команде это имя и точную ревизию сборки."],

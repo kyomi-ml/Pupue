@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
-import { categories, devices, filterDevices, languages, pages, route, types } from "./catalog.mjs";
+import { categories, devices, filterDevices, languages, pages, route, types, verificationSource } from "./catalog.mjs";
 import release from "./release.json" with { type: "json" };
 import { checkRecord, releaseFromGitHub } from "./release.mjs";
 import { artwork, widths, file } from "./illustrations.mjs";
@@ -99,11 +99,14 @@ test("the guide covers local recording and leaves archived commands in release h
   }
 });
 
-test("the 5.0.0 attestation keeps the original workflow identity and build revision", async () => {
+test("verification commands pin the original workflow for archive, tag and manual builds", async () => {
+  assert.equal(verificationSource("1.0.2"), "--source-ref refs/heads/master --source-digest d379b8a15d8eaf398a58935549388e72c052f197");
+  assert.equal(verificationSource("1.0.3"), "--source-ref refs/tags/v1.0.3");
+  assert.equal(verificationSource("7.1.0"), "--source-ref refs/tags/v7.1.0");
   for (const lang of languages) {
     const security = await readFile(new URL(route(lang, "security"), output), "utf8");
     assert.ok(security.includes("gh attestation verify .\\pupue.exe --owner kyomi-ml --signer-workflow kyomi-ml/Pupue/.github/workflows/release.yml --source-digest 62851746815e8c15e58ad79496b2c399a93e0837"));
-    assert.ok(security.includes("gh attestation verify .\\" + release.files.msi.name + " --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v" + release.version));
+    assert.ok(security.includes("gh attestation verify .\\" + release.files.msi.name + " --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml " + verificationSource(release.version)));
     assert.ok(security.includes("https://github.com/kyomi-ml/Silune/security/advisories/new"));
   }
 });

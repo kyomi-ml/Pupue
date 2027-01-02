@@ -3,7 +3,7 @@
 <p align="center"><strong>Запись игр, мгновенные повторы и монтаж клипов для Windows</strong></p>
 
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v1.0.1/Silune-1.0.1-windows-x64.msi"><strong>Скачать MSI 1.0.1 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v1.0.2/Silune-1.0.2-windows-x64.msi"><strong>Скачать MSI 1.0.2 · Windows x64</strong></a>　·　<a href="README.en.md">English</a></p>
 
 <p align="center"><a href="#первый-запуск">Быстрый старт</a>　·　<a href="docs/STUDIO-1.0.2.md#ru">Руководство</a>　·　<a href="https://kyomi-ml.github.io/Silune/ru/">Сайт</a>　·　<a href="CHANGELOG.md">История версий</a></p>
 
@@ -14,9 +14,9 @@
 В **Silune 1.0.2** по умолчанию три вкладки — **Запись**, **Клипы** и **Настройки**. Чтобы быстро найти команду, нажмите <kbd>Ctrl</kbd> + <kbd>K</kbd>. На снимках показаны демонстрационные данные.
 
 <!-- downloads -->
-## Скачать MSI 1.0.1
+## Скачать MSI 1.0.2
 
-[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v1.0.1/Silune-1.0.1-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск».
+[**Скачайте MSI для Windows x64**](https://github.com/kyomi-ml/Silune/releases/download/v1.0.2/Silune-1.0.2-windows-x64.msi) для установки или обновления Silune. После установки откройте Silune через меню «Пуск».
 
 **Обновляетесь с Pupue?** Сохраните изменения и завершите сеанс через «STOP и выход» в трее. Сделайте приватную копию `%LOCALAPPDATA%\Pupue` и сохраните старый установщик. [Как обновиться и вернуться к прежней версии](#обновление-и-возврат)
 
@@ -27,14 +27,14 @@
 У MSI нет подписи издателя Authenticode. Откройте PowerShell в папке загрузки и проверьте файл перед запуском.
 
 ```powershell
-$file = ".\Silune-1.0.1-windows-x64.msi"
-$expected = 'b1c39a782cd43bed907cc32ab2956294281d157dd42867eb58a5f64cb7cba4b4'
+$file = ".\Silune-1.0.2-windows-x64.msi"
+$expected = 'acb7f55e5cbeca392644bca8412d700093b3470be6f784344d16f041bc19933a'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Сумма не совпала. Не запускайте файл." }
 "SHA-256 совпадает"
 ```
 
-Проверьте происхождение сборки через GitHub CLI командой `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v1.0.1`. В [репозитории](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v1.0.1) сохранены подписанный манифест сборки, список зависимостей и контрольная сумма MSI.
+Проверьте происхождение сборки через GitHub CLI командой `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/heads/master --source-digest d379b8a15d8eaf398a58935549388e72c052f197`. В [репозитории](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v1.0.2) сохранены подписанный манифест сборки, список зависимостей и контрольная сумма MSI.
 
 </details>
 <!-- /downloads -->

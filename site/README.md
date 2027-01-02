@@ -63,6 +63,8 @@ The archive uses `archiveTag` for GitHub release pages and downloads. The 0.7.3 
 
 Run the sync after verifying a published Studio installer. It accepts a Preview for 0.8.x and 0.9.x and a stable release for 1.0.x. The version map defines the Windows Installer build. A successful sync replaces the archive metadata and removes `archiveTag`.
 
+For a manual retry from `master`, confirm that only the permitted release files differ from the tag. Pin the verified workflow revision in `verificationSource` in [catalog.mjs](catalog.mjs) before syncing. The website and both public READMEs use that revision for the GitHub CLI check. Regular tag builds use their original tag automatically.
+
 Verify the published MSI, its SHA-256, GitHub build provenance and publisher status. Check that the signed manifest is available at `docs/releases/vX.Y.Z/pupue.release.json` in the repository. Run these PowerShell commands from the repository root with the published version. Only add `--authenticode` after the version in the sync command when the installer has a verified Windows publisher signature.
 
 ```powershell

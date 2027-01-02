@@ -2,6 +2,11 @@
 // have distinct meanings. Keep the labels paired with their evidence.
 export const repo = "https://github.com/kyomi-ml/Silune";
 export const source = (path) => repo + "/blob/master/" + path;
+// GitHub records the invoking workflow ref. The 1.0.2 release was retried
+// from master with the original tag and a corrected release notes template.
+export const verificationSource = (version) => version === "1.0.2"
+  ? "--source-ref refs/heads/master --source-digest d379b8a15d8eaf398a58935549388e72c052f197"
+  : "--source-ref refs/tags/v" + version;
 export const hardwareReport = "docs/engineering/QA-5.0.0.md";
 export const languages = ["en", "ru"];
 export const localize = (lang, words) => words[lang === "ru" ? 1 : 0];
