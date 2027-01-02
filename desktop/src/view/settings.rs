@@ -442,6 +442,13 @@ impl View<'_> {
                     true,
                 );
                 self.number("volume", "studio.volume", 0., 100., 5.);
+                self.toggle(
+                    "pref.saveNotices",
+                    "rec.saveNotices",
+                    a.save_notices(),
+                    Command::Write("saveNotices", json!(!a.save_notices())),
+                    true,
+                );
                 self.number("replayVolume", "rec.noticeVolume", 0., 100., 5.);
                 self.toggle(
                     "pref.minimize",

@@ -19,7 +19,8 @@ const publicRelease = repo + "/releases/tag/" + tag;
 // Activate version-specific directions only after the signed download changes.
 export const update102 = update101 && version !== "1.0.1";
 export const update103 = update102 && version !== "1.0.2";
-export const recordingGuide = source(update103 ? "docs/STUDIO-1.0.3.md" : update102 ? "docs/STUDIO-1.0.2.md" : "docs/STUDIO.md");
+const update104 = update103 && version !== "1.0.3";
+export const recordingGuide = source(update102 ? "docs/STUDIO-" + version + ".md" : "docs/STUDIO.md");
 
 // Copy and links are translated together. Claims attached to a specific build
 // stay versioned even when GitHub's latest release changes.
@@ -43,6 +44,14 @@ export const information = {
           [["Save a replay", "Сохранить повтор"],
            ["In Instant replay, turn on Keep recent footage, choose a duration and press Apply. Start the buffer before you play. Press Save replay after a good moment. If you only run the buffer, unsaved footage disappears when you stop.",
             "В «Мгновенном повторе» включите «Хранить последние кадры», задайте длительность и нажмите «Применить». Запустите буфер до начала игры. После удачного момента нажмите «Сохранить повтор». Если включён только буфер, при остановке останутся лишь сохранённые клипы."]],
+        ] : []),
+        ...(update104 ? [
+          [["Save another replay without restarting", "Как сохранить ещё один повтор"],
+           ["A new SSD buffer keeps the last two minutes. When the readout reaches 02:00, new frames replace the oldest ones. Use your shortcut again for a separate clip. Settings → Personalisation lets you turn off the save notification or set its sound to 0%.",
+            "Новый буфер на SSD хранит последние две минуты. Когда счётчик дойдёт до 02:00, новые кадры продолжат заменять старые. Снова нажмите назначенную клавишу или удерживайте её, чтобы сохранить отдельный клип. В разделе «Настройки → Персонализация» можно отключить уведомления или установить громкость сигнала на 0%."]],
+          [["Use the Windows tray menu", "Меню в трее Windows"],
+           ["Right-click the Silune icon in the notification area. Use the arrow keys to select a command, Enter to run it and Esc to dismiss the menu. While the replay buffer is running, you can save a replay here.",
+            "Щёлкните правой кнопкой мыши по значку Silune в области уведомлений. Выберите команду стрелками и нажмите Enter. Чтобы закрыть меню, нажмите Esc. Если запущен буфер повтора, здесь можно сохранить клип."]],
         ] : []),
         ...(update103 ? [
           [["Watch a recording", "Посмотреть запись"],
@@ -116,6 +125,14 @@ export const information = {
     ],
     rows: [
       ...(stable ? [
+        ...(update104 ? [
+          [["Silune 1.0.4 · Instant replay", "Silune 1.0.4 · Мгновенный повтор"],
+           ["The rolling buffer shows the available clip length. New buffers default to two minutes on SSD. Saving during a pause uses the last complete video segment. A short notification and a quiet sound confirm a successful save.",
+            "Буфер показывает длительность доступного клипа. Для нового буфера предложены две минуты на SSD. На паузе Silune сохраняет повтор до последнего готового фрагмента. Короткое уведомление и тихий звук подтверждают успешное сохранение."]],
+          [["Windows tray menu", "Меню в трее Windows"],
+           ["The tray now uses a standard Windows context menu with dark mode support. The glass rows and decorative arrow are gone. Keyboard navigation and translated commands remain available. With high contrast enabled or dark menu support unavailable, Windows supplies the system colors.",
+            "В трее теперь открывается стандартное контекстное меню Windows с поддержкой тёмной темы. Убраны стеклянные строки и декоративная стрелка. Сохранились управление с клавиатуры и переводы команд. Если включена высокая контрастность или тёмная тема меню недоступна, используются системные цвета."]],
+        ] : []),
         ...(update103 ? [
           [["Silune 1.0.3 · Playback and clip management", "Silune 1.0.3 · Просмотр и порядок в библиотеке"],
            ["Clips start muted when opened. Silune looks past a black opening frame when choosing a thumbnail. Remove from library keeps the original file. Restore it from Trash. Cards and controls share a consistent layout. Connection checks now show the result immediately.",

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.4
+
+- A replay requested just before or during a pause uses the last complete video segment. Consecutive presses of a replay shortcut now have independent hold timers.
+- Right-click the Silune icon near the clock to open a dark Windows menu. Standard menu items replace the glass panels. **Save replay** no longer has a decorative arrow.
+- The status line, **Save replay** and **Stop and exit** work as before. Windows uses system colors when high contrast is on or dark menus are unavailable.
+- New replay buffers default to 120 seconds on SSD. Existing durations and storage choices stay in place. The main window shows how much footage you can save while the buffer continues to roll.
+- Silune confirms successful replay and recording saves in the app or on the active display. **Settings → Personalisation** controls notifications and sound separately. The save sound defaults to 10% and respects existing volume settings, including mute.
+- Windows x64, per-user MSI 8.2.4. See the [system tray guide](docs/STUDIO-1.0.4.md#tray-en).
+
 ## 1.0.3
 
 - Selecting a clip starts muted playback. If a recording begins on black, the thumbnail generator looks for a frame with visible detail further into the opening.

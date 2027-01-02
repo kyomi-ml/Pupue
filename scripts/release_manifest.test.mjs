@@ -9,7 +9,7 @@ import { artifactNames, assertDistributionBytes, assertEmbeddedCamera, canonical
 
 test('Windows upgrades advance across Preview and Stable', () => {
   const root = repoRoot(import.meta.url);
-  for (const [product, windows] of [['0.8.0','8.0.0'],['0.8.6','8.0.6'],['0.9.9','8.1.9'],['1.0.0','8.2.0'],['1.0.1','8.2.1'],['1.0.2','8.2.2'],['1.0.3','8.2.3']]) {
+  for (const [product, windows] of [['0.8.0','8.0.0'],['0.8.6','8.0.6'],['0.9.9','8.1.9'],['1.0.0','8.2.0'],['1.0.1','8.2.1'],['1.0.2','8.2.2'],['1.0.3','8.2.3'],['1.0.4','8.2.4']]) {
     assert.deepEqual(versionMetadata(root, product), { windows_version: windows,
       release_channel: product.startsWith('0.') ? 'preview' : 'stable' });
   }
@@ -60,6 +60,17 @@ test('Silune 1.0.3 upgrades the exact stable 1.0.2 artifact', () => {
     version: '1.0.2',
     msi: 'acb7f55e5cbeca392644bca8412d700093b3470be6f784344d16f041bc19933a',
     exe: '7d45468a4ebc1dd0abd7fadbf5eb443f891b8cb56353b43d45b841b1ff198afd',
+  });
+});
+
+test('Silune 1.0.4 upgrades the exact stable 1.0.3 artifact', () => {
+  const prior = JSON.parse(execFileSync(process.execPath, ['scripts/previous_studio.mjs', '1.0.4'], {
+    cwd: repoRoot(import.meta.url), windowsHide: true, encoding: 'utf8',
+  }));
+  assert.deepEqual(prior, {
+    version: '1.0.3',
+    msi: '148e4c8f4d249ecfd7535b6493234c5f7e8b6883160485ad570720e81d367b96',
+    exe: '5b0074a85ff54f33b10535f1728e928df14c65f7b81ce504128f79fbfc492991',
   });
 });
 

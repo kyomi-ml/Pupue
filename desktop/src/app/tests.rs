@@ -1854,10 +1854,11 @@ fn automatic_language_follows_windows_after_skipping_the_tour() {
 }
 
 #[test]
-fn tray_saves_only_the_same_armed_replay_and_audio_is_opt_in() {
+fn tray_saves_only_the_same_armed_replay_and_respects_explicit_mute() {
     let mut app = configured("ru", false);
     take_requests(&mut app);
-    let first = json!({"revision":812,"active":true,"started":true,"liveGuard":[0,0,9,1,0],"replay":{"seconds":30,"also_record":false},"savedClips":0,"stats":{"replay_ms":5000}});
+    app.prefs["replayVolume"] = json!(0);
+    let first = json!({"revision":812,"active":true,"started":true,"liveGuard":[0,0,9,1,0],"replay":{"seconds":30,"also_record":false},"savedClips":0,"savedReplaysTotal":0,"stats":{"replay_ms":5000}});
     app.accept_media(first.clone());
     assert_eq!(app.capture_badge().1, Some(9));
     let home = frame(&mut app);
@@ -1877,7 +1878,9 @@ fn tray_saves_only_the_same_armed_replay_and_audio_is_opt_in() {
     let mut update = first;
     update["revision"] = json!(813);
     update["savedClips"] = json!(1);
+    update["savedReplaysTotal"] = json!(1);
     app.accept_media(update.clone());
+    assert!(matches!(app.effect(), Some(Effect::SaveNotice(text)) if text == "Повтор сохранён"));
     assert!(!app
         .effects
         .iter()
@@ -1885,6 +1888,7 @@ fn tray_saves_only_the_same_armed_replay_and_audio_is_opt_in() {
     app.prefs["replayVolume"] = json!(15);
     update["revision"] = json!(814);
     update["savedClips"] = json!(2);
+    update["savedReplaysTotal"] = json!(2);
     app.accept_media(update.clone());
     app.accept_media(update);
     assert_eq!(
@@ -1895,6 +1899,121 @@ fn tray_saves_only_the_same_armed_replay_and_audio_is_opt_in() {
         1
     );
 }
+#[test]
+fn confirmed_saves_notify_once_across_sessions_in_every_language() {
+    for &(lang, _) in &LANGUAGES[1..] {
+        let mut a = configured(lang, false);
+        let state = |revision, replays, recordings| json!({"revision":revision, "savedReplaysTotal":replays, "savedRecordingsTotal":recordings});
+        // A newly attached window sees existing totals without announcing old files.
+        a.accept_media(state(2, 4, 2));
+        a.accept_media(json!({"revision":3,"savedClips":1,"status":"Recording saved"}));
+        a.accept_media(state(4, 4, 2));
+        assert!(a.effect().is_none());
+        assert!(a.notice.is_none());
+
+        a.reply(0, Ok(json!({"recording":state(5, 5, 2)})));
+        let replay = a.t("rec.replaySaved").to_owned();
+        assert_ne!(replay, "rec.replaySaved");
+        assert!(matches!(a.effect(), Some(Effect::SaveNotice(text)) if text == replay));
+        assert!(a.notice.is_none());
+        a.inline_save_notice(replay.clone());
+        assert!(matches!(
+            a.effect(),
+            Some(Effect::Feedback(Cue::ReplaySaved, 10))
+        ));
+        assert_eq!(a.notice.as_ref().unwrap().0, replay);
+        a.accept_media(state(5, 5, 2));
+        a.accept_media(state(6, 5, 2));
+        a.accept_media(state(4, 6, 3));
+        a.accept_media(state(7, 0, 0));
+        a.accept_media(state(8, 5, 2));
+        assert!(a.effect().is_none());
+
+        a.advance(4000);
+        a.set_visible(false);
+        a.accept_media(state(9, 5, 3));
+        let saved = a.t("rec.recordingSaved").to_owned();
+        assert_ne!(saved, "rec.recordingSaved");
+        assert!(matches!(a.effect(), Some(Effect::SaveNotice(text)) if text == saved));
+        a.inline_save_notice(saved);
+        assert!(matches!(
+            a.effect(),
+            Some(Effect::Feedback(Cue::ReplaySaved, 10))
+        ));
+        assert!(a.notice.is_none());
+        assert!(a.effect().is_none());
+    }
+}
+
+#[test]
+fn save_notices_and_volume_are_independent_and_never_announce_failed_saves() {
+    let mut a = configured("en", false);
+    a.command(do_it("appearance.open"));
+    let panel = frame(&mut a);
+    assert_eq!(
+        panel.find("pref.saveNotices").unwrap().kind,
+        Kind::Switch(true)
+    );
+    assert_eq!(a.field("replayVolume"), "10");
+    activate(&mut a, "pref.saveNotices");
+    assert_eq!(take_requests(&mut a)[0]["prefs"]["saveNotices"], false);
+    a.accept_media(json!({"revision":2,"savedRecordingsTotal":0,"savedReplaysTotal":0}));
+    a.accept_media(json!({"revision":3,"savedRecordingsTotal":1,"savedReplaysTotal":0}));
+    assert!(matches!(
+        a.effect(),
+        Some(Effect::Feedback(Cue::ReplaySaved, 10))
+    ));
+    assert!(a.effect().is_none() && a.notice.is_none());
+    a.field_set(panel.find("replayVolume").unwrap(), "0");
+    activate(&mut a, "appearance.apply");
+    let saved = take_requests(&mut a);
+    assert_eq!(saved[0]["prefs"]["replayVolume"], 0);
+    assert_eq!(saved[0]["prefs"]["saveNotices"], false);
+    a.accept_media(json!({"revision":4,"savedRecordingsTotal":1,"savedReplaysTotal":1}));
+    assert!(a.effect().is_none() && a.notice.is_none());
+    a.command(do_it("appearance.open"));
+    assert_eq!(a.field("replayVolume"), "0");
+    activate(&mut a, "pref.saveNotices");
+    assert_eq!(take_requests(&mut a)[0]["prefs"]["saveNotices"], true);
+    a.accept_media(json!({"revision":5,"savedRecordingsTotal":1,"savedReplaysTotal":1,"error":true,"savedClips":2,"status":"Error"}));
+    assert!(a.effect().is_none());
+    assert!(matches!(a.notice, Some((_, true, _))));
+    a.accept_media(json!({"revision":6,"savedRecordingsTotal":2,"savedReplaysTotal":1}));
+    assert!(matches!(a.effect(), Some(Effect::SaveNotice(msg)) if msg == "Recording saved"));
+    a.inline_save_notice("Recording saved".into());
+    assert!(a.effect().is_none());
+    assert!(matches!(a.notice, Some((_, true, _))));
+}
+
+#[test]
+fn rolling_buffer_shows_available_time_and_never_covers_a_warning() {
+    for &(lang, _) in &LANGUAGES[1..] {
+        let mut a = configured(lang, false);
+        a.media.state = json!({"active":true,"started":true,"liveGuard":[0,0,9,1,0],
+            "replay":{"seconds":120,"also_record":false},"stats":{"elapsed_ms":700000,"replay_ms":121000}});
+        let f = a.layout(710, 460, 96);
+        let label = a.t("rec.bufferHint");
+        assert!(f.find("home.rec.2").unwrap().enabled);
+        let has = |frame: &Frame, label: &str| {
+            frame
+                .paint
+                .iter()
+                .any(|op| matches!(op, Paint::Text(_, text, ..) if text == label))
+        };
+        assert!(has(&f, "02:00") && has(&f, label));
+        assert!(!has(&f, "02:01 / 02:00"));
+        a.media.state["stats"]["paused"] = json!(true);
+        a.media.state["stats"]["replay_ms"] = json!(120000);
+        let paused = frame(&mut a);
+        assert!(has(&paused, "02:00") && !has(&paused, "02:00 / 02:00"));
+        assert!(!has(&paused, a.t("rec.bufferHint")));
+        a.media.state["stats"]["paused"] = json!(false);
+        a.media.state["bindingConflict"] = json!(true);
+        let f = frame(&mut a);
+        assert!(has(&f, a.t("rec.conflict")) && !has(&f, a.t("rec.bufferHint")));
+    }
+}
+
 #[test]
 fn hiding_the_window_releases_preview_and_poster_cache() {
     let mut app = configured("en", false);

@@ -1,5 +1,6 @@
 //! Window and game rules share the same consent form. The controller owns
 //! executable paths. Desktop state contains only labels and transient IDs.
+use super::recording::DEFAULT_REPLAY_SECONDS;
 use super::*;
 
 #[derive(Default)]
@@ -196,13 +197,16 @@ impl App {
                 let editing = !installed && v.is_u64();
                 let profile = if editing { item } else { d };
                 let replay = if installed {
-                    json!({"seconds":30,"storage":"ssd","also_record":false})
+                    json!({"seconds":DEFAULT_REPLAY_SECONDS,"storage":"ssd","also_record":false})
                 } else {
                     profile["replay"].clone()
                 };
                 self.fields.insert(
                     "rule.seconds".into(),
-                    replay["seconds"].as_u64().unwrap_or(30).to_string(),
+                    replay["seconds"]
+                        .as_u64()
+                        .unwrap_or(DEFAULT_REPLAY_SECONDS)
+                        .to_string(),
                 );
                 self.media.rule = RuleForm {
                     id: v.as_u64().filter(|_| editing),
@@ -304,7 +308,7 @@ fn game_picker_keeps_both_grants_off_and_rejects_stale_file_choices() {
     assert_eq!(r["choices"]["fullscreen"], true);
     assert_eq!(
         r["choices"]["profile"]["replay"],
-        json!({"storage":"ssd","seconds":30,"also_record":false})
+        json!({"storage":"ssd","seconds":120,"also_record":false})
     );
     activate(&mut a, "rule.auto");
     activate(&mut a, "rule.audio");

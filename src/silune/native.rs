@@ -1,6 +1,7 @@
 //! The STA owns one top-level Rust/Direct2D window. Workers communicate through
 //! bounded queues and never access mutable presentation state.
 mod input;
+mod notice;
 #[cfg(test)]
 mod paint_test;
 mod playback;
@@ -31,6 +32,7 @@ const ACTION: u32 = WM_APP + 13;
 const VIDEO: u32 = WM_APP + 14;
 const REDRAW: u32 = WM_APP + 15;
 const TICK: usize = 11;
+const DISMISS_NOTICE: usize = 12;
 enum Work {
     Message(Value),
     Placement(placement::Placement),
@@ -81,6 +83,7 @@ struct WindowState {
     access: Access,
     player: playback::Panel,
     feedback: crate::sounds::Feedback,
+    notice: Option<notice::Overlay>,
     clock: Instant,
     bus: Queue,
     results: replies::Receiver,
@@ -398,6 +401,24 @@ unsafe fn dispatch_ready(h: HWND) {
     // another window message, including the clipboard and UI Automation.
     while let Some(effect) = STATE.with_borrow_mut(|slot| slot.as_mut()?.app.effect()) {
         match effect {
+            Effect::SaveNotice(message) => {
+                if GetForegroundWindow() == h {
+                    change(h, |s| s.app.inline_save_notice(message));
+                } else if !cfg!(test) && std::env::var_os("SILUNE_QUIET").is_none() {
+                    // Do not hold a RefCell borrow while creating or removing windows.
+                    let old = STATE.with_borrow_mut(|s| s.as_mut()?.notice.take());
+                    drop(old);
+                    if let Some(notice) = notice::Overlay::show(h, &message) {
+                        STATE.with_borrow_mut(|s| {
+                            if let Some(state) = s {
+                                state.notice = Some(notice);
+                            }
+                        });
+                    } else {
+                        crate::tray::notify_global("Silune", &message, "INFO");
+                    }
+                }
+            }
             Effect::Feedback(cue, volume) => STATE.with_borrow_mut(|slot| {
                 if let Some(s) = slot {
                     s.feedback.play(cue, volume);
@@ -621,6 +642,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_DESTROY => {
             PostQuitMessage(0);
+            return LRESULT(0);
+        }
+        WM_TIMER if wp.0 == DISMISS_NOTICE => {
+            let old = STATE.with_borrow_mut(|s| s.as_mut()?.notice.take());
+            drop(old);
             return LRESULT(0);
         }
         WM_TIMER if wp.0 == TICK => {
@@ -926,6 +952,7 @@ unsafe fn run(
             access,
             player,
             feedback: Default::default(),
+            notice: None,
             results,
             original: None,
             lab_restore: None,

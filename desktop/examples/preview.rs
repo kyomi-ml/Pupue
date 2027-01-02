@@ -322,6 +322,9 @@ fn run() -> Result<()> {
     show(&mut ui, &mut renderer, "active")?;
     let mut buffer = rec.clone();
     buffer["revision"] = json!(13);
+    buffer["stats"]["elapsed_ms"] = json!(168000);
+    buffer["stats"]["replay_ms"] = json!(120000);
+    buffer["replay"]["seconds"] = json!(120);
     buffer["replay"]["also_record"] = json!(false);
     ui.reply(0, Ok(json!({"recording":buffer})));
     show(&mut ui, &mut renderer, "buffer")?;

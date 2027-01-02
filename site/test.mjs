@@ -14,7 +14,8 @@ const downloadTag = release.archiveTag ?? "v" + release.version;
 const stable = release.channel === "stable" && !release.archiveTag;
 const update102 = stable && !["1.0.0", "1.0.1"].includes(release.version);
 const update103 = update102 && release.version !== "1.0.2";
-const guideName = update103 ? "STUDIO-1.0.3.md" : update102 ? "STUDIO-1.0.2.md" : "STUDIO.md";
+const update104 = update103 && release.version !== "1.0.3";
+const guideName = update104 ? "STUDIO-1.0.4.md" : update103 ? "STUDIO-1.0.3.md" : update102 ? "STUDIO-1.0.2.md" : "STUDIO.md";
 
 test("search handles alternate spacing, Russian device types and evidence filters", () => {
   assert.deepEqual(filterDevices("rival3").map((d) => d.slug), ["rival-3"]);
@@ -104,6 +105,7 @@ test("the guide covers local recording and leaves archived commands in release h
 test("verification commands pin the original workflow for archive, tag and manual builds", async () => {
   assert.equal(verificationSource("1.0.2"), "--source-ref refs/heads/master --source-digest d379b8a15d8eaf398a58935549388e72c052f197");
   assert.equal(verificationSource("1.0.3"), "--source-ref refs/tags/v1.0.3");
+  assert.equal(verificationSource("1.0.4"), "--source-ref refs/tags/v1.0.4");
   assert.equal(verificationSource("7.1.0"), "--source-ref refs/tags/v7.1.0");
   for (const lang of languages) {
     const security = await readFile(new URL(route(lang, "security"), output), "utf8");
@@ -242,6 +244,13 @@ test("the archive keeps its signed MSI and release history stops at the public v
     assert.equal(history.includes("Silune 1.0.1 · "), update101);
     assert.equal(history.includes("Silune 1.0.2 · "), update102);
     assert.equal(history.includes("Silune 1.0.3 · "), update103);
+    assert.equal(history.includes("Silune 1.0.4 · "), update104);
+    if (update104) {
+      assert.ok(history.indexOf("Silune 1.0.4 · ") < history.indexOf("Silune 1.0.3 · "));
+      assert.ok(history.includes(lang === "ru" ? "тёмной темы" : "dark mode"));
+      assert.ok(history.includes(lang === "ru" ? "высокая контрастность" : "high contrast"));
+      assert.ok(history.includes(lang === "ru" ? "системные цвета" : "system colors"));
+    }
     if (update103) {
       assert.ok(history.indexOf("Silune 1.0.3 · ") < history.indexOf("Silune 1.0.2 · "));
       assert.ok(history.includes(lang === "ru" ? "Убрать из библиотеки" : "Remove from library"));
@@ -252,7 +261,10 @@ test("the archive keeps its signed MSI and release history stops at the public v
       assert.ok(history.includes("RTMPS") && history.includes(lang === "ru" ? "только на локальных серверах" : "local servers only"));
       assert.equal(guide.includes("/docs/STUDIO-1.0.1.md"), update101 && !update102);
       assert.equal(guide.includes("/docs/STUDIO-1.0.2.md"), update102 && !update103);
-      assert.equal(guide.includes("/docs/STUDIO-1.0.3.md"), update103);
+      assert.equal(guide.includes("/docs/STUDIO-1.0.3.md"), update103 && !update104);
+      assert.equal(guide.includes("/docs/STUDIO-1.0.4.md"), update104);
+      assert.equal(guide.includes(lang === "ru" ? "Меню в трее Windows" : "Use the Windows tray menu"), update104);
+      if (update104) assert.ok(guide.includes("Enter") && guide.includes("Esc"));
       if (update101) assert.ok(guide.includes("DXGI"));
       assert.match(history, lang === "ru" ? /экспериментальная/i : /experimental/i);
       assert.match(history, lang === "ru" ? /не подтверждена/i : /unverified/i);
@@ -316,10 +328,10 @@ test("the public version determines clip playback, recovery and optional diagnos
     for (const html of [docs, await page("features")]) {
       assert.equal(html.includes(restore), update103);
     }
-    assert.equal(lab.includes("/docs/STUDIO-1.0.3.md#board-" + lang), update103);
+    assert.equal(lab.includes("/docs/" + guideName + "#board-" + lang), update103);
     assert.equal(lab.includes(ru ? "Перепрошить плату" : "Reflash board"), update103);
     if (update103) {
-      assert.ok(docs.includes("/docs/STUDIO-1.0.3.md#" + lang));
+      assert.ok(docs.includes("/docs/" + guideName + "#" + lang));
       assert.ok(docs.includes(ru ? "Включить звук" : "Unmute"));
       assert.ok(docs.includes(ru ? "в другом проигрывателе" : "another player"));
       assert.ok(lab.includes(ru ? "нет образа" : "no firmware image"));
@@ -339,7 +351,7 @@ test("the public download matches a signed record and modified records are refus
 
 for (const [version, windowsVersion, channel] of [["0.8.0", "8.0.0", "preview"],
     ["0.9.9", "8.1.9", "preview"], ["1.0.0", "8.2.0", "stable"], ["1.0.1", "8.2.1", "stable"], ["1.0.2", "8.2.2", "stable"],
-    ["1.0.3", "8.2.3", "stable"]])
+    ["1.0.3", "8.2.3", "stable"], ["1.0.4", "8.2.4", "stable"]])
 test("only one correctly addressed MSI on the intended channel can advertise " + version, () => {
   const name = "Silune-" + version + "-windows-x64.msi";
   const files = { msi: { name, size: 12, sha256: "a".repeat(64) } };

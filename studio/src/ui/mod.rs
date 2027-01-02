@@ -317,6 +317,7 @@ impl Menu {
             "replayBudget":replay_budget,"folder":m.folder(),"defaultFolder":m.prefs.directory.is_none(),
             "sound":m.sound,"mic":m.mic,"video":m.prefs.video,"gpu":m.prefs.gpu,"cursor":m.prefs.cursor,
             "replay":m.prefs.replay, "bindingConflict":self.conflict, "learning":self.learning.is_some(), "savedClips":m.saved_clips,
+            "savedReplaysTotal":m.saved_replays_total,"savedRecordingsTotal":m.saved_recordings_total,
             "bindings":m.prefs.bindings(),"tracks":audio.into_iter().map(|s|s.strip.name).collect::<Vec<_>>(),
             "status":m.status,"detail":m.detail,"note":m.note,"stats":m.stats,"error":m.error,
             "active":m.active(),"lab":m.lab,"labGpu":m.lab_gpu,"started":m.started,"pending":m.pending,
@@ -1174,6 +1175,114 @@ pub fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_totals_survive_restarts_and_exclude_lab_warnings_and_failed_exports() -> Result<()> {
+        use crate::worker::{Event, Message};
+        use std::sync::mpsc::SyncSender;
+
+        let dir = tempfile::tempdir()?;
+        let mut menu = Menu::new(dir.path())?;
+        menu.model.prefs.directory = Some(dir.path().to_owned());
+        let totals = |m: &mut Menu| {
+            let view = m.view();
+            (
+                view["savedReplaysTotal"].as_u64().unwrap(),
+                view["savedRecordingsTotal"].as_u64().unwrap(),
+            )
+        };
+        let reply = |m: &mut Menu, tx: &SyncSender<Message<Event>>, seq, body| -> Result<()> {
+            tx.send(Message {
+                version: 1,
+                seq,
+                body,
+            })
+            .unwrap();
+            assert!(m.model.poll()?);
+            Ok(())
+        };
+        let saved = |warning| Event::Saved {
+            path: dir.path().join("recording.mp4"),
+            stats: crate::recorder::Stats {
+                frames: 3600,
+                elapsed_ms: 120_000,
+                ..Default::default()
+            },
+            warning,
+        };
+        let replay = |warning| Event::ClipSaved {
+            clip: crate::replay::Clip {
+                path: dir.path().join("replay.mp4"),
+                start_ms: 10_000,
+                end_ms: 130_000,
+                frames: 3600,
+                markers: 0,
+                warning,
+            },
+        };
+        assert_eq!(totals(&mut menu), (0, 0));
+        menu.model.prefs.replay = Some(Options::default());
+        menu.model.select_source(Source {
+            label: "Test".into(),
+            target: Target::Monitor { handle: 42 },
+        });
+        let tx = menu.model.simulated_capture();
+        let tap = Binding {
+            command: Command::Clip,
+            key: 116,
+            modifiers: 3,
+            gesture: Gesture::Press,
+            hold_ms: 0,
+            seconds: None,
+            scene: None,
+        };
+        let hold = Binding {
+            gesture: Gesture::Hold,
+            hold_ms: 500,
+            ..tap
+        };
+        assert!(menu.shortcuts(vec![KeyEvent::Fire(tap), KeyEvent::Fire(hold)])?);
+        assert!(menu.model.active());
+        assert_eq!(totals(&mut menu), (0, 0));
+        reply(&mut menu, &tx, 2, replay(None))?;
+        reply(&mut menu, &tx, 3, replay(None))?;
+        reply(&mut menu, &tx, 4, saved(None))?;
+        // The host can restart a worker before the desktop reads a snapshot.
+        let tx = menu.model.simulated_capture();
+        reply(&mut menu, &tx, 2, replay(Some("metadata failed".into())))?;
+        reply(&mut menu, &tx, 3, saved(Some("interrupted".into())))?;
+        assert!(menu.model.error);
+        let tx = menu.model.simulated_capture();
+        menu.model.lab = true;
+        reply(&mut menu, &tx, 2, saved(None))?;
+        let tx = menu.model.simulated_capture();
+        assert!(reply(
+            &mut menu,
+            &tx,
+            2,
+            Event::Rejected {
+                reason: "export failed".into()
+            }
+        )
+        .is_err());
+        reply(
+            &mut menu,
+            &tx,
+            3,
+            Event::Ended {
+                stats: Default::default(),
+                warning: None,
+            },
+        )?;
+        let tx = menu.model.simulated_capture();
+        assert_eq!(totals(&mut menu), (2, 1));
+        menu.model.error = true;
+        reply(&mut menu, &tx, 2, saved(None))?;
+        assert!(!menu.model.error);
+        assert_eq!(totals(&mut menu), (2, 2));
+        assert_eq!(totals(&mut menu), (2, 2));
+        Ok(())
+    }
+
     #[test]
     fn layers_require_current_window_and_one_time_camera_choice() {
         let dir = tempfile::tempdir().unwrap();

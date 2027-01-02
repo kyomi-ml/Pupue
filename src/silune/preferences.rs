@@ -76,6 +76,8 @@ pub(super) struct Preferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     replay_volume: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    save_notices: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     minimize_to_tray: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     high_contrast: Option<bool>,
@@ -140,6 +142,7 @@ impl Preferences {
             ui_sounds: None,
             sound_volume: None,
             replay_volume: None,
+            save_notices: None,
             minimize_to_tray: None,
             high_contrast: None,
             transparency: None,
@@ -279,6 +282,7 @@ mod tests {
         assert_eq!(Preferences::load(tmp.path()).initial()["soundVolume"], 50);
         assert!(legacy.get("minimizeToTray").is_none());
         assert!(legacy.get("replayVolume").is_none());
+        assert!(legacy.get("saveNotices").is_none());
         assert!(legacy.get("lang").is_none());
         assert_eq!(legacy["still"], true);
         assert_eq!(legacy["scale"], 90);
@@ -295,6 +299,7 @@ mod tests {
         prefs["uiSounds"] = json!(false);
         prefs["soundVolume"] = json!(65);
         prefs["replayVolume"] = json!(15);
+        prefs["saveNotices"] = json!(false);
         prefs["minimizeToTray"] = json!(true);
         prefs["compactSize"] = json!("nano");
         Preferences::save(tmp.path(), &prefs).unwrap();
@@ -302,6 +307,7 @@ mod tests {
             ("lang", json!("unknown")),
             ("replayVolume", json!(101)),
             ("replayVolume", json!(-1)),
+            ("saveNotices", json!(1)),
             ("minimizeToTray", json!(1)),
             ("soundVolume", json!(101)),
             ("soundVolume", json!(-1)),

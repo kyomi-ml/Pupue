@@ -2,7 +2,9 @@
 //! Its hidden message receiver never owns a second editor.
 
 #![cfg(windows)]
-mod glass;
+#[cfg(test)]
+mod tests;
+mod theme;
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
@@ -16,8 +18,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, GetCursorPos, IsWindowVisible, KillTimer, LoadIconW, PeekMessageW,
     PostMessageW, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
-    TrackPopupMenu, TranslateMessage, UnregisterClassW, HMENU, WM_APP, WM_CONTEXTMENU,
-    WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    TrackPopupMenu, TranslateMessage, UnregisterClassW, HMENU, MF_GRAYED, MF_SEPARATOR, MF_STRING,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
 };
 
 /// True while the modal tray context menu is open. The main loop is inside
@@ -51,11 +54,6 @@ const NIN_KEYSELECT: u32 = 0x0401;
 const TRAY_ID: u32 = 1;
 const CLASS_NAME: &str = "PupueTrayWindow";
 
-const MF_STRING: u32 = 0x0000;
-const MF_SEPARATOR: u32 = 0x0800;
-const TPM_RIGHTBUTTON: u32 = 0x0002;
-const TPM_RETURNCMD: u32 = 0x0100;
-const TPM_NONOTIFY: u32 = 0x0080;
 const SW_HIDE: i32 = 0;
 const IDI_APPLICATION: usize = 32512;
 
@@ -66,7 +64,7 @@ static REPLAY_OWNER: AtomicIsize = AtomicIsize::new(0);
 static MEDIA: std::sync::Mutex<Option<Media>> = std::sync::Mutex::new(None);
 #[derive(Clone, PartialEq, Eq)]
 struct Media {
-    plain: bool,
+    high_contrast: bool,
     status: String,
     save: String,
     exit: String,
@@ -75,13 +73,13 @@ struct Media {
 pub(crate) const SAVE_REPLAY: u32 = WM_APP + 43;
 pub(crate) fn media_state(frame: isize, app: &silune_desktop::App) {
     let (label, session) = app.capture_badge();
-    let plain = app.high_contrast() || app.opaque();
+    let high_contrast = app.high_contrast();
     let save = app.t("rec.saveNow");
     let exit = app.t("rec.exitApp");
     REPLAY_OWNER.store(frame, Ordering::Release);
     if let Ok(mut current) = MEDIA.lock() {
         if current.as_ref().is_some_and(|s| {
-            s.plain == plain
+            s.high_contrast == high_contrast
                 && s.status == label
                 && s.session == session
                 && s.save == save
@@ -90,7 +88,7 @@ pub(crate) fn media_state(frame: isize, app: &silune_desktop::App) {
             return;
         }
         *current = Some(Media {
-            plain,
+            high_contrast,
             status: label.into(),
             save: save.into(),
             exit: exit.into(),
@@ -207,10 +205,6 @@ unsafe extern "system" fn wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // SAFETY: USER32 supplies the typed owner-draw notifications synchronously.
-    if wparam == 0 && unsafe { glass::event(msg, lparam) } {
-        return 1;
-    }
     if (msg != 0 && TASKBAR_CREATED.get() == Some(&msg))
         || (msg == WM_TIMER && wparam == RETRY_TIMER)
     {
@@ -453,70 +447,31 @@ impl Tray {
         None
     }
 
-    unsafe fn append(menu: HMENU, flags: u32, id: u32, label: &str) {
-        let text = wide(label);
-        AppendMenuW(menu, flags, id as usize, text.as_ptr());
-    }
-
     unsafe fn show_menu(&mut self) -> Option<TrayCommand> {
-        let menu = CreatePopupMenu();
-        if menu.is_null() {
-            return None;
-        }
         let menu_state = MENU_STATE.load(Ordering::SeqCst);
-        let label = if menu_state & MENU_STOP_UNCONFIRMED != 0 {
-            "Открыть Silune · STOP не подтверждён"
-        } else if menu_state & MENU_OBSERVING != 0 {
-            "Открыть Silune · Наблюдение"
-        } else if menu_state & MENU_PAUSED != 0 {
-            "Открыть Silune · Пауза"
-        } else if menu_state & MENU_TRIGGER_ON != 0 {
-            "Открыть Silune · Триггер включён"
-        } else {
-            "Открыть Silune"
-        };
         let media = MEDIA.lock().ok().and_then(|state| state.clone());
         let target = REPLAY_OWNER.load(Ordering::Acquire);
-        if let Some(s) = media.as_ref() {
-            Self::append(
-                menu,
-                MF_STRING,
-                ID_CONTROL_CENTER,
-                &format!("Silune   ·   {}", s.status),
-            );
-            if s.session.is_some() {
-                Self::append(menu, MF_STRING, ID_REPLAY, &format!("↻    {}", s.save));
-            }
-            if menu_state & MENU_STOP_UNCONFIRMED != 0 {
-                Self::append(menu, MF_STRING | 1, 0, label);
-            }
-            Self::append(menu, MF_SEPARATOR, 0, "");
-            Self::append(menu, MF_STRING, ID_EXIT, &s.exit);
-        } else {
-            Self::append(menu, MF_STRING, ID_CONTROL_CENTER, label);
-            Self::append(menu, MF_SEPARATOR, 0, "");
-            Self::append(menu, MF_STRING, ID_EXIT, "STOP и выход");
-        }
-
         let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
-        GetCursorPos(&mut point);
-        let _menu_look = media
-            .as_ref()
-            .filter(|s| !s.plain && menu_state & MENU_STOP_UNCONFIRMED == 0)
-            .and_then(|s| glass::prepare(self.hwnd, menu, s));
-        SetForegroundWindow(self.hwnd);
-        MENU_OPEN.store(true, Ordering::SeqCst);
-        let selected = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
-            point.x,
-            point.y,
-            0,
-            self.hwnd,
-            std::ptr::null(),
-        ) as u32;
-        MENU_OPEN.store(false, Ordering::SeqCst);
-        DestroyMenu(menu);
+        if GetCursorPos(&mut point) == 0 {
+            return None;
+        }
+        let selected = {
+            let _theme = theme::dark_menu(media.as_ref().is_some_and(|s| s.high_contrast));
+            let menu = Popup::new(menu_state, media.as_ref())?;
+            SetForegroundWindow(self.hwnd);
+            MENU_OPEN.store(true, Ordering::SeqCst);
+            let id = TrackPopupMenu(
+                menu.0,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                point.x,
+                point.y,
+                0,
+                self.hwnd,
+                std::ptr::null(),
+            ) as u32;
+            MENU_OPEN.store(false, Ordering::SeqCst);
+            id
+        };
         PostMessageW(self.hwnd, WM_NULL, 0, 0);
         match selected {
             ID_REPLAY => {
@@ -531,6 +486,67 @@ impl Tray {
             ID_EXIT => Some(TrayCommand::Exit),
             _ => None,
         }
+    }
+}
+
+/// Keep every item a native string, including the optional replay command.
+/// USER32 owns the metrics, selection, separators and accessibility labels.
+struct Popup(HMENU);
+
+impl Popup {
+    fn new(menu_state: u32, media: Option<&Media>) -> Option<Self> {
+        // SAFETY: the popup is owned by this scope and never attached to a window.
+        let handle = unsafe { CreatePopupMenu() };
+        if handle.is_null() {
+            return None;
+        }
+        let menu = Self(handle);
+        let label = if menu_state & MENU_STOP_UNCONFIRMED != 0 {
+            "Открыть Silune · STOP не подтверждён"
+        } else if menu_state & MENU_OBSERVING != 0 {
+            "Открыть Silune · Наблюдение"
+        } else if menu_state & MENU_PAUSED != 0 {
+            "Открыть Silune · Пауза"
+        } else if menu_state & MENU_TRIGGER_ON != 0 {
+            "Открыть Silune · Триггер включён"
+        } else {
+            "Открыть Silune"
+        };
+        if let Some(s) = media {
+            menu.append(
+                MF_STRING,
+                ID_CONTROL_CENTER,
+                &format!("Silune · {}", s.status),
+            )?;
+            if s.session.is_some() {
+                menu.append(MF_STRING, ID_REPLAY, &s.save)?;
+            }
+            if menu_state & MENU_STOP_UNCONFIRMED != 0 {
+                menu.append(MF_STRING | MF_GRAYED, 0, label)?;
+            }
+        } else {
+            menu.append(MF_STRING, ID_CONTROL_CENTER, label)?;
+        }
+        menu.append(MF_SEPARATOR, 0, "")?;
+        menu.append(
+            MF_STRING,
+            ID_EXIT,
+            media.map_or("STOP и выход", |s| &s.exit),
+        )?;
+        Some(menu)
+    }
+
+    fn append(&self, flags: u32, id: u32, label: &str) -> Option<()> {
+        let text = wide(label);
+        // SAFETY: USER32 copies the terminated label before returning.
+        (unsafe { AppendMenuW(self.0, flags, id as usize, text.as_ptr()) } != 0).then_some(())
+    }
+}
+
+impl Drop for Popup {
+    fn drop(&mut self) {
+        // SAFETY: this is the only owner, including after a partial build.
+        unsafe { DestroyMenu(self.0) };
     }
 }
 

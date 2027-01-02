@@ -236,7 +236,7 @@ impl App {
        self.prefs["replayVolume"]=c;self.prefs["soundVolume"]=b;self.preference("transparency",a);self.leave_panel();
     }
     "appearance.open"=>{
-      for (id,key,default) in [("transparency","transparency",70),("volume","soundVolume",50),("replayVolume","replayVolume",0)]{
+      for (id,key,default) in [("transparency","transparency",70),("volume","soundVolume",50),("replayVolume","replayVolume",recording::DEFAULT_SAVE_VOLUME)]{
         self.fields.insert(id.into(),self.prefs[key].as_u64().unwrap_or(default).to_string());
       }
       self.show(Panel::Custom("appearance"));

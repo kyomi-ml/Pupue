@@ -25,6 +25,7 @@ impl std::fmt::Debug for Effect {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Effect::Feedback(c, _) => f.debug_tuple("Feedback").field(c).finish(),
+            Effect::SaveNotice(_) => f.write_str("SaveNotice"),
             Effect::Request { seq, data } => f
                 .debug_struct("Request")
                 .field("seq", seq)
@@ -39,6 +40,7 @@ impl std::fmt::Debug for Effect {
 }
 pub enum Effect {
     Feedback(Cue, u8),
+    SaveNotice(String),
     Request { seq: u64, data: Value },
     Window(WindowOp),
     Clipboard(String),
@@ -224,6 +226,9 @@ impl App {
     }
     pub fn high_contrast(&self) -> bool {
         self.system_contrast || self.prefs["highContrast"] == true
+    }
+    pub(crate) fn save_notices(&self) -> bool {
+        self.prefs["saveNotices"] != false
     }
     pub fn scale(&self) -> f32 {
         self.prefs["scale"]

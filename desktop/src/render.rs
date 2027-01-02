@@ -296,6 +296,35 @@ impl Renderer {
         }
         Ok(())
     }
+    /// Upload one opaque surface to a click-through notification. The system
+    /// keeps the pixels after the temporary renderer and its DC are dropped.
+    pub fn present_notice(&self, window: windows::Win32::Foundation::HWND) -> Result<()> {
+        use windows::Win32::{
+            Foundation::{COLORREF, POINT, SIZE},
+            UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_OPAQUE},
+        };
+        let surface = &self.surface;
+        let size = SIZE {
+            cx: surface.w,
+            cy: surface.h,
+        };
+        // SAFETY: the source DC remains owned by this renderer throughout the copy.
+        unsafe {
+            UpdateLayeredWindow(
+                window,
+                None,
+                None,
+                Some(&size),
+                Some(surface.dc),
+                Some(&POINT::default()),
+                COLORREF(0),
+                None,
+                ULW_OPAQUE,
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn pixels(&self) -> &[u8] {
         let s = &self.surface;
         // SAFETY: all writes finish before EndDraw returns. The section is owned by

@@ -109,7 +109,13 @@ fn local_manifests_require_game_then_executable_and_keep_absolute_paths_private(
     let rule = &stored.rules[0];
     assert!(rule.image.ends_with(r"\Example\Binaries\Win64\Game.exe"));
     assert!(!rule.choices.audio && !rule.enabled() && rule.choices.fullscreen);
-    assert_eq!(rule.replay, Some(Options::default()));
+    assert_eq!(
+        rule.replay,
+        Some(Options {
+            seconds: 30,
+            ..Options::default()
+        })
+    );
     assert!(rule.crop.is_none() && model.crop.is_some() && model.mic);
     Ok(())
 }

@@ -1,5 +1,8 @@
 use super::*;
 use std::sync::Arc;
+pub(super) const DEFAULT_SAVE_VOLUME: u64 = 10;
+pub(super) const DEFAULT_REPLAY_SECONDS: u64 = 120;
+
 pub(crate) struct ReplayEstimate {
     pub bytes: u64,
     pub ram_bytes: u64,
@@ -8,6 +11,10 @@ pub(crate) struct ReplayEstimate {
 }
 #[derive(Default)]
 pub(crate) struct Recorder {
+    // Lifetime totals survive capture restarts. The first snapshot is a baseline,
+    // so attaching a window never replays notices for earlier saves.
+    saved_replays: Option<u64>,
+    saved_recordings: Option<u64>,
     pub stream: super::broadcast::Publish,
     pub grants: super::remote::Grants,
     pub state: Value,
@@ -291,6 +298,25 @@ impl App {
     pub(super) fn inspect(&mut self) {
         self.recording(json!({"op":"inspect","ru":self.tr.ru()}))
     }
+    pub fn inline_save_notice(&mut self, message: String) {
+        if self.visible && !matches!(self.notice, Some((_, true, _))) {
+            self.note(message, false);
+        }
+    }
+    fn saved(&mut self, label: &'static str) {
+        if self.save_notices() {
+            self.effects
+                .push_back(Effect::SaveNotice(self.t(label).to_owned()));
+        }
+        let gain = self.prefs["replayVolume"]
+            .as_u64()
+            .unwrap_or(DEFAULT_SAVE_VOLUME)
+            .min(100) as u8;
+        if gain > 0 {
+            self.effects
+                .push_back(Effect::Feedback(Cue::ReplaySaved, gain));
+        }
+    }
     pub(super) fn accept_media(&mut self, v: Value) {
         if n(&v["revision"]) <= n(&self.media.state["revision"]) {
             return;
@@ -304,17 +330,17 @@ impl App {
             self.input.chord = None
         }
         if v["error"] == true
-            && (self.media.state["error"] != true || v["status"] != self.media.state["status"])
+            && (self.media.state["error"] != true
+                || v["status"] != self.media.state["status"]
+                || v["detail"] != self.media.state["detail"])
         {
             self.note(format!("{} {}", s(&v["status"]), s(&v["detail"])), true);
         }
-        let gain = n(&self.prefs["replayVolume"]).min(100) as u8;
-        if gain > 0
-            && self.media.active()
-            && n(&v["savedClips"]) > n(&self.media.state["savedClips"])
-        {
-            self.effects
-                .push_back(Effect::Feedback(Cue::ReplaySaved, gain));
+        if save_confirmed(&mut self.media.saved_replays, &v["savedReplaysTotal"]) {
+            self.saved("rec.replaySaved");
+        }
+        if save_confirmed(&mut self.media.saved_recordings, &v["savedRecordingsTotal"]) {
+            self.saved("rec.recordingSaved");
         }
         self.media.state = v;
         self.media.failure.clear();
@@ -474,7 +500,10 @@ impl App {
                 m.ram = d["replay"]["storage"] == "ram";
                 self.fields.insert(
                     "seconds".into(),
-                    d["replay"]["seconds"].as_u64().unwrap_or(30).to_string(),
+                    d["replay"]["seconds"]
+                        .as_u64()
+                        .unwrap_or(DEFAULT_REPLAY_SECONDS)
+                        .to_string(),
                 );
             }
             Panel::AudioDevices | Panel::Headphones => {
@@ -770,6 +799,17 @@ impl App {
         }
     }
 }
+fn save_confirmed(total: &mut Option<u64>, update: &Value) -> bool {
+    let Some(next) = update.as_u64() else {
+        return false;
+    };
+    let advanced = total.is_some_and(|last| next > last);
+    if total.is_none() || advanced {
+        *total = Some(next);
+    }
+    advanced
+}
+
 const DYNAMICS: [(&str, i64); 7] = [
     ("cutoff_db", -45),
     ("threshold_db", -18),
@@ -848,6 +888,47 @@ mod tests {
         assert!(f.find("video.save").unwrap().rect.bottom() <= f.content.bottom());
         a.activate(f.find("video.save").unwrap());
         assert!(a.pending("recording", "video"));
+    }
+
+    #[test]
+    fn new_buffer_defaults_to_two_minutes_on_disk_and_keeps_saved_choices() {
+        let mut a = App::new(false, "ru");
+        a.command(Command::Show(Panel::Replay));
+        let controls = sheet(&mut a);
+        assert!(!a.media.history);
+        a.activate(controls.find("history").unwrap());
+        assert_eq!(a.field("seconds"), "120");
+        assert!(!a.media.ram && !a.media.full);
+        let controls = sheet(&mut a);
+        a.activate(controls.find("replay.save").unwrap());
+        assert!(a.effects.iter().any(|e| matches!(e, Effect::Request {data,..}
+            if data["request"] == json!({"op":"replay","options":{"seconds":120,"storage":"ssd","also_record":false}}))));
+
+        a.command(Command::Back);
+        a.media.state = json!({"replay":{"seconds":45,"storage":"ram","also_record":true}});
+        a.command(Command::Show(Panel::Replay));
+        assert!(a.media.history && a.media.ram && a.media.full);
+        assert_eq!(a.field("seconds"), "45");
+    }
+
+    #[test]
+    fn remembered_screen_exposes_startup_buffer_in_advanced_sources() {
+        let mut a = App::new(false, "ru");
+        a.media.state =
+            json!({"source":{"single":true},"screen":{"remember":true,"canStart":true}});
+        a.command(Command::Show(Panel::Sources));
+        let controls = sheet(&mut a);
+        assert!(controls.find("startup_buffer").is_none());
+        a.activate(controls.find("sources.more").unwrap());
+        let advanced = sheet(&mut a);
+        let toggle = advanced.find("startup_buffer").unwrap();
+        assert!(toggle.enabled);
+        assert_eq!(
+            toggle.command,
+            Command::Rec(json!({"op":"startup_buffer","enabled":true}))
+        );
+        a.media.state["screen"]["canStart"] = json!(false);
+        assert!(!sheet(&mut a).find("startup_buffer").unwrap().enabled);
     }
 
     #[test]

@@ -402,7 +402,7 @@ impl View<'_> {
             );
         }
         let stats = &m.state["stats"];
-        let warning = if m.preview_failed {
+        let message = if m.preview_failed {
             Some("clip.missingSource")
         } else if m.preview.is_some() && m.preview_blank {
             Some("clip.blankPreview")
@@ -414,10 +414,12 @@ impl View<'_> {
             Some("rec.conflict")
         } else if m.state["screen"]["audioReset"] == true {
             Some("rec.didReset")
+        } else if stats["paused"] != true && self.a.capture_badge().1.is_some() {
+            Some("rec.bufferHint")
         } else {
             None
         };
-        if let Some(key) = warning {
+        if let Some(key) = message {
             let note = self.a.t(key);
             let line = rect(top.x, r.bottom() - 48., top.w - 91., 40.);
             self.f
@@ -505,9 +507,10 @@ impl View<'_> {
             enabled,
         );
         let replay_active = live && d.length() > 0;
+        let capacity_ms = d.length().saturating_mul(1000);
+        let available_ms = n(&d.state["stats"]["replay_ms"]).min(capacity_ms);
         if replay_active {
-            let progress = (n(&d.state["stats"]["replay_ms"]) as f32 / (1000. * d.length() as f32))
-                .clamp(0., 1.);
+            let progress = available_ms as f32 / capacity_ms as f32;
             let track = rect(a.x, a.y + block + 44., a.w, 2.);
             self.f.fill(track, 1., RULE);
             self.f.fill(
@@ -525,15 +528,11 @@ impl View<'_> {
             .or_else(|| d.state["source"]["label"].as_str())
             .unwrap_or(self.a.t("rec.pick"));
         let replay = if replay_active {
-            format!(
-                "{} / {}",
-                crate::app::time(n(&d.state["stats"]["replay_ms"]), false),
-                crate::app::time(d.length() * 1000, false)
-            )
+            crate::app::time(available_ms, false)
         } else if d.length() == 0 {
             self.t("rec.off")
         } else {
-            crate::app::time(d.length() * 1000, false)
+            crate::app::time(capacity_ms, false)
         };
         for (i, (name, icon, value, p, ok)) in [
             (

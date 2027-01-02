@@ -171,6 +171,9 @@ pub struct Model {
     pub client: Option<Client>,
     pub note: String,
     pub saved_clips: usize,
+    // Lifetime of the host, independent of capture restarts between UI polls.
+    pub(super) saved_replays_total: u64,
+    pub(super) saved_recordings_total: u64,
     clip_number: u64,
     settings_file: PathBuf,
     pub(super) recovery: Option<recover::Recovery>,
@@ -220,6 +223,8 @@ impl Model {
             client: None,
             note: String::new(),
             saved_clips: 0,
+            saved_replays_total: 0,
+            saved_recordings_total: 0,
             clip_number: 0,
             settings_file,
             recovery: None,
@@ -850,7 +855,15 @@ impl Model {
                     crate::library::Kind::Replay,
                     clip.end_ms.saturating_sub(clip.start_ms),
                 );
-                self.saved_clips += 1;
+                self.saved_clips = self.saved_clips.saturating_add(1);
+                if !self.lab
+                    && submitted
+                    && clip.warning.is_none()
+                    && clip.frames > 0
+                    && clip.end_ms > clip.start_ms
+                {
+                    self.saved_replays_total = self.saved_replays_total.saturating_add(1);
+                }
                 self.error = clip.warning.is_some();
                 self.detail = clip.warning.unwrap_or_else(|| {
                     format!(
@@ -908,8 +921,12 @@ impl Model {
                     },
                     stats.elapsed_ms,
                 );
+                if !lab && submitted && warning.is_none() && stats.frames > 0 {
+                    self.saved_recordings_total = self.saved_recordings_total.saturating_add(1);
+                }
                 self.stats = stats;
                 self.reset();
+                self.error = warning.is_some();
                 self.status = if warning.is_some() {
                     self.tr(
                         "Запись прервана и сохранена",

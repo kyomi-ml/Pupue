@@ -169,6 +169,28 @@ impl Button {
         }
         Ok(groups)
     }
+    fn hotkey(&mut self, now: Instant) -> Option<Event> {
+        // MOD_NOREPEAT gives us a new keyboard press even when the thread
+        // missed a brief release between polls. Each clip-only hold needs
+        // its own start time. Never combine two short holds into one.
+        if self.pressed.is_some()
+            && !self.require_up
+            && self
+                .tap
+                .iter()
+                .chain(&self.hold)
+                .all(|b| b.command == Command::Clip)
+        {
+            let previous = if self.fired {
+                None
+            } else {
+                self.tap.map(Event::Fire)
+            };
+            self.pressed = None;
+            return self.press(now).or(previous);
+        }
+        self.press(now)
+    }
     fn press(&mut self, now: Instant) -> Option<Event> {
         if self.require_up || self.pressed.is_some() {
             return None;
@@ -336,7 +358,7 @@ impl Keys {
                     {
                         continue;
                     }
-                    events.extend(button.press(Instant::now()));
+                    events.extend(button.hotkey(Instant::now()));
                 }
             }
         }
@@ -383,6 +405,64 @@ mod tests {
         keys.install(&[scene], || Ok(())).unwrap();
         assert_eq!(keys.delay(), None);
         assert!(keys.registered.is_empty());
+    }
+    #[test]
+    fn clip_holds_never_accumulate_across_key_presses() {
+        let hold = Binding {
+            key: 120,
+            modifiers: 0,
+            seconds: None,
+            ..clip(500)
+        };
+        let tap = Binding {
+            key: 120,
+            modifiers: 0,
+            ..clip(0)
+        };
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        for pair in [false, true] {
+            let mut list = vec![hold];
+            if pair {
+                list.push(tap);
+            }
+            let mut b = Button::groups(&list).unwrap().remove(0);
+            assert_eq!(b.hotkey(now), None);
+            assert_eq!(b.sample(at(480), true), None);
+            assert_eq!(b.hotkey(at(490)), pair.then_some(Event::Fire(tap)));
+            assert_eq!(b.sample(at(500), true), None);
+            assert_eq!(b.sample(at(989), true), None);
+            assert_eq!(b.sample(at(990), true), Some(Event::Fire(hold)));
+            assert_eq!(b.sample(at(999), false), None);
+        }
+    }
+
+    #[test]
+    fn repeated_keyboard_replay_presses_rearm_even_if_release_was_between_polls() {
+        let tap = Binding {
+            seconds: None,
+            ..clip(0)
+        };
+        let hold = Binding {
+            seconds: None,
+            ..clip(600)
+        };
+        let mut b = Button::groups(&[tap]).unwrap().remove(0);
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        assert_eq!(b.hotkey(now), Some(Event::Fire(tap)));
+        assert_eq!(b.sample(at(50), true), None);
+        assert_eq!(b.hotkey(at(56)), Some(Event::Fire(tap)));
+        assert_eq!(b.sample(at(60), false), None);
+
+        let mut b = Button::groups(&[hold]).unwrap().remove(0);
+        assert_eq!(b.hotkey(now), None);
+        assert_eq!(b.sample(at(600), true), Some(Event::Fire(hold)));
+        assert_eq!(b.sample(at(900), true), None);
+        assert_eq!(b.hotkey(at(905)), None);
+        assert_eq!(b.sample(at(1504), true), None);
+        assert_eq!(b.sample(at(1505), true), Some(Event::Fire(hold)));
+        assert_eq!(b.sample(at(1540), false), None);
     }
     #[test]
     fn tap_and_hold_are_exclusive_and_never_repeat() {

@@ -776,7 +776,13 @@ mod tests {
         let mut changed = rule();
         changed.apply(serde_json::from_value(v.clone())?);
         changed.validate()?;
-        assert_eq!(changed.replay, Some(Options::default()));
+        assert_eq!(
+            changed.replay,
+            Some(Options {
+                seconds: 30,
+                ..Options::default()
+            })
+        );
         assert!(changed.view()["choices"].get("profile").is_none());
         v["profile"]["replay"]["storage"] = json!("ram");
         v["profile"]["replay"]["seconds"] = json!(1200);

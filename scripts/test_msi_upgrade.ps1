@@ -318,7 +318,7 @@ function Test-PupueUpgrade($Source) {
             # recent patches also exercise replay and per-action bindings
             # through the simplified editor, restart, restore and rollback.
             $captureFile = Join-Path $data 'capture-v1.json'
-            $captureJson = if ($Version -cin '1.0.1', '1.0.2') {
+            $captureJson = if ($Version -cin '1.0.1', '1.0.2', '1.0.3') {
                 [ordered]@{
                     video = @{ width=1920; height=1080; fps=120; kbps=35000; encoder='hardware' }
                     capture = @{ borderless=$false; fast_poll=$true }

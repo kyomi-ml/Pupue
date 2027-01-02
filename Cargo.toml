@@ -1,6 +1,6 @@
 [package]
 name = "pupue"
-version = "1.0.3"
+version = "1.0.4"
 edition = "2021"
 rust-version = "1.85"
 description = "Silune - native Windows screen recording, audio tracks and device diagnostics"
@@ -61,6 +61,7 @@ thiserror = "2.0"
 unicode-width = "0.2"
 winreg = "0.56"
 windows-sys = { version = "0.60", features = [
+  "Wdk_System_SystemServices",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Media",

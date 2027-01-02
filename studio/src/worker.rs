@@ -562,8 +562,24 @@ fn work(w: &mut impl Write, rx: Receiver<Message<Action>>) -> Result<()> {
                         Err(e) => Err(e),
                     }
                 }
-                Action::Pause => recorder.pause(),
-                Action::Resume => recorder.resume(),
+                action @ (Action::Pause | Action::Resume) => {
+                    let paused = matches!(action, Action::Pause);
+                    let result = if paused {
+                        recorder.pause()
+                    } else {
+                        recorder.resume()
+                    };
+                    if result.is_ok() {
+                        if let Err(error) = recorder.sink().set_paused(paused) {
+                            // Never continue with a writer and a capture loop
+                            // in different states. Finalize pending clips.
+                            warning = Some(format!("{error:#}"));
+                            stop = last;
+                            break;
+                        }
+                    }
+                    result
+                }
                 Action::CameraOutput { enabled } => recorder.share_camera(enabled),
                 Action::Broadcast { target } => recorder.broadcast(target),
                 Action::Select { target, crop } => recorder.select(target, crop),

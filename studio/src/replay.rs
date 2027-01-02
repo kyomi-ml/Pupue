@@ -46,7 +46,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             storage: Storage::Ssd,
-            seconds: 30,
+            seconds: 120,
             also_record: false,
         }
     }
@@ -212,6 +212,7 @@ enum Task {
     Init(Format),
     Fragment(Fragment),
     Save(Request),
+    Paused(bool),
     Finish(Vec<u64>),
 }
 struct Writer {
@@ -225,7 +226,7 @@ struct Writer {
     progress: Arc<Progress>,
 }
 impl Writer {
-    fn dispatch(&mut self, finish: bool) -> Result<()> {
+    fn dispatch(&mut self, settle: bool) -> Result<()> {
         let Some(ring) = &self.ring else {
             return Ok(());
         };
@@ -235,7 +236,7 @@ impl Writer {
         self.progress
             .available_ms
             .store(end.saturating_sub(first) / 10_000, Ordering::Release);
-        while self.waiting.front().is_some_and(|r| finish || r.end <= end) {
+        while self.waiting.front().is_some_and(|r| settle || r.end <= end) {
             let mut request = self.waiting.pop_front().context("Missing clip request")?;
             request.end = request.end.min(end);
             let seq = request.seq;
@@ -285,6 +286,7 @@ impl Writer {
         let mut end = 0;
         let mut warning = None;
         let mut full = false;
+        let mut paused = false;
         while let Ok(task) = rx.recv() {
             match task {
                 Task::Init(f) => {
@@ -340,7 +342,16 @@ impl Writer {
                     if full {
                         self.reject("Insufficient space for clip")?;
                     } else {
-                        self.dispatch(false)?;
+                        self.dispatch(paused)?;
+                    }
+                }
+                Task::Paused(value) => {
+                    // The encoder won't close the current GOP until capture
+                    // resumes. Use the latest complete fragment for queued
+                    // and new requests, leaving the rolling history intact.
+                    paused = value;
+                    if paused {
+                        self.dispatch(true)?;
                     }
                 }
                 Task::Finish(mut marks) => {
@@ -515,6 +526,30 @@ impl Outputs {
         self.warning = result?;
         Ok(())
     }
+    pub(crate) fn set_paused(&mut self, paused: bool) -> Result<()> {
+        if self.seconds.is_none() {
+            return Ok(());
+        }
+        // The recorder already switched. Preserve ordering with prior saves,
+        // even if the bounded writer queue is momentarily full. Only this
+        // control transition can wait, never the regular video submission.
+        use std::time::{Duration, Instant};
+        let tx = self.tx.as_ref().context("Recording finished")?;
+        let start = Instant::now();
+        loop {
+            match tx.try_send(Task::Paused(paused)) {
+                Ok(()) => return Ok(()),
+                Err(mpsc::TrySendError::Disconnected(_)) => bail!("Recording writer stopped"),
+                Err(mpsc::TrySendError::Full(_)) => {
+                    ensure!(
+                        start.elapsed() < Duration::from_millis(250),
+                        "Replay storage stalled during pause or resume"
+                    );
+                    thread::sleep(Duration::from_millis(2));
+                }
+            }
+        }
+    }
     pub fn save(&mut self, seq: u64, path: PathBuf, seconds: u32, end: u64) -> Result<()> {
         let limit = self.seconds.context("Start with instant replay enabled")?;
         ensure!(
@@ -631,20 +666,20 @@ impl Drop for Outputs {
 mod tests {
     use super::*;
     use crate::avc::Parameters;
+    use std::time::{Duration, Instant};
+
     fn setup() -> (tempfile::TempDir, Outputs) {
+        setup_with(Options {
+            seconds: 15,
+            storage: Storage::Ram,
+            also_record: true,
+        })
+    }
+    fn setup_with(options: Options) -> (tempfile::TempDir, Outputs) {
         let dir = tempfile::tempdir().unwrap();
         let video = Video::default();
-        let mut output = Outputs::open(
-            &dir.path().join("test.mp4"),
-            video,
-            0,
-            Some(Options {
-                seconds: 15,
-                storage: Storage::Ram,
-                also_record: true,
-            }),
-        )
-        .unwrap();
+        let mut output =
+            Outputs::open(&dir.path().join("test.mp4"), video, 0, Some(options)).unwrap();
         output
             .init(&Format {
                 video,
@@ -661,6 +696,115 @@ mod tests {
         let mut f = Fragment::empty(0);
         f.video.add(0, TICK as u32, &[0, 0, 0, 1, 0x65]).unwrap();
         f
+    }
+    fn wait_for_clip(out: &mut Outputs, seq: u64) -> Result<Clip> {
+        let start = Instant::now();
+        loop {
+            if let Some(done) = out.completed() {
+                assert_eq!(done.seq, seq);
+                return done.result;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "clip {seq} timed out"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+    #[test]
+    fn ssd_replay_keeps_rolling_between_saves_over_three_buffer_lengths() -> Result<()> {
+        let options = Options::default();
+        assert_eq!(
+            options,
+            Options {
+                storage: Storage::Ssd,
+                seconds: 120,
+                also_record: false
+            }
+        );
+        let (dir, mut out) = setup_with(options);
+        let queue_limit = 20 * fragment().bytes();
+        for n in 1u64..=375 {
+            // Feed synthetic one-second GOPs faster than real time without
+            // exceeding the bounded writer queue on a slow test drive.
+            let start = Instant::now();
+            while out.progress.queued.load(Ordering::Acquire) >= queue_limit {
+                ensure!(start.elapsed() < Duration::from_secs(5), "writer stalled");
+                thread::sleep(Duration::from_millis(1));
+            }
+            let mut part = fragment();
+            part.video.base = (n - 1) * TICK;
+            out.fragment(part)?;
+            if matches!(n, 10 | 120 | 121 | 245 | 375) {
+                let path = dir.path().join(format!("clip-{n}.mp4"));
+                out.save(n, path.clone(), options.seconds, n * TICK)?;
+                let clip = wait_for_clip(&mut out, n)?;
+                assert!(clip.warning.is_none() && path.exists());
+                assert_eq!(clip.start_ms, n.saturating_sub(120) * 1000);
+                assert_eq!(clip.end_ms, n * 1000);
+                assert_eq!(clip.frames, n.min(120));
+                assert_eq!(out.available_ms(), n.min(120) * 1000);
+                assert_eq!(out.pending(), 0);
+            }
+        }
+        out.finish()?;
+        assert!(!dir.path().join("test.mp4").exists());
+        assert!(out.completed().is_none());
+        Ok(())
+    }
+    #[test]
+    fn pause_waits_for_a_temporarily_full_queue_in_order() -> Result<()> {
+        let (_dir, mut out) = setup();
+        let (tx, rx) = mpsc::sync_channel(1);
+        tx.try_send(Task::Paused(false)).unwrap();
+        let original = out.tx.replace(tx);
+        let consumer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(10));
+            assert!(matches!(
+                rx.recv_timeout(Duration::from_secs(2)),
+                Ok(Task::Paused(false))
+            ));
+            assert!(matches!(
+                rx.recv_timeout(Duration::from_secs(2)),
+                Ok(Task::Paused(true))
+            ));
+        });
+        out.set_paused(true)?;
+        consumer.join().unwrap();
+        assert!(out.set_paused(false).is_err());
+        out.tx = original;
+        out.fragment(fragment())?;
+        out.finish()?;
+        Ok(())
+    }
+    #[test]
+    fn pause_settles_pending_and_new_clips_and_resume_waits_for_fresh_frames() -> Result<()> {
+        let (dir, mut out) = setup();
+        let path = |n| dir.path().join(format!("clip-{n}.mp4"));
+        out.set_paused(true)?;
+        out.save(1, path(1), 15, TICK / 2)?;
+        assert!(wait_for_clip(&mut out, 1).is_err());
+        assert!(!path(1).exists());
+        out.set_paused(false)?;
+        out.fragment(fragment())?;
+        out.save(2, path(2), 15, TICK + TICK / 2)?;
+        out.set_paused(true)?;
+        out.save(3, path(3), 15, TICK + TICK / 2)?;
+        for seq in [2, 3] {
+            let clip = wait_for_clip(&mut out, seq)?;
+            assert_eq!((clip.frames, clip.end_ms), (1, 1000));
+        }
+        out.set_paused(false)?;
+        out.save(4, path(4), 15, 2 * TICK)?;
+        let mut next = fragment();
+        next.video.base = TICK;
+        out.fragment(next)?;
+        let clip = wait_for_clip(&mut out, 4)?;
+        assert_eq!((clip.frames, clip.end_ms), (2, 2000));
+        out.finish()?;
+        assert_eq!(out.pending(), 0);
+        assert!(out.completed().is_none());
+        Ok(())
     }
     #[test]
     fn reserve_stop_reports_only_published_samples_and_markers() -> Result<()> {
