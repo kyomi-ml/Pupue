@@ -4,7 +4,6 @@ impl View<'_> {
     pub(super) fn clips_page(&mut self) {
         let a = self.a;
         let c = &a.clips;
-        self.gap(10.);
         let r = self.take(38.);
         let w = (r.w * 0.343).clamp(270., 406.);
         self.f.pill(rect(r.x, r.y, w, r.h), Ink(0x9d080808), RULE);
@@ -55,7 +54,7 @@ impl View<'_> {
             Main,
             !c.progress(),
         );
-        self.gap(15.);
+        self.gap(12.);
         if a.copying() {
             self.cancel_copy();
         }
@@ -140,17 +139,21 @@ impl View<'_> {
         } else {
             let cols = ((self.w + 14.) / 259.).floor().clamp(3., 6.) as usize;
             let ww = (self.w + 14.) / cols as f32 - 14.;
-            let h = ww * 0.5625 + 55.;
-            for row in items.chunks(cols) {
+            let h = (ww - 20.) * 0.5625 + 72.;
+            for (index, row) in items.chunks(cols).enumerate() {
+                if index > 0 {
+                    self.gap(12.);
+                }
                 let y = self.y;
                 for (i, item) in row.iter().enumerate() {
                     self.tile(rect(self.x + (ww + 14.) * i as f32, y, ww, h), item, false);
                 }
-                self.gap(h + 16.);
+                self.gap(h);
             }
         }
         let (offset, total) = (n(&c.data["offset"]), n(&c.data["total"]));
         if total > 24 || offset > 0 {
+            self.gap(12.);
             let row = self.take(40.);
             let end = (offset + items.len() as u64).min(total);
             self.button(
@@ -180,6 +183,12 @@ impl View<'_> {
         }
     }
     pub(super) fn tile(&mut self, r: Rect, item: &Value, compact: bool) {
+        let r = if compact {
+            r
+        } else {
+            self.card(r, CARD_RADIUS);
+            rect(r.x + 10., r.y + 10., r.w - 20., r.h - 17.)
+        };
         let a = self.a;
         let id = n(&item["id"]);
         let key = format!("movie.{id}");
@@ -260,7 +269,7 @@ impl View<'_> {
             rect(
                 line.x,
                 line.y,
-                (line.w - if trash { 75. } else { 107. }).max(0.),
+                (line.w - if trash { 75. } else { 139. }).max(0.),
                 30.,
             ),
             sub,
@@ -276,7 +285,7 @@ impl View<'_> {
                 "clip.restore",
                 "Undo2",
                 choose("clip.trash", id),
-                true,
+                !a.pending("clips", "trash"),
             );
             if item["origin"] == "replay"
                 && item["available"] == true
@@ -296,7 +305,7 @@ impl View<'_> {
         } else {
             self.button(
                 &format!("cut.{id}"),
-                first.shift(-34., 0.),
+                first.shift(-68., 0.),
                 "edit.title",
                 "Scissors",
                 choose("edit.open", id),
@@ -305,7 +314,7 @@ impl View<'_> {
             );
             self.button(
                 &format!("fav.{id}"),
-                first,
+                first.shift(-34., 0.),
                 "clip.favorites",
                 "Heart",
                 choose("clip.heart", id),
@@ -318,12 +327,28 @@ impl View<'_> {
             );
             self.small(
                 &format!("edit.{id}"),
-                last,
+                first,
                 "clip.change",
                 "Pencil",
                 choose("clip.detail", id),
                 true,
             );
+            self.small(
+                &format!("hide.{id}"),
+                last,
+                "clip.hide",
+                "Trash2",
+                choose("clip.trash", id),
+                !a.pending("clips", "trash") && !a.pending("clips", "edit"),
+            );
+            if self.hot(&format!("hide.{id}")) {
+                let label = a.t("clip.hide");
+                let w = (width(label, 13.) + 22.).min(r.w);
+                let hint = rect(last.right() - w, last.y - 29., w, 27.);
+                self.f.pill(hint, Ink(0xff272729), RULE);
+                self.f
+                    .text(hint, label, fitted(label, 13, w - 12.).mid(), WHITE);
+            }
         }
     }
     fn cancel_copy(&mut self) {
@@ -680,7 +705,7 @@ impl View<'_> {
                     "Trash2",
                     choose("clip.trash", i["id"].clone()),
                     Warn,
-                    !a.pending("clips", "trash") && i["protected"] != true,
+                    !a.pending("clips", "trash") && !a.pending("clips", "edit"),
                 );
             }
             Panel::Erase => {
@@ -707,9 +732,14 @@ impl View<'_> {
                         MILK,
                     );
                 } else {
+                    if let Some(poster) = c.posters.get(&n(&c.item["id"])) {
+                        self.f.picture(screen, poster.clone(), false);
+                    }
                     if !state.ready {
-                        self.f
-                            .text(screen, a.t("rec.working"), font(15).mid(), SOFT);
+                        let label = a.t("rec.working");
+                        let plate = screen.center((width(label, 15.) + 38.).min(screen.w), 38.);
+                        self.f.pill(plate, Ink(0xc509090b), RULE);
+                        self.f.text(plate, label, font(15).mid(), WHITE);
                     }
                     self.f.player = Some(screen);
                 }

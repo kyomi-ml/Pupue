@@ -229,6 +229,65 @@ impl Renderer {
         }
         Ok(())
     }
+    /// Scale into the existing back buffer without redrawing the glass or the controls.
+    pub fn video(&mut self, area: Rect, scale: f32, w: u32, h: u32, pixels: &[u8]) -> Result<()> {
+        ensure!(
+            (1..=1280).contains(&w)
+                && (1..=720).contains(&h)
+                && pixels.len() == (w * h * 4) as usize,
+            "Invalid video buffer"
+        );
+        let factor = (area.w / w as f32).min(area.h / h as f32);
+        let dest = area.center(factor * w as f32, factor * h as f32);
+        let (x, y, width, height) = (
+            (dest.x * scale).round() as i32,
+            (dest.y * scale).round() as i32,
+            (dest.w * scale).round() as i32,
+            (dest.h * scale).round() as i32,
+        );
+        ensure!(
+            width > 0
+                && height > 0
+                && x >= 0
+                && y >= 0
+                && x <= self.surface.w - width
+                && y <= self.surface.h - height,
+            "Video outside client area"
+        );
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // SAFETY: the media worker supplied exactly h top-down rows of w BGRA
+        // pixels. The selected DIB is exclusively owned during the synchronous blit.
+        let lines = unsafe {
+            StretchDIBits(
+                self.surface.dc,
+                x,
+                y,
+                width,
+                height,
+                0,
+                0,
+                w as i32,
+                h as i32,
+                Some(pixels.as_ptr().cast()),
+                &info,
+                DIB_RGB_COLORS,
+                SRCCOPY,
+            )
+        };
+        ensure!(lines > 0, "Video blit failed");
+        Ok(())
+    }
     pub fn copy_to(&self, dc: HDC) -> Result<()> {
         let s = &self.surface;
         // SAFETY: caller supplies the current paint DC. GDI clips the destination.

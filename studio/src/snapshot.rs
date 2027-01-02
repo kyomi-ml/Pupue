@@ -64,7 +64,7 @@ pub(crate) fn save_checked(
         "Expected a PNG path"
     );
     ensure!(!path.try_exists()?, "Screenshot already exists");
-    let (gpu, output, r) = acquire(target, crop, cursor, guard)?;
+    let (gpu, output, r, _frames) = acquire(target, crop, cursor, guard)?;
     let tmp = tempfile::Builder::new()
         .prefix("Silune-")
         .suffix(".png.partial")
@@ -94,20 +94,26 @@ fn acquire(
     crop: Option<Crop>,
     cursor: bool,
     guard: Guard,
-) -> Result<(Device, ID3D11Texture2D, Crop)> {
+) -> Result<(Device, ID3D11Texture2D, Crop, Frames)> {
     target.check()?;
     let adapter = adapters()?
         .into_iter()
         .next()
         .context("No graphics adapter")?;
     let gpu = Device::new(adapter)?;
-    let (size, texture) =
+    let (size, texture, frames) =
         crate::capture::display::checked_open(Some(target), guard.display_key, || {
             let mut frames = Frames::start(&gpu, target, cursor, 30)?;
-            frames.next(&gpu)
+            let (size, texture) = frames.next(&gpu)?;
+            Ok((size, texture, frames))
         })?;
     let r = guard.region(crop, size)?;
     let output = surface(&gpu, (r.width, r.height), true)?;
+    copy_crop(&gpu, &texture, &output, r);
+    Ok((gpu, output, r, frames))
+}
+
+fn copy_crop(gpu: &Device, texture: &ID3D11Texture2D, output: &ID3D11Texture2D, r: Crop) {
     let region = D3D11_BOX {
         left: r.x,
         top: r.y,
@@ -120,16 +126,14 @@ fn acquire(
     // texture of exactly the same dimensions and format on this GPU.
     unsafe {
         gpu.context
-            .CopySubresourceRegion(&output, 0, 0, 0, 0, &texture, 0, Some(&region));
+            .CopySubresourceRegion(output, 0, 0, 0, 0, texture, 0, Some(&region));
     }
-    drop(texture);
-    Ok((gpu, output, r))
 }
 
 /// A single, explicitly requested frame. Do not retain capture resources
 /// across actions or communicate native window handles to the interface.
 pub fn preview(target: Target, crop: Option<Crop>, cursor: bool) -> Result<String> {
-    preview_checked(target, crop, cursor, Guard::default())
+    preview_checked(target, crop, cursor, Guard::default()).map(|(image, _)| image)
 }
 
 pub(crate) fn preview_checked(
@@ -137,25 +141,53 @@ pub(crate) fn preview_checked(
     crop: Option<Crop>,
     cursor: bool,
     guard: Guard,
-) -> Result<String> {
+) -> Result<(String, bool)> {
     let _runtime = crate::mf::MediaRuntime::start()?;
     // SAFETY: this call runs on a private short-lived preview thread.
     unsafe {
         use windows::Win32::UI::HiDpi::*;
         let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
-    let (gpu, output, r) = acquire(target, crop, cursor, guard)?;
+    let (gpu, output, r, mut frames) = acquire(target, crop, cursor, guard)?;
+    let (w, h, mut bytes) = preview_pixels(&gpu, &output, r)?;
+    // The first WGC sample can be a black initialization surface. Give the
+    // same authorized source a few ticks. Never switch to the desktop.
+    for _ in 0..4 {
+        if !blank(&bytes) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(36));
+        target.check()?;
+        if let Some((size, texture)) =
+            crate::capture::display::checked_open(Some(target), guard.display_key, || {
+                frames.poll(&gpu)
+            })?
+        {
+            let next = guard.region(crop, size)?;
+            ensure!(
+                (next.width, next.height) == (r.width, r.height),
+                "Source resized. Refresh the preview."
+            );
+            copy_crop(&gpu, &texture, &output, next);
+            bytes = preview_pixels(&gpu, &output, next)?.2;
+        }
+    }
+    Ok((crate::preview::jpeg(w, h, &bytes)?, blank(&bytes)))
+}
+fn blank(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&channel| channel <= 5)
+}
+fn preview_pixels(gpu: &Device, output: &ID3D11Texture2D, r: Crop) -> Result<(u32, u32, Vec<u8>)> {
     let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
     // SAFETY: the checked crop has exactly the dimensions of the mapped
     // staging texture. Copy each selected BGR triple before unmapping.
-    let (w, h, bytes) = unsafe {
+    unsafe {
         gpu.context
-            .Map(&output, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            .Map(output, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
         let data = shrink(mapped, r.width, r.height);
-        gpu.context.Unmap(&output, 0);
-        data?
-    };
-    crate::preview::jpeg(w, h, &bytes)
+        gpu.context.Unmap(output, 0);
+        data
+    }
 }
 
 /// The caller must keep a BGRA staging resource of width by height mapped.
@@ -266,6 +298,8 @@ mod tests {
     }
     #[test]
     fn inline_preview_bounds_and_padding() -> Result<()> {
+        assert!(blank(&[0, 0, 0, 4, 3, 2]));
+        assert!(!blank(&[0, 0, 0, 0, 0, 255]));
         let mut pixels = vec![99u8; 4 * 1922 * 1080];
         let data = D3D11_MAPPED_SUBRESOURCE {
             pData: pixels.as_mut_ptr().cast(),

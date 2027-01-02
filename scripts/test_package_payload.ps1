@@ -21,6 +21,7 @@ try {
         foreach ($map in $msi, $zip) {
             if ($map.Keys -match 'private|old\.gif|internal' -or
                 @($map.Keys -match '^assets/screenshots/').Count -ne 3 -or
+                !$map.ContainsKey('docs/STUDIO-1.0.3.md') -or
                 $map.ContainsKey('scripts/install.ps1') -eq $qa -or
                 $map.ContainsKey('pupue.release.json') -eq $qa -or
                 $map.ContainsKey('pupue.sbom.json') -eq $qa) { throw 'Unsafe or incorrect package payload.' }

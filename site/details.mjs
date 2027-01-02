@@ -18,7 +18,8 @@ const publicRelease = repo + "/releases/tag/" + tag;
 
 // Activate version-specific directions only after the signed download changes.
 export const update102 = update101 && version !== "1.0.1";
-export const recordingGuide = source(update102 ? "docs/STUDIO-1.0.2.md" : "docs/STUDIO.md");
+export const update103 = update102 && version !== "1.0.2";
+export const recordingGuide = source(update103 ? "docs/STUDIO-1.0.3.md" : update102 ? "docs/STUDIO-1.0.2.md" : "docs/STUDIO.md");
 
 // Copy and links are translated together. Claims attached to a specific build
 // stay versioned even when GitHub's latest release changes.
@@ -43,7 +44,17 @@ export const information = {
            ["In Instant replay, turn on Keep recent footage, choose a duration and press Apply. Start the buffer before you play. Press Save replay after a good moment. If you only run the buffer, unsaved footage disappears when you stop.",
             "В «Мгновенном повторе» включите «Хранить последние кадры», задайте длительность и нажмите «Применить». Запустите буфер до начала игры. После удачного момента нажмите «Сохранить повтор». Если включён только буфер, при остановке останутся лишь сохранённые клипы."]],
         ] : []),
-        ...(introduced(8, 4) ? [
+        ...(update103 ? [
+          [["Watch a recording", "Посмотреть запись"],
+           ["Open Clips and select a thumbnail. Playback starts muted. Click Unmute below the video to hear the recording. Use Add to include a local folder.",
+            "Откройте «Клипы» и нажмите на миниатюру. Видео запустится без звука. Под видео нажмите «Включить звук». Для импорта локальной папки выберите «Добавить»."]],
+          [["Remove a clip and keep the file", "Убрать клип и сохранить файл"],
+           ["Choose Remove from library on the clip card. Silune keeps the file in its original folder. To bring the clip back, open Clips → Trash → Restore.",
+            "Нажмите «Убрать из библиотеки» на карточке клипа. Файл останется в исходной папке. Чтобы вернуть клип, выберите «Клипы → Корзина → Восстановить»."]],
+          [["Check a black thumbnail", "Проверить чёрную миниатюру"],
+           ["If a video starts on black, Silune looks for a later frame near the start. A long fade can still leave the thumbnail black. Seek to the middle of the clip and check the original file in another player if needed.",
+            "Если первый кадр чёрный, Silune попробует найти изображение чуть дальше. При долгом затемнении миниатюра может остаться чёрной. Переместите ползунок к середине клипа. Если изображения нет, проверьте исходный файл в другом проигрывателе."]],
+        ] : introduced(8, 4) ? [
           [["Find a recording", "Найти запись"],
            ["Open Clips, select a video and press Play. The player starts muted. Use Add to include a local folder. Your files stay where they are.",
             "В «Клипах» выберите видео и нажмите «Воспроизвести». Звук вначале выключен. Для импорта локальной папки нажмите «Добавить». Файлы останутся на месте."]],
@@ -92,7 +103,7 @@ export const information = {
        "%LOCALAPPDATA%\\Pupue"],
     ],
     links: [
-      ...(studio ? [[["Recording guide", "Руководство по записи"], recordingGuide]] : []),
+      ...(studio ? [[["Recording guide", "Руководство по записи"], update103 ? [recordingGuide + "#en", recordingGuide + "#ru"] : recordingGuide]] : []),
       ...(update101 && !update102 ? [[["Replay, games and compact files", "Повторы, игры и компактные файлы"], source("docs/STUDIO-1.0.1.md")]] : []),
       [["Get support", "Поддержка"], source("SUPPORT.md")],
     ],
@@ -105,6 +116,11 @@ export const information = {
     ],
     rows: [
       ...(stable ? [
+        ...(update103 ? [
+          [["Silune 1.0.3 · Playback and clip management", "Silune 1.0.3 · Просмотр и порядок в библиотеке"],
+           ["Clips start muted when opened. Silune looks past a black opening frame when choosing a thumbnail. Remove from library keeps the original file. Restore it from Trash. Cards and controls share a consistent layout. Connection checks now show the result immediately.",
+            "Открытый клип сразу воспроизводится без звука. Если первый кадр чёрный, Silune ищет следующий подходящий кадр для миниатюры. «Убрать из библиотеки» сохраняет исходный файл. Вернуть клип можно из корзины. Карточки и кнопки оформлены в одном стиле. Результат проверки подключения виден сразу."]],
+        ] : []),
         ...(update102 ? [
           [["Silune 1.0.2 · A simpler recorder", "Silune 1.0.2 · Быстрый доступ к записи"],
            ["Recording, Clips and Settings share one window. Shortcuts and app rules are in Settings. Open Advanced for manual capture and encoding options. The interface no longer includes scenes, streaming, remote control or the virtual camera.",

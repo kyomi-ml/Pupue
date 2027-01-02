@@ -13,6 +13,8 @@ const output = new URL("dist/", import.meta.url);
 const downloadTag = release.archiveTag ?? "v" + release.version;
 const stable = release.channel === "stable" && !release.archiveTag;
 const update102 = stable && !["1.0.0", "1.0.1"].includes(release.version);
+const update103 = update102 && release.version !== "1.0.2";
+const guideName = update103 ? "STUDIO-1.0.3.md" : update102 ? "STUDIO-1.0.2.md" : "STUDIO.md";
 
 test("search handles alternate spacing, Russian device types and evidence filters", () => {
   assert.deepEqual(filterDevices("rival3").map((d) => d.slug), ["rival-3"]);
@@ -204,7 +206,7 @@ test("the sole MSI, its copyable digest and verification instructions agree acro
     assert.equal(html.includes("Pre-release"), Boolean(release.archiveTag) || release.channel === "preview");
     if (!release.archiveTag) {
       assert.ok(html.includes(release.windowsVersion));
-      assert.ok(html.includes("/blob/master/docs/" + (update102 ? "STUDIO-1.0.2.md" : "STUDIO.md")));
+      assert.ok(html.includes("/blob/master/docs/" + guideName + "#" + lang));
     }
     assert.ok(html.includes('dateTime="' + release.publishedAt + '"'));
     assert.equal(html.split('href="' + url + '"').length - 1, 1);
@@ -239,12 +241,18 @@ test("the archive keeps its signed MSI and release history stops at the public v
     const update101 = stable && release.version !== "1.0.0";
     assert.equal(history.includes("Silune 1.0.1 · "), update101);
     assert.equal(history.includes("Silune 1.0.2 · "), update102);
+    assert.equal(history.includes("Silune 1.0.3 · "), update103);
+    if (update103) {
+      assert.ok(history.indexOf("Silune 1.0.3 · ") < history.indexOf("Silune 1.0.2 · "));
+      assert.ok(history.includes(lang === "ru" ? "Убрать из библиотеки" : "Remove from library"));
+    }
     if (stable) {
       const guide = await readFile(new URL(route(lang, "docs"), output), "utf8");
       assert.ok(history.includes("0x80070005"), lang + " camera session error");
       assert.ok(history.includes("RTMPS") && history.includes(lang === "ru" ? "только на локальных серверах" : "local servers only"));
       assert.equal(guide.includes("/docs/STUDIO-1.0.1.md"), update101 && !update102);
-      assert.equal(guide.includes("/docs/STUDIO-1.0.2.md"), update102);
+      assert.equal(guide.includes("/docs/STUDIO-1.0.2.md"), update102 && !update103);
+      assert.equal(guide.includes("/docs/STUDIO-1.0.3.md"), update103);
       if (update101) assert.ok(guide.includes("DXGI"));
       assert.match(history, lang === "ru" ? /экспериментальная/i : /experimental/i);
       assert.match(history, lang === "ru" ? /не подтверждена/i : /unverified/i);
@@ -285,7 +293,7 @@ test("the recorder pages match the current installer and keep old tools in histo
     }
     if (release.version === "0.8.6" || stable) {
       assert.ok(guide.includes("NVIDIA") && guide.includes("AMD"));
-      assert.ok(home.includes((update102 ? "/docs/STUDIO-1.0.2.md#" : "/docs/STUDIO.md#edit-") + lang));
+      assert.ok(home.includes("/docs/" + guideName + "#" + (update102 ? "" : "edit-") + lang));
     }
     if (update102) {
       for (const html of [features, guide]) {
@@ -294,6 +302,29 @@ test("the recorder pages match the current installer and keep old tools in histo
       assert.ok(guide.includes(lang === "ru" ? "Дополнительно" : "Advanced"));
       assert.ok(guide.includes(lang === "ru" ? "Настройки → Правила приложений" : "Settings → App rules"));
       assert.ok((await page("lab")).includes(lang === "ru" ? "десять раз" : "ten times"));
+    }
+  }
+});
+
+test("the public version determines clip playback, recovery and optional diagnostic instructions", async () => {
+  for (const lang of languages) {
+    const ru = lang === "ru";
+    const page = name => readFile(new URL(route(lang, name), output), "utf8");
+    const docs = await page("docs");
+    const lab = await page("lab");
+    const restore = ru ? "Клипы → Корзина → Восстановить" : "Clips → Trash → Restore";
+    for (const html of [docs, await page("features")]) {
+      assert.equal(html.includes(restore), update103);
+    }
+    assert.equal(lab.includes("/docs/STUDIO-1.0.3.md#board-" + lang), update103);
+    assert.equal(lab.includes(ru ? "Перепрошить плату" : "Reflash board"), update103);
+    if (update103) {
+      assert.ok(docs.includes("/docs/STUDIO-1.0.3.md#" + lang));
+      assert.ok(docs.includes(ru ? "Включить звук" : "Unmute"));
+      assert.ok(docs.includes(ru ? "в другом проигрывателе" : "another player"));
+      assert.ok(lab.includes(ru ? "нет образа" : "no firmware image"));
+    } else if (update102) {
+      assert.ok(docs.includes(ru ? "Воспроизвести" : "press Play"));
     }
   }
 });
@@ -307,7 +338,8 @@ test("the public download matches a signed record and modified records are refus
 });
 
 for (const [version, windowsVersion, channel] of [["0.8.0", "8.0.0", "preview"],
-    ["0.9.9", "8.1.9", "preview"], ["1.0.0", "8.2.0", "stable"], ["1.0.1", "8.2.1", "stable"], ["1.0.2", "8.2.2", "stable"]])
+    ["0.9.9", "8.1.9", "preview"], ["1.0.0", "8.2.0", "stable"], ["1.0.1", "8.2.1", "stable"], ["1.0.2", "8.2.2", "stable"],
+    ["1.0.3", "8.2.3", "stable"]])
 test("only one correctly addressed MSI on the intended channel can advertise " + version, () => {
   const name = "Silune-" + version + "-windows-x64.msi";
   const files = { msi: { name, size: 12, sha256: "a".repeat(64) } };

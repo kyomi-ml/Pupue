@@ -28,10 +28,16 @@ function Get-SiluneUpgradeSources {
         '7.1.0' = '017af731a1c432b7715c6ec4f79ea05e7291495946a92f4f22e304f076e3f9c1'
     }
 
-    # Keep a direct upgrade from the first stable release alongside the preceding
-    # patch. Authenticate each fixture against its own signed record.
-    $required = @{ '1.0.0' = '0.8.6'; '1.0.1' = '1.0.0'; '1.0.2' = '1.0.1' }
-    $targets = if ($Target -ceq '1.0.2') { '1.0.1', $Target } else { $Target }
+    # Test each stable predecessor directly. Only the first stable installer
+    # takes its Studio fixture from the preview channel.
+    $required = [ordered]@{
+        '1.0.0' = '0.8.6'; '1.0.1' = '1.0.0'; '1.0.2' = '1.0.1'; '1.0.3' = '1.0.2'
+    }
+    $targets = if ($Target -ceq '1.0.0' -or !$required.Contains($Target)) {
+        $Target
+    } else {
+        $required.Keys | Where-Object { $_ -cne '1.0.0' -and [version]$_ -le [version]$Target }
+    }
     foreach ($release in $targets) {
         $studioJson = node (Join-Path $PSScriptRoot 'previous_studio.mjs') $release
         if ($LASTEXITCODE) { throw 'Cannot authenticate the previous Studio installer.' }

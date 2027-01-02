@@ -16,6 +16,7 @@ use windows::{
 pub struct MediaGate(Arc<Mutex<Option<Grant>>>);
 struct Grant {
     token: String,
+    clip: Option<i64>,
     size: u64,
     reader: Arc<Reader>,
 }
@@ -25,6 +26,9 @@ struct Reader {
 }
 impl MediaGate {
     pub fn enable(&self, file: File) -> Result<String> {
+        self.enable_for_clip(file, None)
+    }
+    pub(super) fn enable_for_clip(&self, file: File, clip: Option<i64>) -> Result<String> {
         let size = file.metadata()?.len();
         ensure!(size > 0, "Empty video");
         let token = format!("{:032x}", rand::random::<u128>());
@@ -35,6 +39,7 @@ impl MediaGate {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(old) = slot.replace(Grant {
             token: token.clone(),
+            clip,
             size,
             reader,
         }) {
@@ -43,11 +48,14 @@ impl MediaGate {
         Ok(token)
     }
     pub fn revoke(&self, token: Option<&str>) {
+        self.revoke_if(|g| token.is_none_or(|t| t == g.token));
+    }
+    pub(super) fn revoke_clip(&self, id: i64) {
+        self.revoke_if(|g| g.clip == Some(id));
+    }
+    fn revoke_if(&self, matches: impl FnOnce(&Grant) -> bool) {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if slot
-            .as_ref()
-            .is_some_and(|g| token.is_none_or(|t| t == g.token))
-        {
+        if slot.as_ref().is_some_and(matches) {
             if let Some(old) = slot.take() {
                 old.reader.live.store(false, Ordering::Release);
             }

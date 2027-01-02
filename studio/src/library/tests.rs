@@ -148,6 +148,84 @@ fn import_edit_find_restore_and_relocate_without_losing_metadata() {
 }
 
 #[test]
+fn removing_a_recording_survives_rescan_and_restart_without_erasing_the_file() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let folder = home.path().join("media");
+    fs::create_dir(&folder)?;
+    let original = sample(&folder, "Recording.mp4", 1);
+    let contents = fs::read(&original)?;
+    let mut lib = Library::open(home.path(), MediaGate::default())?;
+    lib.saved(&original, Kind::Recording, Some("Game"), 8000)?;
+    let active = lib.catalog.query(Query::default())?;
+    let clip = &active["items"][0];
+    assert_eq!(clip["protected"], true);
+    let id = clip["id"].as_i64().unwrap();
+    let revision = clip["revision"].as_i64().unwrap();
+    let request = |revision, removed| {
+        serde_json::from_value(json!({"op":"trash","id":id,"revision":revision,"removed":removed}))
+            .unwrap()
+    };
+    lib.request(request(revision, true))?;
+    assert!(lib.request(request(revision, false)).is_err());
+    assert_eq!(lib.catalog.query(Query::default())?["total"], 0);
+    drop(lib);
+
+    let mut lib = Library::open(home.path(), MediaGate::default())?;
+    scan(&mut lib, &folder);
+    assert_eq!(lib.progress.indexed, 1);
+    let hidden = lib.catalog.query(Query::default())?;
+    assert_eq!(hidden["total"], 0);
+    assert_eq!(hidden["folders"][0]["bytes"], clip["bytes"]);
+    assert_eq!(hidden["folders"][0]["trash"], clip["bytes"]);
+    let trash = lib.catalog.query(Query {
+        trash: true,
+        ..Default::default()
+    })?;
+    assert_eq!(trash["total"], 1);
+    assert_eq!(trash["items"][0]["id"], id);
+    let revision = trash["items"][0]["revision"].as_i64().unwrap();
+    assert!(lib.request(Request::PrepareErase { id, revision }).is_err());
+    lib.request(request(revision, false))?;
+    let restored = lib.catalog.query(Query::default())?;
+    for key in ["id", "origin", "game", "duration", "protected", "available"] {
+        assert_eq!(restored["items"][0][key], clip[key], "{key}");
+    }
+    assert_eq!(restored["folders"][0]["trash"], 0);
+    assert_eq!(fs::read(original)?, contents);
+    Ok(())
+}
+
+#[test]
+fn removing_or_restoring_another_clip_does_not_interrupt_playback() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let mut lib = Library::open(home.path(), MediaGate::default())?;
+    let mut import = |name, n| {
+        lib.catalog
+            .ingest(files::single(&sample(home.path(), name, n))?, "import")
+    };
+    let playing = import("Playing.mp4", 1)?;
+    let other = import("Other.mp4", 2)?;
+    let reply = lib.request(Request::Play { id: playing })?;
+    let token = reply["token"].as_str().unwrap();
+    for (revision, removed) in [(1, true), (2, false)] {
+        lib.request(Request::Trash {
+            id: other,
+            revision,
+            removed,
+        })?;
+        assert!(lib.media.stream(token).is_some());
+    }
+    lib.request(Request::Trash {
+        id: playing,
+        revision: 1,
+        removed: true,
+    })?;
+    assert!(lib.media.stream(token).is_none());
+    assert!(lib.request(Request::Play { id: playing }).is_err());
+    Ok(())
+}
+
+#[test]
 fn replay_filter_and_size_sort_apply_before_pagination() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = Catalog::open(dir.path())?;

@@ -315,10 +315,10 @@ function Test-PupueUpgrade($Source) {
         $fixture = Write-SiluneUpgradeFixture $data $sameName $legacyEditor
         if (Test-SiluneStudioVersion $Version) {
             # Keep the original minimal v1 profile for older releases. The
-            # preceding patch also exercises replay and per-action bindings
+            # recent patches also exercise replay and per-action bindings
             # through the simplified editor, restart, restore and rollback.
             $captureFile = Join-Path $data 'capture-v1.json'
-            $captureJson = if ($Version -ceq '1.0.1') {
+            $captureJson = if ($Version -cin '1.0.1', '1.0.2') {
                 [ordered]@{
                     video = @{ width=1920; height=1080; fps=120; kbps=35000; encoder='hardware' }
                     capture = @{ borderless=$false; fast_poll=$true }

@@ -14,6 +14,7 @@ pub(crate) struct Recorder {
     pub failure: String,
     pub preview: Option<Arc<str>>,
     pub preview_failed: bool,
+    pub preview_blank: bool,
     pub sources: Value,
     pub gpus: Value,
     pub audio: Value,
@@ -296,6 +297,7 @@ impl App {
         }
         if v["source"]["key"] != self.media.state["source"]["key"] {
             self.media.preview = None;
+            self.media.preview_blank = false;
             self.media.preview_failed = false;
         }
         if v["learning"] != true && !self.pending("recording", "learn") {
@@ -361,6 +363,7 @@ impl App {
                     && self.visible
                 {
                     self.media.preview = data["image"].as_str().map(Arc::from);
+                    self.media.preview_blank = data["blank"] == true;
                     self.media.preview_failed = false;
                 }
             }

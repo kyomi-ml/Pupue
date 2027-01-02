@@ -15,6 +15,17 @@ mod scenes;
 mod settings;
 mod tools;
 
+const CARD_RADIUS: f32 = 20.;
+const CARD_GAP: f32 = 12.;
+const CARD_INSET: f32 = 16.;
+const CARD_TITLE: u16 = 17;
+const CARD_HEADER: f32 = 38.;
+const ROW_HEIGHT: f32 = 44.;
+const GLASS_FILL: Ink = Ink(0x1bffffff);
+const GLASS_EDGE: Ink = Ink(0x3cffffff);
+const LENS_FILL: Ink = Ink(0x36ffffff);
+const LENS_EDGE: Ink = Ink(0x58ffffff);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Style {
     Quiet,
@@ -53,6 +64,10 @@ fn fitted(text: &str, px: u16, w: f32) -> Font {
     } else {
         px
     })
+}
+fn detail_height(text: &str, w: f32) -> f32 {
+    let lines = (width(text, 13.) / (w - 24.).max(1.)).ceil().clamp(1., 5.);
+    19. * lines + 12.
 }
 pub fn draw(a: &App, w: i32, h: i32, dpi: u32) -> Frame {
     let w = w.max(1) as f32;
@@ -114,8 +129,8 @@ pub fn draw(a: &App, w: i32, h: i32, dpi: u32) -> Frame {
             44.
         };
         let r = rect((w - ww) * 0.5, h - h2 - 22., ww, h2);
-        v.f.fill(r, 19., Ink(0xff232326));
-        v.f.edge(r.inset(0.5, 0.5), 18., Ink(0x66ffffff), 1.);
+        v.f.fill(r, CARD_RADIUS, Ink(0xff202022));
+        v.f.edge(r.inset(0.5, 0.5), CARD_RADIUS - 0.5, LENS_EDGE, 1.);
         v.f.icon(
             rect(r.x + 15., r.cy() - 8., 16., 16.),
             if *error {
@@ -204,9 +219,10 @@ impl<'a> View<'a> {
         self.y += h;
     }
     fn section(&mut self, key: &str) {
-        let r = self.take(38.);
+        let r = self.take(CARD_HEADER).inset(4., 0.);
+        let label = self.a.t(key);
         self.f
-            .text(r.inset(4., 0.), self.t(key), font(16).strong(), WHITE);
+            .text(r, label, fitted(label, CARD_TITLE, r.w).strong(), WHITE);
     }
     fn title(&mut self, key: &str) {
         let r = self.take(48.);
@@ -215,24 +231,22 @@ impl<'a> View<'a> {
     }
     fn detail(&mut self, text: &str) {
         let text = self.t(text);
-        let lines = (width(&text, 13.) / (self.w - 24.)).ceil().clamp(1., 5.);
-        let r = self.take(19. * lines + 12.);
+        let r = self.take(detail_height(&text, self.w));
         self.f.text(r.inset(6., 0.), text, font(13).wrap(), SOFT);
     }
     fn card(&mut self, r: Rect, rad: f32) {
-        if self.scroll {
-            let tint = if self.f.optics.solid {
-                Ink(0xff1a1a1d)
-            } else {
-                Ink(0xff1c1c1f).alpha(1. - 0.0045 * f32::from(self.f.optics.glass))
-            };
-            self.f.fill(r, rad, tint);
-            self.f.edge(
-                r.inset(0.5, 0.5),
-                rad - 0.5,
-                if self.f.optics.high { MILK } else { RULE },
-                1.,
-            );
+        // The backdrop is cached before paint clips are applied. Keep moving
+        // and cropped cards out of its key so scrolling cannot refract the header.
+        let area = self.f.content;
+        if self.scroll
+            && (self.a.scroll > 0.
+                || self.a.panel().is_some()
+                || r.y < area.y
+                || r.bottom() > area.bottom()
+                || r.x < area.x
+                || r.right() > area.right() + 0.5)
+        {
+            self.f.pane_material(r, rad);
         } else {
             self.f.pane(r, rad);
         }
@@ -257,19 +271,22 @@ impl<'a> View<'a> {
         enabled: bool,
     ) {
         let title = self.t(label);
-        let light = matches!(style, Main | Selected);
+        let light = style == Main || (style == Selected && self.f.optics.high);
         let down = self.a.input.pressed == id && enabled;
         let hot = self.hot(id) && enabled;
-        let alpha = if enabled { 1. } else { 0.51 };
+        let alpha = if enabled { 1. } else { 0.56 };
         let dark = if self.f.optics.solid {
             Ink(0xff2b2b30)
         } else {
-            Ink(0x17ffffff)
+            GLASS_FILL
         };
         let fill = match style {
-            Main | Selected if down => SOFT,
-            Main | Selected if hot => Ink(0xffffffff),
-            Main | Selected => WHITE,
+            _ if light && down => SOFT,
+            _ if light && hot => Ink(0xffffffff),
+            _ if light => WHITE,
+            Selected if down => Ink(0x54ffffff),
+            Selected if hot => Ink(0x43ffffff),
+            Selected => LENS_FILL,
             Warn if hot => Ink(0x55ff6057),
             Warn => Ink(0x28ff6057),
             _ if down => Ink(0x48ffffff),
@@ -282,8 +299,10 @@ impl<'a> View<'a> {
             Ink(0)
         } else if self.f.optics.high {
             MILK
-        } else if hot || light {
-            Ink(0x56ffffff)
+        } else if hot || light || style == Selected {
+            LENS_EDGE
+        } else if style == Glass {
+            GLASS_EDGE
         } else {
             RULE
         };
@@ -313,6 +332,7 @@ impl<'a> View<'a> {
         } else {
             let extra = if ic > 0. { ic + 7. } else { 0. };
             let cap = (r.w - 20. - extra).max(10.);
+            let strong = matches!(style, Main | Selected) || r.h >= 37.;
             let style = fitted(&title, if r.h >= 37. { 15 } else { 14 }, cap);
             let tw = (width(&title, style.size as f32) + 5.).min(cap);
             let x = r.cx() - (tw + extra) / 2.;
@@ -326,11 +346,7 @@ impl<'a> View<'a> {
             } else if ic > 0. {
                 self.f.icon(rect(x, r.cy() - ic / 2., ic, ic), icon, ink);
             }
-            let style = if light || r.h >= 37. {
-                style.strong()
-            } else {
-                style
-            };
+            let style = if strong { style.strong() } else { style };
             let label_box = if icon.is_empty() {
                 r.inset(6., 0.)
             } else if icon == "ChevronRight" {
@@ -403,13 +419,13 @@ impl<'a> View<'a> {
         let title = self.t(label);
         let alpha = if enabled { 1. } else { 0.48 };
         if self.hot(id) && enabled {
-            self.f.fill(r, 10., Ink(0x16ffffff));
+            self.f.fill(r, 11., Ink(0x18ffffff));
         }
-        let mut x = r.x + 8.;
+        let mut x = r.x + 7.;
         if !icon.is_empty() {
             self.f
-                .icon(rect(x, r.cy() - 8.5, 17., 17.), icon, MILK.alpha(alpha));
-            x += 26.;
+                .icon(rect(x, r.cy() - 8., 16., 16.), icon, SOFT.alpha(alpha));
+            x += 24.;
         }
         let area = rect(x, r.y, r.right() - x - 61., r.h);
         if area.w > 0. {
@@ -444,7 +460,7 @@ impl<'a> View<'a> {
         self.register(id, r, &title, Kind::Switch(on), cmd, enabled);
     }
     fn toggle(&mut self, id: &str, label: &str, on: bool, cmd: Command, enabled: bool) {
-        let r = self.take(44.);
+        let r = self.take(ROW_HEIGHT);
         self.toggle_at(id, r, label, "", on, cmd, enabled);
         self.rule(r.inset(5., 0.));
     }
@@ -505,7 +521,7 @@ impl<'a> View<'a> {
         cmd: Command,
         enabled: bool,
     ) {
-        let r = self.take(44.);
+        let r = self.take(ROW_HEIGHT);
         self.row_at(id, r, label, icon, value, cmd, enabled);
         self.rule(r.inset(5., 0.));
     }
@@ -545,9 +561,11 @@ impl<'a> View<'a> {
             text
         };
         let active = self.a.input.focus == id;
+        let search = matches!(id, "query" | "clips.text" | "window");
+        let radius = if search { r.h / 2. } else { 13. };
         self.f.fill(
             r,
-            13.,
+            radius,
             if active {
                 Ink(0xe5171718)
             } else {
@@ -556,7 +574,7 @@ impl<'a> View<'a> {
         );
         self.f.edge(
             r.inset(0.5, 0.5),
-            12.5,
+            radius - 0.5,
             if active || self.f.optics.high {
                 WHITE
             } else {
@@ -565,7 +583,7 @@ impl<'a> View<'a> {
             1.,
         );
         let mut content = r.inset(12., 2.);
-        if id == "query" || id == "clips.text" || id == "window" {
+        if search {
             self.f
                 .icon(rect(content.x, r.cy() - 8., 16., 16.), "Search", SOFT);
             content.x += 24.;
@@ -648,7 +666,7 @@ impl<'a> View<'a> {
         );
     }
     fn number(&mut self, id: &str, key: &str, min: f64, max: f64, step: f64) {
-        let r = self.take(44.);
+        let r = self.take(ROW_HEIGHT);
         self.number_at(id, r, key, self.a.field(id), [min, max, step]);
     }
 }

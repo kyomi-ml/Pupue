@@ -1,5 +1,5 @@
 //! Native Media Foundation playback. The media worker owns all its COM
-//! objects. It receives a validated library token and a child rendering HWND.
+//! objects. It receives a validated library token and delivers bounded BGRA frames.
 //! No path, URL, external player, shell association or listening socket.
 use super::stream::MediaGate;
 use crate::mf::MediaRuntime;
@@ -16,7 +16,8 @@ use std::{
 use windows::{
     core::{implement, Interface, BSTR},
     Win32::{
-        Foundation::RECT,
+        Foundation::{RECT, S_OK},
+        Graphics::{Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, Imaging::*},
         Media::MediaFoundation::*,
         System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
     },
@@ -58,10 +59,10 @@ impl Drop for Engine {
     }
 }
 impl Engine {
-    fn open(gate: &MediaGate, token: &str, hwnd: isize, failed: Arc<AtomicU32>) -> Result<Self> {
+    fn open(gate: &MediaGate, token: &str, failed: Arc<AtomicU32>) -> Result<Self> {
         let file = gate.stream(token).context("Playback permission expired")?;
         // SAFETY: the source stream owns its data and the engine holds a COM
-        // reference to the callback. The HWND belongs to the single Silune frame.
+        // reference to the callback. Frame-server mode has no overlapping HWND.
         unsafe {
             let input = MFCreateMFByteStreamOnStream(&file)?;
             let factory: IMFMediaEngineClassFactory =
@@ -71,7 +72,10 @@ impl Engine {
             let attrs = attrs.context("No media engine attributes")?;
             let cb: IMFMediaEngineNotify = Notify(failed).into();
             attrs.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &cb)?;
-            attrs.SetUINT64(&MF_MEDIA_ENGINE_PLAYBACK_HWND, hwnd as u64)?;
+            attrs.SetUINT32(
+                &MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT,
+                DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32,
+            )?;
             let engine = Self(factory.CreateInstance(0, &attrs)?.cast()?);
             engine.0.SetMuted(true)?;
             engine.0.SetAutoPlay(false)?;
@@ -106,24 +110,54 @@ impl Engine {
         }
         Ok(())
     }
-    fn position(&self, (w, h): (i32, i32)) -> Result<()> {
-        // SAFETY: normalized source, centered destination within child client.
+    fn frame(&self, target: &mut Target, area: (i32, i32)) -> Result<Option<VideoFrame>> {
+        // SAFETY: this worker owns the engine, WIC bitmap and output slice. Use
+        // the HRESULT directly because the generated binding drops S_FALSE.
         unsafe {
-            let (mut width, mut height) = (0, 0);
-            self.0
-                .GetNativeVideoSize(Some(&mut width), Some(&mut height))?;
-            let factor = (w as f64 / width.max(1) as f64).min(h as f64 / height.max(1) as f64);
-            let left = (w - (factor * width as f64) as i32) / 2;
-            let top = (h - (factor * height as f64) as i32) / 2;
-            let dst = RECT {
-                left,
-                top,
-                right: w - left,
-                bottom: h - top,
+            let base: &IMFMediaEngine = &self.0;
+            let mut pts = 0;
+            let tick = (Interface::vtable(base).OnVideoStreamTick)(base.as_raw(), &mut pts);
+            tick.ok()?;
+            if tick != S_OK {
+                return Ok(None);
+            }
+            let (mut w, mut h) = (0, 0);
+            base.GetNativeVideoSize(Some(&mut w), Some(&mut h))?;
+            anyhow::ensure!(w > 0 && h > 0, "Invalid source dimensions");
+            let scale = (area.0.clamp(160, 1280) as f64 / w as f64)
+                .min(area.1.clamp(90, 720) as f64 / h as f64)
+                .min(1.0);
+            let (width, height) = (
+                ((w as f64 * scale).round() as u32).max(1),
+                ((h as f64 * scale).round() as u32).max(1),
+            );
+            let rect = RECT {
+                left: 0,
+                top: 0,
+                right: width as i32,
+                bottom: height as i32,
             };
-            self.0.UpdateVideoStream(None, Some(&dst), None)?;
+            if target.size != (width, height) {
+                let factory: IWICImagingFactory =
+                    CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+                target.surface = Some(factory.CreateBitmap(
+                    width,
+                    height,
+                    &GUID_WICPixelFormat32bppBGRA,
+                    WICBitmapCacheOnLoad,
+                )?);
+                target.size = (width, height);
+            }
+            let bitmap = target.surface.as_ref().context("Missing playback bitmap")?;
+            base.TransferVideoFrame(bitmap, None, &rect, None)?;
+            let mut pixels = vec![0; (width * height * 4) as usize];
+            bitmap.CopyPixels(std::ptr::null(), width * 4, &mut pixels)?;
+            Ok(Some(VideoFrame {
+                width,
+                height,
+                pixels,
+            }))
         }
-        Ok(())
     }
     fn status(&self) -> Status {
         // SAFETY: no callbacks synchronously touch application state or this object.
@@ -139,6 +173,16 @@ impl Engine {
             }
         }
     }
+}
+#[derive(Default)]
+struct Target {
+    size: (u32, u32),
+    surface: Option<IWICBitmap>,
+}
+pub struct VideoFrame {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
 }
 // A slow decoder needs only the most recent request of each kind. Keep
 // their relative ordering so a seek cannot evict the final pause or mute.
@@ -178,9 +222,8 @@ impl Player {
     pub fn start(
         gate: MediaGate,
         token: String,
-        hwnd: isize,
         mut area: (i32, i32),
-        mut report: impl FnMut(Status) + Send + 'static,
+        mut report: impl FnMut(Status, Option<VideoFrame>) + Send + 'static,
     ) -> Result<Self> {
         let (tx, rx) = mpsc::sync_channel(1);
         let pending = Arc::new(Mutex::new(Requests::default()));
@@ -191,10 +234,10 @@ impl Player {
                 let mut run = || -> Result<()> {
                     let _runtime = MediaRuntime::start()?;
                     let failed = Arc::new(AtomicU32::new(0));
-                    let player = Engine::open(&gate, &token, hwnd, failed.clone())?;
+                    let player = Engine::open(&gate, &token, failed.clone())?;
                     let mut waiting = Waiting::default();
                     let mut last = None;
-                    let mut size = None;
+                    let mut target = Target::default();
                     loop {
                         let code = failed.load(Ordering::Acquire);
                         anyhow::ensure!(code == 0, "Video decoder error {code:08x}");
@@ -203,20 +246,21 @@ impl Player {
                             !waiting.timed_out(Instant::now(), info.ready),
                             "Decoder did not open the clip"
                         );
-                        if info.ready && size != Some(area) {
-                            player.position(area)?;
-                            size = Some(area);
-                        }
-                        if last != Some(info) {
-                            report(info);
+                        let frame = if info.ready {
+                            player.frame(&mut target, area)?
+                        } else {
+                            None
+                        };
+                        if last != Some(info) || frame.is_some() {
+                            report(info, frame);
                             last = Some(info);
                         }
                         let delay = if !info.ready {
                             30
                         } else if info.playing {
-                            100
+                            16
                         } else {
-                            450
+                            125
                         };
                         match rx.recv_timeout(Duration::from_millis(delay)) {
                             Err(RecvTimeoutError::Disconnected) => break,
@@ -237,11 +281,14 @@ impl Player {
                     #[cfg(debug_assertions)]
                     eprintln!("Silune playback: {e:#}");
                     let _ = e;
-                    report(Status {
-                        failed: true,
-                        muted: true,
-                        ..Default::default()
-                    });
+                    report(
+                        Status {
+                            failed: true,
+                            muted: true,
+                            ..Default::default()
+                        },
+                        None,
+                    );
                 }
             })?;
         Ok(Self { commands, tx, job })
@@ -264,6 +311,62 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn play_and_seek_emit_real_pixels_without_a_window() -> Result<()> {
+        use crate::{
+            mux::Movie,
+            session::{reference, Pipeline},
+            video::{Acceleration, Video},
+        };
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("frame-test.mp4");
+        {
+            let _runtime = MediaRuntime::start()?;
+            let settings = Video {
+                width: 640,
+                height: 360,
+                kbps: 2000,
+                fps: 30,
+                encoder: Acceleration::Software,
+            };
+            reference(
+                Pipeline::create(settings, None)?,
+                2,
+                1,
+                Movie::create(&path)?,
+            )?;
+        }
+        let gate = MediaGate::default();
+        let token = gate.enable(std::fs::File::open(&path)?)?;
+        let (send, recv) = mpsc::channel();
+        let player = Player::start(gate, token, (320, 180), move |state, frame| {
+            let light = frame.map(|frame| {
+                assert_eq!((frame.width, frame.height), (320, 180));
+                frame.pixels.chunks_exact(4).filter(|p| p[1] > 120).count()
+            });
+            let _ = send.send((state, light));
+        })?;
+        let wait = |predicate: fn(Status, Option<usize>) -> bool| -> Result<()> {
+            let start = Instant::now();
+            loop {
+                let (s, light) =
+                    recv.recv_timeout(Duration::from_secs(8).saturating_sub(start.elapsed()))?;
+                anyhow::ensure!(!s.failed && s.muted, "Invalid decoder state {s:?}");
+                if predicate(s, light) {
+                    return Ok(());
+                }
+            }
+        };
+        wait(|s, _| s.ready)?;
+        assert!(player.send(Input::Play));
+        wait(|s, p| s.playing && s.current > 0.05 && p.is_some_and(|x| x > 600))?;
+        assert!(player.send(Input::Pause));
+        wait(|s, _| s.ready && !s.playing)?;
+        assert!(player.send(Input::Seek(1.3)));
+        wait(|s, p| s.current >= 1.2 && !s.playing && p.is_some_and(|x| x > 600))?;
+        player.stop().join().unwrap();
+        Ok(())
+    }
     #[test]
     fn late_seek_gets_its_own_timeout() {
         let now = Instant::now();

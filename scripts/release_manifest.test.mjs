@@ -9,7 +9,7 @@ import { artifactNames, assertDistributionBytes, assertEmbeddedCamera, canonical
 
 test('Windows upgrades advance across Preview and Stable', () => {
   const root = repoRoot(import.meta.url);
-  for (const [product, windows] of [['0.8.0','8.0.0'],['0.8.6','8.0.6'],['0.9.9','8.1.9'],['1.0.0','8.2.0'],['1.0.1','8.2.1'],['1.0.2','8.2.2']]) {
+  for (const [product, windows] of [['0.8.0','8.0.0'],['0.8.6','8.0.6'],['0.9.9','8.1.9'],['1.0.0','8.2.0'],['1.0.1','8.2.1'],['1.0.2','8.2.2'],['1.0.3','8.2.3']]) {
     assert.deepEqual(versionMetadata(root, product), { windows_version: windows,
       release_channel: product.startsWith('0.') ? 'preview' : 'stable' });
   }
@@ -50,6 +50,49 @@ test('Silune 1.0.2 upgrades the exact stable 1.0.1 artifact', () => {
     msi: 'b1c39a782cd43bed907cc32ab2956294281d157dd42867eb58a5f64cb7cba4b4',
     exe: '5b56569c8f68a448326510babd53845096470d98f047a7e91bc2929f73fd257d',
   });
+});
+
+test('Silune 1.0.3 upgrades the exact stable 1.0.2 artifact', () => {
+  const prior = JSON.parse(execFileSync(process.execPath, ['scripts/previous_studio.mjs', '1.0.3'], {
+    cwd: repoRoot(import.meta.url), windowsHide: true, encoding: 'utf8',
+  }));
+  assert.deepEqual(prior, {
+    version: '1.0.2',
+    msi: 'acb7f55e5cbeca392644bca8412d700093b3470be6f784344d16f041bc19933a',
+    exe: '7d45468a4ebc1dd0abd7fadbf5eb443f891b8cb56353b43d45b841b1ff198afd',
+  });
+});
+
+test('A tagged installer replaces the previous manual workflow pin in both guides', t => {
+  const project = repoRoot(import.meta.url);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'silune-guides-'));
+  t.after(() => {
+    assert.equal(path.dirname(root), path.resolve(os.tmpdir()));
+    assert.match(path.basename(root), /^silune-guides-[a-zA-Z0-9]+$/);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  for (const dir of ['scripts', 'site']) fs.mkdirSync(path.join(root, dir));
+  for (const file of ['Cargo.toml', 'scripts/sync_downloads.mjs', 'site/catalog.mjs', 'site/release.json']) {
+    fs.copyFileSync(path.join(project, file), path.join(root, file));
+  }
+  const guides = ['README.md', 'README.en.md'];
+  for (const name of guides) {
+    const guide = fs.readFileSync(path.join(project, name), 'utf8');
+    fs.writeFileSync(path.join(root, name), guide.replace(/--source-ref refs\/tags\/v[\d.]+/g,
+      '--source-ref refs/heads/master --source-digest ' + 'a'.repeat(40)));
+  }
+  const version = readPackageVersion(root);
+  const msi = artifactNames(version).msi;
+  execFileSync(process.execPath, ['scripts/sync_downloads.mjs', '--package'], {
+    cwd: root, windowsHide: true, env: { RELEASE_TAG: 'v' + version },
+  });
+  for (const name of guides) {
+    const guide = fs.readFileSync(path.join(root, name), 'utf8');
+    assert.ok(guide.includes('/releases/download/v' + version + '/' + msi));
+    assert.ok(guide.includes('--source-ref refs/tags/v' + version));
+    assert.ok(!guide.includes('--source-ref refs/heads/master'));
+    assert.ok(guide.includes('api.github.com/repos/kyomi-ml/Silune/releases/tags/v' + version));
+  }
 });
 
 test('All registry packages have a matching notice and license text', () => {

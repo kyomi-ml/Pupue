@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.3
+
+- Selecting a clip starts muted playback. If a recording begins on black, the thumbnail generator looks for a frame with visible detail further into the opening.
+- Every clip card has a **Remove from library** action. It keeps the original file in place. Use **Clips → Trash → Restore** to bring it back.
+- Aligned card layouts and controls across the main window. The optional Trigger section now opens the pixel test directly and displays connection check results immediately.
+- Board diagnostics can inspect the package. The Windows build excludes the firmware image and writer, and leaves the board unchanged.
+- Windows x64, per-user MSI 8.2.3. See the [recording and clips guide](docs/STUDIO-1.0.3.md#en).
+
 ## 1.0.2
 
 - Recording, Clips and Settings share a single window. Choose a source, start or pause recording, and save a replay from the first page.

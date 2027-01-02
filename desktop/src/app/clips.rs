@@ -11,6 +11,7 @@ pub(crate) struct Clips {
     pub folder: Value,
     pub confirm: Value,
     pub playback: Playback,
+    start_on_ready: bool,
     resume: Option<Playback>,
     pub lease: Option<String>,
     pub posters: HashMap<u64, Arc<str>>,
@@ -332,6 +333,7 @@ impl App {
                 }
             }
             Panel::Player => {
+                c.start_on_ready = true;
                 c.playback = Playback {
                     muted: true,
                     ..Default::default()
@@ -381,6 +383,7 @@ impl App {
         self.queue_posters();
     }
     fn release_player(&mut self) {
+        self.clips.start_on_ready = false;
         if let Some(token) = self.clips.lease.take() {
             self.effects.push_back(Effect::Player(PlayerAction::Close));
             self.library(json!({"op":"close","token":token}));
@@ -398,7 +401,7 @@ impl App {
         if self.visible && self.player_open() && self.clips.lease.is_some() {
             // Media Foundation can seek only after the new stream is ready.
             // Restore the playhead and mute choice, leaving playback paused.
-            if state.ready {
+            if state.ready && !state.failed {
                 if let Some(previous) = self.clips.resume.take() {
                     if previous.current > 0. {
                         self.effects
@@ -408,6 +411,8 @@ impl App {
                         self.effects
                             .push_back(Effect::Player(PlayerAction::Mute(previous.muted)));
                     }
+                } else if std::mem::take(&mut self.clips.start_on_ready) && !state.playing {
+                    self.effects.push_back(Effect::Player(PlayerAction::Play));
                 }
             }
             self.clips.playback = state;
@@ -481,7 +486,11 @@ impl App {
             "clip.heart"=>{
                let mut req=edit(&item);req["changes"]["favorite"]=json!(item["favorite"]!=true);self.library(req);
             }
-            "clip.trash"=>self.library(json!({"op":"trash","id":item["id"],"revision":item["revision"],"removed":item["trash"]!=true})),
+            "clip.trash"=>{
+               if !self.pending("clips","trash") && !self.pending("clips","edit") {
+                  self.library(json!({"op":"trash","id":item["id"],"revision":item["revision"],"removed":item["trash"]!=true}));
+               }
+            }
             _=>{c.item=item;self.show(if k=="clip.play"{Panel::Player}else{Panel::Detail});}
          }
       }

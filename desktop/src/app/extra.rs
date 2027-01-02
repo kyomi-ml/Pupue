@@ -19,6 +19,8 @@ pub(crate) struct Tools {
     pub labels: Value,
     pub vault: Value,
     pub doctor: Value,
+    pub firmware_review: bool,
+    pub firmware_verified: Option<bool>,
     pub sessions: Value,
     pub performance: Value,
     pub info: Value,
@@ -67,6 +69,8 @@ impl Tools {
         self.display = false;
         self.lab_page = 0;
         self.devices = Value::Null;
+        self.firmware_review = false;
+        self.firmware_verified = None;
     }
     pub fn cancel_display(&mut self) {
         self.display = false;
@@ -124,6 +128,8 @@ impl App {
             }
             Panel::Vault => self.request(json!({"action":"vault","operation":"list"})),
             Panel::Diagnostics => {
+                self.tools.firmware_review = false;
+                self.tools.firmware_verified = None;
                 self.request(json!({"action":"doctor"}));
                 self.request(json!({"action":"sessions"}));
                 self.request(json!({"action":"performanceSample"}));
@@ -287,8 +293,20 @@ impl App {
        let monitor=&self.tools.monitors[self.tools.display_index];
        self.request(json!({"action":"labDisplay","index":monitor["index"],"width":monitor["width"],"height":monitor["height"]}));
     }
-    "lab.pixel" if self.trigger_visible()=>self.tools.lab_page=3,
+    "lab.pixel" if self.trigger_visible()=>{
+        self.finish_lab("switch");
+        self.tools.lab_page=3;
+        self.scroll=0.;
+    }
     _ if !self.trigger_visible()=>{}
+    "firmware.review" if self.panel()==Some(Panel::Diagnostics) => {
+        self.tools.firmware_review = !self.tools.firmware_review;
+        self.tools.firmware_verified = None;
+    }
+    "firmware.check" if self.panel()==Some(Panel::Diagnostics) && self.tools.firmware_review => {
+        // Inspect package metadata only. This never starts a device session or a writer.
+        self.request(json!({"action":"firmwareInfo"}));
+    }
     "chooseExtra"=>{self.tools.editor=s(&v).into();self.show(Panel::Custom("extraChoice"));}
     "extra"=>{self.update_extra(s(&v[0]),v[1].clone());if self.panel()==Some(Panel::Custom("extraChoice")){self.leave_panel();}}
     "reset"=>{self.tools.values=self.tools.base.clone();self.tools.conflict=Value::Null;self.save_draft();}
@@ -363,7 +381,26 @@ impl App {
                     }
                 }
             }
-            "state" | "probe" if self.trigger_visible() => {
+            "probe" if self.trigger_visible() && !self.live => {
+                // A probe returns an observation and a nested offline snapshot.
+                // Preserve unrelated state supplied by the initial editor snapshot.
+                if let (Some(state), Some(snapshot)) =
+                    (self.tools.state.as_object_mut(), data["state"].as_object())
+                {
+                    state.extend(snapshot.clone());
+                } else if data["state"].is_object() {
+                    self.tools.state = data["state"].clone();
+                }
+            }
+            "firmwareInfo"
+                if self.trigger_visible()
+                    && self.panel() == Some(Panel::Diagnostics)
+                    && p.page == self.page
+                    && self.tools.firmware_review =>
+            {
+                self.tools.firmware_verified = Some(data["verified"] == true);
+            }
+            "state" if self.trigger_visible() => {
                 self.tools.state = data;
                 self.tools.poll = self.now + 500;
             }
@@ -512,5 +549,103 @@ impl App {
         .into_iter()
         .flatten()
         .min()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tools(live: bool) -> App {
+        let mut a = App::new(live, "ru");
+        a.initial = json!({"desktopOnly":true,"schema":[]});
+        a.prefs["showTrigger"] = json!(true);
+        a.tools.state = json!({"sound":true,"standalone":!live});
+        a.command(Command::Page(Tab::Extra));
+        a.effects.clear();
+        a
+    }
+
+    fn press(a: &mut App, id: &str) {
+        let f = a.layout(888, 576, 96);
+        let control = f.find(id).unwrap_or_else(|| panic!("Missing {id}"));
+        assert!(control.enabled, "{id}");
+        a.activate(control);
+    }
+
+    fn single_request(a: &mut App, action: &str) -> (u64, Value) {
+        let Some(Effect::Request { seq, data }) = a.effect() else {
+            panic!("Expected {action}");
+        };
+        assert_eq!(data["action"], action);
+        assert!(a.effect().is_none());
+        (seq, data)
+    }
+
+    #[test]
+    fn offline_pixel_entry_is_explicit_and_never_arms_a_session() {
+        let mut a = tools(false);
+        press(&mut a, "extra.Pixel");
+        assert_eq!(a.panel(), Some(Panel::Pixel));
+        assert!(!a.layout(888, 576, 96).find("pixel.run").unwrap().enabled);
+        assert!(a.effect().is_none());
+        press(&mut a, "pixel.optIn");
+        let (_, save) = single_request(&mut a, "preferences");
+        assert_eq!(save["prefs"]["startTrigger"], true);
+        assert!(!a.live);
+    }
+
+    #[test]
+    fn probe_updates_the_offline_snapshot_in_place_even_after_a_failed_retry() {
+        let mut a = tools(false);
+        for ok in [true, false] {
+            press(&mut a, "extra.probe");
+            let (seq, _) = single_request(&mut a, "probe");
+            a.reply(
+                seq,
+                Ok(json!({
+                    "ok":ok,
+                    "state":{"checked":true,"lastProbe":{"ok":ok},"connected":false}
+                })),
+            );
+            assert_eq!(a.tools.state["lastProbe"]["ok"], ok);
+            assert_eq!(a.tools.state["checked"], true);
+            assert_eq!(a.tools.state["sound"], true);
+            assert_eq!(a.tools.state["connected"], false);
+        }
+    }
+
+    #[test]
+    fn diagnostics_only_checks_the_package_after_review() {
+        let mut a = tools(false);
+        press(&mut a, "extra.Diagnostics");
+        a.effects.clear();
+        press(&mut a, "board.flash");
+        press(&mut a, "board.cancel");
+        assert!(a.effect().is_none());
+        press(&mut a, "board.flash");
+        press(&mut a, "board.check");
+        let (seq, _) = single_request(&mut a, "firmwareInfo");
+        a.reply(seq, Ok(json!({"verified":false})));
+        assert_eq!(a.tools.firmware_verified, Some(false));
+        assert!(a.effect().is_none());
+    }
+
+    #[test]
+    fn pixel_test_uses_the_current_live_session_and_supports_cancellation() {
+        let mut a = tools(true);
+        a.tools.state = json!({"connection":7,"pixel":{"blocked":"inactive"}});
+        press(&mut a, "extra.Pixel");
+        assert!(!a.layout(710, 460, 96).find("pixel.run").unwrap().enabled);
+        a.tools.state["pixel"]["blocked"] = Value::Null;
+        press(&mut a, "pixel.run");
+        let (seq, start) = single_request(&mut a, "pixelStart");
+        assert_eq!(start["connection"], 7);
+        a.reply(seq, Ok(Value::Null));
+        a.effects.clear();
+        a.tools.state["pixel"]["active"] = json!(25);
+        press(&mut a, "pixel.run");
+        let (_, cancel) = single_request(&mut a, "pixelCancel");
+        assert_eq!(cancel["run"], 25);
     }
 }

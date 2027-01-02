@@ -422,8 +422,13 @@ try {
            Invoke-SiluneClick 'Назад'
          }
          Invoke-SiluneClick ('Воспроизвести · ' + $outputs[0].BaseName)
-         Invoke-SiluneClick 'Воспроизвести'
+         if ($appVersion -lt [version]'8.2.3') { Invoke-SiluneClick 'Воспроизвести' }
          [void](Find-SiluneControl 'Пауза')
+         if ($appVersion -ge [version]'8.2.3') {
+           Invoke-SiluneClick 'Пауза'
+           Invoke-SiluneClick 'Воспроизвести'
+           [void](Find-SiluneControl 'Пауза')
+         }
          [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
          Invoke-SiluneClick 'Назад'
          Write-Host 'PASS installed library opened the actual silent Lab file with playback in the same window.'
@@ -448,7 +453,7 @@ try {
            if ((Get-FileHash -LiteralPath $outputs[0].FullName).Hash -cne $sourceDigest) { throw 'Editor changed the source movie.' }
            if (@(Get-ChildItem -LiteralPath $work -Force -Filter '.silune-render-*').Count) { throw 'Editor left working files behind.' }
            Invoke-SiluneClick 'Открыть результат'
-           Invoke-SiluneClick 'Воспроизвести'
+           if ($appVersion -lt [version]'8.2.3') { Invoke-SiluneClick 'Воспроизвести' }
            [void](Find-SiluneControl 'Пауза')
            [SiluneWindowTest]::CheckSingleWindow($h, $proc.Id)
            Invoke-SiluneClick 'Назад'

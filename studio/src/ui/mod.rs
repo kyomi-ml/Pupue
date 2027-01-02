@@ -1128,7 +1128,7 @@ pub fn serve(
                                     let image = crate::snapshot::preview_checked(
                                         target, crop, cursor, guard,
                                     )
-                                    .map(|image| json!({"key":key,"image":image}))
+                                    .map(|(image,blank)| json!({"key":key,"image":image,"blank":blank}))
                                     .map_err(|e| e.to_string());
                                     done(seq, image);
                                 })?,

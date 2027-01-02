@@ -17,7 +17,7 @@ $PupueDocs = @(
     'assets\firmware_update\LICENSE.avrdude.txt', 'assets\firmware_update\THIRD-PARTY-NOTICES.txt',
     'media\silune-short.mp4', 'media\trigger-7.png',
     'media\studio-ru.png', 'media\studio-en.png', 'docs\STUDIO.md', 'docs\STUDIO-INTEROP.md',
-    'docs\STUDIO-1.0.1.md', 'docs\STUDIO-1.0.2.md',
+    'docs\STUDIO-1.0.1.md', 'docs\STUDIO-1.0.2.md', 'docs\STUDIO-1.0.3.md',
     'media\studio-editor-ru.png', 'media\studio-editor-en.png',
     'media\studio-scenes-ru.png', 'media\studio-scenes-en.png',
     'media\clips-ru.png', 'media\clips-en.png',

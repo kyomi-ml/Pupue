@@ -2,7 +2,7 @@
 
 ## Reporting a problem with Silune
 
-See the [recording guide](docs/STUDIO.md#en) and [download verification](SECURITY.md). Close a running session in the tray before trying `.\Silune.exe --silune` from the application folder. The 0.8.4 Windows desktop uses native Rust controls.
+See the [recording guide](docs/STUDIO-1.0.3.md#en) and [download verification](SECURITY.md). Close a running session in the tray before trying `.\Silune.exe --silune` from the application folder.
 
 Open PowerShell in the installation folder (by default, `%LOCALAPPDATA%\Programs\Silune`). Prefix commands with `.\` to run an executable from the current folder. For a 5.0.0 package or a local Cargo build, replace `Silune.exe` with `pupue.exe`. Include your exact version when reporting a problem.
 
@@ -12,14 +12,16 @@ Open PowerShell in the installation folder (by default, `%LOCALAPPDATA%\Programs
 
 ## Common issues
 
+- **Black thumbnail or video.** Open the clip and seek to the middle. If the screen stays black, try the same file in another player. Report whether the original file shows video, the selected capture source and the codec. Keep private recordings off public issue threads.
+- **Missing clip.** Clear any filters and check **Clips → Trash → Restore**. Removing a clip from the library leaves its file in place.
 - **No tray icon:** Windows 11 hides new icons under `^`; pin Silune or enable it under Other system tray icons. A clean first launch opens a welcome tour. If a second copy is started, it exits 3 without a console; use the tray icon of the running instance.
 - **Opening Silune**. Launch the app from Start. If an optional controller session is already running, left-click its tray icon to reopen the same window. Exit the session before launching `Silune.exe --silune` offline.
 - **Saving a profile.** The 7.0.2 MSI uses v5 seals. Silune 7.1.0 reads valid v5 profiles and writes v6 on save. Back up your profile before upgrading so you can return to 7.0.2. [Profile compatibility](docs/CLI.en.md#profile-compatibility) Changes to `dry_run`, `hid_*`, `auth_key`, `expected_build` or `board_trigger` require a restart. If a field changed on disk while the editor was open, review the competing values before saving.
 - **Exit code 2 with `--dry-run`.** Commands that access a board, including `--board-status`, are incompatible with `--dry-run` and `--safe-mode`. Request a hardware check separately.
 - **Profile verification failed.** Back up the data folder. If you returned to 7.0.2 after saving with a newer build, use your pre-upgrade backup. For damaged files, review [profile recovery](docs/CLI.en.md#profile-recovery-from-601). Normal saves refuse to replace an invalid seal. Only use `Silune.exe --seal-config` after verifying that all changes were intentional.
 - **Exit code 3.** A running instance owns the controller session. Use its tray menu to open the editor. Quit the session before `--seal-config`, `--protect-profile`, `--restore-profile` or either standalone editor.
-- **No response in the pixel test.** Check the connection, activation button and capture area. Apply any pending edits. Run [Silune Lab → Pixel](docs/SILUNE-7.md#en) in the live session. If the status says **Observing**, release the button and select **Check and resume** after the board reconnects. In 7.1.0, the colour trigger is the only automation. The mouse controls pointer movement.
-- **Missing firmware controls.** Silune 7 for Windows ships without a device image or programmer. Desktop updates preserve the attached device.
+- **No response in the pixel test.** Check the connection and apply or discard any pending edits. Open [Trigger → Test trigger](docs/STUDIO-1.0.3.md#board-en) in the active session. Checking the connection alone does not start a session.
+- **No image under Reflash board.** Silune 1.0.3 for Windows includes neither a board image nor a programmer. **Trigger → Diagnostics → Reflash board** checks package contents. Desktop updates preserve the attached device.
 - **Pause / reconnect:** `P` pauses; if STOP cannot be confirmed after 3 attempts, Silune closes the HID link and reconnects unarmed. `C` (or tray «Переподключить плату») retries; `startup_failed` also retries every 2 s. `R` saves a diagnostics report. The tray action `STOP и выход` sends STOP and exits.
 - **Installing Silune.** The [v0.7.3 pre-release](https://github.com/kyomi-ml/Silune/releases/tag/v0.7.3) contains the original Windows x64 MSI for build 7.1.0. [Verify the checksum and GitHub build attestation](docs/SILUNE-7.md#verify) for the corresponding version, close Silune and run the verified installer. Uninstall using Settings → Apps. This keeps `%LOCALAPPDATA%\Pupue`.
 - **Upgrading from an earlier ZIP.** Exit Silune and make a private backup of `%LOCALAPPDATA%\Pupue`. If you installed the earlier version with `install.cmd`, remove that registered copy through Settings → Apps before running the MSI. Choose the default removal without profile cleanup. Never use an old ZIP uninstaller on a directory shared with an MSI.

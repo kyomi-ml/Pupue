@@ -30,6 +30,52 @@ fn activate(a: &mut App, id: &str) {
     assert!(c.enabled, "{id}");
     a.activate(c);
 }
+#[test]
+fn opening_a_clip_shows_its_poster_and_starts_playback_once() {
+    let mut a = configured("ru", false);
+    a.navigate(Tab::Clips);
+    a.clips.data = json!({"items":[{"id":7,"available":true,"title":"Replay","revision":2}]});
+    a.clips.posters.insert(7, std::sync::Arc::from("poster"));
+    activate(&mut a, "movie.7");
+    let layout = frame(&mut a);
+    let screen = layout.player.unwrap();
+    assert!(
+        layout.paint.iter().any(
+            |op| matches!(op,Paint::Image(r,img,false) if r.w == screen.w && img.as_ref()=="poster")
+        ),
+        "player opened on a blank rectangle"
+    );
+    a.reply(a.seq, Ok(json!({"token":"private"})));
+    for _ in 0..2 {
+        a.playback(Playback {
+            ready: true,
+            muted: true,
+            ..Default::default()
+        });
+    }
+    assert_eq!(
+        a.effects
+            .iter()
+            .filter(|e| matches!(e, Effect::Player(PlayerAction::Play)))
+            .count(),
+        1
+    );
+}
+#[test]
+fn remove_on_a_protected_card_only_updates_the_library() {
+    let mut a = configured("ru", false);
+    a.navigate(Tab::Clips);
+    a.clips.data = json!({"items":[{"id":7,"available":true,"revision":3,"origin":"import","protected":true}]});
+    take_requests(&mut a);
+    activate(&mut a, "hide.7");
+    assert!(!frame(&mut a).find("hide.7").unwrap().enabled);
+    let reqs = take_requests(&mut a);
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(
+        reqs[0]["request"],
+        json!({"op":"trash","id":7,"revision":3,"removed":true})
+    );
+}
 fn take_requests(a: &mut App) -> Vec<Value> {
     let mut requests = vec![];
     while let Some(item) = a.effect() {

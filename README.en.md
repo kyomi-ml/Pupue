@@ -5,13 +5,13 @@
 <!-- stable-buttons -->
 <p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v1.0.2/Silune-1.0.2-windows-x64.msi"><strong>Download MSI 1.0.2 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
 
-<p align="center"><a href="#quick-start">Quick start</a>　·　<a href="docs/STUDIO-1.0.2.md#en">Recording guide</a>　·　<a href="https://kyomi-ml.github.io/Silune/">Website</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="#quick-start">Quick start</a>　·　<a href="docs/STUDIO-1.0.3.md#en">Recording guide</a>　·　<a href="https://kyomi-ml.github.io/Silune/">Website</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
 
 Record a whole match or save the last 30 seconds with one key. Trim the clip and make an MP4 for chat in the same window. **Silune** works offline and requires no account.
 
-<p align="center"><a href="docs/STUDIO-1.0.2.md#en"><img src="media/studio-en.png" width="832" alt="Silune main window with the source picker, recording controls, recent clips and audio"></a></p>
+<p align="center"><a href="docs/STUDIO-1.0.3.md#en"><img src="media/studio-en.png" width="832" alt="Silune main window with the source picker, recording controls, recent clips and audio"></a></p>
 
-**Silune 1.0.2** opens with three tabs by default — **Recording**, **Clips** and **Settings**. Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to find a command. Screenshots use sample data.
+**Silune 1.0.3** opens with three tabs by default — **Recording**, **Clips** and **Settings**. Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to find a command. Screenshots use sample data.
 
 <!-- downloads -->
 ## Download MSI 1.0.2
@@ -68,13 +68,17 @@ Click **Start buffer**. After a highlight, click **Save replay**. The counter sh
 
 <p align="center"><img src="media/studio-settings-en.png" width="720" alt="Settings for the recording folder, shortcuts, app rules and appearance"></p>
 
-[How to remove the yellow border and start replay on launch](docs/STUDIO-1.0.2.md#en)
+[How to remove the yellow border and start replay on launch](docs/STUDIO-1.0.3.md#en)
 
 </details>
 
-## Make a video from your clips
+## Watch and edit clips
 
-Open **Clips** and search by title. Click the scissors below a thumbnail to open **Video editor**. Use ← and → to find a frame, click **Split** and remove the part you don't need. **Export MP4** creates a separate file.
+Open **Clips**, search by title and click a thumbnail to start muted playback. Select **Unmute** below the video to hear the recording. If a clip opens on black, Silune looks a little further ahead for a thumbnail.
+
+Choose **Remove from library** on the clip card to keep the video in its original folder. To bring the clip back, open **Clips → Trash → Restore**.
+
+Click the scissors below a thumbnail to open **Video editor**. Use ← and → to find a frame, click **Split** and remove the part you don't need. **Export MP4** creates a separate file.
 
 <p align="center"><img src="media/clips-en.png" width="48%" alt="Clip library with search and filters"> <img src="media/studio-editor-en.png" width="48%" alt="Video editor with a preview frame and timeline"></p>
 
@@ -83,7 +87,7 @@ Open **Clips** and search by title. Click the scissors below a thumbnail to open
 ## Upgrade and recovery
 
 1. Stop recording, wait for the MP4 to finish and exit Silune from the tray. Keep your previous MSI and a private copy of `%LOCALAPPDATA%\Pupue`. Back up your videos separately.
-2. Run the verified MSI. The default installation folder is `%LOCALAPPDATA%\Programs\Silune`. Check the recording folder and shortcuts. Windows Installer reports **8.2.2** for Silune **1.0.2**.
+2. Run the verified MSI. The default installation folder is `%LOCALAPPDATA%\Programs\Silune`. Check the recording folder and shortcuts. Windows Installer reports **8.2.3** for Silune **1.0.3**.
 3. To roll back, exit Silune and keep a separate copy of newer data. Uninstall the current version, install the previous MSI and restore the original profile under the same Windows account.
 
 <details>
@@ -93,9 +97,9 @@ The backup includes preferences, shortcuts, app rules and the clip database with
 
 ```powershell
 $profileDir = "$env:LOCALAPPDATA\Pupue"
-$copy = "$env:USERPROFILE\Silune-restore-1.0.2"
+$copy = "$env:USERPROFILE\Silune-restore-1.0.3"
 Start-Process "$env:LOCALAPPDATA\Programs\Silune\Silune.exe" -Wait -ArgumentList @(
-    '--restore-desktop', "`"$profileDir\upgrade-backups\before-v1.0.2`"", "`"$copy`""
+    '--restore-desktop', "`"$profileDir\upgrade-backups\before-v1.0.3`"", "`"$copy`""
 )
 ```
 
@@ -108,6 +112,8 @@ Start-Process "$env:LOCALAPPDATA\Programs\Silune\Silune.exe" -Wait -ArgumentList
 - If recording was interrupted, leave the `.mp4.partial` file in the recording folder. Silune will try to recover complete fragments into a separate file ending in `recovered.mp4`.
 - For a test with no screen or microphone capture, click **Settings** ten times in quick succession. Under **Developer settings**, choose **Silune Lab → Test recording**. Choose **Test GPU** to check the encoder.
 - If recording won't start, check free disk space and try 720p at 30 FPS with **H.264 · CPU**. The [1.0.1 NVIDIA and AMD report](https://github.com/kyomi-ml/Silune/blob/master/docs/engineering/STUDIO-GPU-101.md) covers short synthetic tests. Frame rates during gameplay depend on system load.
+- If playback stays black, seek to the middle of the clip and check the original file in another player.
+- If you use a board, see the [device diagnostics guide](docs/STUDIO-1.0.3.md#board-en). Recording works without a board.
 - If the main window won't open, exit the current session completely and run `Silune.exe --silune`.
 
 [Support](SUPPORT.md) · [CLI reference](docs/CLI.en.md) · [Privacy](PRIVACY.md) · [Report a bug](https://github.com/kyomi-ml/Silune/issues/new/choose) · [Security](SECURITY.md)

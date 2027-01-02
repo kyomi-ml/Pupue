@@ -308,6 +308,9 @@ impl Frame {
         if !self.optics.solid && self.optics.panes.len() < 8 {
             self.optics.panes.push((r, rad));
         }
+        self.pane_material(r, rad);
+    }
+    pub(crate) fn pane_material(&mut self, r: Rect, rad: f32) {
         let a = 1. - f32::from(self.optics.glass.min(100)) * 0.006;
         self.fill(
             r,
@@ -315,7 +318,7 @@ impl Frame {
             if self.optics.solid {
                 Ink(0xff18181a)
             } else {
-                Ink(0xff19191c).alpha(a)
+                Ink(0xff19191b).alpha(a)
             },
         );
         self.edge(
@@ -324,7 +327,7 @@ impl Frame {
             if self.optics.high {
                 SOFT
             } else {
-                Ink(0x30ffffff)
+                Ink(0x35ffffff)
             },
             1.,
         );

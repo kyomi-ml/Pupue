@@ -230,7 +230,9 @@ impl Library {
                 removed,
             } => {
                 db.trash(id, revision, removed)?;
-                self.media.revoke(None);
+                if removed {
+                    self.media.revoke_clip(id);
+                }
             }
             Request::Budget { folder, mib } => {
                 return Ok(json!({"moved":db.set_budget(folder,mib)?}))
@@ -248,7 +250,7 @@ impl Library {
                     .confirm(db, &ticket)?;
             }
             Request::Play { id } => {
-                let token = self.media.enable(db.read(id)?)?;
+                let token = self.media.enable_for_clip(db.read(id)?, Some(id))?;
                 return Ok(json!({"token":token}));
             }
             Request::Close { token } => self.media.revoke(Some(&token)),

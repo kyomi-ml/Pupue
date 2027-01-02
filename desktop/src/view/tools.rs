@@ -3,6 +3,29 @@ fn main(action: &str) -> Command {
     Command::Main(json!({"action":action}))
 }
 impl View<'_> {
+    pub(super) fn probe_row(&mut self, id: &str) {
+        let a = self.a;
+        let state = &a.tools.state;
+        let pending = a.pending("probe", "");
+        let status = if pending {
+            a.t("Проверка…")
+        } else if state["lastProbe"]["ok"] == true {
+            a.t("Проверен")
+        } else if state["checked"] == true {
+            a.t("Нет ответа платы")
+        } else {
+            ""
+        };
+        self.row(
+            id,
+            "Проверить подключение",
+            "Cable",
+            status,
+            main("probe"),
+            !pending,
+        );
+    }
+
     pub(super) fn tools_page(&mut self) {
         let a = self.a;
         let t = &a.tools;
@@ -39,17 +62,11 @@ impl View<'_> {
         }
         self.gap(8.);
         let (left, ww, first) = (self.x, self.w, self.y);
-        let right = (ww * 0.35).min(435.);
+        let right = (ww * 0.37).clamp(258., 435.);
         let primary = ww - right - 12.;
-        self.card(
-            rect(
-                left + primary + 12.,
-                first,
-                right,
-                if a.live { 332. } else { 235. },
-            ),
-            20.,
-        );
+        let controls = if a.live { 3. } else { 1. };
+        let side_h = 14. + 38. + 44. * (controls + 4.);
+        self.card(rect(left + primary + 12., first, right, side_h), 20.);
         self.x = left + primary + 24.;
         self.w = right - 24.;
         self.gap(7.);
@@ -85,26 +102,12 @@ impl View<'_> {
                 self.row("extra.resume","Проверить и возобновить","CirclePlay","",choose("confirm",json!({"action":"resumeSession","connection":state["connection"],"confirmed":true})), state["canResume"]==true && state["paused"]!=true && !a.pending("resumeSession",""));
             }
         } else {
-            let probe = &state["lastProbe"];
-            let status = if probe["ok"] == true {
-                a.t("Проверен")
-            } else if state["checked"] == true {
-                a.t("Нет ответа платы")
-            } else {
-                ""
-            };
-            self.row(
-                "extra.probe",
-                "Проверить подключение",
-                "Cable",
-                status,
-                main("probe"),
-                !a.pending("probe", ""),
-            );
+            self.probe_row("extra.probe");
         }
         for (label, icon, panel, value) in [
-            ("Профили", "Files", Panel::Profiles, t.profile.as_str()),
+            ("board.test", "Crosshair", Panel::Pixel, ""),
             ("Диагностика", "Activity", Panel::Diagnostics, ""),
+            ("Профили", "Files", Panel::Profiles, t.profile.as_str()),
             ("vault.title", "HardDrive", Panel::Vault, ""),
         ] {
             self.row(
@@ -120,10 +123,11 @@ impl View<'_> {
         self.w = primary - 24.;
         self.y = first + 8.;
         let fields = rows(&a.initial["schema"]);
-        self.card(
-            rect(left, first, primary, fields.len() as f32 * 44. + 130.),
-            19.,
-        );
+        let fields_h: f32 = fields
+            .iter()
+            .map(|field| if field["kind"] == "rgb" { 80. } else { 44. })
+            .sum();
+        self.card(rect(left, first, primary, fields_h + 74.), 20.);
         for field in fields {
             let key = s(&field["key"]);
             let title = a.t(s(&field["label"]));
@@ -186,7 +190,67 @@ impl View<'_> {
         );
         self.w = ww;
         self.x = left;
-        self.gap(22.);
+        self.y = self.y.max(first + side_h) + 12.;
+    }
+    fn board_diagnostics(&mut self) {
+        let a = self.a;
+        let t = &a.tools;
+        let pending = a.pending("firmwareInfo", "");
+        let status = if pending {
+            "Проверка…"
+        } else if a.initial["desktopOnly"] == true || t.firmware_verified == Some(false) {
+            "board.noImage"
+        } else if t.firmware_verified == Some(true) {
+            "Проверен"
+        } else {
+            "Не проверялась"
+        };
+        self.row(
+            "board.flash",
+            "board.flash",
+            "Package",
+            a.t(status),
+            do_it("firmware.review"),
+            !pending,
+        );
+        if !t.firmware_review {
+            return;
+        }
+        let state = if a.live {
+            &t.state
+        } else {
+            &t.state["lastProbe"]
+        };
+        if let (Some(version), Some(protocol)) =
+            (state["firmware"].as_u64(), state["protocol"].as_u64())
+        {
+            self.detail(&format!(
+                "{}  v{version}    ·    {}  v{protocol}",
+                a.t("Прошивка"),
+                a.t("Протокол")
+            ));
+        }
+        if a.initial["desktopOnly"] == true {
+            self.detail("board.desktopOnly");
+        }
+        if let Some(verified) = t.firmware_verified {
+            self.detail(&format!(
+                "{}  ·  {}",
+                a.t("Комплект прошивки"),
+                a.t(if verified {
+                    "Проверен"
+                } else {
+                    "board.noImage"
+                })
+            ));
+        } else {
+            self.detail("board.review");
+            self.pair(
+                ("board.cancel", "clip.cancel", do_it("firmware.review")),
+                ("board.check", "Проверить", do_it("firmware.check")),
+                !pending,
+            );
+        }
     }
     pub(super) fn tool_sheet(&mut self, p: Panel) {
         let a = self.a;
@@ -408,6 +472,7 @@ impl View<'_> {
                     p["privateMiB"].as_f64().unwrap_or_default(),
                     p["workingMiB"].as_f64().unwrap_or_default()
                 ));
+                self.board_diagnostics();
                 if a.live && t.state["timing"].is_object() {
                     self.row(
                         "response.live",

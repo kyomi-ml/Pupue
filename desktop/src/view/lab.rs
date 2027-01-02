@@ -256,8 +256,47 @@ impl View<'_> {
         } else {
             s(&p["blocked"])
         };
-        self.section("pixel.title");
+        if a.panel() != Some(Panel::Pixel) {
+            self.section("pixel.title");
+        }
         let active = id > 0;
+        if a.initial["controllerUnavailable"] == true {
+            self.detail("clip.inspectProfile");
+            return;
+        }
+        if !a.live {
+            self.detail("pixel.intro");
+            self.toggle(
+                "pixel.optIn",
+                "clip.optIn",
+                a.prefs["startTrigger"] == true,
+                Command::TogglePref("startTrigger"),
+                !a.pending("preferences", ""),
+            );
+            self.detail("board.optIn");
+            self.probe_row("pixel.probe");
+            self.gap(12.);
+        } else if active {
+            self.detail("pixel.ready");
+            self.detail("pixel.escape");
+        } else if blocked.is_empty() {
+            self.detail("pixel.intro");
+            self.detail("pixel.still");
+        } else {
+            self.detail(&format!("pixel.{blocked}"));
+        }
+        let conditions = &p["conditions"];
+        if conditions.is_object() {
+            self.detail(&format!(
+                "{} {}    ·    {} × {} px    ·    {}    ·    Δ < {}",
+                a.t("rec.monitor"),
+                n(&conditions["monitor"]),
+                n(&conditions["width"]),
+                n(&conditions["height"]),
+                s(&conditions["rgb"]),
+                n(&conditions["tolerance"])
+            ));
+        }
         let action = if active {
             json!({"action":"pixelCancel","run":id})
         } else {
@@ -275,19 +314,34 @@ impl View<'_> {
             "Crosshair",
             Command::Main(action),
             Main,
-            (blocked.is_empty() || active) && !a.pending("pixelStart", ""),
-        );
-        self.detail(
-            if blocked.is_empty() {
-                "pixel.intro".to_string()
-            } else {
-                format!("pixel.{blocked}")
-            }
-            .as_str(),
+            (blocked.is_empty() || active)
+                && !a.pending("pixelStart", "")
+                && !a.pending("pixelCancel", ""),
         );
         let result = &p["last"];
-        if result.is_object() {
+        if !active && result.is_object() {
             self.section(&format!("pixel.{}", s(&result["outcome"])));
+            if !matches!(
+                s(&result["outcome"]),
+                "pass" | "falseClicks" | "missed" | "unverified"
+            ) {
+                return;
+            }
+            let ms = |v: &Value| {
+                if v.is_number() {
+                    format!("{} {}", strval(v), a.t("pixel.ms"))
+                } else {
+                    "—".into()
+                }
+            };
+            self.detail(&format!(
+                "{}  ·  {}  /  {}      {}  ·  {}",
+                a.t("pixel.first"),
+                ms(&result["firstMs"][0]),
+                ms(&result["firstMs"][1]),
+                a.t("pixel.mean"),
+                ms(&result["interval"]["meanMs"])
+            ));
             self.detail(&format!(
                 "{}  ·  {}",
                 a.t("pixel.falseClicks"),
@@ -330,6 +384,7 @@ impl View<'_> {
                 }
             }
             self.detail("pixel.edgeHelp");
+            self.detail("pixel.note");
         }
     }
     pub(super) fn lab_sheet(&mut self, p: Panel) {

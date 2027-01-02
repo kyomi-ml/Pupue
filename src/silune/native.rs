@@ -437,25 +437,23 @@ unsafe fn dispatch_ready(h: HWND) {
             Effect::Player(action) => change(h, |s| s.player.action(action, &mut s.app)),
         }
     }
-    let (events, video, repaint) = STATE.with_borrow_mut(|slot| {
+    let (events, repaint) = STATE.with_borrow_mut(|slot| {
         let Some(s) = slot else {
-            return (None, None, false);
+            return (None, false);
         };
         if s.has_tray {
             crate::tray::media_state(h.0 as isize, &s.app);
         }
         if !s.app.is_dirty() || !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
-            return (None, None, false);
+            return (None, false);
         }
         let (w, h, dpi) = s.size;
         s.frame = s.app.layout(w, h, dpi);
         s.composed = false;
         let events = s.access.update(&s.app, &s.frame);
-        (events, s.player.place(&s.frame), true)
+        s.player.place(&s.frame);
+        (events, true)
     });
-    if let Some((child, placement)) = video {
-        playback::apply(child, placement);
-    }
     if let Some(events) = events {
         events.raise();
     }
@@ -498,6 +496,7 @@ unsafe fn draw(h: HWND) {
                 }
                 s.composed = true;
             }
+            s.player.draw(&s.frame, renderer);
             return renderer.copy_to(dc).is_ok();
         }
         false
@@ -670,7 +669,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             return LRESULT(0);
         }
         VIDEO => {
-            change(h, |s| s.player.tick(&mut s.app));
+            change(h, |s| {
+                if s.player.tick(&mut s.app) && s.frame.player.is_some() {
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+            });
             return LRESULT(0);
         }
         REDRAW => {

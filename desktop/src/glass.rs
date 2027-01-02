@@ -79,8 +79,8 @@ impl SurfaceKey {
                         let shift = 13. * t * t * (1.4 - t * 0.4);
                         u += dx * shift;
                         v += dy * shift;
-                        shine += t * t * (9. + (dy + 0.42 * dx) * 7.)
-                            + ((1.7 - d).max(0.) * 14.) * (0.65 + 0.35 * dy);
+                        shine += t * t * (12. + (dy + 0.42 * dx) * 8.)
+                            + ((1.8 - d).max(0.) * 16.) * (0.65 + 0.35 * dy);
                     }
                     if shine != 0. {
                         line[x * 4..x * 4 + 4]
@@ -125,12 +125,12 @@ fn backdrop(x: f32, y: f32) -> f32 {
     let d = (y - 0.95 - 0.12 * x) * 4.8;
     let sweep = y - curve;
     let fold = (y - 0.85 + 1.65 * x - 1.42 * x * x).abs();
-    3. + 121. * bell(a) * bell(b)
-        + 121. * bell(c) * bell(d)
-        + bell(sweep * 18.) * 21.
-        + bell(sweep * 85.) * 29.
-        + bell((sweep + 0.033) * 32.) * 13.
-        + bell(fold * 22.) * 28. * bell((x - 0.43) * 2.6)
+    7. + 92. * bell(a) * bell(b)
+        + 90. * bell(c) * bell(d)
+        + bell(sweep * 18.) * 18.
+        + bell(sweep * 85.) * 23.
+        + bell((sweep + 0.033) * 32.) * 11.
+        + bell(fold * 22.) * 20. * bell((x - 0.43) * 2.6)
 }
 
 /// A broad caustic that follows the tab lens and fades at rest. The texture

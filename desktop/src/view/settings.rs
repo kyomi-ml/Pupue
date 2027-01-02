@@ -1,11 +1,36 @@
 use super::*;
 use crate::locale::LANGUAGES;
+
+const PANEL_PADDING: f32 = 8.;
+
 impl View<'_> {
+    fn settings_group(&mut self, r: Rect, title: &str) {
+        self.card(r, CARD_RADIUS);
+        // Section text and row rules have their own inset inside the hit area.
+        let body = r.inset(CARD_INSET - 4., PANEL_PADDING);
+        (self.x, self.w, self.y) = (body.x, body.w, body.y);
+        self.section(title);
+    }
+
     pub(super) fn settings_page(&mut self) {
         let a = self.a;
-        self.title("Настройки");
+        let (left, all) = (self.x, self.w);
+        let group_height = |rows| PANEL_PADDING * 2. + CARD_HEADER + ROW_HEIGHT * rows;
         if a.dev {
-            self.section("clip.developers");
+            let hint = if a.live {
+                "clip.activeDevice"
+            } else if a.initial["controllerUnavailable"] == true {
+                "clip.inspectProfile"
+            } else {
+                "clip.nextLaunch"
+            };
+            let height = if a.trigger_visible() {
+                group_height(3.) + detail_height(a.t(hint), all - 2. * (CARD_INSET - 4.))
+            } else {
+                group_height(2.)
+            };
+            let developers = rect(left, self.y, all, height);
+            self.settings_group(developers, "clip.developers");
             self.row(
                 "pref.lab",
                 "Silune Lab",
@@ -29,24 +54,13 @@ impl View<'_> {
                     Command::TogglePref("startTrigger"),
                     a.initial["controllerUnavailable"] != true,
                 );
-                self.detail(if a.live {
-                    "clip.activeDevice"
-                } else if a.initial["controllerUnavailable"] == true {
-                    "clip.inspectProfile"
-                } else {
-                    "clip.nextLaunch"
-                });
+                self.detail(hint);
             }
-            self.gap(12.);
+            self.y = developers.bottom() + CARD_GAP;
         }
-        let (left, all, top) = (self.x, self.w, self.y);
-        let width = (all - 14.) * 0.5;
-        let card = rect(left, top, width, 246.);
-        self.card(card, 20.);
-        self.x += 16.;
-        self.w = width - 32.;
-        self.gap(12.);
-        self.section("rec.title");
+        let width = (all - CARD_GAP) * 0.5;
+        let card = rect(left, self.y, width, group_height(4.));
+        self.settings_group(card, "rec.title");
         self.row(
             "pref.folder",
             "rec.folder",
@@ -71,18 +85,17 @@ impl View<'_> {
             Command::Show(Panel::Rules),
             !a.media.busy(),
         );
-        self.row(
+        let last = self.take(ROW_HEIGHT);
+        self.row_at(
             "pref.library",
+            last,
             "clip.folders",
             "HardDrive",
             "",
             Command::Show(Panel::Library),
             true,
         );
-        self.x += width + 14.;
-        self.y = top + 12.;
-        self.card(card.shift(width + 14., 0.), 20.);
-        self.section("Silune");
+        self.settings_group(card.shift(width + CARD_GAP, 0.), "Silune");
         self.toggle(
             "pref.start",
             "Запускать вместе с Windows",
@@ -106,8 +119,10 @@ impl View<'_> {
             do_it("appearance.open"),
             true,
         );
-        self.row(
+        let last = self.take(ROW_HEIGHT);
+        self.row_at(
             "pref.updates",
+            last,
             "updates.updates",
             "Download",
             s(&a.initial["version"]),
@@ -116,7 +131,7 @@ impl View<'_> {
         );
         self.w = all;
         self.x = left;
-        self.y = card.bottom() + 10.;
+        self.y = card.bottom() + CARD_GAP;
         self.detail("studio.local");
     }
     pub(super) fn sheet(&mut self, p: Panel) {
@@ -270,18 +285,26 @@ impl View<'_> {
         let r = rect(0., 0., w, h).center(desired.0.min(w - 56.), desired.1.min(h - 48.));
         self.f.controls.clear();
         self.f.fill(rect(0., 0., w, h), 0., Ink(0x9e000000));
-        self.f
-            .fill(r.inset(-8., -8.).shift(0., 7.), 31., Ink(0x50000000));
+        self.f.fill(
+            r.inset(-8., -8.).shift(0., 7.),
+            CARD_RADIUS + 8.,
+            Ink(0x50000000),
+        );
         self.f.fill(
             r,
-            24.,
+            CARD_RADIUS,
             if self.f.optics.solid {
-                Ink(0xff17171a)
+                Ink(0xff18181a)
             } else {
-                Ink(0xf719191c)
+                Ink(0xf719191b)
             },
         );
-        self.f.edge(r.inset(0.5, 0.5), 23., Ink(0x50ffffff), 1.);
+        self.f.edge(
+            r.inset(0.5, 0.5),
+            CARD_RADIUS - 0.5,
+            if self.f.optics.high { MILK } else { LENS_EDGE },
+            1.,
+        );
         let header = rect(r.x + 18., r.y + 13., r.w - 36., 39.);
         self.button(
             "sheet.back",

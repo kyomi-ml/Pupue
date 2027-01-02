@@ -5,7 +5,7 @@ import release from "./release.json" with { type: "json" };
 import { DeviceList } from "./directory.jsx";
 import { widgets } from "./widgets.jsx";
 import { categories, devices, links, localize, pages, repo, route, source, types } from "./catalog.mjs";
-import { edition, information, introduced, recordingGuide, resources, stable, update102 } from "./details.mjs";
+import { edition, information, introduced, recordingGuide, resources, stable, update102, update103 } from "./details.mjs";
 
 const downloadText = ["Download " + edition, "Скачать " + edition];
 const nav = ["features", "docs", "changelog", "roadmap"];
@@ -276,6 +276,14 @@ export function render({ lang, id }) {
         "В руководстве Lab 2.0 разобраны качество выборки, приватный экспорт, сравнение мышей и визуальная проверка второго монитора.",
       )}</p>
       <a className="text-link" href={source("docs/LAB.md")}>{t("Lab 2.0 guide", "Руководство Lab 2.0")} <ArrowUpRight /></a>
+      {update103 && <>
+        <h2>{t("Optional board diagnostics", "Диагностика платы")}</h2>
+        <p>{t(
+          "Enable Show Trigger section in developer settings. Open Trigger → Test trigger to check the connection. The pixel test needs an active session. Reflash board in Diagnostics checks the package only. The Windows edition includes no firmware image or programmer.",
+          "В настройках разработчика включите «Показывать раздел „Триггер“». Откройте «Триггер → Проверить триггер», чтобы проверить подключение. Для теста пикселя нужен активный сеанс. Пункт «Перепрошить плату» в диагностике позволяет только проверить комплект. В Windows-версии нет образа и программы записи.",
+        )}</p>
+        <a className="text-link" href={recordingGuide + "#board-" + lang}>{t("Pixel test instructions", "Инструкция по проверке пикселя")} <ArrowUpRight /></a>
+      </>}
       <a className="text-link" href={link("download")}>{t("Silune for Windows", "Silune для Windows")} <ChevronRight /></a>
     </div>;
   }
@@ -321,6 +329,13 @@ export function render({ lang, id }) {
           <p>{t(
             "Open Settings → Shortcuts. Choose a key to save a replay and decide whether to press or hold it. In App rules, choose which games can start recording automatically.",
             "В разделе «Настройки → Горячие клавиши» выберите клавишу для повтора и назначьте действие на нажатие или удержание. В «Правилах приложений» укажите игры для автоматической записи.",
+          )}</p>
+        </>}
+        {update103 && <>
+          <h2>{t("Keep your library tidy", "Наведите порядок в библиотеке")}</h2>
+          <p>{t(
+            "Select a clip to start muted playback. Use Remove from library to hide it while keeping the file on disk. To undo, choose Clips → Trash → Restore.",
+            "Выберите клип, чтобы посмотреть его без звука. Команда «Убрать из библиотеки» сохранит файл на диске. Чтобы вернуть запись, выберите «Клипы → Корзина → Восстановить».",
           )}</p>
         </>}
         <a className="text-link" href={link("docs")}>{t("Read the instructions", "Открыть инструкцию")} <ArrowUpRight /></a>

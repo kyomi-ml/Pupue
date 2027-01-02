@@ -143,7 +143,7 @@ impl View<'_> {
                 target
             };
             self.f.clip(nav.inset(1., 1.));
-            self.f.pill(r, Ink(0x32ffffff), Ink(0x56ffffff));
+            self.f.pill(r, LENS_FILL, LENS_EDGE);
             if a.motion() && !self.f.optics.solid && !self.f.optics.frozen {
                 let travel = ((r.cx() - target.cx()).abs() / 125.).min(1.);
                 if travel > 0.001 {
@@ -196,7 +196,7 @@ impl View<'_> {
         );
     }
     pub(super) fn home(&mut self, area: Rect) {
-        let gap = 12.;
+        let gap = CARD_GAP;
         let right = (area.w * 0.34).clamp(274., 432.);
         let top = (area.h * 0.662).min(area.h - 145.);
         let left = area.w - right - gap;
@@ -206,12 +206,12 @@ impl View<'_> {
         let audio = rect(transport.x, recent.y, right, recent.h);
         self.stage(stage);
         self.transport(transport);
-        self.card(recent, 20.);
-        let box1 = recent.inset(16., 10.);
+        self.card(recent, CARD_RADIUS);
+        let box1 = recent.inset(CARD_INSET, 10.);
         self.f.text(
             rect(box1.x, box1.y, box1.w - 120., 32.),
             self.t("rec.clips"),
-            font(19).strong(),
+            font(CARD_TITLE).strong(),
             WHITE,
         );
         self.small(
@@ -262,12 +262,12 @@ impl View<'_> {
                 self.tile(tile, item, true);
             }
         }
-        self.card(audio, 20.);
-        let inner = audio.inset(16., 10.);
+        self.card(audio, CARD_RADIUS);
+        let inner = audio.inset(CARD_INSET, 10.);
         self.f.text(
             rect(inner.x, inner.y, inner.w, 32.),
             self.t("clip.audioHome"),
-            font(19).strong(),
+            font(CARD_TITLE).strong(),
             WHITE,
         );
         let sm = rect(inner.x, inner.y + 34., inner.w, (inner.h - 34.) / 2.);
@@ -275,7 +275,7 @@ impl View<'_> {
         self.f
             .icon(rect(sm.x, sm.cy() - 8., 16., 16.), "Volume2", MILK);
         let value = rect(sm.x + 26., sm.cy() - 14., sm.w - 26., 28.);
-        self.f.pill(value, Ink(0x16ffffff), RULE);
+        self.f.pill(value, GLASS_FILL, GLASS_EDGE);
         self.f.text(
             rect(value.x + 11., value.y, value.w - 36., value.h),
             self.t(d.sound_label()),
@@ -299,7 +299,7 @@ impl View<'_> {
         let on = d.state["mic"] == true;
         self.toggle_at(
             "home.mic",
-            sm.shift(0., sm.h).inset(-5., 0.),
+            sm.shift(0., sm.h).inset(-7., 0.),
             "rec.microphone",
             "Mic",
             on,
@@ -310,9 +310,10 @@ impl View<'_> {
     fn stage(&mut self, r: Rect) {
         let m = &self.a.media;
         let src = &m.state["source"];
-        self.card(r, 20.);
-        self.f.fill(r.inset(1., 1.), 19., Ink(0xb0070708));
-        let middle = r.inset(16., 43.);
+        self.card(r, CARD_RADIUS);
+        self.f
+            .fill(r.inset(1., 1.), CARD_RADIUS - 1., Ink(0x87070708));
+        let middle = r.inset(CARD_INSET, 43.);
         if let Some(title) = m.state["scene"].as_str() {
             self.home_scene(r, middle, title);
             return;
@@ -345,14 +346,14 @@ impl View<'_> {
                 .paint
                 .push(Paint::Symbol(rect(r.cx() - 62., cy - 46.5, 124., 93.)));
         }
-        let top = rect(r.x + 18., r.y + 9., r.w - 36., 30.);
+        let top = rect(r.x + CARD_INSET, r.y + 10., r.w - 2. * CARD_INSET, 32.);
         self.f
             .icon(rect(top.x, top.cy() - 8., 16., 16.), "Monitor", MILK);
         let name = src["label"].as_str().unwrap_or(self.a.t("rec.source"));
         self.f.text(
             rect(top.x + 23., top.y, top.w - 24., top.h),
             name,
-            font(14),
+            font(15).strong(),
             MILK,
         );
         if !m.failure.is_empty() && !m.active() {
@@ -390,7 +391,6 @@ impl View<'_> {
                 Glass,
                 !self.a.pending("recording", "preview") && (src.is_object() || m.switch_source()),
             );
-            self.f.edge(b.inset(0.5, 0.5), 19., Ink(0x6affffff), 1.);
         } else {
             self.small(
                 "stage.refresh",
@@ -404,6 +404,8 @@ impl View<'_> {
         let stats = &m.state["stats"];
         let warning = if m.preview_failed {
             Some("clip.missingSource")
+        } else if m.preview.is_some() && m.preview_blank {
+            Some("clip.blankPreview")
         } else if stats["border_declined"] == true {
             Some("rec.borderDenied")
         } else if !rows(&stats["disconnected"]).is_empty() {
@@ -432,9 +434,9 @@ impl View<'_> {
         );
     }
     fn transport(&mut self, r: Rect) {
-        self.card(r, 20.);
+        self.card(r, CARD_RADIUS);
         let d = &self.a.media;
-        let a = r.inset(16., 13.);
+        let a = r.inset(CARD_INSET, 13.);
         let live = d.active();
         let paused = d.state["stats"]["paused"] == true;
         let block = (a.h * 0.405).min(149.);
@@ -456,7 +458,7 @@ impl View<'_> {
         self.f.text(
             rect(a.x, a.y, a.w, 28.),
             &title,
-            fitted(&title, 16, a.w).mid().strong(),
+            fitted(&title, CARD_TITLE, a.w).mid().strong(),
             MILK,
         );
         let time = rect(a.x, a.y + 24., a.w, block - 29.);
