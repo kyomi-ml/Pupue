@@ -1,14 +1,14 @@
 {
-  "version": "1.0.3",
+  "version": "1.0.4",
   "channel": "stable",
-  "windowsVersion": "8.2.3",
-  "publishedAt": "2027-01-02T08:24:28Z",
+  "windowsVersion": "8.2.4",
+  "publishedAt": "2027-01-02T12:53:46Z",
   "authenticode": false,
   "files": {
     "msi": {
-      "name": "Silune-1.0.3-windows-x64.msi",
-      "size": 30751092,
-      "sha256": "148e4c8f4d249ecfd7535b6493234c5f7e8b6883160485ad570720e81d367b96"
+      "name": "Silune-1.0.4-windows-x64.msi",
+      "size": 30779899,
+      "sha256": "6439a4a3f9f3e42cb28933cb8f282cd76b8afd59c7a15bf25eecb78c0602f950"
     }
   }
 }

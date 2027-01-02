@@ -3,7 +3,7 @@
 <p align="center"><strong>Game recording, instant replay and clip editing for Windows</strong></p>
 
 <!-- stable-buttons -->
-<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v1.0.3/Silune-1.0.3-windows-x64.msi"><strong>Download MSI 1.0.3 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
+<p align="center"><a href="https://github.com/kyomi-ml/Silune/releases/download/v1.0.4/Silune-1.0.4-windows-x64.msi"><strong>Download MSI 1.0.4 · Windows x64</strong></a>　·　<a href="README.md">Русский</a></p>
 
 <p align="center"><a href="#quick-start">Quick start</a>　·　<a href="docs/STUDIO-1.0.4.md#en">Recording guide</a>　·　<a href="https://kyomi-ml.github.io/Silune/">Website</a>　·　<a href="CHANGELOG.md">Changelog</a></p>
 
@@ -16,9 +16,9 @@ Record a whole match or save the last two minutes with one key. Trim the clip an
 **New in 1.0.4 — [a dark system tray menu](docs/STUDIO-1.0.4.md#tray-en).** Right-click the Silune icon near the clock to check recording status or save a replay. Windows now draws the menu and uses system colors when high contrast is on or dark menus are unavailable.
 
 <!-- downloads -->
-## Download MSI 1.0.3
+## Download MSI 1.0.4
 
-[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v1.0.3/Silune-1.0.3-windows-x64.msi) to install or upgrade Silune. Open Silune from Start.
+[**Download the Windows x64 MSI**](https://github.com/kyomi-ml/Silune/releases/download/v1.0.4/Silune-1.0.4-windows-x64.msi) to install or upgrade Silune. Open Silune from Start.
 
 **Upgrading from Pupue?** Save your changes, quit through **STOP и выход** in the tray menu and make a private backup of `%LOCALAPPDATA%\Pupue`. Keep your previous installer. [Upgrade and recovery](#upgrade-and-recovery)
 
@@ -29,14 +29,14 @@ Record a whole match or save the last two minutes with one key. Trim the clip an
 The MSI has no Authenticode publisher signature. Open PowerShell in your download folder and check the file before running it.
 
 ```powershell
-$file = ".\Silune-1.0.3-windows-x64.msi"
-$expected = '148e4c8f4d249ecfd7535b6493234c5f7e8b6883160485ad570720e81d367b96'
+$file = ".\Silune-1.0.4-windows-x64.msi"
+$expected = '6439a4a3f9f3e42cb28933cb8f282cd76b8afd59c7a15bf25eecb78c0602f950'
 $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
 if ($actual -ne $expected) { throw "Checksum mismatch. Do not run this file." }
 "SHA-256 matches"
 ```
 
-To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v1.0.3`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v1.0.3) include the signed build manifest, dependency inventory and MSI checksum.
+To verify the build with GitHub CLI, run `gh attestation verify $file --repo kyomi-ml/Silune --signer-workflow kyomi-ml/Silune/.github/workflows/release.yml --source-ref refs/tags/v1.0.4`. The [release records](https://github.com/kyomi-ml/Silune/tree/master/docs/releases/v1.0.4) include the signed build manifest, dependency inventory and MSI checksum.
 
 </details>
 <!-- /downloads -->
