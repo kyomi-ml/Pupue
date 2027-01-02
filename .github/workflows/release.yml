@@ -77,6 +77,10 @@ jobs:
             (git show "${env:GITHUB_SHA}:RELEASE_NOTES.md") -join "`n"
           } else { Get-Content -LiteralPath 'RELEASE_NOTES.md' -Raw }
           Assert-SiluneReleaseNotes $env:RELEASE_TAG.Substring(1) $notes
+          if (@(Get-SilunePublicNames $env:RELEASE_TAG.Substring(1)).Count -eq 1 -and
+              [regex]::Matches($notes, '<!-- msi-sha256 -->').Count -ne 1) {
+            throw 'RELEASE_NOTES.md must contain exactly one <!-- msi-sha256 --> placeholder for the verified MSI digest.'
+          }
           $source = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -or $source -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing source commit.' }
           if ($env:GITHUB_REF -cne 'refs/heads/master' -and $source -cne $env:GITHUB_SHA) {
@@ -259,7 +263,19 @@ jobs:
 
       - name: Link the packaged guides to the checked release tag
         shell: pwsh
-        run: node scripts/sync_downloads.mjs --package
+        run: |
+          node scripts/sync_downloads.mjs --package
+          if ($LASTEXITCODE) { throw 'Failed to prepare the packaged download links.' }
+          # A manual build attests the workflow revision, even when it packages the same tag.
+          if ($env:GITHUB_REF -ceq 'refs/heads/master') {
+            $tagRef = "--source-ref refs/tags/$env:RELEASE_TAG"
+            $source = "--source-ref refs/heads/master --source-digest $env:GITHUB_SHA"
+            foreach ($guide in 'README.md', 'README.en.md') {
+              $text = Get-Content -LiteralPath $guide -Raw -Encoding utf8
+              if (!$text.Contains($tagRef)) { throw "Missing verification command in $guide." }
+              Set-Content -LiteralPath $guide -Value $text.Replace($tagRef, $source) -Encoding utf8 -NoNewline
+            }
+          }
 
       - name: Build MSI installer
         shell: pwsh

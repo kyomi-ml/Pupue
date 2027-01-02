@@ -22,6 +22,10 @@
 
 У MSI нет подписи издателя Authenticode. Доступны [проверка загрузки](https://github.com/kyomi-ml/Silune#verify) и [результаты аппаратных проверок 1.0.1](https://github.com/kyomi-ml/Silune/blob/v1.0.2/docs/engineering/STUDIO-GPU-101.md). Длительная игровая запись при 144 FPS и физический HDR-дисплей не проверялись.
 
+**SHA-256 · MSI**
+
+<!-- msi-sha256 -->
+
 ### English
 
 Use **Recording** to start, pause or stop a recording and save instant replays. Find videos under **Clips** and configure shortcuts, folders and automatic recording under **Settings**. Advanced capture controls appear on request. The interface no longer includes streaming, scenes, studio mixer, virtual camera or remote controls. Previous settings stay on disk.
